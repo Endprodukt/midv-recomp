@@ -9,11 +9,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
+#include "../machine/default_world_nvram.h"
 #include "../outputs/outputs.h"
 #include "../platform/monitors.h"
 #include "../video/png_io.h"
@@ -157,7 +159,7 @@ void page_home(Launcher &L)
 	if (edited(L, ImGui::InputText("Custom save file (CMOS)", nv, sizeof(nv)))) L.s.nvram = nv;
 	help("Default saves are separate for USA and every World revision. A custom path is used for either Play button.");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
-	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. A fresh World save shows interactive calibration first.");
+	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. Both games start with pre-calibrated controls.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
 	help("Turn off to start the game directly. Hold Shift while starting, or pass --launcher, to open it again.");
 
@@ -755,8 +757,13 @@ void nv_load(Launcher &L)
 	if (!cmos::load_file(path, L.nv) || !cmos::checksum_ok(L.nv))
 	{
 		L.nv.assign(cmos::WORDS, 0xffffffffu);
-		for (const NvPair &p : kDefaultNvram) if (p.index < L.nv.size()) L.nv[p.index] = p.value;
-		cmos::set(L.nv, cmos::ADJ_FREE_PLAY, 1);   // same default as MidVUnit::load_default_nvram
+		if (L.s.version.rfind("world-", 0) == 0)
+			fill_world_default_nvram(L.nv, L.s.version);
+		else
+		{
+			for (const NvPair &p : kDefaultNvram) if (p.index < L.nv.size()) L.nv[p.index] = p.value;
+			cmos::set(L.nv, cmos::ADJ_FREE_PLAY, 1);   // same default as MidVUnit::load_default_nvram
+		}
 		L.nv_from_default = true;
 	}
 	L.nv_loaded = true;
@@ -1118,7 +1125,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("CRUIS'N USA");
+	else ImGui::TextDisabled("%s", L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -1224,7 +1231,8 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 		delete m_impl; m_impl = nullptr;
 		return false;
 	}
-	m_impl->logo = load_picture("LOGO", m_impl->logo_w, m_impl->logo_h);
+	if (settings.version.rfind("world-", 0) != 0)
+		m_impl->logo = load_picture("LOGO", m_impl->logo_w, m_impl->logo_h);
 	m_impl->L.in_game = true;
 	m_impl->L.page = P_VIDEO;
 	return true;
@@ -1334,7 +1342,8 @@ bool create_default_save(const std::string &path)
 }
 
 static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
-	const std::string &test_action = {}, HWND owner = nullptr)
+	const std::string &test_action = {}, HWND owner = nullptr, const std::string &test_shot = {},
+	const PauseBackdrop *game_backdrop = nullptr)
 {
 	// (the process is made DPI aware per monitor at the start of WinMain)
 	HINSTANCE hi = GetModuleHandle(nullptr);
@@ -1347,11 +1356,27 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	wc.hbrBackground = nullptr;
 	RegisterClassA(&wc);
 	UINT dpi = 96;
-	if (HDC dc = GetDC(nullptr)) { dpi = UINT(GetDeviceCaps(dc, LOGPIXELSX)); ReleaseDC(nullptr, dc); }
+	bool owner_dpi = false;
+	using DpiForWindow = UINT(WINAPI *)(HWND);
+	if (owner)
+		if (auto get_dpi = reinterpret_cast<DpiForWindow>(GetProcAddress(GetModuleHandleA("user32.dll"), "GetDpiForWindow")))
+			{ dpi = get_dpi(owner); owner_dpi = true; }
+	if (!owner_dpi)
+		if (HDC dc = GetDC(nullptr)) { dpi = UINT(GetDeviceCaps(dc, LOGPIXELSX)); ReleaseDC(nullptr, dc); }
 	float scale = float(dpi) / 96.0f;
+	int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 	RECT r{0, 0, LONG(1120 * scale), LONG(760 * scale)};
-	AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "Cruis'n - Paused" : "Cruis'n - Launcher", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+	const DWORD style = in_game ? WS_POPUP : WS_OVERLAPPEDWINDOW;
+	if (in_game && owner)
+	{
+		RECT client{}; GetClientRect(owner, &client);
+		POINT top_left{0, 0}; ClientToScreen(owner, &top_left);
+		const int ow = client.right - client.left, oh = client.bottom - client.top;
+		r.right = std::max(1, ow); r.bottom = std::max(1, oh);
+		x = top_left.x; y = top_left.y;
+	}
+	else AdjustWindowRect(&r, style, FALSE);
+	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "Cruis'n - Paused" : "Cruis'n - Launcher", style | WS_VISIBLE, x, y,
 	                          r.right - r.left, r.bottom - r.top, owner, nullptr, hi, nullptr);
 	SetForegroundWindow(hwnd);
 	HDC dc = GetDC(hwnd);
@@ -1374,7 +1399,18 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
-	const GLuint logo = load_picture("LOGO", logo_w, logo_h), backdrop = load_picture("BACKGROUND", bg_w, bg_h);
+	const GLuint logo = (in_game && settings.version.rfind("world-", 0) == 0) ? 0 : load_picture("LOGO", logo_w, logo_h);
+	const GLuint backdrop = in_game ? 0 : load_picture("BACKGROUND", bg_w, bg_h);
+	GLuint game_tex = 0;
+	if (in_game && game_backdrop && game_backdrop->width > 0 && game_backdrop->height > 0 && !game_backdrop->rgba.empty())
+	{
+		glGenTextures(1, &game_tex);
+		glBindTexture(GL_TEXTURE_2D, game_tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, game_backdrop->width, game_backdrop->height, 0,
+			GL_RGBA, GL_UNSIGNED_BYTE, game_backdrop->rgba.data());
+	}
 
 	Launcher L(settings, ini_path, hub, controls);
 	L.in_game = in_game;
@@ -1416,7 +1452,25 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			ImGui::GetBackgroundDrawList()->AddImage(ImTextureID(intptr_t(backdrop)), vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), uv0, uv1);
 		}
 
-		draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+		if (in_game)
+		{
+			if (game_tex)
+			{
+				const float image_aspect = float(game_backdrop->width) / game_backdrop->height;
+				const float full_w = vp->Size.x, full_h = vp->Size.y;
+				const float shown_w = std::min(full_w, full_h * image_aspect), shown_h = std::min(full_h, full_w / image_aspect);
+				const ImVec2 a(vp->Pos.x + (full_w - shown_w) * 0.5f, vp->Pos.y + (full_h - shown_h) * 0.5f);
+				ImGui::GetBackgroundDrawList()->AddImage(ImTextureID(intptr_t(game_tex)), a, ImVec2(a.x + shown_w, a.y + shown_h));
+			}
+			ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, 150));
+			const ImVec2 size(std::min(vp->Size.x, 1120.0f * scale), std::min(vp->Size.y, 760.0f * scale));
+			ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + (vp->Size.y - size.y) * 0.5f));
+			ImGui::SetNextWindowSize(size);
+			ImGui::Begin("##pause_panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+			draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+			ImGui::End();
+		}
+		else draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" ? 3 : 1;
 		ImGui::End();
@@ -1428,6 +1482,15 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		glClearColor(0.09f, 0.10f, 0.12f, 1);
 		glClear(GL_COLOR_BUFFER_BIT);
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+		if (in_game && test_frames == 20 && !test_shot.empty())
+		{
+			std::vector<uint8_t> pixels(size_t(cr.right) * cr.bottom * 4), flipped(pixels.size());
+			glReadPixels(0, 0, cr.right, cr.bottom, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+			for (int row = 0; row < cr.bottom; row++)
+				std::memcpy(flipped.data() + size_t(row) * cr.right * 4,
+					pixels.data() + size_t(cr.bottom - 1 - row) * cr.right * 4, size_t(cr.right) * 4);
+			png_write_rgba(test_shot, cr.right, cr.bottom, flipped.data());
+		}
 		SwapBuffers(dc);
 		Sleep(8);
 	}
@@ -1437,6 +1500,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (L.dirty || L.play) L.s.save(L.ini_path);
 	if (logo) glDeleteTextures(1, &logo);
 	if (backdrop) glDeleteTextures(1, &backdrop);
+	if (game_tex) glDeleteTextures(1, &game_tex);
 	ImGui_ImplOpenGL3_Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
@@ -1454,8 +1518,8 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 }
 
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const std::string &test_action)
+	const PauseBackdrop &backdrop, const std::string &test_action, const std::string &test_shot)
 {
-	const int action = run_window(settings, ini_path, hub, controls, true, test_action, static_cast<HWND>(owner_hwnd));
+	const int action = run_window(settings, ini_path, hub, controls, true, test_action, static_cast<HWND>(owner_hwnd), test_shot, &backdrop);
 	return action == 2 ? GameMenu::Action::Attract : action == 3 ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 }

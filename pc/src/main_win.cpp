@@ -401,9 +401,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
-	const bool nvram_loaded = m.load_nvram(exe_relative(S.nvram));
-	if (!nvram_loaded && !world)
-		m.load_default_nvram();        // embedded, pre-calibrated CMOS: no calibration screen, ever
+	if (!m.load_nvram(exe_relative(S.nvram)))
+	{
+		m.load_default_nvram();        // pre-calibrated CMOS for both games, including first start
+		m.save_nvram(exe_relative(S.nvram));
+	}
 	m.inputs.dsw = S.dsw;
 
 	timeBeginPeriod(1);
@@ -602,7 +604,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// pause menu, which resets the machine.)
 	auto boot_to_attract = [&]() {
 		if (!S.fast_boot) return;
-		if (world && !nvram_loaded && m.frames() == 0) return; // first run needs visible, interactive calibration
 		Splash splash;
 		if (shot.empty()) splash.show(hwnd, "LOADING ...");
 		hook_audio(false);
@@ -687,6 +688,34 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			apply_window_mode(hwnd, S.video, shown_mode);
 		}
 	};
+	auto pause_backdrop = [&]() {
+		PauseBackdrop bg;
+		std::vector<uint32_t> pixels;
+		int stride = 0, rows = 0;
+		if (video)
+		{
+			if (!video->read_display(pixels, stride, rows)) return bg;
+			bg.width = stride;
+			bg.height = std::min(rows, m.screen_h() * S.video.internal_scale);
+		}
+		else
+		{
+			stride = MidVUnit::FRAME_STRIDE;
+			pixels.assign(m.frame_rgba(), m.frame_rgba() + size_t(stride) * 512);
+			bg.width = m.screen_w(); bg.height = m.screen_h();
+		}
+		bg.rgba.resize(size_t(bg.width) * bg.height * 4);
+		for (int y = 0; y < bg.height; y++)
+			for (int x = 0; x < bg.width; x++)
+			{
+				const uint32_t c = pixels[size_t(y) * stride + x];
+				uint8_t *dst = bg.rgba.data() + (size_t(y) * bg.width + x) * 4;
+				if (video) { dst[0] = uint8_t(c); dst[1] = uint8_t(c >> 8); dst[2] = uint8_t(c >> 16); }
+				else { dst[0] = uint8_t(c >> 16); dst[1] = uint8_t(c >> 8); dst[2] = uint8_t(c); }
+				dst[3] = 255;
+			}
+		return bg;
+	};
 	bool pause_held = false;
 	while (!g_quit)
 	{
@@ -721,7 +750,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (menu.available()) { menu.open(); SetCursor(LoadCursor(nullptr, IDC_ARROW)); }
 				else
 				{
-					const GameMenu::Action act = pause_window_run(hwnd, S, ini, hub, controls, arg_value(a, "--pause-do"));
+					const PauseBackdrop bg = pause_backdrop();
+					const GameMenu::Action act = pause_window_run(hwnd, S, ini, hub, controls,
+						bg, arg_value(a, "--pause-do"), arg_value(a, "--pause-shot"));
 					external_choice = act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 1;
 					SetForegroundWindow(hwnd);
 					apply_live();

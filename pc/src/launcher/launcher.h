@@ -1,7 +1,9 @@
 // Settings launcher shown before the game starts (skippable).
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include "../config/settings.h"
 #include "../input/controls.h"
@@ -43,5 +45,6 @@ private:
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);
 // Same settings pages in a separate window when the active renderer cannot draw an ImGui overlay.
+struct PauseBackdrop { std::vector<uint8_t> rgba; int width = 0, height = 0; };
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const std::string &test_action = {});
+	const PauseBackdrop &backdrop, const std::string &test_action = {}, const std::string &test_shot = {});

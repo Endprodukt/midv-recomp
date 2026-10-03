@@ -10,6 +10,7 @@
 
 #include "../../third_party/miniz/miniz.h"
 #include "default_nvram.h"
+#include "default_world_nvram.h"
 #include "cmos.h"
 #include "telemetry.h"
 
@@ -166,6 +167,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 
 	m_code_orig.clear();
 	m_world = version.rfind("world-", 0) == 0;
+	m_rom_version = version;
 	// A merged set stores clone program ROMs in subdirectories. A split clone zip
 	// stores those four ROMs at its root and inherits graphics/audio from crusnwld.zip.
 	ZipFile parent;
@@ -1461,6 +1463,11 @@ bool MidVUnit::run_frame()
 void MidVUnit::load_default_nvram()
 {
 	std::fill(m_nvram.begin(), m_nvram.end(), 0xffffffffu);
+	if (m_world)
+	{
+		fill_world_default_nvram(m_nvram, m_rom_version);
+		return;
+	}
 	for (const NvPair &p : kDefaultNvram)
 		if (p.index < m_nvram.size())
 			m_nvram[p.index] = p.value;
@@ -1482,9 +1489,17 @@ bool MidVUnit::load_nvram(const std::string &path)
 	// pedals 0..0xff, exactly what the input layer produces. A file carrying other calibration values
 	// (e.g. from an older build or a service-menu recalibration) is rejected so the wheel stays centred.
 	if (!m_world)
+	{
 		for (const NvPair &p : kDefaultNvram)
 			if (p.index >= 8 && p.index < 32 && tmp[p.index] != p.value)
 				return false;
+	}
+	else
+	{
+		for (const int index : {15, 19, 23, 27, 35, 39})
+			if (tmp[index] == 0 || tmp[index] == 0xffffffffu)
+				return false;  // an older blank World save still needs calibration
+	}
 
 	m_nvram = tmp;
 	return true;

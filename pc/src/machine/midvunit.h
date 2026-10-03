@@ -195,6 +195,7 @@ public:
 private:
 	friend struct MachineBusThunks;
 	bool m_world = false;
+	std::string m_rom_version;
 	uint16_t m_world_bit_index = 0;
 	uint16_t m_pic_latch = 0;
 	uint8_t m_pic_state = 0, m_pic_index = 0, m_pic_total = 0, m_pic_addr = 0, m_pic_time_index = 0;
