@@ -54,6 +54,7 @@ public:
 	~MidVUnit();
 
 	bool load_roms(const std::string &zip_path, const std::string &version, std::string &err);
+	bool is_world() const { return m_world; }
 	void reset();
 	// diagnostics for the headless tool
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
@@ -193,6 +194,15 @@ public:
 
 private:
 	friend struct MachineBusThunks;
+	bool m_world = false;
+	uint16_t m_world_bit_index = 0;
+	uint16_t m_pic_latch = 0;
+	uint8_t m_pic_state = 0, m_pic_index = 0, m_pic_total = 0, m_pic_addr = 0, m_pic_time_index = 0;
+	uint8_t m_pic_data[16] = {}, m_pic_buffer[16] = {}, m_pic_nvram[256] = {}, m_pic_time[7] = {};
+	bool m_pic_time_written = false;
+	void pic_write(uint8_t data);
+	uint16_t pic_status();
+	uint8_t pic_read() const;
 
 	// bus
 	uint32_t bus_read(offs_t addr);

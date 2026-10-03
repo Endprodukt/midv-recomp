@@ -294,6 +294,17 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (std::string v = arg_value(a, "--smooth"); !v.empty()) S.video.smooth_output = v != "0";
 	if (a.find("--fullscreen") != std::string::npos) S.video.window_mode = WindowMode::Fullscreen;
 	if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
+	const bool world = S.version == "world-2.5";
+	if (world)
+	{
+		if (arg_value(a, "--nvram").empty()) S.nvram = "cruisn_world.nv";
+		S.fast_boot = false; // World needs its own first-run calibration.
+		S.steady_cadence = false; // USA timing hooks use USA-specific RAM addresses.
+		if (arg_value(a, "--backend").empty()) S.video.renderer = Renderer::Cpu;
+		S.video.aspect = AspectMode::Native43;
+		S.video.internal_scale = 1;
+		S.dsw = 0xf9ef; // MAME's default World DIP positions, with linking off.
+	}
 
 	// ---- launcher (skippable): setting, --play, Shift held at start, or --launcher
 	bool want_launcher = S.show_launcher;
@@ -308,7 +319,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (S.rom.empty())
 			for (const char *guess : {"crusnusa.zip", "roms/crusnusa.zip", "roms\\crusnusa.zip"})
 				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = guess; break; }
-		if (first_start)
+		if (first_start && !world)
 		{
 			create_default_save(exe_relative(S.nvram));
 			S.save(ini);
@@ -326,7 +337,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
-		if (first_start &&
+		if (first_start && !world &&
 		    MessageBoxA(nullptr, "Would you like a shortcut to Cruis'n USA on your desktop?", "Cruis'n USA - desktop shortcut", MB_YESNO | MB_ICONQUESTION) == IDYES &&
 		    !create_desktop_shortcut())
 			MessageBoxA(nullptr, "The shortcut could not be created.", "Cruis'n USA", MB_OK | MB_ICONWARNING);
@@ -378,7 +389,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
-	if (!m.load_nvram(exe_relative(S.nvram)))
+	if (!m.load_nvram(exe_relative(S.nvram)) && !world)
 		m.load_default_nvram();        // embedded, pre-calibrated CMOS: no calibration screen, ever
 	m.inputs.dsw = S.dsw;
 
@@ -390,7 +401,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
-	HWND hwnd = CreateWindowA("CruisnPC", "Cruis'n USA (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+	HWND hwnd = CreateWindowA("CruisnPC", world ? "Cruis'n World (PC test)" : "Cruis'n USA (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);
 	ShowWindow(hwnd, SW_SHOW);
 

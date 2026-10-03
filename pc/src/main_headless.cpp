@@ -21,7 +21,7 @@ int main(int argc, char **argv)
 {
 	std::string rom = "D:/Mame/roms/crusnusa.zip", shot = "shot.png", ver = "4.5";
 	int frames = 300;
-	std::string wav, makenv;
+	std::string wav, makenv, savenv;
 	bool autoplay = false; int seq = 0;
 	struct Ev { int at, dur; uint16_t bit; };
 	std::vector<Ev> evs;
@@ -49,6 +49,7 @@ int main(int argc, char **argv)
 			if (sscanf(a.c_str(), "%c@%d=%d", &c, &at, &v) == 3) axes.push_back({at, c, v});
 		}
 		else if (!strcmp(argv[i], "--make-nv") && i + 1 < argc) makenv = argv[++i];
+		else if (!strcmp(argv[i], "--save-nv") && i + 1 < argc) savenv = argv[++i];
 		else if (!strcmp(argv[i], "--autoplay")) autoplay = true;
 		else if (!strcmp(argv[i], "--seq") && i + 1 < argc) seq = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
@@ -57,6 +58,7 @@ int main(int argc, char **argv)
 	MidVUnit m;
 	std::string err;
 	if (!m.load_roms(rom, ver, err)) { fprintf(stderr, "ROM error: %s\n", err.c_str()); return 1; }
+	if (m.is_world()) m.inputs.dsw = 0xf9ef;
 	std::vector<int16_t> pcm; double rate = 0; int blocks = 0;
 	m.on_audio = [&](const int16_t *b, int n, double r) { pcm.insert(pcm.end(), b, b + n); if (rate == 0) rate = r; blocks++; };
 	if (const char *sc = getenv("STEADY")) { m.steady_cadence = atoi(sc); m.rom_patches.cruise_leg_rate = atoi(sc) != 0; }   // (0 = the machine as it is)
@@ -83,6 +85,7 @@ int main(int argc, char **argv)
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
+	if (m.is_world()) { m.steady_cadence = 0; m.auto_overclock = false; }
 	m.reset();
 	if (getenv("DEFAULT_NV")) m.load_default_nvram();
 	if (const char *adj = getenv("ADJ")) { int idx, val, n = 0; const char *q = adj; while (sscanf(q, "%d=%d%n", &idx, &val, &n) == 2) { cmos::set(m.nvram(), idx, uint32_t(val)); q += n; if (*q == ',') q++; } }
@@ -484,6 +487,7 @@ int main(int argc, char **argv)
 	}
 	else fprintf(stderr, "audio: none (%zu samples)\n", pcm.size());
 	if (m.dcs()) fprintf(stderr, "dcs: writes %llu overwrites(lost) %llu reads %llu\n", (unsigned long long)m.dcs()->stat_writes, (unsigned long long)m.dcs()->stat_overwrites, (unsigned long long)m.dcs()->stat_reads);
+	if (!savenv.empty() && !m.save_nvram(savenv)) { fprintf(stderr, "cannot save NVRAM: %s\n", savenv.c_str()); return 1; }
 	int w = m.screen_w(), h = m.screen_h();
 	std::vector<uint8_t> rgb(size_t(w) * h * 3);
 	for (int y = 0; y < h; y++)

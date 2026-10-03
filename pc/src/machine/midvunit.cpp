@@ -87,6 +87,7 @@ const std::map<std::string, std::string> &version_dirs()
 	static const std::map<std::string, std::string> m = {
 		{"4.5", ""}, {"4.4", "crusnusa44/"}, {"4.1", "crusnusa41/"}, {"4.0", "crusnusa40/"},
 		{"2.1", "crusnusa21/"}, {"2.0", "crusnusa20/"}, {"1.1", "crusnusa11/"},
+		{"world-2.5", ""},
 	};
 	return m;
 }
@@ -162,6 +163,9 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	const std::string &dir = vd->second;
 
 	m_code_orig.clear();
+	m_world = version == "world-2.5";
+	if (m_world) m_adc_shift = 16;
+	else m_adc_shift = 24;
 	std::fill(m_rom.begin(), m_rom.end(), 0xffffffffu);
 
 	auto load_game = [&](const std::string &d, int unit, uint32_t byteoff, int lane) -> bool {
@@ -194,10 +198,10 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	for (int u = 10; u <= 13; u++)
 		if (!load_game(dir, u, 0x000000, u - 10))
 			return false;
-	// u14..u29 : shared graphics/data, root of the zip, four groups of four
-	for (int g = 0; g < 4; g++)
+	// World has three 4-MB image banks; USA has four 2-MB banks.
+	for (int g = 0; g < (m_world ? 3 : 4); g++)
 		for (int l = 0; l < 4; l++)
-			if (!load_game("", 14 + g * 4 + l, 0x200000 + g * 0x200000, l))
+			if (!load_game("", 14 + g * 4 + l, (m_world ? 0x400000 : 0x200000) + g * (m_world ? 0x400000 : 0x200000), l))
 				return false;
 
 	// sound ROMs u2..u9 : ROM_LOAD16_BYTE at i * 0x200000 (low byte lane)
@@ -243,16 +247,37 @@ void MidVUnit::reset()
 	// so patching only the RAM copy would be undone). The image is restored from the pristine copy first.
 	if (m_code_orig.empty()) m_code_orig.assign(m_rom.begin(), m_rom.begin() + 0x20000);
 	std::copy(m_code_orig.begin(), m_code_orig.end(), m_rom.begin());
-	{
+	if (!m_world) {
 		std::string plog;
 		int n = apply_rom_patches(m_rom, rom_patches, plog);
 		if (n && std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "ROM patches: %d\n%s", n, plog.c_str());
 	}
 	// boot: the first 128K words of the ROM are copied to RAM at 0
 	std::copy(m_rom.begin(), m_rom.begin() + 0x20000, m_ram0.begin());
-	setup_idle_hooks();
+	if (!m_world) setup_idle_hooks();
 
 	m_control_data = 0;
+	m_world_bit_index = 0;
+	m_pic_latch = 0;
+	m_pic_state = m_pic_index = m_pic_total = m_pic_addr = m_pic_time_index = 0;
+	m_pic_time_written = false;
+	std::fill(std::begin(m_pic_nvram), std::end(m_pic_nvram), 0xff);
+	if (m_world)
+	{
+		// MAME's Midway PIC2 serial encoding (fixed, reproducible cabinet identity).
+		constexpr uint32_t serial = 450123456;
+		uint8_t digit[9];
+		for (int i = 0; i < 9; i++) { uint32_t div = 1; for (int j = i + 1; j < 9; j++) div *= 10; digit[i] = uint8_t((serial / div) % 10); }
+		m_pic_data[12] = 0x12; m_pic_data[13] = 0x34;
+		const uint32_t date = 0x174 * (1996 - 1980) + 0x1f * 11 + 11;
+		m_pic_data[10] = uint8_t(date >> 8); m_pic_data[11] = uint8_t(date);
+		uint32_t v = (digit[4] + digit[7] * 10 + digit[1] * 100 + 5 * m_pic_data[13]) * 0x1bcd + 0x1f3f0;
+		for (int i = 0; i < 3; i++) m_pic_data[7 + i] = uint8_t(v >> (i * 8));
+		v = (digit[6] + digit[8] * 10 + digit[0] * 100 + digit[2] * 10000 + 2 * m_pic_data[13] + m_pic_data[12]) * 0x107f + 0x71e259;
+		for (int i = 0; i < 4; i++) m_pic_data[3 + i] = uint8_t(v >> (i * 8));
+		v = (digit[5] * 10 + digit[3] * 100 + m_pic_data[12]) * 0x245 + 0x3d74;
+		for (int i = 0; i < 3; i++) m_pic_data[i] = uint8_t(v >> (i * 8));
+	}
 	m_cmos_protected = 0;
 	m_page_control = 0;
 	m_dma_data_index = 0;
@@ -454,6 +479,61 @@ uint64_t MidVUnit::now_cycles() const
 // bus
 // ---------------------------------------------------------------------------------------
 
+uint16_t MidVUnit::pic_status()
+{
+	if (!(m_pic_latch & 0xf00)) return 0;
+	m_pic_latch -= 0x100;
+	return 0x8000;
+}
+
+uint8_t MidVUnit::pic_read() const
+{
+	if (m_pic_latch & 0xf00) return uint8_t(m_pic_latch);
+	return m_pic_index < m_pic_total ? 0xff : 0;
+}
+
+void MidVUnit::pic_write(uint8_t data)
+{
+	m_pic_latch = (data & 15) | 0x480;
+	if (!(data & 0x10)) return;
+	const int cmd = m_pic_state ? (m_pic_state & 15) : (m_pic_latch & 15);
+	switch (cmd)
+	{
+	case 0:
+		if (m_pic_index < m_pic_total) m_pic_latch = 0x400 | m_pic_buffer[m_pic_index++];
+		break;
+	case 1:
+		if (m_pic_index < m_pic_total) m_pic_latch = 0x400 | m_pic_buffer[m_pic_index++];
+		else { std::copy(std::begin(m_pic_data), std::end(m_pic_data), m_pic_buffer); m_pic_total = 16; m_pic_index = 0; }
+		break;
+	case 3:
+	{
+		SYSTEMTIME now; GetLocalTime(&now);
+		const int t[7] = {now.wSecond, now.wMinute, now.wHour, int(now.wDayOfWeek) + 1, now.wDay, now.wMonth, int(now.wYear) - 1994};
+		m_pic_index = 0; m_pic_total = 7;
+		for (int i = 0; i < 7; i++) m_pic_buffer[i] = m_pic_time_written ? m_pic_time[i] : uint8_t(((t[i] / 10) << 4) | (t[i] % 10));
+		break;
+	}
+	case 4:
+		if (!m_pic_state) { m_pic_state = 0x14; m_pic_time_index = 0; }
+		else if (m_pic_state == 0x14) { m_pic_time[m_pic_time_index] = uint8_t(m_pic_latch & 15); m_pic_state = 0x24; }
+		else { m_pic_time[m_pic_time_index++] |= uint8_t(m_pic_latch << 4); m_pic_state = m_pic_time_index < 7 ? 0x14 : 0; m_pic_time_written = m_pic_time_index == 7; }
+		break;
+	case 5:
+		if (!m_pic_state) m_pic_state = 0x15;
+		else if (m_pic_state == 0x15) { m_pic_addr = uint8_t(m_pic_latch & 15); m_pic_state = 0x25; }
+		else if (m_pic_state == 0x25) { m_pic_addr |= uint8_t(m_pic_latch << 4); m_pic_state = 0x35; }
+		else if (m_pic_state == 0x35) { m_pic_nvram[m_pic_addr] = uint8_t(m_pic_latch & 15); m_pic_state = 0x45; }
+		else { m_pic_nvram[m_pic_addr] |= uint8_t(m_pic_latch << 4); m_pic_state = 0; }
+		break;
+	case 6:
+		if (!m_pic_state) m_pic_state = 0x16;
+		else if (m_pic_state == 0x16) { m_pic_addr = uint8_t(m_pic_latch & 15); m_pic_state = 0x26; }
+		else { m_pic_addr |= uint8_t(m_pic_latch << 4); m_pic_state = 0; m_pic_index = 0; m_pic_total = 1; m_pic_buffer[0] = m_pic_nvram[m_pic_addr]; }
+		break;
+	}
+}
+
 uint32_t MidVUnit::bus_read(offs_t addr)
 {
 	if (addr >= 0x900000 && addr < 0x980000)
@@ -575,7 +655,7 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	case 0x980040: return m_page_control;
 	case 0x980083: dma_trigger(); return 0;
 	case 0x990000: return 4;                        // INTCS
-	case 0x991030: return inputs.in1;
+	case 0x991030: return m_world ? uint32_t((inputs.in1 & 0x7fff) | pic_status()) * 0x10001u : inputs.in1;
 	case 0x991060:
 	{
 		uint16_t val = inputs.in0;
@@ -587,6 +667,15 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	case 0x992000: return inputs.dsw;
 	case 0x993000: return (m_control_data & 0x40) ? 0xffffffffu : (uint32_t(adc_read()) << m_adc_shift);
 	case 0x995000: return uint32_t(m_wheel_board_output) << 8;
+	case 0x996000: return m_world ? uint32_t(pic_read()) << 16 : 0;
+	default:
+		if (m_world && addr >= 0x9d0000 && addr < 0x9d2000)
+		{
+			const bool bit = (0x3017c636u >> (~m_world_bit_index & 31)) & 1;
+			m_world_bit_index = (m_world_bit_index + 1) & 0x1ff;
+			return bit ? m_nvram[addr - 0x9d0000] : ~m_nvram[addr - 0x9d0000];
+		}
+		return 0;
 	case 0x997000:
 	{
 		uint16_t data = 0;
@@ -598,7 +687,6 @@ uint32_t MidVUnit::io_read(offs_t addr)
 		if (m_comm_flags & 0x40) data &= ~0xff;
 		return uint32_t(data) << 16;
 	}
-	default: return 0;
 	}
 }
 
@@ -618,9 +706,10 @@ void MidVUnit::io_write(offs_t addr, uint32_t data)
 		break;
 	case 0x994000:
 		m_control_data = uint16_t(data);
-		// bit 7 LED, bit 3 watchdog, bit 1 DCS reset (handled by audio layer)
-		if (on_dcs_reset) on_dcs_reset((m_control_data >> 1) & 1);
+		if (on_dcs_reset) on_dcs_reset((m_control_data >> (m_world ? 11 : 1)) & 1);
 		break;
+	case 0x9d0000: if (m_world) m_world_bit_index = 0; break;
+	case 0x996000: if (m_world) pic_write(uint8_t(data >> 16)); break;
 	case 0x995000: wheel_board_write(data); break;
 	case 0x995020: m_cmos_protected = ((data & 0xc00) != 0xc00); break;
 	case 0x997000: m_comm_data = uint16_t(data >> 16); break;
@@ -1373,9 +1462,10 @@ bool MidVUnit::load_nvram(const std::string &path)
 	// The control calibration (CMOS words 8..31) is fixed by design: wheel 0x10..0xf0 with centre 0x80 and
 	// pedals 0..0xff, exactly what the input layer produces. A file carrying other calibration values
 	// (e.g. from an older build or a service-menu recalibration) is rejected so the wheel stays centred.
-	for (const NvPair &p : kDefaultNvram)
-		if (p.index >= 8 && p.index < 32 && tmp[p.index] != p.value)
-			return false;
+	if (!m_world)
+		for (const NvPair &p : kDefaultNvram)
+			if (p.index >= 8 && p.index < 32 && tmp[p.index] != p.value)
+				return false;
 
 	m_nvram = tmp;
 	return true;
