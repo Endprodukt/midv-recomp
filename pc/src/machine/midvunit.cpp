@@ -87,7 +87,9 @@ const std::map<std::string, std::string> &version_dirs()
 	static const std::map<std::string, std::string> m = {
 		{"4.5", ""}, {"4.4", "crusnusa44/"}, {"4.1", "crusnusa41/"}, {"4.0", "crusnusa40/"},
 		{"2.1", "crusnusa21/"}, {"2.0", "crusnusa20/"}, {"1.1", "crusnusa11/"},
-		{"world-2.5", ""},
+		{"world-2.5", ""}, {"world-2.4", "crusnwld24/"}, {"world-2.3", "crusnwld23/"},
+		{"world-2.0", "crusnwld20/"}, {"world-1.9", "crusnwld19/"},
+		{"world-1.7", "crusnwld17/"}, {"world-1.3", "crusnwld13/"},
 	};
 	return m;
 }
@@ -163,22 +165,39 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	const std::string &dir = vd->second;
 
 	m_code_orig.clear();
-	m_world = version == "world-2.5";
+	m_world = version.rfind("world-", 0) == 0;
+	// A merged set stores clone program ROMs in subdirectories. A split clone zip
+	// stores those four ROMs at its root and inherits graphics/audio from crusnwld.zip.
+	ZipFile parent;
+	ZipFile *shared = &zf;
+	if (m_world && zf.find("", ".u14") < 0)
+	{
+		const size_t slash = zip_path.find_last_of("/\\");
+		const std::string parent_path = (slash == std::string::npos ? "" : zip_path.substr(0, slash + 1)) + "crusnwld.zip";
+		if (!parent.init(parent_path)) { err = "shared World ROMs missing; put crusnwld.zip beside the clone zip"; return false; }
+		shared = &parent;
+	}
 	if (m_world) m_adc_shift = 16;
 	else m_adc_shift = 24;
 	std::fill(m_rom.begin(), m_rom.end(), 0xffffffffu);
 
-	auto load_game = [&](const std::string &d, int unit, uint32_t byteoff, int lane) -> bool {
+	auto load_game = [&](ZipFile &source, const std::string &d, int unit, uint32_t byteoff, int lane) -> bool {
 		char suffix[16];
 		std::snprintf(suffix, sizeof(suffix), ".u%d", unit);
-		int idx = zf.find(d, suffix);
+		int idx = source.find(d, suffix);
+		if (idx < 0 && m_world && unit >= 10 && unit <= 13 && &source == &zf)
+		{
+			const std::string file = version.substr(6) + (version == "world-2.5" ? "_cruisn_world_automatic_u" : "_cruisn_world_u")
+				+ std::to_string(unit) + (version == "world-2.5" ? ".u" : "_game.u") + std::to_string(unit);
+			idx = source.find("", file);
+		}
 		if (idx < 0)
 		{
 			err = "missing ROM u" + std::to_string(unit) + " in '" + d + "'";
 			return false;
 		}
 		std::vector<uint8_t> data;
-		if (!zf.extract(idx, data))
+		if (!source.extract(idx, data))
 		{
 			err = "extract failed for u" + std::to_string(unit);
 			return false;
@@ -196,12 +215,12 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 
 	// u10..u13 : version specific, at 0x000000
 	for (int u = 10; u <= 13; u++)
-		if (!load_game(dir, u, 0x000000, u - 10))
+		if (!load_game(zf, dir, u, 0x000000, u - 10))
 			return false;
 	// World has three 4-MB image banks; USA has four 2-MB banks.
 	for (int g = 0; g < (m_world ? 3 : 4); g++)
 		for (int l = 0; l < 4; l++)
-			if (!load_game("", 14 + g * 4 + l, (m_world ? 0x400000 : 0x200000) + g * (m_world ? 0x400000 : 0x200000), l))
+			if (!load_game(*shared, "", 14 + g * 4 + l, (m_world ? 0x400000 : 0x200000) + g * (m_world ? 0x400000 : 0x200000), l))
 				return false;
 
 	// sound ROMs u2..u9 : ROM_LOAD16_BYTE at i * 0x200000 (low byte lane)
@@ -210,14 +229,14 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	{
 		char suffix[16];
 		std::snprintf(suffix, sizeof(suffix), ".u%d", 2 + i);
-		int idx = zf.find("", suffix);
+		int idx = shared->find("", suffix);
 		if (idx < 0)
 		{
 			err = "missing sound ROM u" + std::to_string(2 + i);
 			return false;
 		}
 		std::vector<uint8_t> data;
-		if (!zf.extract(idx, data))
+		if (!shared->extract(idx, data))
 		{
 			err = "extract failed for sound ROM";
 			return false;

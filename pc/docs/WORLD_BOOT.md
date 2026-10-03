@@ -1,28 +1,30 @@
-# Cruis'n World boot experiment
+# Cruis'n World test branch
 
-This branch tests the MAME parent set `crusnwld` (v2.5) using the existing V-Unit CPU, video, DCS, and controller code. No World-specific rendering or gameplay patches are applied. ROMs are read from the user's zip; none are included in the project.
+This branch runs Cruis'n World on the existing V-Unit, DCS, and controller implementation. The user's MAME ROM zips are read in place; no ROMs are included here.
 
 ## Run
 
-Build the Windows program with the normal CMake command, then start it from PowerShell:
+Choose `World 2.4 (manual)` in the launcher, point **ROM zip** at `crusnwld.zip`, and choose OpenGL or Vulkan with the desired internal scale. World currently uses the arcade 4:3 picture. The command-line equivalent is:
 
 ```powershell
-& pc/build/bin/Release/cruisn_usa.exe --rom 'D:/Mame/roms/crusnwld.zip' --version world-2.5 --backend cpu --play
+& pc/build/bin/Release/cruisn_usa.exe --rom 'D:/Mame/roms/crusnwld.zip' --version world-2.4 --backend gl --scale 2 --play
 ```
 
-Replace the ROM path as needed. The test uses `cruisn_world.nv` beside the executable, preserving the USA save. An existing `cruisn.ini` supplies the current keyboard, pad, and wheel bindings. The launcher still describes USA, so `--play` goes straight to World. The original 4:3 CPU renderer is selected for this test.
+Use `--backend vk` for Vulkan. Available versions are `world-2.5`, `world-2.4`, `world-2.3`, `world-2.0`, `world-1.9`, `world-1.7`, and `world-1.3`. A merged `crusnwld.zip` works for all of them. A split clone zip such as `crusnwld24.zip` also works when the parent `crusnwld.zip` is beside it.
 
-On a fresh World save, follow the on-screen calibration steps. **F2** is Test/Enter: centre the wheel and press F2; turn fully left and press F2; turn fully right and press F2; press the accelerator fully and press F2; then press the brake fully and press F2. The existing controls can be rebound in `cruisn.ini` or the USA launcher before the test.
+Each World revision has its own CMOS save and calibration; 2.5 retains the existing `cruisn_world.nv`, while 2.4 uses `cruisn_world_2_4.nv`. USA retains `cruisn_usa.nv`. On the first launch of a revision, complete the game's calibration: press F2 with the wheel centred, then fully left, fully right, accelerator down, and brake down, pressing F2 after each step. Subsequent starts run the power-up sequence unthrottled behind the loading image until the first attract picture. `--no-fastboot` shows the normal arcade power-up sequence.
+
+Existing controller bindings, including the four gear positions and force feedback, are used. Version 2.5's ROM is labelled automatic; 2.4 is the primary manual-shifter test version.
 
 ## MAME differences used
 
 - World loads four 1-MB program ROMs at `0x000000` and twelve 1-MB image ROMs in three 4-MB banks starting at `0x400000`. USA's image layout starts at `0x200000` and uses sixteen smaller ROMs.
 - World moves the DCS reset to control bit 11, uses ADC data shifted by 16 bits, and adds a serial PIC2 at `0x991030`/`0x996000` plus the bit-data register at `0x9d0000`.
-- The PIC2 command, serial, clock, and NVRAM exchange follows MAME's implementation. This test uses a stable synthetic cabinet serial. The PIC's separate NVRAM is currently recreated at each start.
-- The USA-specific code patches, idle hooks, fast boot, and cadence hook are disabled for World. World CMOS does not use USA's calibration check.
+- The PIC2 command, serial, clock, and NVRAM exchange follows MAME's implementation. This test uses a stable synthetic cabinet serial. The PIC's separate NVRAM is recreated at each start.
+- USA-specific code patches, idle hooks, and cadence timing remain disabled for World. World uses the existing OpenGL/Vulkan renderer without widescreen expansion.
 
 Sources: [MAME V-Unit driver](https://github.com/mamedev/mame/blob/master/src/mame/williams/midvunit.cpp), [MAME Midway PIC2](https://github.com/mamedev/mame/blob/master/src/mame/williams/midwayic.cpp).
 
-## Verified so far
+## Verification
 
-With the local `crusnwld.zip`, the headless test completed the first-run calibration, accepted coins and Start, and reached car selection. The Windows program loaded the saved CMOS and rendered an attract-mode race through the CPU renderer. A short USA ROM smoke test still starts. Real wheel/pad input, race driving, and audio output in the Windows program still need hands-on checks.
+The local merged ROM set booted every listed World revision through calibration into attract. A split 2.4 clone with a neighboring parent ROM zip also reached attract. World 2.4 rendered attract screens in OpenGL and Vulkan at 2x internal scale, including a 3D race scene in Vulkan. A scripted 2.4 run selected Manual transmission, entered a race, and displayed second gear after a simulated shifter input. The user's earlier hands-on test confirmed steering, force feedback, sound, and first gameplay; the physical shifter in 2.4 still needs a hands-on check.

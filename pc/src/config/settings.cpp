@@ -1,7 +1,24 @@
 #include <cmath>
+#include <algorithm>
 #include "settings.h"
 
-#include <algorithm>
+std::string default_nvram_for_version(const std::string &version)
+{
+	if (version.rfind("world-", 0) != 0) return "cruisn_usa.nv";
+	if (version == "world-2.5") return "cruisn_world.nv"; // existing World test save
+	std::string name = "cruisn_world_" + version.substr(6);
+	std::replace(name.begin(), name.end(), '.', '_');
+	return name + ".nv";
+}
+
+bool is_default_nvram_name(const std::string &name)
+{
+	if (name == "cruisn_usa.nv") return true;
+	for (const char *version : {"world-2.5", "world-2.4", "world-2.3", "world-2.0", "world-1.9", "world-1.7", "world-1.3"})
+		if (name == default_nvram_for_version(version)) return true;
+	return false;
+}
+
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>

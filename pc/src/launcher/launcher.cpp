@@ -119,7 +119,7 @@ bool vulkan_available()
 
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("Cruis'n USA for Windows - the original game code running on a native V-Unit, TMS320C31 and DCS sound "
+	ImGui::TextWrapped("Cruis'n for Windows - the original game code running on a native V-Unit, TMS320C31 and DCS sound "
 	                   "implementation. Everything configured here is written to cruisn.ini next to the program.");
 	ImGui::Spacing();
 	ImGui::SeparatorText("Game");
@@ -131,20 +131,27 @@ void page_home(Launcher &L)
 	if (ImGui::Button("Browse...")) { std::string pth = L.s.rom; if (browse_rom(GetActiveWindow(), pth)) { L.s.rom = pth; L.dirty = true; } }
 	ImGui::SameLine();
 	ImGui::TextUnformatted("ROM zip");
-	help("Path to crusnusa.zip (the MAME ROM set). It is not part of this program. The zip is only read, never modified.");
-	if (L.s.rom.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "No ROM set yet: point to your crusnusa.zip to be able to play.");
+	help("Path to crusnusa.zip or crusnwld.zip (a merged MAME ROM set). The zip is only read, never modified.");
+	if (L.s.rom.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "No ROM set yet: choose the USA or World zip to play.");
 	else if (GetFileAttributesA(exe_relative(L.s.rom).c_str()) == INVALID_FILE_ATTRIBUTES) ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "This file does not exist.");
-	static const char *const versions[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1"};
+	static const char *const versions[] = {"USA 4.5", "USA 4.4", "USA 4.1", "USA 4.0", "USA 2.1", "USA 2.0", "USA 1.1",
+		"World 2.5 (automatic)", "World 2.4 (manual)", "World 2.3", "World 2.0", "World 1.9", "World 1.7", "World 1.3"};
+	static const char *const version_ids[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1",
+		"world-2.5", "world-2.4", "world-2.3", "world-2.0", "world-1.9", "world-1.7", "world-1.3"};
 	int vi = 0;
-	for (int i = 0; i < 7; i++) if (L.s.version == versions[i]) vi = i;
-	if (combo(L, "Version", vi, versions)) L.s.version = versions[vi];
+	for (int i = 0; i < 14; i++) if (L.s.version == version_ids[i]) vi = i;
+	if (combo(L, "Version", vi, versions))
+	{
+		L.s.version = version_ids[vi];
+		if (is_default_nvram_name(L.s.nvram)) L.s.nvram = default_nvram_for_version(L.s.version);
+	}
 	char nv[256];
 	std::snprintf(nv, sizeof(nv), "%s", L.s.nvram.c_str());
 	ImGui::SetNextItemWidth(-140);
 	if (edited(L, ImGui::InputText("Save file (CMOS)", nv, sizeof(nv)))) L.s.nvram = nv;
-	help("High scores, audits and operator settings. The control calibration is fixed by design.");
+	help("High scores, audits, operator settings and calibration. USA and World use separate save files.");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
-	help("The arcade board tests its ROMs, RAM and sound board at every start and shows the results. On: they run unseen at full speed behind a loading picture. Off: they are shown as on the machine (about 25 seconds).");
+	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. A fresh World save shows interactive calibration first.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
 	help("Turn off to start the game directly. Hold Shift while starting, or pass --launcher, to open it again.");
 
@@ -1283,10 +1290,10 @@ bool browse_rom(void *owner_hwnd, std::string &path)
 	OPENFILENAMEA ofn{};
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = static_cast<HWND>(owner_hwnd);
-	ofn.lpstrFilter = "Cruis'n USA ROM set (crusnusa.zip)\0crusnusa.zip\0Zip files (*.zip)\0*.zip\0All files\0*.*\0";
+	ofn.lpstrFilter = "Cruis'n ROM sets (crusnusa.zip; crusnwld.zip)\0crusnusa.zip;crusnwld.zip\0Zip files (*.zip)\0*.zip\0All files\0*.*\0";
 	ofn.lpstrFile = file;
 	ofn.nMaxFile = sizeof(file);
-	ofn.lpstrTitle = "Where is your crusnusa.zip?";
+	ofn.lpstrTitle = "Choose a Cruis'n USA or World ROM zip";
 	ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
 	if (!GetOpenFileNameA(&ofn))
 	{

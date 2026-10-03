@@ -21,12 +21,14 @@ int main(int argc, char **argv)
 {
 	std::string rom = "D:/Mame/roms/crusnusa.zip", shot = "shot.png", ver = "4.5";
 	int frames = 300;
-	std::string wav, makenv, savenv;
+	std::string wav, makenv, savenv, loadnv;
 	bool autoplay = false; int seq = 0;
 	struct Ev { int at, dur; uint16_t bit; };
 	std::vector<Ev> evs;
 	struct Ax { int at; char which; int val; };
 	std::vector<Ax> axes;
+	struct Gear { int at, val; };
+	std::vector<Gear> gears;
 	for (int i = 1; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom = argv[++i];
@@ -48,8 +50,14 @@ int main(int argc, char **argv)
 			char c; int at, v; std::string a = argv[++i];
 			if (sscanf(a.c_str(), "%c@%d=%d", &c, &at, &v) == 3) axes.push_back({at, c, v});
 		}
+		else if (!strcmp(argv[i], "--gear") && i + 1 < argc)
+		{
+			int at, val;
+			if (sscanf(argv[++i], "%d=%d", &at, &val) == 2) gears.push_back({at, val});
+		}
 		else if (!strcmp(argv[i], "--make-nv") && i + 1 < argc) makenv = argv[++i];
 		else if (!strcmp(argv[i], "--save-nv") && i + 1 < argc) savenv = argv[++i];
+		else if (!strcmp(argv[i], "--load-nv") && i + 1 < argc) loadnv = argv[++i];
 		else if (!strcmp(argv[i], "--autoplay")) autoplay = true;
 		else if (!strcmp(argv[i], "--seq") && i + 1 < argc) seq = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
@@ -87,6 +95,7 @@ int main(int argc, char **argv)
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
 	if (m.is_world()) { m.steady_cadence = 0; m.auto_overclock = false; }
 	m.reset();
+	if (!loadnv.empty() && !m.load_nvram(loadnv)) { fprintf(stderr, "Cannot load CMOS: %s\n", loadnv.c_str()); return 1; }
 	if (getenv("DEFAULT_NV")) m.load_default_nvram();
 	if (const char *adj = getenv("ADJ")) { int idx, val, n = 0; const char *q = adj; while (sscanf(q, "%d=%d%n", &idx, &val, &n) == 2) { cmos::set(m.nvram(), idx, uint32_t(val)); q += n; if (*q == ',') q++; } }
 	if (!makenv.empty()) { run_auto_setup(m); m.save_nvram(makenv); fprintf(stderr, "saved %s\n", makenv.c_str()); return 0; }
@@ -96,6 +105,7 @@ int main(int argc, char **argv)
 	for (int f = 0; f < frames; f++)
 	{
 		for (auto &a : axes) if (a.at == f) { if (a.which == 'w') m.inputs.wheel = a.val; else if (a.which == 'a') m.inputs.accel = a.val; else m.inputs.brake = a.val; }
+		for (auto &g : gears) if (g.at == f) m.inputs.gear = g.val;
 		m.inputs.in0 = 0xffff;
 		for (auto &e : evs) if (f >= e.at && f < e.at + e.dur) m.inputs.in0 &= ~e.bit;
 		if (autoplay)

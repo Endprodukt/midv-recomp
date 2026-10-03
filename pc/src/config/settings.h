@@ -160,6 +160,10 @@ const char *to_string(ShifterMode m);
 // relative paths are taken relative to the executable (so the launcher and the game always agree)
 std::string exe_relative(const std::string &path);
 
+// World revisions have different CMOS checksums/layouts; keep their calibration separate.
+std::string default_nvram_for_version(const std::string &version);
+bool is_default_nvram_name(const std::string &name);
+
 // list of actions (from actions.def)
 struct ActionInfo { const char *id, *label, *def_key, *def_pad, *group; };
 const std::vector<ActionInfo> &action_table();

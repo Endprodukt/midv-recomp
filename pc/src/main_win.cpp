@@ -301,17 +301,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (std::string v = arg_value(a, "--smooth"); !v.empty()) S.video.smooth_output = v != "0";
 	if (a.find("--fullscreen") != std::string::npos) S.video.window_mode = WindowMode::Fullscreen;
 	if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
-	const bool world = S.version == "world-2.5";
-	if (world)
-	{
-		if (arg_value(a, "--nvram").empty()) S.nvram = "cruisn_world.nv";
-		S.fast_boot = false; // World needs its own first-run calibration.
-		S.steady_cadence = false; // USA timing hooks use USA-specific RAM addresses.
-		if (arg_value(a, "--backend").empty()) S.video.renderer = Renderer::Cpu;
-		S.video.aspect = AspectMode::Native43;
-		S.video.internal_scale = 1;
-		S.dsw = 0xf9ef; // MAME's default World DIP positions, with linking off.
-	}
+	const bool world_requested = S.version.rfind("world-", 0) == 0;
 
 	// ---- launcher (skippable): setting, --play, Shift held at start, or --launcher
 	bool want_launcher = S.show_launcher;
@@ -326,7 +316,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (S.rom.empty())
 			for (const char *guess : {"crusnusa.zip", "roms/crusnusa.zip", "roms\\crusnusa.zip"})
 				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = guess; break; }
-		if (first_start && !world)
+		if (first_start && !world_requested)
 		{
 			create_default_save(exe_relative(S.nvram));
 			S.save(ini);
@@ -344,7 +334,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
-		if (first_start && !world &&
+		if (first_start && !world_requested &&
 		    MessageBoxA(nullptr, "Would you like a shortcut to Cruis'n USA on your desktop?", "Cruis'n USA - desktop shortcut", MB_YESNO | MB_ICONQUESTION) == IDYES &&
 		    !create_desktop_shortcut())
 			MessageBoxA(nullptr, "The shortcut could not be created.", "Cruis'n USA", MB_OK | MB_ICONWARNING);
@@ -375,6 +365,16 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	{
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
 	}
+	const bool world = S.version.rfind("world-", 0) == 0;
+	if (arg_value(a, "--nvram").empty() && is_default_nvram_name(S.nvram))
+		S.nvram = default_nvram_for_version(S.version);
+	if (world)
+	{
+		S.steady_cadence = false; // USA timing hooks use USA-specific RAM addresses.
+		S.video.widescreen_hack = false;
+		S.video.aspect = AspectMode::Native43;
+		S.dsw = 0xf9ef; // MAME's default World DIP positions, with linking off.
+	}
 
 	MidVUnit m;
 	std::string err;
@@ -396,7 +396,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
-	if (!m.load_nvram(exe_relative(S.nvram)) && !world)
+	const bool nvram_loaded = m.load_nvram(exe_relative(S.nvram));
+	if (!nvram_loaded && !world)
 		m.load_default_nvram();        // embedded, pre-calibrated CMOS: no calibration screen, ever
 	m.inputs.dsw = S.dsw;
 
@@ -596,6 +597,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// pause menu, which resets the machine.)
 	auto boot_to_attract = [&]() {
 		if (!S.fast_boot) return;
+		if (world && !nvram_loaded && m.frames() == 0) return; // first run needs visible, interactive calibration
 		Splash splash;
 		if (shot.empty()) splash.show(hwnd, "LOADING ...");
 		hook_audio(false);
@@ -604,7 +606,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.inputs = MachineInputs{};
 			m.inputs.dsw = S.dsw;
 			m.run_frame();
-			if (f > 400 && m.quads_last_frame > 50) break;
+			if ((world || f > 400) && m.quads_last_frame > 50) break;
 			if (f % 45 == 0)
 				while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
 		}
