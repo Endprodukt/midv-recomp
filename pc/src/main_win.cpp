@@ -125,6 +125,7 @@ struct CpuPresenter
 
 	void present(const MidVUnit &m, int win_w, int win_h)
 	{
+		if (win_w <= 0 || win_h <= 0) return;
 		int w = m.screen_w(), h = m.screen_h();
 		buf.resize(size_t(w) * h);
 		for (int y = 0; y < h; y++)
@@ -142,7 +143,13 @@ struct CpuPresenter
 			}
 		}
 		int x0 = int((dw - tw) / 2), y0 = int((dh - th) / 2);
-		PatBlt(dc, 0, 0, win_w, win_h, BLACKNESS);
+		const int x1 = x0 + int(tw), y1 = y0 + int(th);
+		// Clear only the letterbox bars. Clearing the whole window before StretchDIBits
+		// exposes a black frame between two separate GDI operations on some displays.
+		if (x0 > 0) PatBlt(dc, 0, 0, x0, win_h, BLACKNESS);
+		if (x1 < win_w) PatBlt(dc, x1, 0, win_w - x1, win_h, BLACKNESS);
+		if (y0 > 0) PatBlt(dc, x0, 0, x1 - x0, y0, BLACKNESS);
+		if (y1 < win_h) PatBlt(dc, x0, y1, x1 - x0, win_h - y1, BLACKNESS);
 		BITMAPINFO bi{};
 		bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
 		bi.bmiHeader.biWidth = w;
