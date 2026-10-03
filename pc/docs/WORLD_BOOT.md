@@ -4,7 +4,7 @@ This branch runs Cruis'n World on the existing V-Unit, DCS, and controller imple
 
 ## Run
 
-Choose `World 2.4 (manual)` in the launcher, point **ROM zip** at `crusnwld.zip`, and choose OpenGL or Vulkan with the desired internal scale. World currently uses the arcade 4:3 picture. The command-line equivalent is:
+On the launcher's Home page, USA and World have separate ROM paths and version selectors. Choose `World 2.4 (manual)`, point its **ROM zip** at `crusnwld.zip`, then press **Play World**. Choose OpenGL or Vulkan with the desired internal scale on the Video page. World currently uses the arcade 4:3 picture. The command-line equivalent is:
 
 ```powershell
 & pc/build/bin/Release/cruisn_usa.exe --rom 'D:/Mame/roms/crusnwld.zip' --version world-2.4 --backend gl --scale 2 --play
@@ -15,6 +15,8 @@ Use `--backend vk` for Vulkan. Available versions are `world-2.5`, `world-2.4`, 
 Each World revision has its own CMOS save and calibration; 2.5 retains the existing `cruisn_world.nv`, while 2.4 uses `cruisn_world_2_4.nv`. USA retains `cruisn_usa.nv`. On the first launch of a revision, complete the game's calibration: press F2 with the wheel centred, then fully left, fully right, accelerator down, and brake down, pressing F2 after each step. Subsequent starts run the power-up sequence unthrottled behind the loading image until the first attract picture. `--no-fastboot` shows the normal arcade power-up sequence.
 
 Existing controller bindings, including the four gear positions and force feedback, are used. Version 2.5's ROM is labelled automatic; 2.4 is the primary manual-shifter test version.
+
+The pause action opens the settings pages over the game with OpenGL. Vulkan and the CPU renderer show the same pages in a separate pause window.
 
 ## MAME differences used
 

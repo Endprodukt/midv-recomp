@@ -21,7 +21,6 @@
 #include <thread>
 
 #include "perf.h"
-#include "pause_menu.h"
 #include "calltrace.h"
 #include "platform/monitors.h"
 #include "platform/stall_watch.h"
@@ -283,6 +282,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (std::string v = arg_value(a, "--perf-seconds"); !v.empty()) perf_seconds = std::atof(v.c_str());
 	if (std::string v = arg_value(a, "--rom"); !v.empty()) S.rom = v;
 	if (std::string v = arg_value(a, "--version"); !v.empty()) S.version = v;
+	if (!arg_value(a, "--rom").empty() || !arg_value(a, "--version").empty())
+	{
+		const bool selected_world = S.version.rfind("world-", 0) == 0;
+		if (!arg_value(a, "--rom").empty()) (selected_world ? S.rom_world : S.rom_usa) = S.rom;
+		if (!arg_value(a, "--version").empty()) (selected_world ? S.version_world : S.version_usa) = S.version;
+	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
 	if (std::string v = arg_value(a, "--backend"); !v.empty())
 		S.video.renderer = (v == "vk" || v == "vulkan") ? Renderer::Vulkan : (v == "cpu" ? Renderer::Cpu : Renderer::OpenGL);
@@ -315,7 +320,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		// both exist and point there, and ask for the one thing that cannot be shipped: the game's ROM set.
 		if (S.rom.empty())
 			for (const char *guess : {"crusnusa.zip", "roms/crusnusa.zip", "roms\\crusnusa.zip"})
-				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = guess; break; }
+				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = S.rom_usa = guess; break; }
 		if (first_start && !world_requested)
 		{
 			create_default_save(exe_relative(S.nvram));
@@ -652,7 +657,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	double next_frame = 0;
 	double fps_t = 0; int fps_n = 0; int shot_count = 0;
 	bool fullscreen_now = S.video.window_mode == WindowMode::Fullscreen;
-	PauseMenu pause;
 	// the options menu inside the game (OpenGL): the launcher's pages over the picture
 	GameMenu menu;
 	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
@@ -683,8 +687,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			apply_window_mode(hwnd, S.video, shown_mode);
 		}
 	};
-	bool pause_held = false, pause_sel_held = false;
-	int pause_zone = 0;
+	bool pause_held = false;
 	while (!g_quit)
 	{
 		FrameRec rec;
@@ -701,61 +704,45 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 		if (g_size_w > 0) { if (video) video->resize(g_size_w, g_size_h); g_size_w = 0; sync_clock = false; sync_fast = 0; }   // (another display, perhaps: look again whether the swap waits)
 
-		// ---- pause (the "pause" action, P by default): the machine stands still, no sound, no force. With OpenGL the launcher's
-		// options are shown over the picture and what is changed there applies at once; the other backends show the small
-		// menu drawn with the game's font (continue, return to attract, exit).
-		if (!pause.is_open() && !menu.is_open())
+		// ---- pause (the "pause" action, P by default): the machine stands still, no sound, no force.
+		// OpenGL draws the settings over the game; Vulkan and CPU show the same pages in a separate window.
+		int external_choice = 0;
+		if (!menu.is_open())
 		{
-			// (testing: --pause-at <frame> opens the menu by itself, --pause-sel <n> moves the small menu's selection down n times)
+			// (testing: --pause-at <frame> opens the menu by itself)
 			static const int pause_at = arg_value(a, "--pause-at").empty() ? 0 : std::atoi(arg_value(a, "--pause-at").c_str());
 			static int pause_frames = 0;
 			const bool pause_test = pause_at > 0 && ++pause_frames == pause_at;
 			const bool ph = controls.action_active("pause");
 			if ((ph && !pause_held) || pause_test)
 			{
+				audio.clear();
+				controls.ffb_update(0, nullptr);
 				if (menu.available()) { menu.open(); SetCursor(LoadCursor(nullptr, IDC_ARROW)); }
 				else
 				{
-					pause.open(m);
-					if (pause_test) for (int k = std::atoi(arg_value(a, "--pause-sel").c_str()); k > 0; k--) pause.update(m, false, true, false);
+					const GameMenu::Action act = pause_window_run(hwnd, S, ini, hub, controls, arg_value(a, "--pause-do"));
+					external_choice = act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 1;
+					SetForegroundWindow(hwnd);
+					apply_live();
 				}
-				audio.clear();
-				controls.ffb_update(0, nullptr);
-				pause_sel_held = true;                                    // a pedal that is down has to come up first
-				pause_zone = m.inputs.wheel < 88 ? -1 : m.inputs.wheel > 168 ? 1 : 0;
 				g_menu_esc = false;
 			}
 			pause_held = ph;
 		}
-		if (pause.is_open() || menu.is_open())
+		if (menu.is_open() || external_choice)
 		{
 			MachineInputs pin;
 			controls.update(pin, GetForegroundWindow() == hwnd);
 			const bool ph = controls.action_active("pause");
 			int choice = 0;   // 1 continue, 2 return to attract, 3 exit
-			if (menu.is_open())
+			if (external_choice) choice = external_choice;
+			else if (menu.is_open())
 			{
 				const GameMenu::Action act = menu.frame();
 				choice = act == GameMenu::Action::Continue ? 1 : act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 0;
 				if (!menu.capturing() && ph && !pause_held) choice = 1;
 				apply_live();
-			}
-			else
-			{
-				// the wheel, every hat / d-pad and the arrow keys move; accept, Start or the accelerator choose; back continues
-				const Controls::MenuNav nav = controls.menu_nav();
-				const int zone = (pin.wheel < 88 || nav.up) ? -1 : (pin.wheel > 168 || nav.down) ? 1 : (pin.wheel > 108 && pin.wheel < 148) ? 0 : pause_zone;
-				const bool up = g_pressed[VK_UP] || (zone == -1 && pause_zone != -1), down = g_pressed[VK_DOWN] || (zone == 1 && pause_zone != 1);
-				pause_zone = zone;
-				const bool sel_now = !(pin.in0 & in0bit::START) || pin.accel > 160 || nav.accept;
-				static bool small_back = false;
-				const bool back_edge = nav.back && !small_back;
-				small_back = nav.back;
-				const bool select = (g_pressed[VK_RETURN] && !(GetKeyState(VK_MENU) & 0x8000)) || (sel_now && !pause_sel_held);
-				pause_sel_held = sel_now;
-				const PauseMenu::Choice pc = pause.update(m, up, down, select);
-				choice = pc == PauseMenu::Continue ? 1 : pc == PauseMenu::Attract ? 2 : pc == PauseMenu::Exit ? 3 : 0;
-				if ((ph && !pause_held) || back_edge) choice = 1;
 			}
 			{   // (testing: --pause-do continue|attract|exit chooses by itself two seconds after --pause-at opened the menu)
 				static const std::string pause_do = arg_value(a, "--pause-do");
@@ -772,9 +759,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			}
 			const bool was_menu = menu.is_open();
 			menu.close();
-			pause.close();
 			if (choice == 3) { g_quit = true; continue; }
-			if (was_menu)
+			if (was_menu || external_choice)
 			{
 				// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs
 				controls.ffb_stop();

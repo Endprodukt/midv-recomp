@@ -42,3 +42,6 @@ private:
 
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);
+// Same settings pages in a separate window when the active renderer cannot draw an ImGui overlay.
+GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
+	const std::string &test_action = {});

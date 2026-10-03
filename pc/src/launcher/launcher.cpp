@@ -122,34 +122,40 @@ void page_home(Launcher &L)
 	ImGui::TextWrapped("Cruis'n for Windows - the original game code running on a native V-Unit, TMS320C31 and DCS sound "
 	                   "implementation. Everything configured here is written to cruisn.ini next to the program.");
 	ImGui::Spacing();
-	ImGui::SeparatorText("Game");
-	char rom[512];
-	std::snprintf(rom, sizeof(rom), "%s", L.s.rom.c_str());
-	ImGui::SetNextItemWidth(-230);
-	if (edited(L, ImGui::InputText("##rom", rom, sizeof(rom)))) L.s.rom = rom;
-	ImGui::SameLine();
-	if (ImGui::Button("Browse...")) { std::string pth = L.s.rom; if (browse_rom(GetActiveWindow(), pth)) { L.s.rom = pth; L.dirty = true; } }
-	ImGui::SameLine();
-	ImGui::TextUnformatted("ROM zip");
-	help("Path to crusnusa.zip or crusnwld.zip (a merged MAME ROM set). The zip is only read, never modified.");
-	if (L.s.rom.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "No ROM set yet: choose the USA or World zip to play.");
-	else if (GetFileAttributesA(exe_relative(L.s.rom).c_str()) == INVALID_FILE_ATTRIBUTES) ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "This file does not exist.");
-	static const char *const versions[] = {"USA 4.5", "USA 4.4", "USA 4.1", "USA 4.0", "USA 2.1", "USA 2.0", "USA 1.1",
-		"World 2.5 (automatic)", "World 2.4 (manual)", "World 2.3", "World 2.0", "World 1.9", "World 1.7", "World 1.3"};
-	static const char *const version_ids[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1",
-		"world-2.5", "world-2.4", "world-2.3", "world-2.0", "world-1.9", "world-1.7", "world-1.3"};
-	int vi = 0;
-	for (int i = 0; i < 14; i++) if (L.s.version == version_ids[i]) vi = i;
-	if (combo(L, "Version", vi, versions))
+	static const char *const usa_versions[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1"};
+	static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "2.3", "2.0", "1.9", "1.7", "1.3"};
+	static const char *const world_ids[] = {"world-2.5", "world-2.4", "world-2.3", "world-2.0", "world-1.9", "world-1.7", "world-1.3"};
+	for (int game = 0; game < 2; game++)
 	{
-		L.s.version = version_ids[vi];
-		if (is_default_nvram_name(L.s.nvram)) L.s.nvram = default_nvram_for_version(L.s.version);
+		const bool world = game == 1;
+		std::string &path = world ? L.s.rom_world : L.s.rom_usa;
+		std::string &version = world ? L.s.version_world : L.s.version_usa;
+		ImGui::PushID(game);
+		ImGui::SeparatorText(world ? "Cruis'n World" : "Cruis'n USA");
+		char rom[512];
+		std::snprintf(rom, sizeof(rom), "%s", path.c_str());
+		ImGui::SetNextItemWidth(-220);
+		if (edited(L, ImGui::InputText("ROM zip", rom, sizeof(rom)))) path = rom;
+		ImGui::SameLine();
+		if (ImGui::Button("Browse...")) { std::string pth = path; if (browse_rom(GetActiveWindow(), pth)) { path = pth; L.dirty = true; } }
+		if (path.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Choose the %s ROM zip.", world ? "World" : "USA");
+		else if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
+			ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "This ROM zip does not exist.");
+		int vi = 0;
+		for (int i = 0; i < 7; i++) if (version == (world ? world_ids[i] : usa_versions[i])) vi = i;
+		if (world)
+		{
+			if (combo(L, "Version", vi, world_versions)) version = world_ids[vi];
+		}
+		else if (combo(L, "Version", vi, usa_versions)) version = usa_versions[vi];
+		ImGui::PopID();
 	}
+	ImGui::SeparatorText("Startup");
 	char nv[256];
 	std::snprintf(nv, sizeof(nv), "%s", L.s.nvram.c_str());
 	ImGui::SetNextItemWidth(-140);
-	if (edited(L, ImGui::InputText("Save file (CMOS)", nv, sizeof(nv)))) L.s.nvram = nv;
-	help("High scores, audits, operator settings and calibration. USA and World use separate save files.");
+	if (edited(L, ImGui::InputText("Custom save file (CMOS)", nv, sizeof(nv)))) L.s.nvram = nv;
+	help("Default saves are separate for USA and every World revision. A custom path is used for either Play button.");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
 	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. A fresh World save shows interactive calibration first.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
@@ -1084,6 +1090,22 @@ void load_font(float scale)
 	else { ImFontConfig fc; fc.SizePixels = 15.0f * scale; io.Fonts->AddFontDefault(&fc); }
 }
 
+void choose_game(Launcher &L, bool world, HWND hwnd)
+{
+	std::string &path = world ? L.s.rom_world : L.s.rom_usa;
+	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
+	{
+		std::string pth = path;
+		if (!browse_rom(hwnd, pth)) { L.page = P_HOME; L.status = world ? "Set the World ROM zip first." : "Set the USA ROM zip first."; return; }
+		path = pth;
+		L.dirty = true;
+	}
+	L.s.rom = path;
+	L.s.version = world ? L.s.version_world : L.s.version_usa;
+	if (is_default_nvram_name(L.s.nvram)) L.s.nvram = default_nvram_for_version(L.s.version);
+	L.play = true;
+}
+
 // the navigation column and the page beside it: the launcher's window and the game's pause menu
 void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND hwnd)
 {
@@ -1106,8 +1128,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
-	// the buttons at the bottom: PLAY / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = L.in_game ? 4 : 3;
+	// the buttons at the bottom: two games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
+	const int nb = 4;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
@@ -1121,15 +1143,10 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	{
 		if (ImGui::Button("CONTINUE", ImVec2(-1, bh))) L.game_action = 1;
 	}
-	else if (ImGui::Button("PLAY", ImVec2(-1, bh)))
+	else
 	{
-		if (L.s.rom.empty() || GetFileAttributesA(exe_relative(L.s.rom).c_str()) == INVALID_FILE_ATTRIBUTES)
-		{
-			std::string pth = L.s.rom;
-			if (browse_rom(hwnd, pth)) { L.s.rom = pth; L.dirty = true; L.play = true; }
-			else { L.page = P_HOME; L.status = "Set the ROM zip first."; }
-		}
-		else L.play = true;
+		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, false, hwnd);
+		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, true, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -1316,7 +1333,8 @@ bool create_default_save(const std::string &path)
 	return cmos::save_file(path, nv);
 }
 
-LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls)
+static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
+	const std::string &test_action = {}, HWND owner = nullptr)
 {
 	// (the process is made DPI aware per monitor at the start of WinMain)
 	HINSTANCE hi = GetModuleHandle(nullptr);
@@ -1333,8 +1351,9 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 	float scale = float(dpi) / 96.0f;
 	RECT r{0, 0, LONG(1120 * scale), LONG(760 * scale)};
 	AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-	HWND hwnd = CreateWindowA("CruisnLauncher", "Cruis'n USA - Launcher", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
-	                          r.right - r.left, r.bottom - r.top, nullptr, nullptr, hi, nullptr);
+	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "Cruis'n - Paused" : "Cruis'n - Launcher", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+	                          r.right - r.left, r.bottom - r.top, owner, nullptr, hi, nullptr);
+	SetForegroundWindow(hwnd);
 	HDC dc = GetDC(hwnd);
 	PIXELFORMATDESCRIPTOR pfd{};
 	pfd.nSize = sizeof(pfd); pfd.nVersion = 1;
@@ -1352,19 +1371,21 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplOpenGL3_Init("#version 130");
 
-	hub.shutdown();
-	hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices);
+	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	const GLuint logo = load_picture("LOGO", logo_w, logo_h), backdrop = load_picture("BACKGROUND", bg_w, bg_h);
 
 	Launcher L(settings, ini_path, hub, controls);
+	L.in_game = in_game;
+	if (in_game) L.page = P_VIDEO;
 	if (const char *pg = std::getenv("CRUISN_PAGE")) L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));      // testing aid
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
 	MachineInputs scratch;
 	g_launcher_tab = &L.tab;
 	bool running = true;
-	while (running && !L.quit && !L.play)
+	int test_frames = 0;
+	while (running && !L.quit && !L.play && !L.game_action)
 	{
 		MSG msg;
 		while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE))
@@ -1396,6 +1417,8 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 		}
 
 		draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+		if (in_game && !test_action.empty() && ++test_frames == 120)
+			L.game_action = test_action == "attract" ? 2 : test_action == "exit" ? 3 : 1;
 		ImGui::End();
 
 		ImGui::Render();
@@ -1410,7 +1433,7 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 	}
 
 	g_launcher_tab = nullptr;
-	nv_save(L);
+	if (!in_game) nv_save(L);
 	if (L.dirty || L.play) L.s.save(L.ini_path);
 	if (logo) glDeleteTextures(1, &logo);
 	if (backdrop) glDeleteTextures(1, &backdrop);
@@ -1422,5 +1445,17 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 	ReleaseDC(hwnd, dc);
 	DestroyWindow(hwnd);
 	UnregisterClassA("CruisnLauncher", hi);
-	return L.play ? LauncherResult::Play : LauncherResult::Quit;
+	return in_game ? (L.game_action ? L.game_action : 1) : (L.play ? 1 : 0);
+}
+
+LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls)
+{
+	return run_window(settings, ini_path, hub, controls, false) ? LauncherResult::Play : LauncherResult::Quit;
+}
+
+GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
+	const std::string &test_action)
+{
+	const int action = run_window(settings, ini_path, hub, controls, true, test_action, static_cast<HWND>(owner_hwnd));
+	return action == 2 ? GameMenu::Action::Attract : action == 3 ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 }

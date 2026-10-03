@@ -198,6 +198,20 @@ bool Settings::load(const std::string &path)
 
 	r.str("game", "rom", rom);
 	r.str("game", "version", version);
+	r.str("game", "rom_usa", rom_usa);
+	r.str("game", "rom_world", rom_world);
+	r.str("game", "version_usa", version_usa);
+	r.str("game", "version_world", version_world);
+	if (version.rfind("world-", 0) == 0)
+	{
+		if (!r.get("game", "rom_world")) rom_world = rom;
+		if (!r.get("game", "version_world")) version_world = version;
+	}
+	else
+	{
+		if (!r.get("game", "rom_usa")) rom_usa = rom;
+		if (!r.get("game", "version_usa")) version_usa = version;
+	}
 	r.str("game", "nvram", nvram);
 	r.boolean("game", "show_launcher", show_launcher);
 	r.boolean("game", "fast_boot", fast_boot);
@@ -303,7 +317,8 @@ bool Settings::save(const std::string &path) const
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
 	o << "; Cruis'n USA PC -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\nrom = " << rom << "\nversion = " << version << "\nnvram = " << nvram
+	o << "[game]\nrom = " << rom << "\nversion = " << version << "\nrom_usa = " << rom_usa << "\nrom_world = " << rom_world
+	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband	  << "\n; sound DSP emulated on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception: the emulated CPU gets the instructions a frame still needs before\n; its vblank, and the legs of Cruise the USA after the first run at the race's frame rate instead of two thirds of it\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence) << "\n\n";
 

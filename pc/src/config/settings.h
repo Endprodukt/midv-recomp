@@ -123,6 +123,8 @@ struct Settings
 	// paths / game
 	std::string rom;           // path of crusnusa.zip; empty until the user has pointed to it (asked for at the first start)
 	std::string version = "4.5";
+	std::string rom_usa, rom_world;
+	std::string version_usa = "4.5", version_world = "world-2.4";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = true;
 	bool fast_boot = true;
