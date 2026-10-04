@@ -104,7 +104,8 @@ int main(int argc, char **argv)
 	static std::vector<uint64_t> dcs_hist;
 	if (getenv("DCSPROF") && m.dcs()) { dcs_hist.assign(0x4000, 0); m.dcs()->cpu_debug().pc_hist = dcs_hist.data(); m.dcs_thread = 0; }   // DCSPROF=1: where the sound CPU's instructions go
 	if (getenv("DCSNOSKIP") && m.dcs()) m.dcs()->cpu_debug().skip_wait_loops = false;   // every pass of the sound CPU's wait loops is executed
-	if (getenv("JITSTAT")) m.cpu_debug().jit_stats = true;   // JITSTAT=1: how many of the executed instructions are x86 code of their own
+	if (getenv("JITSTAT")) m.cpu_debug().jit_stats = true;
+	if (getenv("JITFLOAT")) m.cpu_debug().jit_float = atoi(getenv("JITFLOAT")) != 0;   // JITFLOAT=0: the floating point routines called, not written out   // JITSTAT=1: how many of the executed instructions are x86 code of their own
 	if (getenv("NOAHEAD")) m.cpu_debug().jit_translate_ahead = false;   // blocks only as the program reaches them
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM

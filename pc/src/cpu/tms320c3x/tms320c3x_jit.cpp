@@ -166,6 +166,61 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 		e.b({0x33, 0xD2, 0x85, 0xC0, 0x0F, 0x94, 0xC2, 0x8D, 0x0C, 0x91});   // xor edx, edx / test eax, eax / setz dl / lea ecx, [rcx + rdx*4]
 		e.b({0x89, 0x8B}); e.d(st_off);                                      // mov [rbx + ST], ecx
 	};
+	// MPYF written out as x86 code: the interpreter's integer algorithm (320c3x_ops.ipp, mpyf) step for step, the same
+	// flags (N 8, Z 4, V 2, UF 0x10, LV 0x20, LUF 0x40). d, a, b2: the registers' offsets (mantissa, the exponent at +4).
+	auto emit_mpyf = [&](uint32_t d, uint32_t a, uint32_t b2) {
+		auto jcc = [&](uint8_t cc) { e.b({0x0F, cc}); uint8_t *p = e.p; e.d(0); return p; };
+		auto jmp = [&]() { e.b({0xE9}); uint8_t *p = e.p; e.d(0); return p; };
+		auto land = [&](uint8_t *p) { const int32_t rel = int32_t(e.p - (p + 4)); std::memcpy(p, &rel, 4); };
+		e.b({0x81, 0xA3}); e.d(st_off); e.d(~uint32_t(8 | 4 | 2 | 0x10));           // and dword [rbx + ST], ~(N | Z | V | UF)
+		e.b({0x8B, 0x83}); e.d(a + 4); e.b({0x83, 0xF8, 0x80});                       // mov eax, [a.exp] / cmp eax, -128
+		uint8_t *z1 = jcc(0x84);                                                       // je zero
+		e.b({0x8B, 0x8B}); e.d(b2 + 4); e.b({0x83, 0xF9, 0x80});                      // mov ecx, [b.exp] / cmp ecx, -128
+		uint8_t *z2 = jcc(0x84);                                                       // je zero
+		e.b({0x01, 0xC1});                                                             // add ecx, eax                exp = ea + eb
+		e.b({0x8B, 0x83}); e.d(a); e.b({0xC1, 0xF8, 0x08, 0x35}); e.d(0x800000); e.b({0x48, 0x63, 0xC0});        // mov eax, [a] / sar eax, 8 / xor eax, 0x800000 / movsxd rax, eax
+		e.b({0x8B, 0x93}); e.d(b2); e.b({0xC1, 0xFA, 0x08, 0x81, 0xF2}); e.d(0x800000); e.b({0x48, 0x63, 0xD2}); // the same for b into rdx
+		e.b({0x48, 0x0F, 0xAF, 0xC2, 0x48, 0xC1, 0xF8, 0x0F});                         // imul rax, rdx / sar rax, 15     man, 1.2.31
+		e.b({0x48, 0x85, 0xC0});                                                       // test rax, rax
+		uint8_t *zm = jcc(0x84);                                                       // je underflow    (man == 0: exponent -128, which the underflow path makes)
+		// |man| >= 2.0: the high half of rax is not 0 or -1
+		e.b({0x48, 0x89, 0xC2, 0x48, 0xC1, 0xFA, 0x20, 0x48, 0x83, 0xFA, 0x01});       // mov rdx, rax / sar rdx, 32 / cmp rdx, 1
+		uint8_t *neg = jcc(0x8C);                                                      // jl not_big
+		e.b({0x48, 0xD1, 0xF8, 0xFF, 0xC1});                                           // sar rax, 1 / inc ecx
+		e.b({0x48, 0x89, 0xC2, 0x48, 0xC1, 0xFA, 0x20, 0x48, 0x83, 0xFA, 0x01});       // mov rdx, rax / sar rdx, 32 / cmp rdx, 1
+		uint8_t *n1 = jcc(0x8C);                                                       // jl normalized
+		e.b({0x48, 0xD1, 0xF8, 0xFF, 0xC1});                                           // sar rax, 1 / inc ecx
+		uint8_t *n2 = jmp();
+		land(neg);
+		e.b({0x48, 0x83, 0xFA, 0xFF});                                                 // cmp rdx, -1
+		uint8_t *n3 = jcc(0x8D);                                                       // jge normalized
+		e.b({0x48, 0xD1, 0xF8, 0xFF, 0xC1});                                           // sar rax, 1 / inc ecx
+		land(n1); land(n2); land(n3);
+		e.b({0x83, 0xF9, 0x80});                                                       // cmp ecx, -128
+		uint8_t *ok = jcc(0x8F);                                                       // jg no_underflow
+		land(zm);
+		e.b({0xB8}); e.d(0x80000000u); e.b({0xB9}); e.d(uint32_t(-128));               // mov eax, 0x80000000 / mov ecx, -128
+		e.b({0x81, 0x8B}); e.d(st_off); e.d(0x10 | 0x40);                              // or dword [rbx + ST], UF | LUF
+		uint8_t *st1 = jmp();
+		land(ok);
+		e.b({0x83, 0xF9, 0x7F});                                                       // cmp ecx, 127
+		uint8_t *st2 = jcc(0x8E);                                                      // jle store
+		e.b({0x48, 0xC1, 0xF8, 0x3F, 0x48, 0xF7, 0xD0});                               // sar rax, 63 / not rax       0 for a negative man, else 0xffffffff
+		e.b({0xB9}); e.d(127);                                                         // mov ecx, 127
+		e.b({0x81, 0x8B}); e.d(st_off); e.d(2 | 0x20);                                 // or dword [rbx + ST], V | LV
+		land(st1); land(st2);
+		e.b({0x35}); e.d(0x80000000u);                                                 // xor eax, 0x80000000         the implicit one taken out, the sign put back
+		uint8_t *fl = jmp();
+		land(z1); land(z2);
+		e.b({0x33, 0xC0, 0xB9}); e.d(uint32_t(-128));                                  // xor eax, eax / mov ecx, -128    (an operand is zero: 0, exponent -128)
+		land(fl);
+		e.b({0x89, 0x83}); e.d(d); e.b({0x89, 0x8B}); e.d(d + 4);                     // mov [d], eax / mov [d.exp], ecx
+		// OR_NZF: N from the mantissa's top bit, Z when the exponent is -128
+		e.b({0x8B, 0xD0, 0xC1, 0xEA, 0x1C, 0x83, 0xE2, 0x08});                        // mov edx, eax / shr edx, 28 / and edx, 8
+		e.b({0x83, 0xF9, 0x80});                                                       // cmp ecx, -128
+		e.b({0x0F, 0x94, 0xC1, 0x0F, 0xB6, 0xC9, 0xC1, 0xE1, 0x02, 0x0B, 0xD1});       // sete cl / movzx ecx, cl / shl ecx, 2 / or edx, ecx
+		e.b({0x09, 0x93}); e.d(st_off);                                                // or [rbx + ST], edx
+	};
 	// The instructions written out as x86 code: integer loads, arithmetic, logic and shifts, each the handler's macro (LDI,
 	// ADDI, SUBI, CMPI, AND, OR, XOR, ANDN, NOT, TSTB, LSH) line for line, and STI. The destination is R0..R7 (which sets the
 	// flags) or AR0..AR7, DP, IR0, IR1 (which does not); the other registers are kSpecial and stay with the handlers.
@@ -391,6 +446,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 					tail(slow);
 					return true;
 				}
+				if (f.fn == fnMpy && jit_float) { emit_mpyf(where(f.dst), where(f.a), where(f.b)); tail(slow); return true; }
 				void (D::*fn)(tmsreg &, tmsreg &, tmsreg &) = f.fn == fnAdd ? &D::addf : f.fn == fnSub ? &D::subf : &D::mpyf;
 				uint64_t fnaddr;
 				static_assert(sizeof(fn) == sizeof(fnaddr), "member function pointers are plain addresses in this build");
@@ -445,7 +501,8 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 				e.b({0x43, 0x8B, 0x14, 0x98});                                  // mov edx, [r8 + r11*4]
 				long2fp(R(kTemp1));
 				auto at = [&](int k) { return k == pT1 ? R(kTemp1) : k == pT2 ? R(kTemp2) : k == pS19 ? s19 : r16; };
-				call3(&D::mpyf, R(kTemp3), at(pm.ma), at(pm.mb));
+				if (jit_float) emit_mpyf(R(kTemp3), at(pm.ma), at(pm.mb));
+				else call3(&D::mpyf, R(kTemp3), at(pm.ma), at(pm.mb));
 				call3(pm.sub ? &D::subf : &D::addf, R(((op >> 22) & 1) | 2), at(pm.sa), at(pm.sb));
 				const uint32_t prod = R((op >> 23) & 1);
 				load_eax(R(kTemp3)); store_eax(prod);                           // the product: both words
@@ -510,7 +567,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, int2float / call rax
 					break;
 				}
-				case xMpyf: long2fp(R(kTemp1)); call3(&D::mpyf, d22, s19, R(kTemp1)); break;
+				case xMpyf: long2fp(R(kTemp1)); if (jit_float) emit_mpyf(d22, s19, R(kTemp1)); else call3(&D::mpyf, d22, s19, R(kTemp1)); break;
 				case xAddf: long2fp(R(kTemp1)); call3(&D::addf, d22, s19, R(kTemp1)); break;
 				case xSubf: long2fp(R(kTemp1)); call3(&D::subf, d22, R(kTemp1), s19); break;
 				}

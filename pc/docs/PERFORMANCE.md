@@ -1216,3 +1216,34 @@ An atlas is the fix; not done here.
 Pictures of both games against the commit before (above); the JIT identity test (`jitfull.ps1`: five races of both
 games, telemetry lines and the RAM at the end, translated against interpreted): all five identical, USA track 1 at 400 % 4.16 -> 2.52 ms a frame, England at
 400 % 2.46 -> 1.53 ms.
+
+## Native blocks, stage 5: MPYF written out, and where the main CPU's time is now - 4 October 2026
+
+A sampling profile of the headless emulator with the translated code (USA track 1 at 400 %, 976 samples; World
+Hawaii at 400 %, 813):
+
+| share of the process | USA | World |
+|---|---|---|
+| the translated code itself | 23 % | 21 % |
+| the run loop around the blocks (`tms320c3x_device::run`) | 13 % | 11 % |
+| the floating point routines the blocks call: `mpyf` / `addf` / `subf` / `int2float` / `float2int` / `fixsti` | 9.4 / 7.9 / 5.7 / 3.4 / 0.6 / 4.3 % | 9.7 / 7.6 / 5.7 / 1.6 / 0.6 / 3.1 % |
+| the sound CPU (its own thread in the game) | 10 % | 12 % |
+| the rest (handlers still called, the machine, the raster) | 15 % | 20 % |
+
+So about 40 % of the main CPU's time is the C3x floating point arithmetic, done bit-exactly with integers.
+
+**MPYF is now written out** (`emit_mpyf` in `tms320c3x_jit.cpp`): the interpreter's algorithm instruction for
+instruction - the zero operands, the 24 x 24 bit product, the normalisation, under- and overflow, the flags - in the
+block instead of a call of the routine. `JITFLOAT=0` (headless) keeps the call, for comparison. Identity test: five
+races of both games, telemetry and RAM identical. Gain: USA track 1 at 400 %, 2.354 -> 2.318 ms a frame (1.5 %).
+
+**What that says.** The call was not the cost; the arithmetic is. Writing ADDF and SUBF out the same way would give
+the same little. A real gain needs a *cheaper bit-exact algorithm* for the three routines - fewer data-dependent
+branches (the normalisation by `lzcnt` and shifts without the case split, the over- and underflow folded into one
+compare each), which is a rewrite of the routines themselves, to be proved against the present ones on all edge cases
+and some hundred million random operands, and then used by the interpreter and written out by the translator alike.
+Estimated at 10 - 20 % of the main CPU's time. Not started.
+
+**And what it means for the user's settings.** The main CPU takes 2.3 - 4.2 ms of a 16.7 ms frame; the GPU at 8x
+takes 5 ms in the median and 12 ms at the 99th percentile. More native code moves the first number; what decides
+whether a frame is late at 8x is the second.

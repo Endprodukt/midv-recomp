@@ -90,6 +90,7 @@ public:
 	// handlers directly. The same instructions in the same order and number per time slice as the interpreter.
 	bool jit_enabled = false;
 	bool jit_native = true;    // frequent instructions as x86 code of their own instead of a call of the handler
+	bool jit_float = true;     // the floating point arithmetic (MPYF, ADDF, SUBF) as x86 code of its own instead of a call of the routine
 	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
 	bool jit_stats = false;          // count the instructions run in blocks and those among them done by a handler
 	uint64_t jit_calls_run = 0;
