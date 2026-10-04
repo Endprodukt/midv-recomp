@@ -137,6 +137,118 @@ void draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::strin
 	}
 }
 
+// World has its own object/projector layout. Keep this separate from USA's
+// draw_distance(): the thresholds, object pool and 1/z table pointer differ.
+void world_draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::string &log)
+{
+	pct = std::clamp(pct, 25, 400);
+	if (pct == 100) return;
+	const double k = double(pct) / 100.0;
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+
+	// World streams by road-piece index, not USA's Euclidean DACT_DIST.
+	// The watcher compares the player's road index + this lookahead with the
+	// active end, then promotes the newly visible objects from the idle list.
+	if (pct > 100)
+		for (size_t i = 0; i + 5 < scan; ++i)
+			if (ram[i] == 0x0860000Bu && (ram[i + 1] & 0xffff0000u) == 0x15200000u &&
+			    ram[i + 2] == 0x08600005u && (ram[i + 3] & 0xffff0000u) == 0x15200000u &&
+			    ram[i + 4] == 0x08600002u && (ram[i + 5] & 0xffff0000u) == 0x15200000u)
+			{
+				ram[i] = 0x08600000u | uint32_t(11 * pct / 100);
+				++applied;
+				log += "  World road-piece lookahead " + std::to_string(11 * pct / 100) + "\n";
+				break;
+			}
+
+	// Keep World's original model selection at longer distances. Forcing the
+	// nearest LOD made distant objects read beyond their valid model stream.
+	if (pct < 100) for (size_t i = 0; i + 7 < scan; ++i)
+		if (ram[i] == 0x04E22710u && ram[i + 1] == 0x54C90B03u &&
+		    ram[i + 6] == 0x04E23A98u && ram[i + 7] == 0x54C90B04u)
+		{
+			const uint32_t near = uint32_t(std::clamp(10000 * pct / 100, 500, 32767));
+			const uint32_t far = uint32_t(std::clamp(std::max(15000 * pct / 100, int(near) + 1), 600, 32767));
+			ram[i] = 0x04E20000u | near;
+			ram[i + 6] = 0x04E20000u | far;
+			applied++;
+			log += "  World model detail thresholds " + std::to_string(near) + " / " + std::to_string(far) + "\n";
+			break;
+		}
+
+	// The far clip sits in RAM word 0x40. The object projection reads it in
+	// several places; find the instruction rather than assuming a ROM revision.
+	uint32_t far_addr = 0;
+	for (size_t i = 0; i + 3 < scan; ++i)
+		if (ram[i] == 0x27030204u && (ram[i + 1] & 0xffff0000u) == 0x04A30000u &&
+		    (ram[i + 2] & 0xffff0000u) == 0x6A290000u)
+		{
+			far_addr = ram[i + 1] & 0xffffu;
+			break;
+		}
+	if (far_addr && far_addr < scan && ram[far_addr] == 80000u)
+	{
+		ram[far_addr] = uint32_t(80000 * k);
+		applied++;
+		log += "  World far clip " + std::to_string(ram[far_addr]) + "\n";
+	}
+
+	// World deactivates objects at the integer distance following its object
+	// allocator's base pointer. The allocator signature protects other 80000s.
+	if (pct > 100)
+		for (size_t i = 0; i + 3 < scan; ++i)
+			if ((ram[i] & 0xffff0000u) == 0x08280000u && (ram[i + 1] & 0xffff0000u) == 0x08290000u &&
+			    ram[i + 2] == 0x087B044Bu && (ram[i + 3] & 0xffff0000u) == 0x64000000u)
+			{
+				const uint32_t addr = (ram[i + 1] & 0xffffu) + 1;
+				if (addr < scan && ram[addr] == 80000u)
+				{
+					ram[addr] = uint32_t(80000 * k);
+					applied++;
+					log += "  World object activity distance " + std::to_string(ram[addr]) + "\n";
+				}
+				break;
+			}
+
+	// Projected coordinates use a table indexed by distance/16 and capped at
+	// 4999. Beyond 100%, place an extended copy in unused graphics-ROM space.
+	if (pct > 100)
+		for (size_t i = 0; i + 4 < scan; ++i)
+			if (ram[i] == 0x09E3FFFCu && ram[i + 1] == 0x04E31387u &&
+			    ram[i + 2] == 0x54E31387u && ram[i + 3] == 0x080B0003u &&
+			    (ram[i + 4] & 0xffff0000u) == 0x022B0000u)
+			{
+				const uint32_t ptr_addr = ram[i + 4] & 0xffffu;
+				const uint32_t old = ptr_addr < scan ? ram[ptr_addr] : 0;
+				const uint32_t limit = uint32_t(4999 * k);
+				const size_t count = size_t(limit) + 2, need = count + 80;
+				size_t start = 0, free_words = 0;
+				for (size_t n = 0x20000; n < ram.size(); ++n)
+				{
+					free_words = ram[n] == 0xffffffffu ? free_words + 1 : 0;
+					if (free_words >= need) { start = n + 1 - need; break; }
+				}
+				if (old < 80 || old + 5000 >= scan || !start)
+				{
+					log += "  World 1/z table: no safe expansion area\n";
+					break;
+				}
+				for (size_t n = 0; n < 80; ++n) ram[start + n] = ram[old - 80 + n];
+				for (size_t n = 0; n < count; ++n)
+					ram[start + 80 + n] = n < 5000 ? ram[old + n] : c3x_float(512.0 / (16.0 * double(n)));
+				ram[ptr_addr] = 0xC00000u + uint32_t(start + 80);
+				int sites = 0;
+				for (size_t n = 0; n < scan; ++n)
+					if ((ram[n] & 0xffffu) == 0x1387u &&
+					    ((ram[n] & 0xffff0000u) == 0x04E30000u || (ram[n] & 0xffff0000u) == 0x54E30000u ||
+					     (ram[n] & 0xffff0000u) == 0x04F20000u || (ram[n] & 0xffff0000u) == 0x55720000u))
+					{ ram[n] = (ram[n] & 0xffff0000u) | limit; ++sites; }
+				applied++;
+				log += "  World 1/z table " + std::to_string(count) + " entries, " + std::to_string(sites) + " limits\n";
+				break;
+			}
+}
+
 // 16-bit short float immediate of the C3x (4 bit exponent, sign, 11 bit mantissa), positive values only
 uint32_t c3x_short(double v)
 {
@@ -321,4 +433,85 @@ int apply_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, st
 	if (opt.smooth_frames) smooth_frames(ram, applied, log);
 	if (opt.cruise_leg_rate) cruise_leg_rate(ram, applied, log);
 	return applied;
+}
+
+// Cruis'n World, attract mode: the routine that prints the start / credits line creates ONE text object (AR0), then calls the
+// helper that sets the palette of TWO (*+AR0(C) and *+AR1(C)). AR1 is whatever the last routine left in it. Mostly that is
+// harmless; when it is the script pointer of the tyre-flame animation (a pointer into the program), the word 12 after it is
+// the first instruction of that animation, and the next car that starts burning rubber - minutes later - runs into the
+// damaged code, writes over the interrupt vectors and the board hangs (on the cabinet: watchdog reset). World 2.4:
+//     756B  LDI 1,RC / CALL text / CALL font / 756E CALL palette2 / 756F RETSU
+// becomes "LDI AR0,AR1 / BU palette2" (the helper's own RETSU returns to the caller): both writes go to the one object.
+void world_attract_text_palette(std::vector<uint32_t> &ram, int &applied, std::string &log)
+{
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+	for (size_t i = 0; i + 6 < scan; ++i)
+	{
+		if (ram[i] != 0x05E20058u || ram[i + 1] != 0x05E3017Cu || ram[i + 2] != 0x087B0001u ||
+		    (ram[i + 3] & 0xff000000u) != 0x62000000u || (ram[i + 4] & 0xff000000u) != 0x62000000u ||
+		    (ram[i + 5] & 0xff000000u) != 0x62000000u || ram[i + 6] != 0x78800000u) continue;
+		const size_t helper = ram[i + 5] & 0xffffffu;
+		// the helper: LDI $B,R0 / CALL / STI R0,*+AR0(C) / STI R0,*+AR1(C) / RETSU
+		if (helper + 4 >= scan || ram[helper] != 0x0860000Bu || ram[helper + 2] != 0x1540000Cu ||
+		    ram[helper + 3] != 0x1540010Cu || ram[helper + 4] != 0x78800000u) continue;
+		const int32_t disp = int32_t(helper) - int32_t(i + 7);   // relative to the instruction after the branch
+		if (disp < -0x8000 || disp > 0x7fff) continue;
+		ram[i + 5] = 0x08090008u;                          // LDI AR0,AR1
+		ram[i + 6] = 0x6A000000u | (uint32_t(disp) & 0xffffu);   // BU helper
+		applied++;
+		log += "  World attract text: palette of the one text object only\n";
+		return;
+	}
+}
+
+// Cruis'n World guards its program with a checksum. A process compares the sum of the code (computed at start) with a word in
+// the ROM; when they differ it does not report anything: every 35 frames it writes a random value to a random word of the
+// 7,000 words of game state (World 2.4: B447 LDI (sum),R0 / LDI (ptr),AR0 / LDI *AR0,R1 / CMPI R0,R1 / BEQ exit / ... /
+// XOR $385F,R0 / STI R0,*AR0). Any patch of the code sets it off: the car's road friction becomes 1.0 and the car stands
+// (Hawaii, piece 193, at 400 % draw distance), polygons turn to garbage, the game hangs minutes later. The comparison is made
+// unconditional ("BU exit"), so the process ends at once whatever the sum is.
+void world_code_checksum(std::vector<uint32_t> &ram, int &applied, std::string &log)
+{
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+	for (size_t i = 0; i + 6 < scan; ++i)
+		if ((ram[i] & 0xffff0000u) == 0x08200000u && (ram[i + 1] & 0xffff0000u) == 0x08280000u && ram[i + 2] == 0x0841C000u &&
+		    ram[i + 3] == 0x04810000u && (ram[i + 4] & 0xffff0000u) == 0x6A050000u && ram[i + 5] == 0x086A00C1u)
+		{
+			ram[i + 4] = 0x6A000000u | (ram[i + 4] & 0xffffu);   // BEQ -> BU
+			applied++;
+			log += "  World code checksum: the memory scrambler is off\n";
+			return;
+		}
+	log += "  World code checksum: guard not found\n";
+}
+
+int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log)
+{
+	int distance_applied = 0;
+	world_code_checksum(ram, distance_applied, log);   // (needed by every other patch)
+	world_attract_text_palette(ram, distance_applied, log);   // (a fault of the game itself, always corrected)
+	world_draw_distance(ram, opt.draw_distance_pct, distance_applied, log);
+	// (the polygon clipper is USA's, word for word: its two changes apply; the object rejection is done by a hook, see
+	// MidVUnit::setup_world_feedback_hooks)
+	widescreen(ram, opt.wide_margin, distance_applied, log);
+	if (opt.rubberband_pct == 100) return distance_applied;
+	const int pct = std::clamp(opt.rubberband_pct, 0, 300);
+	// World racer entries are four words wide, versus six in USA. The first three
+	// acceleration values and the two exceptional relativity values match all seven revisions.
+	for (size_t i = 0; i + 40 < std::min<size_t>(0x20000, ram.size()); i++)
+	{
+		if (ram[i] != c3x_float(0.90) || ram[i + 4] != c3x_float(0.87) ||
+		    ram[i + 8] != c3x_float(0.84) || ram[i + 1] != c3x_float(1.0) ||
+		    ram[i + 21] != c3x_float(0.35) || ram[i + 29] != c3x_float(0.30)) continue;
+		static const double rel[10] = {1, 1, 1, 1, 1, 0.35, 1, 0.30, 1, 1};
+		for (int k = 0; k < 10; k++)
+		{
+			const double value = rel[k] * double(pct) / 100.0;
+			ram[i + 1 + size_t(k) * 4] = c3x_float(value);
+		}
+		log += "  World opponent rubber banding " + std::to_string(pct) + "%\n";
+		return distance_applied + 1;
+	}
+	log += "  World opponent rubber banding table not found\n";
+	return distance_applied;
 }

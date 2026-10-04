@@ -1,0 +1,4 @@
+1 ICON "usa.ico"
+LOGO RCDATA "logo.png"
+BACKGROUND RCDATA "background.png"
+WORLD_BACKGROUND RCDATA "world-splash.png"

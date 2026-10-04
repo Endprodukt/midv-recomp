@@ -1,0 +1,108 @@
+# Cruis'n World: status and how to continue
+
+Branch `codex/cruisn-world-boot`. Cruis'n USA must not change; everything here is World-only.
+Background: [WORLD_BOOT.md](WORLD_BOOT.md), [WORLD_DISTANCE.md](WORLD_DISTANCE.md), [WORLD_FFB_MAP.md](WORLD_FFB_MAP.md).
+
+## State (4 October 2026)
+
+Works: all seven revisions boot; 2.4 plays (CPU, OpenGL, Vulkan), sound, per-version saves, launcher with separate
+USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) with the HUD at the edges.
+
+## What was wrong, and what was done
+
+- **The game scrambles its own memory when its code is patched.** World guards its program with a checksum. When the sum
+  is wrong, a process writes a random value to a random word of the 7,000 words of game state every 35 frames. Every code
+  patch set it off (the first draw-distance patches did): the car's road friction became 1.0 and the car stood still in
+  Hawaii's tunnel ("invisible wall", piece 193), polygons turned to garbage, the game hung minutes later, and very likely
+  the garbled menus and the picture that jumped sideways. `world_code_checksum()` in `rom_patches.cpp` ends that process
+  at once (found by pattern in all seven revisions). **Any new World code patch depends on it.**
+- **Crash in attract mode.** A fault of the game itself: the routine that prints the start / credits line makes one text
+  object and sets the palette of two; the second pointer is left over from other code. When it pointed into the program
+  (the tyre-flame script) the entry of the flame animation was overwritten, and the next burn-out wrote over the interrupt
+  vectors. `world_attract_text_palette()` (2.5, 2.4, 2.3, 2.0, 1.9, 1.7; not 1.3). 60,000 frames of attract run clean;
+  before, the board died at frame 10,940 every time.
+- **A wild program no longer ends the PC program.** `tms320c3x_device::crashed` + `MidVUnit::run_frame`: the board
+  resets, as the cabinet's watchdog does.
+- **Draw distance** (see WORLD_DISTANCE.md): besides the scrambler, the section loader ran past the end of the track's
+  section list (it ends with FFFFFFFF, which the original never reaches) and allocated objects until none were left
+  (Hawaii, piece 334). The loader now returns at the end mark (hook in `setup_world_feedback_hooks`). Above 100 % the CPU
+  clock is raised as for USA (`update_clock`), otherwise the race clock runs slower than the picture.
+- **Widescreen**: the polygon clipper is USA's code word for word (`widescreen()` applies); the object rejection has no
+  free instruction slot in World, so the margin is added to the projected radius by a hook. `world_shown()` /
+  `hud_shown()` / `in_race()` read World's mode and flags words (mode 2 attract, 3 selection and garage, 4 race; flags 8
+  countdown, 4 race, 2 demo race). Menus and the garage stay 4:3.
+- **Force feedback**: the common code reads the same telemetry as USA; steering, slip, speed, revs, surface ids and the
+  distance to the road centre were compared between the games with one steering script and agree. Two World fields were
+  wrong: "bump" (+0x4C is a latched "big car hit" flag, now reported as 0: with it every loss of speed counted as a
+  collision) and the wall hit (the hook sat on the sound of the camera view buttons; it now sits on the guard-rail
+  contact of the player's car, not found in 1.3).
+- A save that cannot be prepared or read no longer stops the start. Test switches that poke USA addresses leave World
+  alone. Headless runs use a fixed clock (World seeds its random numbers from the real-time clock), so they repeat exactly.
+
+- **Widescreen screens**: the selection screens stay 4:3 behind black bars; the garage is wide, as in USA (found by the
+  selectable cars' object ids 0x481..0x484 on the active list, `run_frame`); the whole race mode is wide, from the drive
+  out of the garage on.
+- **Dots in the sky**: single dark blue pixels in the clouds (Hawaii) are wrong texels of the sky pictures in the ROM (the
+  loader copies them as they are, they sit in different ROM byte lanes; MAME shows them at the same places).
+  `MidVUnit::sky_cleanup` replaces a texel of a sky rectangle that is clearly darker than all eight neighbours by its
+  left neighbour, once per picture. Setting `clean_sky` (launcher: Video), default on.
+- **Blue lines across the road ("seams")**: a distant road is made of strips one pixel high and a hundred wide, slightly
+  slanted; under the hardware's fill rule two of them can leave a row uncovered (CPU renderer: a line one pixel high, as
+  on the board). The GPU shader's seam border only grew the first / last row and the row ends, which does nothing for
+  a nearly horizontal slanted edge. It now also accepts a point covered by the row half a pixel above or below
+  (`shader_src.h`, both GPU backends). 40 Hawaii frames at 2x: none left (before: in every frame looked at). GPU time at
+  8x unchanged (2.5 ms per frame in both builds).
+- **Cost of the emulation**: half of all instructions of a race picture were the main loop's wait for the page swap,
+  which is also its sort: it bubble-sorts the object list and keeps passing over the sorted list until the vblank
+  interrupt (2.4: 63E0..63FF). The hook skips the time slice once the list is sorted (identical game state), and above
+  100 % sorts the list itself instead of by dozens of emulated passes. Main CPU per frame, headless, whole run: 400 %
+  4.17 -> 2.54 ms, 100 % 1.60 -> 1.16 ms. The two plain wait loops are skipped as well.
+
+## Cruis'n USA at 400 %: where the time goes (not changed)
+
+Track 1, 400 %: 1.89 million instructions per picture (100 %: 0.73 million), 4.0 ms of host time per frame (100 %: 2.0).
+By address: display routine 0x100..0x1FF 29 %, polygon output 0x500..0x5FF 23 %, ZSORT 0x7100.. 11 %, collision 0x2100.. 9 %.
+That is real work of the game, not waiting. What could be done, in order of effort: sort the object list on the host as
+World does above 100 % (about a tenth); a faster interpreter dispatch (PERFORMANCE.md, third pass: 36 % of the
+interpreter's time is dispatch); the display routine in native code (half of everything, a project of its own).
+
+## Known problems
+
+| Problem | What is known |
+| --- | --- |
+| Ground missing for ~25 frames when the race starts | In the CPU renderer the same as in MAME: the player stands on road piece 0, there is no road behind it, the camera flies in from behind. The user reports it as fixed in the program; not looked at again. |
+| Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
+| Garage in widescreen | The room is only a little wider than 4:3: beside it the picture is empty, and while the car drives out the track shows there. As the user asked for the garage to be wide; a mask would be the alternative. |
+| Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
+| Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
+| Force feedback | Software comparison only; the feel on the wheel has to be judged by the user. Object and car hit classification unverified beyond "events arrive". |
+| Opponent rubber banding patch | Sets all ten values of a table to one percentage; never verified against the game's logic. |
+| HUD hacks in `MidVUnit::dma_trigger` | Two World-only rules drop / move quads of the gear display by matching raw DMA words. To be replaced once the cause is known (possibly also the scrambler). |
+| World 1.3 | No attract text fix, no wall hit hook (patterns differ). |
+
+## Tools (headless, World 2.4 unless noted)
+
+`cruisn_headless --rom crusnwld.zip --ver world-2.4 --frames N` with `DEFAULT_NV=1`. Coins at 1500-1590 and start every
+200 frames from 1700 reach a race at about frame 2470. `AUTOPILOT=1` drives; `WORLDTRACK=<0..13>` picks the track
+(Germany, England, France, Italy, Florida, Moscow, China, Mexico, Japan, New York, Hawaii, Egypt, Africa, Australia).
+
+- `DD=<percent>`, `WM=<margin px>` (192 = 21:9), `NORASTER=1` (fast: no pictures), `ROMPATCH_LOG=1`, `WORLDHOOK_LOG=1`
+- `SHOTEVERY` / `SHOTFROM` / `SHOTDIR` (short directory names: long paths fail silently)
+- `WORLDROAD=<frame>` road streamer per frame (piece, contact pieces, loaded range); `TLOG=<every>[,<from>]` everything
+  the force feedback reads and its output (works for USA too: compare the games)
+- `PEEKLOG=<every>,<hex>,...` RAM words, ROM from C00000; `CALLWATCH=<pc>` registers at an address
+- `PIXWHY=<x>,<y>,<frame>` which polygon, texel and palette colour make a pixel; `TEXWHY=<hex texel>` who writes a byte
+  of the texture RAM; `WORLDOBJ=<frame>,...` object ids on the active list and whether the view counts as wide
+  (`WM=192 WMPAGE=1`); `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
+- the profiling build (`build_prof`, `PCPROF=<prefix>`) works for World: instructions per picture and by address
+- with `SPWATCH=1`: `MEMWATCH=<hex>[,<frame>]` (+ `MEMWATCH_DUMP=<n>`) who writes a word, `STEPLOG=<lo>,<hi>,<frame>`
+  single steps, `VECWATCH_N=<n>` changes of the interrupt vectors
+- GUI: `"Cruis'n World.exe" --autoplay --shot f.png --shot-frames A --shot-seq N --shot-step S` saves the internal picture
+  (the whole wide page, without the 4:3 mask of the menus)
+- MAME only as a second opinion (`mame -video none -autoboot_script x.lua`); the cabinet is the reference.
+
+## Next
+
+1. User test of the current build: transmission selection, ground lines, widescreen in menus and garage, wheel feel.
+2. HUD placement details in widescreen (flag girl, results screens), 16:9 check on all screens.
+4. Replace the gear-display hacks; verify the rubber banding patch; World 1.3 patterns.

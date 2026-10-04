@@ -11,7 +11,7 @@ options menu around it. No MAME installation needed.
 
 1. Download `Cruis'n Windows.zip` from [Releases](https://github.com/Endprodukt/cruisin-usa-pc/releases) and unpack it anywhere.
 2. Get your own `crusnusa.zip` (the MAME ROM set). **It is not included.**
-3. Run `cruisn_usa.exe`, point it to the zip when asked, press **PLAY**.
+3. Run `Cruis'n Launcher.exe`, point it to the zip when asked, press **PLAY USA**. The `Cruis'n USA.exe` and `Cruis'n World.exe` executables start their games directly.
 4. Setup controls and enjoy!
 
 Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, pedals, shifters and pads are bound under

@@ -46,6 +46,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 	{
 		m_have_prev = false;
 		m_t = Telemetry{};
+		m_t.world = t.world;
 		m_speed_n = 0;
 		m_sat_target = 0;
 		m_slip = m_prev_slip = 0;
@@ -215,7 +216,7 @@ float FfbModern::step(double dt)
 {
 	const float fdt = float(dt);
 	const Telemetry &t = m_t;
-	float out = 0;   // in a race the force is synthesised from the car state; the arcade's own force is not mixed in
+	float out = 0;   // In a race, synthesize force from telemetry for both games.
 	float vib = 0;
 
 	if (t.valid)
@@ -316,7 +317,7 @@ float FfbModern::step(double dt)
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
-		out = m_c.menu * m_arcade;   // menus: the arcade's own force (attract, track select, results)
+		out = m_c.menu * m_arcade;
 	}
 
 	m_fx = out - m_arcade;

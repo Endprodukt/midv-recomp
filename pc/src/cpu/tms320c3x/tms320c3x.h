@@ -5,6 +5,7 @@
 #pragma once
 
 #include "../../compat/emu_compat.h"
+#include <vector>
 
 enum { TMS320C3X_IRQ0 = 0, TMS320C3X_IRQ1, TMS320C3X_IRQ2, TMS320C3X_IRQ3 };
 
@@ -66,6 +67,7 @@ public:
 	uint32_t reg(int r) const { return m_r[r].i32[0]; }
 	void set_reg(int r, uint32_t v) { m_r[r].i32[0] = v; }   // integer / address registers (hooks)
 	double reg_float(int r) const { return m_r[r].as_double(); }   // R0..R7 as a floating point value
+	void set_reg_float(int r, double v) { m_r[r].from_double(v); }
 	bool idling() const { return m_is_idling; }
 
 	// Execution hooks: when the program counter reaches one of hook_pc (before the instruction runs), on_hook() is called from the
@@ -81,7 +83,12 @@ public:
 	{
 		for (uint8_t &f : hook_filter) f = 0;
 		for (uint32_t h : hook_pc) if (h != ~0u) hook_filter[h & kHookMask] = 1;
+		m_jit_flush = true;   // native blocks end before a hooked address
 	}
+	// Native blocks (tms320c3x_jit.cpp): straight runs of instructions compiled to x86-64 code that calls the interpreter's
+	// handlers directly. The same instructions in the same order and number per time slice as the interpreter.
+	bool jit_enabled = false;
+	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
 	std::function<bool()> on_hook;
 	// Diagnostics (headless tool): with trace_jumps every change of the program flow is kept in a ring (from, to); trace_dump prints
 	// the last `n` of them, repeated loops collapsed. Used to see how the program got to a crash or a hang.
@@ -92,6 +99,9 @@ public:
 	std::function<void()> trace_step;   // optional: called before every instruction while trace_jumps is on
 	void trace_dump(int n) const;
 	void skip_rest_of_slice() { m_icount = 0; }
+	// The program ran into something that is not code (a wild jump). The cabinet's watchdog resets the board then; the machine
+	// does the same when it finds this set, instead of the whole program ending.
+	bool crashed = false;
 	void set_pc(uint32_t pc) { m_pc = pc; }
 #ifdef C3X_PROFILE
 	uint64_t m_hits[2048] = {};                // executed instructions by opcode (top 11 bits)
@@ -714,6 +724,26 @@ protected:
 	bool                m_mcbl_mode;
 	bool                m_hold_state;
 	bool                m_is_lopower;
+
+	static constexpr int kJitMax = 24;                    // instructions per block at most
+	static constexpr uint32_t kJitSpan = 0x20000;         // blocks exist for code in the first 128K words (the game's program RAM)
+	static constexpr uint32_t kJitNone = 0xffffffffu;
+	static constexpr int kRegST = 21, kRegRE = 26;        // (TMR_ST, TMR_RE)
+	struct JitBlock
+	{
+		void (*code)(tms320c3x_device *) = nullptr;
+		const uint32_t *source = nullptr;                 // where the block's opcodes are in memory
+		uint32_t pc = 0;
+		uint16_t count = 0;
+		uint32_t words[kJitMax] = {};                     // ...and what they were when it was compiled
+	};
+	std::vector<JitBlock> m_jit_blocks;
+	std::vector<uint32_t> m_jit_index;                    // address -> block (0 not compiled yet, kJitNone nothing to compile)
+	uint8_t *m_jit_mem = nullptr;
+	size_t m_jit_used = 0;
+	bool m_jit_flush = false;
+	void jit_flush();
+	uint32_t jit_compile(uint32_t pc);
 
 	static void (tms320c3x_device::*const s_tms320c3x_ops[])(uint32_t op);
 	static uint32_t (tms320c3x_device::*const s_indirect_d[0x20])(uint32_t, uint8_t);

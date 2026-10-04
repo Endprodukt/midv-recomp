@@ -27,6 +27,10 @@ uint32_t get(const std::vector<uint32_t> &nv, int index);
 void set(std::vector<uint32_t> &nv, int index, uint32_t value);     // writes the four words like the game and fixes the checksum
 void fix_checksum(std::vector<uint32_t> &nv);
 bool checksum_ok(const std::vector<uint32_t> &nv);
+uint32_t get_world(const std::vector<uint32_t> &nv, int index);
+void set_world(std::vector<uint32_t> &nv, int index, uint32_t value);
+void fix_world_checksum(std::vector<uint32_t> &nv);
+bool world_checksum_ok(const std::vector<uint32_t> &nv);
 
 // the operator settings the game's service menu offers (Adjustments menu), with the menu's own wording
 struct AdjInfo
@@ -34,7 +38,7 @@ struct AdjInfo
 	int index;
 	const char *label;
 	const char *help;
-	enum Kind { Number, OnOff, StartTime, Speed, Credits } kind;
+		enum Kind { Number, OnOff, StartTime, Speed, Credits, Volume, MultiRace, OnOffInverse } kind;
 	int min, max, step, def;
 };
 const std::vector<AdjInfo> &adjustments();

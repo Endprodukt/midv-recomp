@@ -91,4 +91,12 @@ inline void fill_world_default_nvram(std::vector<uint32_t> &nv, const std::strin
 	else if (version == "world-1.9") patch(kWorldNvram19Patches);
 	else if (version == "world-1.7") patch(kWorldNvram17Patches);
 	else if (version == "world-1.3") patch(kWorldNvram13Patches);
+	// Newly initialized World CMOS sums complete values 0..46, including the revision.
+	// The original 2.4 calibration capture carried a stale checksum.
+	uint32_t sum = 0;
+	for (int i = 0; i <= 46; ++i) sum += nv[size_t(i) * 4 + 3];
+	if (version == "world-1.3") --sum;
+	const size_t c = 53 * 4;
+	nv[c] = sum >> 24; nv[c + 1] = sum >> 16;
+	nv[c + 2] = sum >> 8; nv[c + 3] = sum;
 }

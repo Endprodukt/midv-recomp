@@ -264,18 +264,34 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 
 void MidVUnit::reset()
 {
+	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
+	{
+		std::fill(m_rom.begin() + m_world_dd_table_start,
+		          m_rom.begin() + m_world_dd_table_start + m_world_dd_table_words, 0xffffffffu);
+		m_world_dd_table_start = m_world_dd_table_words = 0;
+	}
 	// Optional program patches go into the in-memory ROM image (the game re-copies its code from the ROM while it runs,
 	// so patching only the RAM copy would be undone). The image is restored from the pristine copy first.
 	if (m_code_orig.empty()) m_code_orig.assign(m_rom.begin(), m_rom.begin() + 0x20000);
 	std::copy(m_code_orig.begin(), m_code_orig.end(), m_rom.begin());
-	if (!m_world) {
+	{
 		std::string plog;
-		int n = apply_rom_patches(m_rom, rom_patches, plog);
-		if (n && std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "ROM patches: %d\n%s", n, plog.c_str());
+		int n = m_world ? apply_world_rom_patches(m_rom, rom_patches, plog) : apply_rom_patches(m_rom, rom_patches, plog);
+		if (m_world && rom_patches.draw_distance_pct > 100 && m_rom.size() > 0x4d)
+		{
+			const uint32_t ptr = m_rom[0x4d];
+			if (ptr >= 0xC20050u && ptr < 0xC00000u + m_rom.size())
+			{
+				m_world_dd_table_start = size_t(ptr - 0xC00000u - 80u);
+				m_world_dd_table_words = 80u + size_t(4999 * double(rom_patches.draw_distance_pct) / 100.0) + 2u;
+			}
+		}
+		if (std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "ROM patches: %d\n%s", n, plog.c_str());
 	}
 	// boot: the first 128K words of the ROM are copied to RAM at 0
 	std::copy(m_rom.begin(), m_rom.begin() + 0x20000, m_ram0.begin());
-	if (!m_world) setup_idle_hooks();
+	if (m_world) setup_world_feedback_hooks();
+	else setup_idle_hooks();
 
 	m_control_data = 0;
 	m_world_bit_index = 0;
@@ -352,6 +368,10 @@ void MidVUnit::update_clock()
 			q = std::max(q, want);
 		}
 	}
+	// World with a longer draw distance: more road and scenery per picture than the board's CPU can do in its two vblanks
+	// (England at 400 %: the race clock ran a third slower). The same headroom as USA gets, for the whole run: World's
+	// race state is not read here.
+	if (m_world && auto_overclock && dd > 100) q = std::max(q, dd >= 300 ? 12 : 8);
 	m_oc_q4 = q;
 }
 
@@ -530,6 +550,7 @@ void MidVUnit::pic_write(uint8_t data)
 	case 3:
 	{
 		SYSTEMTIME now; GetLocalTime(&now);
+		if (fixed_clock) { now = SYSTEMTIME{}; now.wYear = 1996; now.wMonth = 11; now.wDay = 11; now.wDayOfWeek = 1; now.wHour = 12; }
 		const int t[7] = {now.wSecond, now.wMinute, now.wHour, int(now.wDayOfWeek) + 1, now.wDay, now.wMonth, int(now.wYear) - 1994};
 		m_pic_index = 0; m_pic_total = 7;
 		for (int i = 0; i < 7; i++) m_pic_buffer[i] = m_pic_time_written ? m_pic_time[i] : uint8_t(((t[i] / 10) << 4) | (t[i] % 10));
@@ -621,6 +642,10 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 			m_tex_lo = std::min(m_tex_lo, row);
 			m_tex_hi = std::max(m_tex_hi, row);
 		}
+		if ((dbg_tex & ~1u) == o)
+			std::fprintf(stderr, "TEX f%llu texel %06X <- %04X by the instruction at %06X  AR0-7 %06X %06X %06X %06X %06X %06X %06X %06X  R0-3 %08X %08X %08X %08X%c", (unsigned long long)m_frame_count,
+			             uint32_t(o), data & 0xffff, m_cpu->pc(), m_cpu->reg(8), m_cpu->reg(9), m_cpu->reg(10), m_cpu->reg(11), m_cpu->reg(12), m_cpu->reg(13), m_cpu->reg(14), m_cpu->reg(15),
+			             m_cpu->reg(0), m_cpu->reg(1), m_cpu->reg(2), m_cpu->reg(3), 10);
 		m_textureram[o] = uint8_t(data);
 		m_textureram[o + 1] = uint8_t(data >> 8);
 		m_tex_gen++;
@@ -852,7 +877,9 @@ void MidVUnit::wheel_board_write(uint32_t data)
 		{
 			switch (wa)
 			{
-			case 4: wheel_motor = arg; break;                                    // WHLCTLZ
+			case 4:
+				wheel_motor = arg;
+				break;                                    // WHLCTLZ
 			case 5: for (int b = 0; b < 8; b++) lamps[b] = BIT(data, b); break;  // DRVCTLZ
 			default: break;
 			}
@@ -875,6 +902,26 @@ void MidVUnit::dma_trigger()
 {
 	VQuad q;
 	std::memcpy(q.dma, m_dma_data, sizeof(q.dma));
+	// World draws the neutral glyph through the same HUD path as three erroneous
+	// 578-pixel green strips. Keep the 9-pixel glyph and place it in the gear box.
+	if (m_world && q.dma[0] == 0x0900 && q.dma[1] == 0x0a00 &&
+	    q.dma[3] == 0x0168 && q.dma[5] == 0x0168 &&
+	    q.dma[7] == 0x0174 && q.dma[9] == 0x0174 &&
+	    q.dma[2] >= 0x0101 && q.dma[4] >= 0x0101 &&
+	    std::abs(int(q.dma[4]) - int(q.dma[2])) >= 500)
+	{
+		m_dma_data_index = 0;
+		return;
+	}
+	if (m_world && q.dma[0] == 0x0900 && q.dma[1] == 0x0a00 &&
+	    q.dma[3] == 0x0168 && q.dma[5] == 0x0168 &&
+	    q.dma[7] == 0x0174 && q.dma[9] == 0x0174 &&
+	    q.dma[10] == 0x00d7 && q.dma[11] == 0x00e0 &&
+	    int(q.dma[4]) - int(q.dma[2]) == 9)
+	{
+		for (int i : {2, 4, 6, 8}) q.dma[i] = uint16_t(q.dma[i] + 203);
+	}
+	if (m_world && clean_sky) sky_cleanup(q);
 	if (quad_stats) poly_stat(q);
 	q.page = (m_page_control & 4) ? 1 : 0;
 	if (m_gpu)
@@ -890,6 +937,67 @@ void MidVUnit::dma_trigger()
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
+}
+
+// Cruis'n World's sky is a row of 256 x 256 pictures drawn as plain rectangles behind the race. The pictures in the ROM have
+// a few wrong texels: single dark blue dots in the clouds and in the light sky (Hawaii: 4 on screen at the start; palette
+// indices 12h and 15h among D0h..E0h). The loader copies the ROM words as they are and the dots are in different byte
+// lanes, so it is the artwork, on the cabinet as well. When such a rectangle is drawn, its page is searched once for texels
+// that are clearly darker than every one of their eight neighbours; each takes the index of its left neighbour. Stars
+// (brighter than their surroundings) and everything with a similar neighbour stay. Race views only: menu pictures are
+// dithered photographs, full of single dark texels that belong there.
+void MidVUnit::sky_cleanup(const VQuad &q)
+{
+	const uint16_t *d = q.dma;
+	if ((d[0] & 0x300) != 0x100 || (d[0] & 0x2c00) != 0 || !world_shown()) return;   // textured, opaque, not dithered
+	int minx = 32767, maxx = -32768, miny = 32767, maxy = -32768, minu = 255, maxu = 0, minv = 255, maxv = 0;
+	for (int i = 0; i < 4; i++)
+	{
+		const int x = int16_t(d[2 + i * 2]), y = int16_t(d[3 + i * 2]), u = d[10 + i] & 0xff, v = d[10 + i] >> 8;
+		minx = std::min(minx, x); maxx = std::max(maxx, x); miny = std::min(miny, y); maxy = std::max(maxy, y);
+		minu = std::min(minu, u); maxu = std::max(maxu, u); minv = std::min(minv, v); maxv = std::max(maxv, v);
+	}
+	if (maxx - minx < 200 || maxy - miny < 200 || maxu - minu < 250 || maxv - minv < 250) return;
+	for (int i = 0; i < 4; i++)   // a rectangle parallel to the screen
+	{
+		const int x = int16_t(d[2 + i * 2]), y = int16_t(d[3 + i * 2]);
+		if ((x != minx && x != maxx) || (y != miny && y != maxy)) return;
+	}
+	const uint32_t page = (uint32_t(d[14]) * 256) & 0x3fffff;
+	if (size_t(page) + 0x10000 > m_textureram.size()) return;
+	uint8_t *t = m_textureram.data() + page;
+	auto sum = [&]() { uint64_t s = 0, w; for (size_t k = 0; k < 0x10000; k += 8) { std::memcpy(&w, t + k, 8); s = s * 31 + w; } return s; };
+	const auto known = m_sky_sum.find(page);
+	const uint64_t now = sum();
+	if (known != m_sky_sum.end() && known->second == now) return;
+
+	int lum[256];
+	for (int i = 0; i < 256; i++) { const uint32_t c = m_palette_rgb[(d[1] + i) & 0x7fff]; lum[i] = int((c >> 16) & 0xff) + int((c >> 8) & 0xff) + int(c & 0xff); }
+	std::vector<uint8_t> src(t, t + 0x10000);
+	uint32_t n = 0;
+	for (int y = 1; y < 255; y++)
+		for (int x = 1; x < 255; x++)
+		{
+			const uint8_t *p = &src[size_t(y) * 256 + x];
+			const int l = lum[*p] + 100;
+			if (lum[p[-1]] > l && lum[p[1]] > l && lum[p[-256]] > l && lum[p[256]] > l && lum[p[-257]] > l && lum[p[-255]] > l && lum[p[255]] > l && lum[p[257]] > l)
+			{
+				t[size_t(y) * 256 + x] = p[-1];
+				n++;
+			}
+		}
+	if (n)
+	{
+		sky_texels_cleaned += n;
+		if (m_gpu)
+		{
+			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
+			m_tex_lo = std::min(m_tex_lo, int(page >> 8));
+			m_tex_hi = std::max(m_tex_hi, int((page + 0xffff) >> 8));
+		}
+		m_tex_gen++;
+	}
+	m_sky_sum[page] = n ? sum() : now;
 }
 
 // ---- polygon statistics (diagnostics, see midvunit.h) ----------------------------------------------------------------------
@@ -1313,6 +1421,14 @@ void MidVUnit::draw_quad(const VQuad &q)
 		{
 			uint32_t ti = uint32_t(((v >> 8) & 0xff00) + (u >> 16));
 			uint8_t pix = ti <= tmax ? texbase[ti] : 0;
+			if (x == dbg_px && y == dbg_py)
+			{
+				const uint32_t rgb = m_palette_rgb[(pixdata + pix) & 0x7fff];
+				std::fprintf(stderr, "PIX f%llu flags=%04X pal=%04X tex=%04X u=%d v=%d texel=%06X index=%02X rgb=%06X  row:", (unsigned long long)m_frame_count, d[0], pixdata, d[14],
+				             u >> 16, v >> 16, uint32_t(texbase - m_textureram.data()) + ti, pix, rgb & 0xffffff);
+				for (int k = -3; k <= 3; k++) { const uint32_t t2 = ti + uint32_t(k); std::fprintf(stderr, " %02X", t2 <= tmax ? texbase[t2] : 0); }
+				std::fprintf(stderr, "  quad (%d,%d)(%d,%d)(%d,%d)(%d,%d)\n", int16_t(d[2]), int16_t(d[3]), int16_t(d[4]), int16_t(d[5]), int16_t(d[6]), int16_t(d[7]), int16_t(d[8]), int16_t(d[9]));
+			}
 			if (mode == 0x000)
 				row[x] = pixdata + pix;
 			else if (mode == 0x800)
@@ -1335,6 +1451,13 @@ void MidVUnit::draw_quad(const VQuad &q)
 
 bool MidVUnit::run_frame()
 {
+	if (m_cpu->crashed)
+	{
+		// the program left its code (see tms320c3x_device::crashed): the board resets, as the cabinet's watchdog makes it
+		m_cpu->crashed = false;
+		watchdog_resets++;
+		reset();
+	}
 	quads_last_frame = 0;
 	m_frame_cpu0 = perf_cpu_ms - perf_feed_ms;
 	update_clock();
@@ -1353,7 +1476,26 @@ bool MidVUnit::run_frame()
 	}
 	// the map stays open through the initials and the continue screen, until the next race (or the attract mode) starts
 	{ const uint32_t mm = m_ram0[0xC8F5] & 0xf; if (mm == 4 || mm == 2 || mm == 1) m_map_full = false; }
-	if (m_wide && (m_ram0[0xC8F5] & 0xf) == 3)
+	if (m_wide && m_world && m_world_active_cell)
+	{
+		// Cruis'n World: the selectable cars have the same object ids as in USA (0x481..0x484) and are on the active list
+		// from the car selection until the player's car has driven out of the garage
+		const uint32_t fa = world_flags_addr();
+		const uint32_t mode = fa ? m_ram0[fa - 1] : 0;
+		if (mode == 3 || (mode == 4 && !(m_ram0[fa] & 0xcu)))
+		{
+			uint32_t o = m_ram0[m_world_active_cell];
+			for (int guard = 0; o && guard < 2000 && !m_garage; guard++)
+			{
+				const uint32_t *w = o + 0xF < m_ram0.size() ? &m_ram0[o] : (o >= 0x400000 && o - 0x400000 + 0xF < m_ram1.size()) ? &m_ram1[o - 0x400000] : nullptr;
+				if (!w) break;
+				const uint32_t id = w[0xF] & 0xffff;
+				if (id >= 0x481 && id <= 0x484) m_garage = true;
+				o = w[0];
+			}
+		}
+	}
+	if (m_wide && !m_world && (m_ram0[0xC8F5] & 0xf) == 3)
 		for (uint32_t list = 0x40; list <= 0x41 && !m_garage; list++)
 		{
 			uint32_t o = ram_peek(m_ram0[list]);
@@ -1499,6 +1641,7 @@ bool MidVUnit::load_nvram(const std::string &path)
 		for (const int index : {15, 19, 23, 27, 35, 39})
 			if (tmp[index] == 0 || tmp[index] == 0xffffffffu)
 				return false;  // an older blank World save still needs calibration
+		if (!cmos::world_checksum_ok(tmp)) return false;
 	}
 
 	m_nvram = tmp;
@@ -1582,9 +1725,14 @@ void MidVUnit::gpu_sync_state()
 		if (m_ovl_hi[pg] < 0)
 			continue;
 		uint16_t *layer = m_cpu_layer.data() + size_t(pg) * 0x40000;
-		m_gpu->upload_overlay(pg, layer, m_ovl_lo[pg], m_ovl_hi[pg]);
+		// World updates small HUD regions when the shifter changes. Uploading just
+		// those rows leaves valid pixels from the previous overlay in the GPU texture.
+		// The CPU layer has already cleared their valid bits, so refresh it all.
+		const int first = m_world ? 0 : m_ovl_lo[pg];
+		const int last = m_world ? 511 : m_ovl_hi[pg];
+		m_gpu->upload_overlay(pg, layer, first, last);
 		// pixels are consumed: clear the valid bits of the uploaded rows
-		for (int y = m_ovl_lo[pg]; y <= m_ovl_hi[pg]; y++)
+		for (int y = first; y <= last; y++)
 			for (int x = 0; x < 512; x++)
 				layer[size_t(y) * 512 + x] &= 0x7fff;
 		m_ovl_lo[pg] = 0x7fffffff; m_ovl_hi[pg] = -1;
@@ -1843,12 +1991,14 @@ void MidVUnit::text_begin()
 // back to the middle (leaving its pieces in the margins) when the race ends
 bool MidVUnit::hud_shown() const
 {
+	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && m_ram0[fa - 1] == 4 && (m_ram0[fa] & 0xcu); }   // a race
 	const uint32_t m = m_ram0[0xC8F5] & 0xf;
 	return m == 4 || m == 5 || m == 7;
 }
 
 bool MidVUnit::in_race() const
 {
+	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && m_ram0[fa - 1] == 4; }
 	return (m_ram0[0xC8F5] & 0xf) == 4;   // _MODE == MGAME
 }
 
@@ -1881,6 +2031,264 @@ bool MidVUnit::writer_is_2d()
 // interpreter spent about 40% of its time there. Both loops are recognised by their instruction patterns, so a ROM version
 // that does not contain them simply runs unchanged. Interrupts are only raised between time slices, which is where the skip ends.
 // ---------------------------------------------------------------------------------------
+void MidVUnit::setup_world_feedback_hooks()
+{
+	for (uint32_t &h : m_cpu->hook_pc) h = ~0u;
+	m_cpu->on_hook = nullptr;
+	m_car_hits = 0;
+	std::fill(std::begin(m_car_hit), std::end(m_car_hit), 0.0f);
+	std::fill(std::begin(m_obj_hits), std::end(m_obj_hits), 0u);
+	std::fill(std::begin(m_hit_obj), std::end(m_hit_obj), 0u);
+	std::fill(std::begin(m_hit_frame), std::end(m_hit_frame), 0u);
+	m_hit_next = 0;
+	const auto &c = m_ram0;
+	uint32_t carhit_pc = ~0u, player_addr = 0, object_pc = ~0u, wall_pc = ~0u, objinit_pc = ~0u, free_count_addr = 0;
+	uint32_t loader_pc = ~0u, section_ptr_addr = 0, reject_pc = ~0u;
+	uint32_t wait_vbl_pc = ~0u, wait_vbl_addr = 0, wait_swap_pc = ~0u, wait_swap_addr = 0;
+	m_world_active_cell = 0;
+	m_sort_wait = false;
+	const bool idle = idle_skip && !std::getenv("NOIDLESKIP");
+	uint32_t sort_pc = ~0u, sort_head_addr = 0, sort_busy_addr = 0;
+	m_wreck_addr = 0;
+	for (uint32_t i = 0; i + 4 < 0x20000; ++i)
+	{
+		// PLYRSPIN: compare AR1 with the player object, then call BEHINDCK.
+		// The address of PLYCAR changes with the ROM revision; the instructions do not.
+		if (carhit_pc == ~0u && (c[i] & 0xffff0000u) == 0x04A90000u &&
+		    (c[i + 1] & 0xffff0000u) == 0x6A060000u &&
+		    (c[i + 2] & 0xff000000u) == 0x62000000u &&
+		    c[i + 3] == 0x04635480u && c[i + 4] == 0x6A090003u)
+		{
+			carhit_pc = i + 2;
+			player_addr = c[i] & 0xffffu;
+		}
+		// World has a different roadside-object routine. This point follows its
+		// overlap and height checks and dispatches by the collided object's type.
+		if (object_pc == ~0u && c[i] == 0x0840010Fu && c[i + 1] == 0x02E000F0u &&
+		    c[i + 2] == 0x04E00020u && c[i + 4] == 0x04E00030u)
+			object_pc = i;
+		// Guard rail / edge of the track: the routine that pushes a car back picks one of three scrape sounds; for the
+		// player's car that is its own call (World 2.4: 1DD6 LDI table,AR2 / LDI 3,R0 / CMPI (player),AR4 / BEQ +3 /
+		// CALL (other cars) / LDF 0.8,R0 / BU +6 / 1DDD CALL (player)). Hooked at the player's call: it runs on every
+		// contact (three or four times while the car scrapes along; the effect has its own repeat guard).
+		// (The pair "LDILT $162,AR2 / LDIGE $165,AR2" hooked before is the sound of changing the camera view.)
+		if (wall_pc == ~0u && i + 6 < 0x20000 && c[i] == 0x08600003u && (c[i + 1] & 0xffff0000u) == 0x04AC0000u &&
+		    c[i + 2] == 0x6A050003u && (c[i + 3] & 0xff000000u) == 0x62000000u && c[i + 4] == 0x0760F4CDu &&
+		    c[i + 5] == 0x6A000006u && (c[i + 6] & 0xff000000u) == 0x62000000u)
+			wall_pc = i + 6;
+		// In World the wreck state is a global 0/1/2/3 rather than USA's flag.
+		// This pair is the tumble-start path that writes state 2.
+		if (!m_wreck_addr && c[i] == 0x08600002u && (c[i + 1] & 0xffff0000u) == 0x15200000u &&
+		    c[i + 2] == 0x07605900u && c[i + 3] == 0x14400474u)
+			m_wreck_addr = c[i + 1] & 0xffffu;
+		// The section loader (World 2.4: 7C63 PUSH AR7 / STI R0,(count) / LDI 1,R0 / STI R0,(busy) / LDI (sections),R0 /
+		// ADDI 1,R0 / STI / LDI 0,R0 / STI / LDI (next entry),AR7 / LDI *AR7,R0). A track's list of sections ends with
+		// FFFFFFFF, which the game never reads: the race ends 15 pieces before it. With a longer look-ahead the loader
+		// gets there, takes the words after the list for a section and allocates objects until none are left (Hawaii,
+		// 400 %, piece 334). Hooked at its entry: at the end mark it returns without loading.
+		if (loader_pc == ~0u && i + 10 < 0x20000 && c[i] == 0x0F2F0000u && (c[i + 1] & 0xffff0000u) == 0x15200000u &&
+		    c[i + 2] == 0x08600001u && (c[i + 3] & 0xffff0000u) == 0x15200000u && (c[i + 4] & 0xffff0000u) == 0x08200000u &&
+		    c[i + 5] == 0x02600001u && (c[i + 6] & 0xffff0000u) == 0x15200000u && c[i + 7] == 0x08600000u &&
+		    (c[i + 8] & 0xffff0000u) == 0x15200000u && (c[i + 9] & 0xffff0000u) == 0x082F0000u && c[i + 10] == 0x0840C700u)
+		{
+			loader_pc = i;
+			section_ptr_addr = c[i + 9] & 0xffffu;
+		}
+		// The main loop's two waits (World 2.4: 5576 LDI (vblanks),R0 / CMPI 1,R0 / BLT 5576: until a vblank has passed since
+		// the last picture; 557A STI R0,(swap) / CALL sort / 557C LDI (swap),R0 / BNE 557C: until the vblank interrupt has
+		// swapped the pages). Both spin on a word that only an interrupt changes: the rest of the time slice is skipped.
+		// With the raised clock of a longer draw distance most of the instructions of a frame were these two loops.
+		if (idle && wait_vbl_pc == ~0u && (c[i] & 0xffff0000u) == 0x08200000u && c[i + 1] == 0x04E00001u && c[i + 2] == 0x6A07FFFDu)
+		{
+			wait_vbl_pc = i;
+			wait_vbl_addr = c[i] & 0xffffu;
+		}
+		if (idle && wait_swap_pc == ~0u && i >= 3 && (c[i] & 0xffff0000u) == 0x08200000u && c[i + 1] == 0x6A06FFFEu &&
+		    (c[i - 1] & 0xff000000u) == 0x62000000u && c[i - 2] == (0x15200000u | (c[i] & 0xffffu)) && c[i - 3] == 0x08600001u)
+		{
+			wait_swap_pc = i;
+			wait_swap_addr = c[i] & 0xffffu;
+		}
+		// The sort of the object list is also the main loop's wait for the page swap (World 2.4: 557A STI 1,(swap) / CALL
+		// 63DE; 63E0 SUBI R6,R6 / LDI (list),AR0 / ... / LDI (swap),R0 / BEQD out / LDI *+AR1(12),R0 / LDI *+AR2(12),R1 /
+		// CMPI R1,R0 / BGE no swap / ... / 63FF BR 63E0). It bubble-sorts the list of active objects by distance, far first,
+		// and a pass that swapped nothing does not end it: the passes go on over the sorted list until the vblank interrupt
+		// has swapped the pages. That is half of all instructions of a race picture (100 %: 49 %, 400 %: 55 % of 1.9
+		// million). Hooked at the start of a pass: once the list is sorted, nothing can change before the interrupt, and
+		// the rest of the time slice is skipped. With a longer draw distance the list is also sorted here (a stable sort,
+		// the order the passes arrive at) instead of by dozens of passes over a thousand objects; at 100 % the game's own
+		// passes do it.
+		if (sort_pc == ~0u && i + 15 < 0x20000 &&
+		    (c[i] & 0xffff0000u) == 0x08200000u && c[i + 1] == 0x78860000u && c[i + 2] == 0x18060006u &&
+		    (c[i + 3] & 0xffff0000u) == 0x08280000u && c[i + 4] == 0x0849C000u && (c[i + 10] & 0xffff0000u) == 0x08200000u &&
+		    (c[i + 11] & 0xffff0000u) == 0x6A250000u && c[i + 12] == 0x08400112u && c[i + 13] == 0x08410212u &&
+		    c[i + 14] == 0x04800001u && (c[i + 15] & 0xffff0000u) == 0x6A0A0000u)
+		{
+			sort_pc = i + 2;
+			sort_head_addr = c[i + 3] & 0xffffu;
+			m_world_active_cell = c[sort_head_addr] < m_ram0.size() ? c[sort_head_addr] : 0;
+			sort_busy_addr = c[i + 10] & 0xffffu;
+		}
+		// Widescreen: the display routine drops an object whose projected sphere lies beside the 512 px picture (World 2.4:
+		// B2 FLOAT R4,R4 / LDF *AR3,R1 / MPYF R1,R4 (radius in pixels) / B5 MPYF3 R1,*AR6,R3 / ADDF3 R3,R4,R2 / ADDF
+		// (half width),R2 / BLTD out ... SUBF R4,R3 / CMPF (half width),R3 / BGTD out). USA has a free delay slot there
+		// for "ADDF margin,R4"; World has none, so the margin is added to R4 at B5 by a hook.
+		if (rom_patches.wide_margin > 0 && reject_pc == ~0u && c[i] == 0x05840004u && c[i + 1] == 0x0741C300u &&
+		    c[i + 2] == 0x0A040001u && c[i + 3] == 0x24C301C6u && c[i + 4] == 0x20820304u)
+			reject_pc = i + 3;
+		// World OBJ_INIT links 1,100 records of 0x1c words. At this point AR0
+		// is the final record; the following STI R0,*AR0 terminates the list.
+		if (rom_patches.draw_distance_pct > 100 && objinit_pc == ~0u && i + 0x65 < c.size() &&
+		    c[i] == 0x087B044Bu && (c[i + 1] & 0xff000000u) == 0x64000000u &&
+		    c[i + 2] == 0x1549C000u && c[i + 3] == 0x08080009u &&
+		    c[i + 4] == 0x0269001Cu && c[i + 5] == 0x08600000u &&
+		    c[i + 6] == 0x1540C000u &&
+		    (c[i + 0x63] & 0xffff0000u) == 0x08200000u &&
+		    c[i + 0x64] == 0x18600001u &&
+		    c[i + 0x65] == (0x15200000u | (c[i + 0x63] & 0xffffu)))
+		{
+			objinit_pc = i + 5;
+			free_count_addr = c[i + 0x63] & 0xffffu;
+		}
+	}
+	if (std::getenv("WORLDHOOK_LOG"))
+		std::fprintf(stderr, "World FFB hooks: car=%06X object=%06X wall=%06X player pointer=%04X wreck=%04X pool=%06X free-count=%04X loader=%06X next-section=%04X wide=%06X waits=%06X/%06X\n", carhit_pc, object_pc, wall_pc, player_addr, m_wreck_addr, objinit_pc, free_count_addr, loader_pc, section_ptr_addr, reject_pc, wait_vbl_pc, wait_swap_pc);
+	if (carhit_pc == ~0u) return;
+	m_cpu->hook_pc[0] = carhit_pc;
+	m_cpu->hook_pc[1] = object_pc;
+	m_cpu->hook_pc[2] = wall_pc;
+	m_cpu->hook_pc[3] = objinit_pc;
+	m_cpu->hook_pc[4] = loader_pc;
+	m_cpu->hook_pc[5] = reject_pc;
+	m_cpu->hook_pc[6] = wait_vbl_pc;
+	m_cpu->hook_pc[7] = wait_swap_pc;
+	m_cpu->hook_pc[8] = idle ? sort_pc : ~0u;
+	m_cpu->refresh_hooks();
+	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc,
+	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr]() -> bool {
+		const uint32_t pc = m_cpu->pc();
+		if (pc == sort_pc)
+		{
+			if (m_ram0[sort_busy_addr] == 0) { m_sort_wait = false; return false; }   // the swap has happened: the pass leaves
+			if (m_sort_wait) { m_cpu->skip_rest_of_slice(); return true; }            // sorted, still waiting
+			auto word = [&](uint32_t a) -> uint32_t * {
+				if (a < m_ram0.size()) return &m_ram0[a];
+				if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) return &m_ram1[a - 0x400000];
+				return nullptr;
+			};
+			const uint32_t head = m_ram0[sort_head_addr];   // the cell that points to the first object
+			uint32_t *hp = word(head);
+			if (!hp) return false;
+			m_sort_nodes.clear();
+			for (uint32_t o = *hp; o && m_sort_nodes.size() < 8192; )
+			{
+				const uint32_t *link = word(o), *key = word(o + 0x12);
+				if (!link || !key) return false;             // not a list as expected: the game's passes run as they are
+				m_sort_nodes.push_back({int32_t(*key), o});
+				o = *link;
+			}
+			if (m_sort_nodes.size() >= 8192) return false;
+			// the game swaps two neighbours when the first one's distance is smaller: far first, equal ones keep their order
+			const auto far_first = [](const SortNode &a, const SortNode &b) { return a.key > b.key; };
+			if (!std::is_sorted(m_sort_nodes.begin(), m_sort_nodes.end(), far_first))
+			{
+				if (rom_patches.draw_distance_pct <= 100) return false;   // the original distance: the game's own passes
+				std::stable_sort(m_sort_nodes.begin(), m_sort_nodes.end(), far_first);
+				*hp = m_sort_nodes.front().obj;
+				for (size_t k = 0; k < m_sort_nodes.size(); k++)
+					*word(m_sort_nodes[k].obj) = k + 1 < m_sort_nodes.size() ? m_sort_nodes[k + 1].obj : 0u;
+			}
+			m_sort_wait = true;
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
+		if (pc == wait_vbl_pc || pc == wait_swap_pc)
+		{
+			const bool waiting = pc == wait_vbl_pc ? int32_t(m_ram0[wait_vbl_addr]) < 1 : m_ram0[wait_swap_addr] != 0;
+			if (waiting) { m_cpu->skip_rest_of_slice(); return true; }
+			return false;
+		}
+		if (pc == reject_pc)
+		{
+			m_cpu->set_reg_float(4, m_cpu->reg_float(4) + double(rom_patches.wide_margin));
+			return false;
+		}
+		if (pc == loader_pc)
+		{
+			const uint32_t entry = m_ram0[section_ptr_addr];
+			const uint32_t flags = entry >= 0xC00000u && entry - 0xC00000u < m_rom.size() ? m_rom[entry - 0xC00000u] : ram_peek(entry);
+			if (flags == 0xffffffffu)
+			{
+				// the end of the track's section list: return to the caller (the return address is on the stack)
+				const uint32_t sp = m_cpu->reg(20);
+				m_cpu->set_pc(ram_peek(sp));
+				m_cpu->set_reg(20, sp - 1);
+			}
+			return false;
+		}
+		if (pc == objinit_pc)
+		{
+			constexpr uint32_t size = 0x1c, base = 0x420000;
+			const uint32_t count = uint32_t(m_ram1.size() - 0x20000) / size;
+			uint32_t last = m_cpu->reg(8), linked = 0;
+			for (; linked < count; ++linked)
+			{
+				const uint32_t next = base + linked * size;
+				if (last >= 0x400000 && last - 0x400000 < m_ram1.size())
+					m_ram1[last - 0x400000] = next;
+				else if (last < m_ram0.size()) m_ram0[last] = next;
+				else break;
+				last = next;
+			}
+			m_cpu->set_reg(8, last);
+			m_ram0[free_count_addr] += linked; // World OFREECNT
+			return false;
+		}
+		auto rd = [&](uint32_t a) -> uint32_t {
+			if (a < m_ram0.size()) return m_ram0[a];
+			if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) return m_ram1[a - 0x400000];
+			return 0;
+		};
+		if (pc == carhit_pc)
+		{
+			const uint32_t other = m_cpu->reg(8), me = m_cpu->reg(9);
+			if (!me || me != m_ram0[player_addr]) return false;
+			const double dx = c3x_to_double(rd(other + 1)) - c3x_to_double(rd(me + 1));
+			const double dz = c3x_to_double(rd(other + 3)) - c3x_to_double(rd(me + 3));
+			const double yrot = c3x_to_double(rd(me + 0x45)) + 1.5707963;
+			const double fx = std::cos(yrot), fz = std::sin(yrot), len = std::max(1.0, std::hypot(dx, dz));
+			m_car_hit[0] = float(m_cpu->reg_float(3));
+			m_car_hit[1] = float(m_cpu->reg_float(0));
+			m_car_hit[2] = float((dx * fx + dz * fz) / len);
+			m_car_hit[3] = float(std::fabs(dx * fz - dz * fx) / len);
+			++m_car_hits;
+			if (std::getenv("WORLDHOOK_LOG")) std::fprintf(stderr, "World CARHIT frame %llu speed %.1f turn %+.3f long %+.2f lat %.2f\n",
+				(unsigned long long)m_frame_count, m_car_hit[0], m_car_hit[1], m_car_hit[2], m_car_hit[3]);
+		}
+		else if (pc == wall_pc)
+		{
+			++m_obj_hits[2];
+			if (std::getenv("WORLDHOOK_LOG")) std::fprintf(stderr, "World WALLHIT frame %llu sound %u\n", (unsigned long long)m_frame_count, m_cpu->reg(10));
+		}
+		else if (pc == object_pc)
+		{
+			const uint32_t car = m_cpu->reg(8), obj = m_cpu->reg(9);
+			if (!player_addr || car != m_ram0[player_addr] || !car) return false;
+			for (int k = 0; k < 8; ++k)
+				if (m_hit_obj[k] == obj && m_frame_count - m_hit_frame[k] < 40) { m_hit_frame[k] = m_frame_count; return false; }
+			m_hit_obj[m_hit_next] = obj; m_hit_frame[m_hit_next] = m_frame_count; m_hit_next = (m_hit_next + 1) & 7;
+			const uint32_t id = rd(obj + 0xf), type = id & 0xf0, sub = id & 0xf;
+			if (type == 0x60) return false;
+			if (type == 0x50) m_obj_hits[sub == 3 ? 0 : 3]++; // roadkill
+			else if (type == 0x30 || type == 0x70) m_obj_hits[1]++;
+			else if (type == 0x20) m_obj_hits[sub == 1 ? 0 : 1]++;
+			else m_obj_hits[4]++;
+			if (std::getenv("WORLDHOOK_LOG")) std::fprintf(stderr, "World OBJECTHIT frame %llu id %04X\n", (unsigned long long)m_frame_count, id);
+		}
+		return false;
+	};
+}
+
 void MidVUnit::setup_idle_hooks()
 {
 	for (uint32_t &h : m_cpu->hook_pc) h = ~0u;

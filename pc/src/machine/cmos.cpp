@@ -39,6 +39,46 @@ void fix_checksum(std::vector<uint32_t> &nv)
 
 bool checksum_ok(const std::vector<uint32_t> &nv) { return get(nv, ADJ_CHECKSUM) == checksum(nv); }
 
+uint32_t get_world(const std::vector<uint32_t> &nv, int index)
+{
+	const size_t b = size_t(index) * 4;
+	return b + 3 < nv.size() ? nv[b + 3] : 0;
+}
+
+static uint32_t world_checksum(const std::vector<uint32_t> &nv)
+{
+	uint32_t sum = 0;
+	for (int i = 0; i <= 46; ++i) sum += get_world(nv, i);
+	// Revision 1.3 still includes its erased entry 47 (0xffffffff) in the sum.
+	if (get_world(nv, 0) == 0x13 && get_world(nv, 47) == 0xffffffffu) --sum;
+	return sum;
+}
+
+void fix_world_checksum(std::vector<uint32_t> &nv)
+{
+	const size_t b = size_t(ADJ_CHECKSUM) * 4;
+	if (b + 3 >= nv.size()) return;
+	const uint32_t sum = world_checksum(nv);
+	nv[b] = sum >> 24; nv[b + 1] = sum >> 16;
+	nv[b + 2] = sum >> 8; nv[b + 3] = sum;
+}
+
+bool world_checksum_ok(const std::vector<uint32_t> &nv)
+{
+	return get_world(nv, ADJ_CHECKSUM) == world_checksum(nv);
+}
+
+void set_world(std::vector<uint32_t> &nv, int index, uint32_t value)
+{
+	const size_t b = size_t(index) * 4;
+	if (index <= 0 || index > 47 || b + 3 >= nv.size()) return;
+	nv[b] = value >> 24;
+	nv[b + 1] = value >> 16;
+	nv[b + 2] = value >> 8;
+	nv[b + 3] = value;
+	fix_world_checksum(nv);
+}
+
 const std::vector<AdjInfo> &adjustments()
 {
 	// index, label, help, kind, min, max, step, default (limits and defaults are the game's own VADJTAB)

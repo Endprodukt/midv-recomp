@@ -35,6 +35,7 @@ struct VideoSettings
 	bool replace_textures = true;             // draw textures from textures/replace when a matching file exists
 	int aa = 0;                               // 0 off, 1..3 FXAA light/normal/strong
 	bool smooth_output = true;                // linear scaling of the final image
+	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)
 	bool hide_mouse = true;                   // no mouse pointer over the game (it is shown while the options menu is open)
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
 
@@ -130,6 +131,7 @@ struct Settings
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
+	int rubberband_usa = 100, rubberband_world = 100;
 	bool steady_cadence = true; // give the emulated CPU what a game frame still needs before its vblank (no third vblank per picture)
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
 
@@ -139,6 +141,8 @@ struct Settings
 	FfbSettings ffb;
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off
+	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec;
+	std::map<int, int> adjustments_usa, adjustments_world;
 
 	Settings();
 	void reset_controls_to_defaults();
@@ -164,7 +168,6 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-bool is_default_nvram_name(const std::string &name);
 
 // list of actions (from actions.def)
 struct ActionInfo { const char *id, *label, *def_key, *def_pad, *group; };

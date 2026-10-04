@@ -1,19 +1,17 @@
-Cruis'n USA for Windows
-=======================
+Cruis'n USA and Cruis'n World for Windows
+========================================
 
 PC port by Endprodukt, 2026.  https://github.com/Endprodukt/cruisin-usa-pc
 
 What you need
-  * crusnusa.zip - the MAME ROM set of Cruis'n USA. It is NOT included. The first start asks where it is; you can also
-    set it later in the launcher (Home > ROM zip), or simply put the zip next to the program.
+  * crusnusa.zip for USA and crusnwld.zip for World. ROM sets are NOT included. Choose each zip under Home in the launcher.
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
 
 Start
-  Run cruisn_usa.exe. The launcher opens: PLAY starts the game, SAVE writes the settings, QUIT leaves.
-  Settings are kept in cruisn.ini, high scores and operator settings in cruisn_usa.nv. Both are created next to the
-  program at the first start. The first start also asks whether you want a shortcut on the desktop; nothing is put there
-  without asking.
-  To skip the launcher turn off "Show this launcher at startup" (hold Shift while starting to get it back).
+  Run Cruis'n Launcher.exe to choose USA or World. Cruis'n USA.exe and Cruis'n World.exe start their respective game directly.
+  Settings are shared in cruisn.ini. Every USA and World ROM revision has its own calibrated CMOS save in nvram/.
+  At first start the program can create a matching desktop shortcut if you ask for it.
+  For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 
 Keys in the game (defaults)
   5 coin, 1 start, Left / Right steer, Left Ctrl accelerate, Left Alt brake, Z X C V gears (Up / Down with the sequential

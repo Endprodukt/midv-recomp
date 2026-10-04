@@ -16,6 +16,7 @@
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
 #include "../machine/default_world_nvram.h"
+#include "../machine/nvram_manager.h"
 #include "../outputs/outputs.h"
 #include "../platform/monitors.h"
 #include "../video/png_io.h"
@@ -49,6 +50,8 @@ struct Launcher
 	int focus_req = 1;
 	bool dirty = false;
 	bool quit = false, play = false;
+	bool settings_world = false;
+	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
 	// game settings (the save file's adjustments)
@@ -70,11 +73,29 @@ struct Launcher
 
 	Launcher(Settings &st, const std::string &p, InputHub &h, Controls &c) : s(st), ini_path(p), hub(h), ctl(c)
 	{
+		settings_world = s.version.rfind("world-", 0) == 0;
+		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
 	}
 };
 
 void nv_save(struct Launcher &L);
+void prepare_selected_nvram(Launcher &L);
+
+void game_selector(Launcher &L)
+{
+	if (L.in_game) return;
+	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world))
+	{
+		nv_save(L); L.settings_world = false; L.nv_loaded = false; prepare_selected_nvram(L);
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Cruis'n World", L.settings_world))
+	{
+		nv_save(L); L.settings_world = true; L.nv_loaded = false; prepare_selected_nvram(L);
+	}
+	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
+}
 
 // ---- helpers -------------------------------------------------------------------------------------------
 
@@ -147,21 +168,16 @@ void page_home(Launcher &L)
 		for (int i = 0; i < 7; i++) if (version == (world ? world_ids[i] : usa_versions[i])) vi = i;
 		if (world)
 		{
-			if (combo(L, "Version", vi, world_versions)) version = world_ids[vi];
+			if (combo(L, "Version", vi, world_versions)) { nv_save(L); version = world_ids[vi]; L.nv_loaded = false; L.settings_world = true; prepare_selected_nvram(L); }
 		}
-		else if (combo(L, "Version", vi, usa_versions)) version = usa_versions[vi];
+		else if (combo(L, "Version", vi, usa_versions)) { nv_save(L); version = usa_versions[vi]; L.nv_loaded = false; L.settings_world = false; prepare_selected_nvram(L); }
 		ImGui::PopID();
 	}
 	ImGui::SeparatorText("Startup");
-	char nv[256];
-	std::snprintf(nv, sizeof(nv), "%s", L.s.nvram.c_str());
-	ImGui::SetNextItemWidth(-140);
-	if (edited(L, ImGui::InputText("Custom save file (CMOS)", nv, sizeof(nv)))) L.s.nvram = nv;
-	help("Default saves are separate for USA and every World revision. A custom path is used for either Play button.");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
 	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. Both games start with pre-calibrated controls.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
-	help("Turn off to start the game directly. Hold Shift while starting, or pass --launcher, to open it again.");
+	help("Cruis'n Launcher always opens here. The USA and World executables start directly when this is off; hold Shift to open the launcher.");
 
 }
 
@@ -170,11 +186,15 @@ void page_video(Launcher &L)
 	VideoSettings &v = L.s.video;
 	ImGui::SeparatorText("Renderer");
 	static const char *const rend[] = {"CPU (software rasterizer)", "OpenGL 4.5", "Vulkan 1.1"};
-	int r = int(v.renderer);
-	if (combo(L, "Renderer", r, rend)) v.renderer = Renderer(r);
+	int r = int(L.in_game ? L.pending_renderer : v.renderer);
+	if (combo(L, "Renderer", r, rend))
+	{
+		if (L.in_game) L.pending_renderer = Renderer(r);
+		else v.renderer = Renderer(r);
+	}
 	help("OpenGL and Vulkan render on the GPU at the internal resolution below. The CPU renderer is the exact reference "
 	     "rasterizer, always at the original 512x400.");
-	if (v.renderer == Renderer::Vulkan && !vulkan_available()) ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "vulkan-1.dll not found: the game falls back to OpenGL.");
+	if (Renderer(r) == Renderer::Vulkan && !vulkan_available()) ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "vulkan-1.dll not found: the game falls back to OpenGL.");
 
 	ImGui::SeparatorText("Window");
 	static const char *const modes[] = {"Window", "Borderless window", "Fullscreen (borderless, desktop resolution)"};
@@ -223,7 +243,7 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Image");
-	bool gpu = v.renderer != Renderer::Cpu;
+	bool gpu = Renderer(r) != Renderer::Cpu;
 	ImGui::BeginDisabled(!gpu);
 	int sc = v.internal_scale;
 	ImGui::SetNextItemWidth(300);
@@ -247,6 +267,9 @@ void page_video(Launcher &L)
 	     "F3 cycles the mode in game.");
 	edited(L, ImGui::Checkbox("Smooth scaling to the window", &v.smooth_output));
 	edited(L, ImGui::Checkbox("Hide the mouse pointer over the game", &v.hide_mouse));
+	edited(L, ImGui::Checkbox("Clean sky pictures (Cruis'n World)", &v.clean_sky));
+	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
+	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
 	edited(L, ImGui::Checkbox("Integer scaling", &v.integer_scale));
 	edited(L, ImGui::Checkbox("Display sync (smoothest)", &v.display_sync));
 	help("The arcade board draws 57.9 pictures per second, which fits no PC display: with VSync a picture is shown twice about twice a second, "
@@ -283,8 +306,7 @@ void page_video(Launcher &L)
 		for (int i = 0; i < 8; i++) if (steps[i] == v.draw_distance) cur = i;
 		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
 		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
-		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");
-	}
+		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");	}
 
 	ImGui::SeparatorText("Widescreen");
 	ImGui::BeginDisabled(!gpu);
@@ -292,8 +314,7 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 	help("With the aspect ratio set to 16:9 or 21:9 the 3D view is widened instead of stretched: the game's culling is extended and the "
 	     "image gets extra room left and right (about +86 px at 16:9, 192 px at 21:9 on the arcade's 512). "
-	     "Takes effect at the next start of the game. Needs the OpenGL or Vulkan renderer.");
-	ImGui::BeginDisabled(!gpu);
+	     "Takes effect at the next start of the game. Needs the OpenGL or Vulkan renderer.");	ImGui::BeginDisabled(!gpu);
 	static const char *const huds[] = {"Centre (4:3)", "Screen edges", "25% towards the edges", "50% towards the edges", "75% towards the edges"};
 	int h = int(v.hud);
 	if (combo(L, "HUD placement", h, huds)) v.hud = HudPlacement(h);
@@ -750,21 +771,81 @@ void page_controls(Launcher &L)
 
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
+std::string selected_nv_path(const Launcher &L)
+{
+	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	return exe_relative(default_nvram_for_version(version));
+}
+
+void prepare_selected_nvram(Launcher &L)
+{
+	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
+		L.status = "Could not prepare this version's save in nvram/.";
+}
+
+const std::vector<cmos::AdjInfo> &world_adjustments()
+{
+	using A = cmos::AdjInfo;
+	static const std::vector<A> t = {
+		{26, "Free play", "No coins needed.", A::OnOff, 0, 1, 1, 1},
+		{27, "First place awards free race", "", A::OnOff, 0, 1, 1, 1},
+		{29, "Start time bonus", "Initial race time: 60 to 90 seconds.", A::StartTime, 0, 6, 1, 3},
+		{30, "Checkpoint bonus time", "Seconds per checkpoint.", A::Number, 10, 25, 1, 20},
+		{31, "Attract mode sound", "", A::OnOff, 0, 1, 1, 0},
+		{32, "High score entry", "", A::OnOff, 0, 1, 1, 1},
+		{33, "Minimum volume level", "The game's scale is 0 to 11; the CMOS stores it in 0 to 100 units.", A::Volume, 0, 100, 1, 100},
+		{35, "Speed units", "", A::Speed, 0, 1, 1, 0},
+		{36, "Show roadkill", "", A::OnOff, 0, 1, 1, 1},
+		{37, "Show ending", "", A::OnOff, 0, 1, 1, 1},
+		{38, "Show girls", "", A::OnOff, 0, 1, 1, 1},
+		{40, "Plays to high score reset", "", A::Number, 1000, 25000, 1000, 5000},
+		{28, "Game difficulty", "0 (easy) to 9 (hard).", A::Number, 0, 9, 1, 3},
+		{46, "Max credits", "", A::Credits, 10, 50, 1, 30},
+		{39, "Steering sensitivity", "", A::Number, 0, 5, 1, 3},
+		{47, "Minimum players for free race", "Off, 2, 3 or 4 players.", A::MultiRace, 1, 4, 1, 1},
+		{10, "Left chute units", "Custom pricing: units awarded by the left coin chute.", A::Number, 1, 9, 1, 1},
+		{11, "Right chute units", "Custom pricing: units awarded by the right coin chute.", A::Number, 1, 9, 1, 1},
+		{12, "Center chute units", "Custom pricing: units awarded by the center coin chute.", A::Number, 1, 9, 1, 1},
+		{13, "Fourth chute units", "Custom pricing: units awarded by the fourth coin chute.", A::Number, 1, 9, 1, 1},
+		{14, "Units per credit", "Custom pricing: units needed for one credit.", A::Number, 1, 9, 1, 1},
+		{15, "Units for bonus", "Custom pricing: bonus units threshold; zero disables it.", A::Number, 0, 9, 1, 0},
+		{16, "Minimum units", "Custom pricing: minimum units accepted.", A::Number, 0, 9, 1, 0},
+		{17, "Credits to start", "Custom pricing: credits needed to begin a race.", A::Number, 1, 9, 1, 3},
+		{18, "Credits to continue", "Custom pricing: credits needed to continue.", A::Number, 1, 9, 1, 3},
+		{19, "Show fractional credits", "Custom pricing: show partially earned credits.", A::OnOff, 0, 1, 1, 1},
+		{20, "Left chute counter", "Custom pricing: left coin counter multiplier.", A::Number, 1, 9, 1, 1},
+		{21, "Right chute counter", "Custom pricing: right coin counter multiplier.", A::Number, 1, 9, 1, 1},
+		{22, "Center chute counter", "Custom pricing: center coin counter multiplier.", A::Number, 1, 9, 1, 1},
+		{23, "Fourth chute counter", "Custom pricing: fourth coin counter multiplier.", A::Number, 1, 9, 1, 4},
+		{24, "Use custom pricing", "Selects the custom price table instead of standard pricing.", A::OnOffInverse, 0, 1, 1, 1},
+	};
+	return t;
+}
+
 void nv_load(Launcher &L)
 {
-	std::string path = exe_relative(L.s.nvram);
+	prepare_selected_nvram(L);
+	std::string path = selected_nv_path(L);
 	L.nv_from_default = false;
-	if (!cmos::load_file(path, L.nv) || !cmos::checksum_ok(L.nv))
+	if (!cmos::load_file(path, L.nv) || (L.settings_world ? !cmos::world_checksum_ok(L.nv) : !cmos::checksum_ok(L.nv)))
 	{
 		L.nv.assign(cmos::WORDS, 0xffffffffu);
-		if (L.s.version.rfind("world-", 0) == 0)
-			fill_world_default_nvram(L.nv, L.s.version);
+		if (L.settings_world)
+			fill_world_default_nvram(L.nv, L.s.version_world);
 		else
 		{
 			for (const NvPair &p : kDefaultNvram) if (p.index < L.nv.size()) L.nv[p.index] = p.value;
 			cmos::set(L.nv, cmos::ADJ_FREE_PLAY, 1);   // same default as MidVUnit::load_default_nvram
 		}
 		L.nv_from_default = true;
+	}
+	const auto &saved = L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa;
+	for (const auto &[index, value] : saved)
+	{
+		if (L.settings_world && L.s.version_world == "world-1.3" && index == 47) continue;
+		if (L.settings_world) cmos::set_world(L.nv, index, uint32_t(value));
+		else cmos::set(L.nv, index, uint32_t(value));
 	}
 	L.nv_loaded = true;
 	L.nv_dirty = false;
@@ -773,22 +854,25 @@ void nv_load(Launcher &L)
 void nv_save(Launcher &L)
 {
 	if (!L.nv_loaded || !L.nv_dirty) return;
-	cmos::fix_checksum(L.nv);
-	L.status = cmos::save_file(exe_relative(L.s.nvram), L.nv) ? "Game settings written to the save file." : "Could not write the save file.";
-	L.nv_dirty = false;
-	L.nv_from_default = false;
+	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	const bool ok = prepare_version_nvram(L.s, version, selected_nv_path(L));
+	const bool config_ok = ok && L.s.save(L.ini_path);
+	L.status = config_ok ? "Game settings written to this version's save." : "Could not write the game settings.";
+	if (config_ok) { L.nv_dirty = false; L.nv_from_default = false; L.dirty = false; }
 }
 
 void page_game(Launcher &L)
 {
+	game_selector(L);
 	if (!L.nv_loaded) nv_load(L);
 	ImGui::SeparatorText("Opponents");
 	{
 		static const int steps[] = {0, 25, 50, 100, 150};
 		static const char *const names[] = {"None (no rubber banding)", "25%", "Reduced (50%)", "Original (100%)", "Stronger (150%)"};
 		int cur = 3;
-		for (int i = 0; i < 5; i++) if (steps[i] == L.s.rubberband) cur = i;
-		if (combo(L, "Rubber banding", cur, names)) L.s.rubberband = steps[cur];
+		int &rubberband = L.settings_world ? L.s.rubberband_world : L.s.rubberband_usa;
+		for (int i = 0; i < 5; i++) if (steps[i] == rubberband) cur = i;
+		if (combo(L, "Rubber banding", cur, names)) rubberband = steps[cur];
 		help("The game gives the opponents more engine power when they are behind you (at least +20 %, up to +40 %, more the longer you lead) and "
 		     "less when they are ahead. This scales that boost; the random power surges and the driving AI stay as they are. Takes effect at the next start.");
 	}
@@ -797,10 +881,13 @@ void page_game(Launcher &L)
 	                   "service menu. They take effect at the next start. The control calibration is fixed and not listed.");
 	if (L.nv_from_default) ImGui::TextDisabled("No save file yet (or it was rejected): showing the factory values; the file is created when you apply.");
 	ImGui::Spacing();
-	for (const cmos::AdjInfo &a : cmos::adjustments())
+	const auto &adjustments = L.settings_world ? world_adjustments() : cmos::adjustments();
+	for (const cmos::AdjInfo &a : adjustments)
 	{
+		if (L.settings_world && L.s.version_world == "world-1.3" && a.index == 47) continue;
+		if (L.settings_world && a.index == 10) ImGui::SeparatorText("Custom pricing");
 		ImGui::PushID(a.index);
-		int v = int(cmos::get(L.nv, a.index));
+		int v = int(L.settings_world ? cmos::get_world(L.nv, a.index) : cmos::get(L.nv, a.index));
 		v = std::clamp(v, a.min, a.max);
 		int nvv = v;
 		ImGui::SetNextItemWidth(260);
@@ -810,6 +897,12 @@ void page_game(Launcher &L)
 		{
 			bool on = v != 0;
 			if (ImGui::Checkbox(a.label, &on)) nvv = on ? 1 : 0;
+			break;
+		}
+		case cmos::AdjInfo::OnOffInverse:
+		{
+			bool on = v == 0;
+			if (ImGui::Checkbox(a.label, &on)) nvv = on ? 0 : 1;
 			break;
 		}
 		case cmos::AdjInfo::Speed:
@@ -830,6 +923,24 @@ void page_game(Launcher &L)
 			if (ImGui::SliderInt(a.label, &nvv, a.min, a.max, fmt)) {}
 			break;
 		}
+		case cmos::AdjInfo::Volume:
+		{
+			int shown = std::clamp(int(std::lround(v * 11.0 / 100.0)), 0, 11);
+			if (ImGui::SliderInt(a.label, &shown, 0, 11)) nvv = int(std::lround(shown * 100.0 / 11.0));
+			break;
+		}
+		case cmos::AdjInfo::MultiRace:
+		{
+			static const char *const choices[] = {"Off", "2 players", "3 players", "4 players"};
+			int chosen = std::clamp(v - 1, 0, 3);
+			if (ImGui::BeginCombo(a.label, choices[chosen]))
+			{
+				for (int i = 0; i < 4; ++i)
+					if (ImGui::Selectable(choices[i], i == chosen)) nvv = i + 1;
+				ImGui::EndCombo();
+			}
+			break;
+		}
 		default:
 			if (a.step > 1)
 			{
@@ -840,16 +951,23 @@ void page_game(Launcher &L)
 			break;
 		}
 		if (a.help && *a.help) help(a.help);
-		if (nvv != v) { cmos::set(L.nv, a.index, uint32_t(nvv)); L.nv_dirty = true; L.dirty = true; }
+		if (nvv != v) {
+			if (L.settings_world) { cmos::set_world(L.nv, a.index, uint32_t(nvv)); L.s.adjustments_world[a.index] = nvv; }
+			else { cmos::set(L.nv, a.index, uint32_t(nvv)); L.s.adjustments_usa[a.index] = nvv; }
+			L.nv_dirty = true; L.dirty = true;
+		}
 		ImGui::PopID();
 	}
 	ImGui::Spacing();
 	if (ImGui::Button("Restore factory values"))
-		for (const cmos::AdjInfo &a : cmos::adjustments()) { cmos::set(L.nv, a.index, uint32_t(a.def)); L.nv_dirty = true; L.dirty = true; }
+		for (const cmos::AdjInfo &a : adjustments) {
+			if (L.settings_world) { cmos::set_world(L.nv, a.index, uint32_t(a.def)); L.s.adjustments_world[a.index] = a.def; }
+			else { cmos::set(L.nv, a.index, uint32_t(a.def)); L.s.adjustments_usa[a.index] = a.def; }
+			L.nv_dirty = true; L.dirty = true;
+		}
 	ImGui::SameLine();
-	if (ImGui::Button("Apply to save file")) { nv_save(L); }
-	ImGui::SameLine();
-	ImGui::TextDisabled("(also written when you press Play or Save settings)");
+	if (L.nv_dirty) nv_save(L);
+	ImGui::TextDisabled("Changes are written to this version's file in nvram/ immediately.");
 	if (!L.status.empty()) ImGui::TextDisabled("%s", L.status.c_str());
 }
 
@@ -872,8 +990,9 @@ const Coinage kCoinage[] = {
 
 bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const char *off, const char *tip)
 {
+	uint16_t &dsw = L.settings_world ? L.s.dsw_world : L.s.dsw_usa;
 	// the switch reads 0 when "On": the bit set means the named 'off' state
-	bool isset = (L.s.dsw & bit) != 0;
+	bool isset = (dsw & bit) != 0;
 	int idx = isset ? 0 : 1;       // 0 = off-name, 1 = on-name
 	const char *items[2] = {off, on};
 	bool ch = false;
@@ -883,7 +1002,7 @@ bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const
 		for (int i = 0; i < 2; i++)
 			if (ImGui::Selectable(items[i], i == idx))
 			{
-				if (i == 0) L.s.dsw |= bit; else L.s.dsw &= uint16_t(~bit);
+				if (i == 0) dsw |= bit; else dsw &= uint16_t(~bit);
 				ch = true;
 			}
 		ImGui::EndCombo();
@@ -894,30 +1013,44 @@ bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const
 
 void page_dip(Launcher &L)
 {
+	game_selector(L);
+	uint16_t &dsw = L.settings_world ? L.s.dsw_world : L.s.dsw_usa;
 	ImGui::TextWrapped("The cabinet's DIP switch blocks SW2 (operator) and SW3 (coinage), as listed by the game's driver. "
 	                   "Changes apply at the next start.");
 	ImGui::SeparatorText("SW2");
-	dip_bit(L, "Link status", 0x0001, "Slave", "Master", "Dual-cabinet link role (link play is not implemented yet).");
+	if (L.settings_world)
+	{
+		static const char *const link_names[] = {"1", "2", "3", "4"};
+		int link = dsw & 0x0003;
+		if (combo(L, "Link number", link, link_names)) dsw = uint16_t((dsw & ~0x0003) | link);
+	}
+	else dip_bit(L, "Link status", 0x0001, "Slave", "Master", "Dual-cabinet link role (link play is not implemented yet).");
 	dip_bit(L, "Linking", 0x0004, "On", "Off", "");
-	dip_bit(L, "Freeze", 0x0010, "On", "Off", "");
-	dip_bit(L, "Cabinet", 0x0020, "Upright", "Sitdown", "Sitdown enables the seat / motion related screens.");
-	dip_bit(L, "Motion", 0x0040, "Off", "On", "Enable motion platform (the game then tests the motion hardware at boot).");
+	if (L.settings_world)
+	{
+		static const char *const counts[] = {"2", "3", "4"};
+		int count = (dsw & 0x0018) == 0x0010 ? 1 : (dsw & 0x0018) == 0x0018 ? 2 : 0;
+		if (combo(L, "Games linked", count, counts)) dsw = uint16_t((dsw & ~0x0018) | (count == 0 ? 0x0008 : count == 1 ? 0x0010 : 0x0018));
+	}
+	else dip_bit(L, "Freeze", 0x0010, "On", "Off", "");
+	dip_bit(L, "Cabinet", 0x0020, "Sitdown", "Upright", "Sitdown enables the seat / motion related screens.");
+	if (!L.settings_world) dip_bit(L, "Motion", 0x0040, "Off", "On", "Enable motion platform (the game then tests the motion hardware at boot).");
 	dip_bit(L, "Service mode", 0x0080, "Service", "Normal", "");
 	ImGui::SeparatorText("SW3");
 	dip_bit(L, "Coin counters", 0x0100, "2", "1", "");
-	uint16_t coin = L.s.dsw & 0xfe00;
+	uint16_t coin = dsw & 0xfe00;
 	const char *curname = "Custom";
 	for (const Coinage &c : kCoinage) if (c.value == coin) curname = c.name;
 	ImGui::SetNextItemWidth(220);
 	if (ImGui::BeginCombo("Coinage", curname))
 	{
 		for (const Coinage &c : kCoinage)
-			if (ImGui::Selectable(c.name, c.value == coin)) { L.s.dsw = uint16_t((L.s.dsw & ~0xfe00) | c.value); L.dirty = true; }
+			if (ImGui::Selectable(c.name, c.value == coin)) { dsw = uint16_t((dsw & ~0xfe00) | c.value); L.dirty = true; }
 		ImGui::EndCombo();
 	}
 	ImGui::Spacing();
-	ImGui::Text("DSW = 0x%04X", L.s.dsw);
-	if (ImGui::Button("Defaults")) { L.s.dsw = 0xf9bf; L.dirty = true; }
+	ImGui::Text("DSW = 0x%04X", dsw);
+	if (ImGui::Button("Defaults")) { dsw = L.settings_world ? 0xf9ec : 0xf9bf; L.dirty = true; }
 }
 
 // ---- outputs / network -------------------------------------------------------------------------------------------
@@ -1109,7 +1242,12 @@ void choose_game(Launcher &L, bool world, HWND hwnd)
 	}
 	L.s.rom = path;
 	L.s.version = world ? L.s.version_world : L.s.version_usa;
-	if (is_default_nvram_name(L.s.nvram)) L.s.nvram = default_nvram_for_version(L.s.version);
+	L.s.nvram = default_nvram_for_version(L.s.version);
+	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
+	{
+		L.status = "Could not prepare this version's save in nvram/.";
+		return;
+	}
 	L.play = true;
 }
 
@@ -1264,6 +1402,7 @@ void GameMenu::close()
 	if (!m_impl || !m_open) return;
 	m_open = false;
 	end_capture(m_impl->L);
+	m_impl->L.s.video.renderer = m_impl->L.pending_renderer;
 	if (m_impl->L.dirty) { m_impl->L.s.save(m_impl->L.ini_path); m_impl->L.dirty = false; }
 }
 
@@ -1329,16 +1468,6 @@ bool browse_rom(void *owner_hwnd, std::string &path)
 	}
 	path = file;
 	return true;
-}
-
-bool create_default_save(const std::string &path)
-{
-	if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
-	std::vector<uint32_t> nv(cmos::WORDS, 0xffffffffu);
-	for (const NvPair &p : kDefaultNvram) if (p.index < nv.size()) nv[p.index] = p.value;
-	cmos::set(nv, cmos::ADJ_FREE_PLAY, 1);   // same default as MidVUnit::load_default_nvram
-	cmos::fix_checksum(nv);
-	return cmos::save_file(path, nv);
 }
 
 static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
@@ -1497,6 +1626,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 
 	g_launcher_tab = nullptr;
 	if (!in_game) nv_save(L);
+	else settings.video.renderer = L.pending_renderer;
 	if (L.dirty || L.play) L.s.save(L.ini_path);
 	if (logo) glDeleteTextures(1, &logo);
 	if (backdrop) glDeleteTextures(1, &backdrop);

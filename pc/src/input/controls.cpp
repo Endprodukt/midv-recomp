@@ -581,7 +581,7 @@ Controls::~Controls()
 	delete m_fx;
 }
 
-void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry)
+void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 {
 	// WHLCTLZ byte: signed force, the game limits it to +/-126
 	float f = float(int8_t(motor)) / 126.0f;
@@ -600,7 +600,9 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry)
 		std::lock_guard<std::mutex> lk(m_fx->mtx);
 		m_fx->invert = c.invert ? -1.0f : 1.0f;
 		m_fx->synth.configure(cfg);
-		m_fx->synth.frame(telemetry ? *telemetry : Telemetry{}, f, m_steer_out);
+		Telemetry sample = telemetry ? *telemetry : Telemetry{};
+		sample.world = world;
+		m_fx->synth.frame(sample, f, m_steer_out);
 		extra = m_fx->vibration;
 	}
 	else

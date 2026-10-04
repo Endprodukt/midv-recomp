@@ -8,7 +8,7 @@ class Splash
 public:
 	~Splash() { hide(); }
 	// covers the client area of `game` with the picture (resource BACKGROUND, cropped to fit) and a caption
-	void show(HWND game, const char *caption);
+	void show(HWND game, const char *caption, bool world = false);
 	void hide();
 	bool shown() const { return m_wnd != nullptr; }
 

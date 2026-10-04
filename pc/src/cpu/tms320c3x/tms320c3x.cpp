@@ -200,6 +200,7 @@ void tms320c3x_device::reset()
 	IREG(TMR_IF) |= m_irq_state & 0x0f;
 	m_primary_bus_control = 0x000010f8;
 	m_delayed = m_irq_pending = m_is_idling = m_is_lopower = false;
+	m_jit_flush = true;
 }
 
 float tms320c3x_device::fp_to_float(uint32_t floatdata)
@@ -291,6 +292,7 @@ void tms320c3x_device::set_input(int inputnum, int state)
 int tms320c3x_device::run(int cycles)
 {
 	m_icount = cycles;
+	if (m_jit_flush && m_jit_mem) jit_flush();
 	check_irqs();
 
 	if (m_is_idling)
@@ -334,6 +336,39 @@ int tms320c3x_device::run(int cycles)
 			trace_last = m_pc;
 			if (trace_step) trace_step();
 		}
+#ifndef C3X_PROFILE
+		else if (jit_enabled && m_pc < kJitSpan && !m_is_lopower)
+		{
+			uint32_t bi = m_jit_mem ? m_jit_index[m_pc] : 0;
+			if (bi == 0)
+			{
+				bi = jit_compile(m_pc);
+				if (m_jit_mem) m_jit_index[m_pc] = bi;
+				jit_compiled++;
+			}
+			if (bi != kJitNone)
+			{
+				const JitBlock *b = &m_jit_blocks[bi];
+				// a repeat block that ends inside this block (it was compiled without it, or with another one): compile it again
+				if ((IREG(TMR_ST) & RMFLAG) && uint32_t(IREG(TMR_RE) - m_pc) < uint32_t(b->count - 1))
+				{
+					bi = jit_compile(m_pc);
+					m_jit_index[m_pc] = bi;
+					b = bi != kJitNone ? &m_jit_blocks[bi] : nullptr;
+				}
+				if (b && m_icount >= b->count)
+				{
+					if (std::memcmp(b->source, b->words, size_t(b->count) * 4) == 0)
+					{
+						jit_blocks_run++; jit_insts_run += b->count;
+						b->code(this);
+						continue;
+					}
+					m_jit_index[m_pc] = 0;   // the code there has changed: compile it again at the next visit
+				}
+			}
+		}
+#endif
 		execute_one();
 	}
 	return cycles - m_icount;

@@ -7,6 +7,7 @@
 struct Telemetry
 {
 	bool valid = false;          // in a race with a player car
+	bool world = false;          // World telemetry uses a different car layout
 	float speed = 0;             // CARSPEED, game units (pix / 16 ms)
 	float skid = 0;              // 0..1
 	float throttle = 0;          // 0..1

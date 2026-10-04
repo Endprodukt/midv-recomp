@@ -55,7 +55,7 @@ public:
 	// ---- force feedback / rumble ------------------------------------------------------------------
 	// start (or restart) the motor on the right device; returns a status text for the UI
 	std::string ffb_start(HWND game_window);
-	void ffb_update(uint8_t motor_byte, const struct Telemetry *telemetry = nullptr);   // call every emulated frame with the wheel latch
+	void ffb_update(uint8_t motor_byte, const struct Telemetry *telemetry = nullptr, bool world = false);   // call every emulated frame with the wheel latch
 	void ffb_stop();
 	bool ffb_detect_direction(HWND owner, bool &invert_out, std::string &msg);   // wheel must be free to move
 	const std::string &ffb_status() const { return m_ffb_status; }

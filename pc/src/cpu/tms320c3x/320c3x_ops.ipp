@@ -78,7 +78,9 @@ void tms320c3x_device::illegal(uint32_t op)
 void tms320c3x_device::unimplemented(uint32_t op)
 {
 	if (trace_jumps) trace_dump(120);
-	fatalerror("Unimplemented op @ %06X: %08X (tbl=%03X)\n", m_pc - 1, op, op >> 21);
+	if (!crashed) std::fprintf(stderr, "Unimplemented op @ %06X: %08X (tbl=%03X)\n", m_pc - 1, op, op >> 21);
+	crashed = true;   // (MAME ends here; the machine resets the board, as the watchdog would)
+	m_icount = 0;
 }
 
 

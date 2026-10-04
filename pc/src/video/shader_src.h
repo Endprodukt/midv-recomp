@@ -129,8 +129,19 @@ void main()
 		if (vp.y < ymin - 0.5 || vp.y >= ymax + 0.5) discard;
 		// the added border takes span and texture coordinates from the nearest row / column inside the polygon: extrapolating
 		// the edges would reach texels outside the polygon's part of the texture page (stray colours along the seams)
-		if (!scan(P, T, clamp(vp.y, ymin, ymax - 1e-3), false, xl, xr, tl, tr)) discard;
-		if (vp.x < xl - 0.5 || vp.x >= xr + 0.5) discard;
+		bool hit = scan(P, T, clamp(vp.y, ymin, ymax - 1e-3), false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+		if (!hit)
+		{
+			// The border above only grows the first and last row and the ends of every row. A slanted, nearly horizontal edge
+			// (the thin strips a distant road is made of: one pixel high, a hundred wide) gets nothing from that: half a pixel
+			// sideways is a hundredth of a pixel in height, and between two such strips a hairline of the background shows
+			// (blue lines across the road in Cruis'n World's Hawaii). So a point also belongs to the polygon when the row
+			// half a pixel above or below it covers it; it takes that row's texture coordinate.
+			float ya = clamp(vp.y - 0.5, ymin, ymax - 1e-3), yb = clamp(vp.y + 0.5, ymin, ymax - 1e-3);
+			hit = scan(P, T, ya, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+			if (!hit) hit = scan(P, T, yb, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+		}
+		if (!hit) discard;
 	}
 	else
 	{

@@ -14,7 +14,6 @@ enum class LauncherResult { Play, Quit };
 // "Open" dialog for crusnusa.zip; false when cancelled
 bool browse_rom(void *owner_hwnd, std::string &path);
 // writes the factory save file (CMOS) when there is none at `path`
-bool create_default_save(const std::string &path);
 
 // The same pages inside the running game (the pause menu): drawn over the game's picture with the game's OpenGL context,
 // the settings object is the one the game uses, so what the game reads every frame (bindings, force feedback strengths)

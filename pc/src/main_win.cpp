@@ -26,6 +26,8 @@
 #include "platform/stall_watch.h"
 #include "platform/vblank_clock.h"
 #include "machine/midvunit.h"
+#include "machine/cmos.h"
+#include "machine/nvram_manager.h"
 #include "machine/telemetry.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
@@ -195,15 +197,15 @@ std::string arg_value(const std::string &a, const char *key)
 	return a.substr(p, e == std::string::npos ? e : e - p);
 }
 
-// "Cruis'n USA.lnk" on the user's desktop, pointing at this program (asked for once, at the first start)
-bool create_desktop_shortcut()
+// Shortcut to the executable that is actually running, including its own icon.
+bool create_desktop_shortcut(const char *name)
 {
 	char exe[MAX_PATH], desk[MAX_PATH];
 	GetModuleFileNameA(nullptr, exe, MAX_PATH);
 	if (FAILED(SHGetFolderPathA(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) return false;
 	std::string dir = exe;
 	dir = dir.substr(0, dir.find_last_of("\\/"));
-	const std::string lnk = std::string(desk) + "\\Cruis'n USA.lnk";
+	const std::string lnk = std::string(desk) + "\\" + name + ".lnk";
 	const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
 	bool ok = false;
 	IShellLinkA *link = nullptr;
@@ -212,7 +214,7 @@ bool create_desktop_shortcut()
 		link->SetPath(exe);
 		link->SetWorkingDirectory(dir.c_str());
 		link->SetIconLocation(exe, 0);
-		link->SetDescription("Cruis'n USA for Windows");
+		link->SetDescription(name);
 		IPersistFile *file = nullptr;
 		if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&file))) && file)
 		{
@@ -239,6 +241,9 @@ std::string exe_dir()
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 {
+#ifndef CRUISN_APP_KIND
+#define CRUISN_APP_KIND 0
+#endif
 	// real pixels on every monitor, before any window exists: otherwise Windows reports a scaled display smaller than it is (a 4K TV
 	// at 200 % as 1920 x 1080) and stretches the picture. Per monitor, because a TV often has another scaling than the desktop.
 	using SetDpiCtx = BOOL(WINAPI *)(HANDLE);
@@ -256,6 +261,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 
 	Settings S;
 	S.load(ini);
+	if (CRUISN_APP_KIND == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
+	if (CRUISN_APP_KIND == 2) { S.version = S.version_world; S.rom = S.rom_world; }
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
@@ -308,9 +315,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
 	const bool world_requested = S.version.rfind("world-", 0) == 0;
 
-	// ---- launcher (skippable): setting, --play, Shift held at start, or --launcher
-	bool want_launcher = S.show_launcher;
-	if (a.find("--play") != std::string::npos || !shot.empty() || autoplay) want_launcher = false;
+	// ---- the launcher executable always opens Home; game executables use the startup toggle or Shift
+	bool want_launcher = CRUISN_APP_KIND == 0 || S.show_launcher;
+	if (CRUISN_APP_KIND != 0 && (a.find("--play") != std::string::npos || !shot.empty() || autoplay)) want_launcher = false;
 	if (a.find("--launcher") != std::string::npos || (GetAsyncKeyState(VK_SHIFT) & 0x8000)) want_launcher = true;
 
 	const bool scripted = !shot.empty() || autoplay || a.find("--save-ini") != std::string::npos || a.find("--list-devices") != std::string::npos;
@@ -318,31 +325,34 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	{
 		// The very first start (no configuration yet): create the configuration and the save file next to the program, so that
 		// both exist and point there, and ask for the one thing that cannot be shipped: the game's ROM set.
-		if (S.rom.empty())
+		if (S.rom.empty() && !world_requested)
 			for (const char *guess : {"crusnusa.zip", "roms/crusnusa.zip", "roms\\crusnusa.zip"})
 				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = S.rom_usa = guess; break; }
-		if (first_start && !world_requested)
+		if (first_start)
 		{
-			create_default_save(exe_relative(S.nvram));
 			S.save(ini);
 		}
 		const bool rom_ok = !S.rom.empty() && GetFileAttributesA(exe_relative(S.rom).c_str()) != INVALID_FILE_ATTRIBUTES;
-		if (!rom_ok && (first_start || !want_launcher))
+		if (!rom_ok && !want_launcher)
 		{
+			const bool need_world = S.version.rfind("world-", 0) == 0;
 			const int r = MessageBoxA(nullptr,
-			    "Welcome to Cruis'n USA for Windows.\n\n"
-			    "The game itself is not part of this program: it needs the ROM set crusnusa.zip (the MAME set of Cruis'n USA).\n\n"
-			    "Press OK to point to your crusnusa.zip now, or Cancel to do it later in the launcher (Home > ROM zip).",
-			    "Cruis'n USA - ROM set needed", MB_OKCANCEL | MB_ICONINFORMATION);
+			    need_world ? "Cruis'n World needs the crusnwld.zip ROM set. Select it now, or configure it in the launcher."
+			               : "Cruis'n USA needs the crusnusa.zip ROM set. Select it now, or configure it in the launcher.",
+			    need_world ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed", MB_OKCANCEL | MB_ICONINFORMATION);
 			std::string pth;
-			if (r == IDOK && browse_rom(nullptr, pth)) { S.rom = pth; S.save(ini); }
-			want_launcher = true;
+			if (r == IDOK && browse_rom(nullptr, pth)) { S.rom = pth; (need_world ? S.rom_world : S.rom_usa) = pth; S.save(ini); }
+			else want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
-		if (first_start && !world_requested &&
-		    MessageBoxA(nullptr, "Would you like a shortcut to Cruis'n USA on your desktop?", "Cruis'n USA - desktop shortcut", MB_YESNO | MB_ICONQUESTION) == IDYES &&
-		    !create_desktop_shortcut())
-			MessageBoxA(nullptr, "The shortcut could not be created.", "Cruis'n USA", MB_OK | MB_ICONWARNING);
+		if (first_start)
+		{
+			const char *shortcut_name = CRUISN_APP_KIND == 2 ? "Cruis'n World" : CRUISN_APP_KIND == 1 ? "Cruis'n USA" : "Cruis'n Launcher";
+			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
+			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
+			    !create_desktop_shortcut(shortcut_name))
+				MessageBoxA(nullptr, "The shortcut could not be created.", shortcut_name, MB_OK | MB_ICONWARNING);
+		}
 	}
 
 	if (a.find("--save-ini") != std::string::npos)      // write the effective configuration and quit (also creates a default file)
@@ -371,15 +381,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
 	}
 	const bool world = S.version.rfind("world-", 0) == 0;
-	if (arg_value(a, "--nvram").empty() && is_default_nvram_name(S.nvram))
-		S.nvram = default_nvram_for_version(S.version);
-	if (world)
-	{
-		S.steady_cadence = false; // USA timing hooks use USA-specific RAM addresses.
-		S.video.widescreen_hack = false;
-		S.video.aspect = AspectMode::Native43;
-		S.dsw = 0xf9ef; // MAME's default World DIP positions, with linking off.
-	}
+	S.dsw = world ? S.dsw_world : S.dsw_usa;
+	S.rubberband = world ? S.rubberband_world : S.rubberband_usa;
+	if (arg_value(a, "--nvram").empty()) S.nvram = default_nvram_for_version(S.version);
+	const bool game_steady_cadence = !world && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
+	auto runtime_video = [&]() {
+		VideoSettings v = S.video;
+		return v;
+	};
 
 	MidVUnit m;
 	std::string err;
@@ -391,20 +400,24 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.rom_patches.draw_distance_pct = S.video.draw_distance;
 	m.rom_patches.rubberband_pct = S.rubberband;
 	m.rom_patches.smooth_frames = S.smooth_frames;
-	m.rom_patches.cruise_leg_rate = S.steady_cadence && arg_value(a, "--steady") != "0";   // (steady_cadence = false: the machine as it is)
+	m.rom_patches.cruise_leg_rate = game_steady_cadence && arg_value(a, "--steady") != "0";   // (steady_cadence = false: the machine as it is)
 	m.cpu_overclock = S.smooth_frames ? 2 : 1;   // a frame per vblank needs the frame's work done within one vblank
 	m.dcs_thread = S.dsp_thread;
-	m.steady_cadence = S.steady_cadence ? 1 : 0;
+	m.steady_cadence = game_steady_cadence ? 1 : 0;
 	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = std::clamp(std::atoi(v.c_str()), 0, 2);
 	if (std::string v = arg_value(a, "--dcs-thread"); !v.empty()) m.dcs_thread = std::atoi(v.c_str());   // -1 auto, 0 off, 1 on
-	m.rom_patches.wide_margin = S.video.renderer == Renderer::Cpu ? 0 : wide_margin_for(S.video);
+	m.rom_patches.wide_margin = S.video.renderer == Renderer::Cpu ? 0 : wide_margin_for(runtime_video());
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
-	if (!m.load_nvram(exe_relative(S.nvram)))
 	{
-		m.load_default_nvram();        // pre-calibrated CMOS for both games, including first start
-		m.save_nvram(exe_relative(S.nvram));
+		// The save of this version is brought up to date (calibration, the launcher's adjustments). A save named on the command
+		// line is only created when it does not exist yet. A save that cannot be written or read is no reason not to play:
+		// the game then runs on the factory values, as it always did.
+		const std::string nvp = exe_relative(S.nvram);
+		if (arg_value(a, "--nvram").empty() || GetFileAttributesA(nvp.c_str()) == INVALID_FILE_ATTRIBUTES)
+			prepare_version_nvram(S, S.version, nvp);
+		if (!m.load_nvram(nvp)) m.load_default_nvram();
 	}
 	m.inputs.dsw = S.dsw;
 
@@ -416,7 +429,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
-	HWND hwnd = CreateWindowA("CruisnPC", world ? "Cruis'n World (PC test)" : "Cruis'n USA (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+	const char *game_title = world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
+	HWND hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);
 	ShowWindow(hwnd, SW_SHOW);
 
@@ -435,7 +449,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// ---- video backend
 	std::unique_ptr<IVideoBackend> video;
 	CpuPresenter cpu;
-	VideoOptions vopt = make_video_options(S.video);
+	VideoOptions vopt = make_video_options(runtime_video());
 	std::string backend_note;
 	if (S.video.renderer != Renderer::Cpu)
 	{
@@ -452,7 +466,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (S.video.renderer == Renderer::Vulkan)
 			{
 				DestroyWindow(hwnd);
-				hwnd = CreateWindowA("CruisnPC", "Cruis'n USA (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+				hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 				apply_window_mode(hwnd, S.video, S.video.window_mode);
 			}
 			auto be = create_gl_backend();
@@ -605,7 +619,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	auto boot_to_attract = [&]() {
 		if (!S.fast_boot) return;
 		Splash splash;
-		if (shot.empty()) splash.show(hwnd, "LOADING ...");
+		if (shot.empty()) splash.show(hwnd, "LOADING ...", world);
 		hook_audio(false);
 		for (int f = 0; f < 6000 && !g_quit; f++)
 		{
@@ -637,7 +651,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
 		}
 	};
-	if (sync_k && fake_hz <= 0) { S.video.vsync = true; vopt = make_video_options(S.video); if (video) video->set_options(vopt); }
+	if (sync_k && fake_hz <= 0) { S.video.vsync = true; vopt = make_video_options(runtime_video()); if (video) video->set_options(vopt); }
 	int sync_fast = 0, sync_passes = 0;
 	double sync_emu_t = 0;     // when the last emulated frame of the display sync was started
 	double sync_last = 0, sync_done = 0;
@@ -666,10 +680,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		else video->set_overlay(nullptr);
 	}
 	g_hide_mouse = S.video.hide_mouse;
+	m.clean_sky = S.video.clean_sky;
 	// settings the menu changed, applied while it is open (the game keeps the margin and aspect it was started with)
 	const VideoOptions vopt_start = vopt;
+	const Renderer renderer_start = S.video.renderer;
 	auto apply_live = [&]() {
-		VideoOptions o = make_video_options(S.video);
+		VideoSettings running_video = runtime_video();
+		running_video.renderer = renderer_start;
+		VideoOptions o = make_video_options(running_video);
 		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
 		if (sync_k && fake_hz <= 0) o.vsync = true;
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; if (video) video->set_options(vopt); else cpu.opt = vopt; }
@@ -678,8 +696,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		audio.set_volume(float(S.audio.volume) / 100.0f);
 		audio.set_latency_ms(S.audio.latency_ms);
 		m.inputs.dsw = S.dsw;
-		m.steady_cadence = S.steady_cadence ? 1 : 0;
+		m.steady_cadence = game_steady_cadence ? 1 : 0;
 		g_hide_mouse = S.video.hide_mouse;
+		m.clean_sky = S.video.clean_sky;
 		static WindowMode shown_mode = S.video.window_mode;
 		if (S.video.window_mode != shown_mode)
 		{
@@ -802,6 +821,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (choice == 2)
 			{
 				m.save_nvram(exe_relative(S.nvram));
+				prepare_version_nvram(S, S.version, exe_relative(S.nvram));
+				m.load_nvram(exe_relative(S.nvram));
 				m.reset();
 				m.inputs.dsw = S.dsw;
 				boot_to_attract();
@@ -827,7 +848,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (g_pressed[VK_F9]) { S.video.smooth_output = !S.video.smooth_output; vchanged = true; }
 		if (vchanged)
 		{
-			vopt = make_video_options(S.video);
+			vopt = make_video_options(runtime_video());
 			if (video) video->set_options(vopt); else cpu.opt = vopt;
 		}
 
@@ -875,7 +896,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				// --track n (0..13): that race is chosen whatever the selection screen shows (testing)
 				static const int test_track = [&] { std::string v = arg_value(a, "--track"); return v.empty() ? -1 : std::atoi(v.c_str()); }();
 				static bool rolling = false;
-				if (test_track >= 0 && !rolling)
+				if (test_track >= 0 && !rolling && !world)   // (USA addresses)
 				{
 					m.ram_poke(0xE664, uint32_t(test_track));   // CHOSEN_RACE
 					Telemetry t;
@@ -887,7 +908,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					Telemetry t;
 					if (m.read_telemetry(t))
 					{
-						if (m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown: the time limit does not end the test
+						if (!world && m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown: the time limit does not end the test
 						const float d = t.dist_to_center;
 						if (d != prev) { dfilt = dfilt * 0.6f + (d - prev) * 0.4f; prev = d; }
 						m.inputs.wheel = uint8_t(std::clamp(128.0f + std::clamp(0.10f * d + 1.2f * dfilt, -100.0f, 100.0f), 16.0f, 240.0f));
@@ -908,7 +929,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			Telemetry tele;
 			const bool tele_ok = m.read_telemetry(tele);
 			// no force while the attract mode runs: the game keeps its wheel servo on there, which is felt as a constant drag
-			controls.ffb_update(m.in_attract() ? uint8_t(0) : m.wheel_motor, tele_ok ? &tele : nullptr);
+			controls.ffb_update(m.in_attract() ? uint8_t(0) : m.wheel_motor, tele_ok ? &tele : nullptr, m.is_world());
 			outputs.update(m.lamps, m.wheel_motor);
 			if (prof.on) { rec.emu += float(pe1 - pe0); rec.ffb += float(perf_now_ms() - pe1); rec.ran++; }
 			next_frame += 1.0 / m.refresh_hz();
@@ -953,7 +974,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (pace_mode && sync_k && video) vblank_clock::wait_next();
 		if (fake_hz > 0) { const double n = now_sec(); wait_until(std::ceil(n * fake_hz + 1e-6) / fake_hz); }
 		if (perf.on && video) perf.gpu(video->last_gpu_ms());
-		if (perf.on) { perf.presented(perf_now_ms() - perf_p0); if (!perf.summary().empty()) SetWindowTextA(hwnd, ("Cruis'n USA (PC) - " + perf.summary()).c_str()); }
+		if (perf.on) { perf.presented(perf_now_ms() - perf_p0); if (!perf.summary().empty()) SetWindowTextA(hwnd, (std::string(game_title) + " - " + perf.summary()).c_str()); }
 		const double pp1 = prof.on ? perf_now_ms() : 0.0;
 		if (sync_k && !sync_clock && !pace_mode)
 		{
@@ -1045,7 +1066,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			char title[256];
 			const char *rn = video ? video->name() : "CPU";
-			std::snprintf(title, sizeof(title), "Cruis'n USA (PC) - %d fps  %s %dx  wheel %02X  %s%s  snd %.0fms  ffb: %s%s%s", fps_n, rn,
+			std::snprintf(title, sizeof(title), "%s - %d fps  %s %dx  wheel %02X  %s%s  snd %.0fms  ffb: %s%s%s", game_title, fps_n, rn,
 			              video ? S.video.internal_scale : 1, m.inputs.wheel, S.video.vsync ? "vsync " : "",
 			              S.video.texture_filter ? "filtered " : "", audio.latency_ms(), controls.ffb_status().c_str(),
 			              backend_note.empty() ? "" : "  ", backend_note.c_str());
@@ -1070,6 +1091,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	outputs.stop();
 	audio.stop();
 	m.save_nvram(exe_relative(S.nvram));
+	prepare_version_nvram(S, S.version, exe_relative(S.nvram));
 	if (video) video->shutdown();
 	hub.shutdown();
 	timeEndPeriod(1);

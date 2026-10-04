@@ -1,4 +1,5 @@
 // Headless test driver: runs N frames and writes a PNG screenshot.
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -66,7 +67,7 @@ int main(int argc, char **argv)
 	MidVUnit m;
 	std::string err;
 	if (!m.load_roms(rom, ver, err)) { fprintf(stderr, "ROM error: %s\n", err.c_str()); return 1; }
-	if (m.is_world()) m.inputs.dsw = 0xf9ef;
+	if (m.is_world()) m.inputs.dsw = 0xf9ec;
 	std::vector<int16_t> pcm; double rate = 0; int blocks = 0;
 	m.on_audio = [&](const int16_t *b, int n, double r) { pcm.insert(pcm.end(), b, b + n); if (rate == 0) rate = r; blocks++; };
 	if (const char *sc = getenv("STEADY")) { m.steady_cadence = atoi(sc); m.rom_patches.cruise_leg_rate = atoi(sc) != 0; }   // (0 = the machine as it is)
@@ -78,6 +79,7 @@ int main(int argc, char **argv)
 	if (const char *dd = getenv("DD")) m.rom_patches.draw_distance_pct = atoi(dd);
 	if (getenv("PCHIST")) m.m_pchist_on = true;
 	if (const char *wm = getenv("WM")) m.rom_patches.wide_margin = atoi(wm);
+	if (getenv("WM") && getenv("WMPAGE")) m.set_wide_margin(m.rom_patches.wide_margin);   // (also the machine's wide page state: what world_shown() reports)
 	if (getenv("NORASTER")) m.skip_raster = true;
 	if (const char *ex = getenv("EXPORT")) { TexRepl::Config tc; tc.dump = true; tc.dump_dir = ex; tc.variants = getenv("EXPORTVAR") != nullptr; m.texrepl.configure(tc); }
 	if (const char *rp = getenv("REPLACE"))
@@ -93,11 +95,34 @@ int main(int argc, char **argv)
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
-	if (m.is_world()) { m.steady_cadence = 0; m.auto_overclock = false; }
+	if (m.is_world()) m.steady_cadence = 0;   // (USA's cadence code reads USA addresses)
+	m.fixed_clock = true;   // test runs repeat exactly
+	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
+	m.clean_sky = getenv("CLEANSKY") != nullptr;
+	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM
 	m.reset();
+	// The C31 return stack is in on-chip RAM, so use the machine memory map.
+	if (getenv("CALLWATCH") || (getenv("WORLDTRACK") && ver == "world-2.4"))
+	{
+		const uint32_t pc = getenv("CALLWATCH") ? uint32_t(strtoul(getenv("CALLWATCH"), nullptr, 16)) : ~0u;
+		const int track = getenv("WORLDTRACK") && ver == "world-2.4" ? atoi(getenv("WORLDTRACK")) : -1;
+		auto previous = m.cpu_debug().on_hook;
+		m.cpu_debug().hook_pc[15] = pc;
+		if (track >= 0) { m.cpu_debug().hook_pc[14] = 0x6A81; m.cpu_debug().hook_pc[13] = 0x7FD6; m.cpu_debug().hook_pc[12] = 0x7A6F; }
+		m.cpu_debug().refresh_hooks();
+		m.cpu_debug().on_hook = [&m, pc, track, previous]() {
+			if (track >= 0 && m.frames() > 1400 && (m.cpu_pc() == 0x6A81 || m.cpu_pc() == 0x7FD6 || m.cpu_pc() == 0x7A6F)) { fprintf(stderr, "WORLDTRACK pc=%X was=%u selected %d at frame %llu\n", m.cpu_pc(), m.ram_peek(0xEBE6), track, (unsigned long long)m.frames()); m.ram_poke(0xEBE6, uint32_t(track)); }
+			if (m.cpu_pc() == pc)
+			{
+				const uint32_t sp = m.cpu_debug().reg(20);
+				fprintf(stderr, "CALLWATCH f%llu pc=%06X caller=%06X ar0=%06X ar1=%06X ar2=%06X r0=%08X ar4=%06X ar5=%06X ar7=%06X\n", (unsigned long long)m.frames(), pc, m.ram_peek(sp), m.cpu_debug().reg(8), m.cpu_debug().reg(9), m.cpu_debug().reg(10), m.cpu_debug().reg(0), m.cpu_debug().reg(12), m.cpu_debug().reg(13), m.cpu_debug().reg(15));
+			}
+			return previous ? previous() : false;
+		};
+	}
 	if (!loadnv.empty() && !m.load_nvram(loadnv)) { fprintf(stderr, "Cannot load CMOS: %s\n", loadnv.c_str()); return 1; }
 	if (getenv("DEFAULT_NV")) m.load_default_nvram();
-	if (const char *adj = getenv("ADJ")) { int idx, val, n = 0; const char *q = adj; while (sscanf(q, "%d=%d%n", &idx, &val, &n) == 2) { cmos::set(m.nvram(), idx, uint32_t(val)); q += n; if (*q == ',') q++; } }
+	if (const char *adj = getenv("ADJ")) { int idx, val, n = 0; const char *q = adj; while (sscanf(q, "%d=%d%n", &idx, &val, &n) == 2) { if (m.is_world()) cmos::set_world(m.nvram(), idx, uint32_t(val)); else cmos::set(m.nvram(), idx, uint32_t(val)); q += n; if (*q == ',') q++; } }
 	if (!makenv.empty()) { run_auto_setup(m); m.save_nvram(makenv); fprintf(stderr, "saved %s\n", makenv.c_str()); return 0; }
 	const auto wall0 = std::chrono::steady_clock::now();
 	SampleProfiler prof;
@@ -142,7 +167,7 @@ int main(int argc, char **argv)
 				m.inputs.wheel = uint8_t(std::clamp(128.0f + u, 16.0f, 240.0f));
 				const int thr = getenv("AP_THROTTLE") ? atoi(getenv("AP_THROTTLE")) : 255;
 				m.inputs.accel = uint8_t(std::fabs(d) > 700.0f ? std::min(120, thr) : thr);
-				if (m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown
+				if (!m.is_world() && m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown (a USA address)
 				if (getenv("AP_LOG") && ++pilot_frames % atoi(getenv("AP_LOG")) == 0)
 					fprintf(stderr, "AP f%d spd=%.0f dist=%.0f wheel=%d onroad=%X mode=%X race=%u%c", f, t.speed, d, m.inputs.wheel, t.onroad, m.ram_word(0xC8F5), m.ram_word(0xE664), 10);
 			}
@@ -212,14 +237,43 @@ int main(int argc, char **argv)
 					fprintf(stderr, "SPWATCH: SP %06X -> %06X by the instruction at %06X (mode %X)%c", lastsp, sp, lastpc, mp->ram_word(0xC8F5), 10);
 					c->trace_dump(80);
 				}
-				static bool done2 = false; static uint32_t vec[12] = {};
+				// STEPLOG=<lo hex>,<hi hex>,<from frame> (with SPWATCH): every instruction executed in that address range, with registers
+				static const char *const sl = getenv("STEPLOG");
+				if (sl)
+				{
+					static uint32_t lo = 0, hi = 0; static uint64_t from = 0; static int n = 0;
+					if (!hi) { unsigned long long ff = 0; sscanf(sl, "%x,%x,%llu", &lo, &hi, &ff); from = ff; }
+					const uint32_t pc = c->pc();
+					if (pc >= lo && pc <= hi && mp->frames() >= from && n < 400)
+					{
+						n++;
+						fprintf(stderr, "STEP f%llu %06X  R0=%08X AR0=%06X AR2=%06X AR3=%06X AR4=%06X AR5=%06X RC=%X ST=%X DP=%X%c", (unsigned long long)mp->frames(), pc, c->reg(0), c->reg(8), c->reg(10), c->reg(11), c->reg(12), c->reg(13), c->reg(27), c->reg(21), c->reg(16), 10);
+					}
+				}
+				// MEMWATCH=<hex address>[,<from frame>] (with SPWATCH): every change of that RAM word, with the instruction that made it
+				static const uint32_t mw_addr = getenv("MEMWATCH") ? uint32_t(strtoul(getenv("MEMWATCH"), nullptr, 16)) : 0;
+				static const uint64_t mw_from = getenv("MEMWATCH") && strchr(getenv("MEMWATCH"), ',') ? strtoull(strchr(getenv("MEMWATCH"), ',') + 1, nullptr, 10) : 0;
+				static uint32_t mw_val = 0; static int mw_n = 0;
+				if (mw_addr && mp->frames() >= mw_from)
+				{
+					const uint32_t v = mp->ram_peek(mw_addr);
+					if (v != mw_val && mw_n < 40)
+					{
+						mw_n++;
+						fprintf(stderr, "MEMWATCH f%llu RAM[%X] %08X -> %08X by the instruction at %06X  AR4=%06X AR5=%06X AR7=%06X SP=%06X%c", (unsigned long long)mp->frames(), mw_addr, mw_val, v, lastpc, c->reg(12), c->reg(13), c->reg(15), c->reg(20), 10);
+						if (getenv("MEMWATCH_DUMP")) c->trace_dump(atoi(getenv("MEMWATCH_DUMP")));
+					}
+					mw_val = v;
+				}
+				static bool done2 = false; static uint32_t vec[12] = {}; static int vec_reports = 0;
 				if (!done2 && (mp->ram_word(0xC8F5) & 0xf) != 1 && mp->ram_word(0xC8F5) != 0xFFFFFFFFu)
 					for (uint32_t k = 0; k < 12; k++)
 					{
 						const uint32_t v = mp->ram_word(k);
 						if (vec[k] && v != vec[k])
 						{
-							done2 = true;
+							done2 = ++vec_reports >= (getenv("VECWATCH_N") ? atoi(getenv("VECWATCH_N")) : 1);   // (VECWATCH_N: report that many changes)
+							vec[k] = v;
 							fprintf(stderr, "VECWATCH: RAM[%X] %08X -> %08X by the instruction at %06X (frame mode %X)%c", k, vec[k], v, lastpc, mp->ram_word(0xC8F5), 10);
 							c->trace_dump(60);
 							break;
@@ -287,13 +341,81 @@ int main(int argc, char **argv)
 		{ static bool once = false; if (!once && m.quads_last_frame > 50) { once = true; fprintf(stderr, "first 3D frame: %d\n", f); } }
 		if (getenv("VSTAT") && f % 500 == 0) { fprintf(stderr, "f%d vram r/w %llu/%llu pal %llu tex %llu quads %llu\n", f, (unsigned long long)m.stat_vram_reads, (unsigned long long)m.stat_vram_writes, (unsigned long long)m.stat_pal_writes, (unsigned long long)m.stat_tex_writes, (unsigned long long)m.quads_last_frame); }
 		if (getenv("ROTLOG")) { Telemetry t; if (m.read_telemetry(t) && f >= atoi(getenv("ROTLOG"))) fprintf(stderr, "R %d wheel=%d spd=%.1f turn=%.3f yrot=%.4f vrot=%.4f drot=%.4f rot=%.4f xl=%.3f zl=%.3f\n", f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, t.over_rot, t.x_lean, t.z_lean); }
+		if (const char *wr = getenv("WORLDROAD"); wr && ver == "world-2.4" && f >= atoi(wr))
+		{   // WORLDROAD=<from frame>: the World 2.4 road streamer per frame (player's road piece, loaded range, look-ahead)
+			const uint32_t car = m.ram_peek(0xEE0E), rd = car && car != 0xDEADBEEFu ? m.ram_peek(car + 0x50) : 0;
+			const uint32_t piece = rd && rd != 0xDEADBEEFu ? m.ram_peek(rd + 0x1B) & 0xffff : 0xffff;
+			// (contact: the road piece numbers of the objects found under the car's five points)
+			char contact[64] = ""; int cn = 0;
+			for (int k = 0; k < 5 && car && car != 0xDEADBEEFu; k++)
+			{
+				const uint32_t o = m.ram_peek(car + 0x21 + uint32_t(k) * 6);
+				cn += std::snprintf(contact + cn, sizeof(contact) - size_t(cn), "%s%d", k ? "/" : "", o && o != 0xDEADBEEFu ? int(m.ram_peek(o + 0x1B) & 0xffff) : -1);
+			}
+			fprintf(stderr, "WORLDROAD f%d mode=%X piece=%u contact=%s behind(road)=%u behind(obj)=%u ahead=%u loaded=%u/%u keep=%u+%u look=%u quads=%llu\n", f, m.ram_peek(0xEBE2), piece, contact,
+			        m.ram_peek(0xD582), m.ram_peek(0xD583), m.ram_peek(0xD584), m.ram_peek(0xD581), m.ram_peek(0xD59F), m.ram_peek(0xD586), m.ram_peek(0xD585), m.ram_peek(0xD58C), (unsigned long long)m.quads_last_frame);
+		}
+		if (const char *pk = getenv("PEEKLOG"))
+		{   // PEEKLOG=every,addr,addr,...: RAM words (hex addresses) every n frames
+			int every = atoi(pk);
+			if (every > 0 && f % every == 0)
+			{
+				fprintf(stderr, "PEEK f%d", f);
+				for (const char *q = strchr(pk, ','); q; q = strchr(q + 1, ','))
+				{
+					const uint32_t a = uint32_t(strtoul(q + 1, nullptr, 16));
+					fprintf(stderr, " %08X", a >= 0xC00000 ? m.rom_word(a - 0xC00000) : m.ram_peek(a));   // (0xC00000 up: the ROM)
+				}
+				fprintf(stderr, "%c", 10);
+			}
+		}
+		if (getenv("WORLDSTATE") && ver == "world-2.4" && f >= 1500 && f % 10 == 0)
+		{
+			const uint32_t car = m.ram_peek(0xEE0E);
+			fprintf(stderr, "WORLDSTATE f%d mode=%X flags=%X car=%X speed=%.2f road=%X contact=%X phase=%X/%X motor=%d cam=%08X,%08X,%08X\n", f, m.ram_peek(0xEBE2), m.ram_peek(0xEBE3), car, c3x_to_double(m.ram_peek(car + 0x42)), m.ram_peek(car + 0x21), m.ram_peek(car + 0x3b), m.ram_peek(0xF090), m.ram_peek(0xF096), int8_t(m.wheel_motor), m.ram_peek(0xD4B7), m.ram_peek(0xD4B8), m.ram_peek(0xD4B9));
+		}
+		if (const char *wo = getenv("WORLDOBJ"))
+		{   // WORLDOBJ=<frame>,<frame>,...: the object ids on World 2.4's active list (D50B) at those frames, with their counts
+			for (const char *q = wo; q && *q; q = strchr(q, ',') ? strchr(q, ',') + 1 : nullptr)
+				if (atoi(q) == f)
+				{
+					std::map<uint32_t, int> ids; int n = 0;
+					for (uint32_t o = m.ram_peek(0xD50B); o && o != 0xDEADBEEFu && n < 6000; o = m.ram_peek(o), n++) ids[m.ram_peek(o + 0xF) & 0xffff]++;
+					fprintf(stderr, "WORLDOBJ f%d mode=%X flags=%X wide-view=%d objects=%d:", f, m.ram_peek(0xEBE2), m.ram_peek(0xEBE3), int(m.world_shown()), n);
+					for (const auto &[id, c] : ids) fprintf(stderr, " %04X x%d", id, c);
+					fprintf(stderr, "%c", 10);
+				}
+		}
+		if (const char *pw = getenv("PIXWHY"))
+		{   // PIXWHY=<x>,<y>,<frame>: which polygon, texel and palette colour make that pixel (CPU rasterizer), for eight frames
+			int x = 0, y = 0, fr = 0;
+			if (sscanf(pw, "%d,%d,%d", &x, &y, &fr) == 3) { const bool on = f >= fr && f < fr + 8; m.dbg_px = on ? x : -1; m.dbg_py = on ? y : -1; }
+		}
+		if (const char *tl = getenv("TLOG"))
+		{   // TLOG=<every>[,<from>]: everything the force feedback reads, and what it makes of it (to compare the two games)
+			static FfbModern fx; static float osum = 0; static int on = 0;
+			static const int every = atoi(tl), from = strchr(tl, ',') ? atoi(strchr(tl, ',') + 1) : 0;
+			Telemetry t; const bool ok = m.read_telemetry(t);
+			fx.frame(ok ? t : Telemetry{}, 0.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
+			for (int k = 0; k < 4; k++) { osum += fx.step(1.0 / 232.0); on++; }
+			if (ok && every > 0 && f >= from && f % every == 0)
+			{
+				fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f over=%+.4f slip=%+.4f skid=%.2f trac=%.2f thr=%.2f brk=%.2f rpm=%.1f gear=%d on=%X d2c=%+.0f rf=%.2f of=%.2f air=%d%d spin=%d bump=%d wreck=%d yv=%+.1f/%+.1f/%+.1f/%+.1f/%+.1f dy=%.1f/%.1f xl=%+.3f zl=%+.3f hits=%u/%u/%u/%u/%u car=%u out=%+.3f vib=%.2f%c",
+				        f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, t.over_rot, fx.slip(), t.skid, t.traction, t.throttle, t.brake, t.rpm, t.gear, t.onroad, t.dist_to_center,
+				        t.road_friction, t.offroad_friction, t.air_front, t.air_rear, t.spin, t.bump, t.wreck, t.susp_yv[0], t.susp_yv[1], t.susp_yv[2], t.susp_yv[3], t.susp_yv[4], t.susp_dy[1], t.susp_dy[3],
+				        t.x_lean, t.z_lean, t.hits_light, t.hits_object, t.hits_wall, t.hits_animal, t.hits_hard, t.car_hits, osum / float(std::max(1, on)), fx.vibration(), 10);
+				osum = 0; on = 0;
+			}
+		}
 		if (getenv("FFBTEST"))
 		{
 			static FfbModern fx; static float mx = 0, sum2 = 0, sum1 = 0; static int n = 0, kicks = 0;
 			Telemetry t; bool ok = m.read_telemetry(t);
-			fx.frame(ok ? t : Telemetry{}, 0.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
+			Telemetry sample = ok ? t : Telemetry{};
+			sample.world = m.is_world();
+			fx.frame(sample, float(int8_t(m.in_attract() ? uint8_t(0) : m.wheel_motor)) / 126.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
 			for (int k = 0; k < 4; k++) { float o = fx.step(1.0 / 232.0); mx = std::max(mx, std::fabs(o)); sum2 += o * o; sum1 += o; n++; }
-			if (f % atoi(getenv("FFBTEST")) == 0 && ok) { fprintf(stderr, "FFB f%d wheel=%d spd=%.0f slip=%.3f onroad=%X mean=%+.2f max=%.2f rms=%.3f vib=%.2f\n", f, m.inputs.wheel, t.speed, fx.slip(), t.onroad, sum1 / std::max(1, n), mx, std::sqrt(sum2 / std::max(1, n)), fx.vibration()); mx = 0; sum2 = 0; sum1 = 0; n = 0; }
+			if (f % atoi(getenv("FFBTEST")) == 0 && (ok || m.is_world())) { fprintf(stderr, "FFB f%d valid=%d wheel=%d motor=%d spd=%.0f slip=%.3f onroad=%X mean=%+.2f max=%.2f rms=%.3f vib=%.2f\n", f, int(ok), m.inputs.wheel, int8_t(m.wheel_motor), t.speed, fx.slip(), t.onroad, sum1 / std::max(1, n), mx, std::sqrt(sum2 / std::max(1, n)), fx.vibration()); mx = 0; sum2 = 0; sum1 = 0; n = 0; }
 			(void)kicks;
 		}
 		if (getenv("SWAPLOG"))
@@ -370,7 +492,7 @@ int main(int argc, char **argv)
 				if (m.page_flips != flips)
 				{
 					const uint32_t mode = m.ram_word(0xC8F5);
-					if ((mode & 0xf) == 4 && (mode & 0x200))
+					if (m.is_world() ? m.world_shown() : ((mode & 0xf) == 4 && (mode & 0x200)))
 					{
 						uint64_t sum = 0;
 						for (int i = 0; i < 0x20000; i++) { sum += h[i]; all[size_t(i)] += h[i]; }
@@ -465,6 +587,13 @@ int main(int argc, char **argv)
 	if (getenv("PROFILE")) prof.stop_and_report(getenv("PROFILE_TOP") ? atoi(getenv("PROFILE_TOP")) : 40);
 	if (getenv("CPUTIME")) fprintf(stderr, "CPUTIME main cpu %.1f ms, dsp %.1f ms over %d frames (%.3f ms/frame)%c", m.perf_cpu_ms, m.perf_dcs_ms, frames, m.perf_cpu_ms / frames, 10);
 	if (getenv("RAMUSE")) m.debug_ram_usage();
+	if (const char *path = getenv("RAMDUMP"))
+	{
+		FILE *file = fopen(path, "wb");
+		if (!file) return 2;
+		for (uint32_t a = 0; a < 0x20000; ++a) { uint32_t v = m.ram_peek(a); fwrite(&v, 4, 1, file); }
+		fclose(file);
+	}
 	if (getenv("CPUTIME"))
 	{
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0).count();

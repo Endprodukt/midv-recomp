@@ -60,13 +60,47 @@ public:
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
 	void ram_poke(uint32_t a, uint32_t v) { if (a < m_ram0.size()) m_ram0[a] = v; else if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) m_ram1[a - 0x400000] = v; }
 	uint32_t ram_peek(uint32_t a) const { return (a >= 0x809000 && a < 0x80A000) ? m_iram_page[a - 0x809000] : a < m_ram0.size() ? m_ram0[a] : (a >= 0x400000 && a - 0x400000 < m_ram1.size()) ? m_ram1[a - 0x400000] : 0xDEADBEEFu; }
-	bool in_attract() const { return (m_ram0[0xC8F5] & 0xf) == 2; }
+	bool in_attract() const
+	{
+		if (!m_world) return (m_ram0[0xC8F5] & 0xf) == 2;
+		const uint32_t flags_addr = m_rom_version == "world-2.5" ? 0xEBDDu :
+		                            m_rom_version == "world-2.4" ? 0xEBE3u :
+		                            m_rom_version == "world-2.3" ? 0xEBE1u :
+		                            m_rom_version == "world-2.0" ? 0xEBBDu :
+		                            m_rom_version == "world-1.9" ? 0xEBBAu :
+		                            m_rom_version == "world-1.7" ? 0xEB9Eu :
+		                            m_rom_version == "world-1.3" ? 0xEE0Au : 0;
+		// The World selection menus have flags 0x20/0x42/0x4a and still drive
+		// the arcade wheel motor. Only the idle attract states 0/0x40 are muted.
+		return flags_addr && (m_ram0[flags_addr] == 0 || m_ram0[flags_addr] == 0x40);
+	}
 	// The 3D world fills the picture: a race, its finish (bonus), the attract mode's demo race, or the garage of the car
 	// selection (a 3D room: the car on the outer lift reaches past the 4:3 picture). Everything else is a menu or a 2D screen
 	// made for the arcade's 4:3 picture (boot, race and transmission selection, initials, continue, high scores, logos).
 	// At the end of a race the road map unfolds over the picture; once it is open the game loads other palettes (the trophy
 	// girls') and sometimes another backdrop behind it, which shows in the margins. From then on: 4:3 with black bars.
-	bool world_shown() const { const uint32_t m = m_ram0[0xC8F5]; return (m & 0xf) == 4 || ((m & 0xf) == 5 && !m_map_full) || ((m & 0xf) == 2 && (m & 0x200)) || m_garage; }
+	bool world_shown() const
+	{
+		if (m_world)
+		{
+			// Cruis'n World: mode (the word before the flags) 2 attract, 3 selection screens and garage, 4 race (from the
+			// drive out of the garage on). A race view is shown in mode 4 and in the attract mode's demo races (flag 2).
+			// The garage of the car selection (the cars on their lifts, see run_frame) is a 3D room and is shown wide as
+			// well, as in USA; the other selection screens are flat pictures made for 4:3.
+			const uint32_t fa = world_flags_addr();
+			if (!fa) return false;
+			const uint32_t mode = m_ram0[fa - 1], flags = m_ram0[fa];
+			return mode == 4 || (mode == 2 && (flags & 0x2u)) || m_garage;
+		}
+		const uint32_t m = m_ram0[0xC8F5]; return (m & 0xf) == 4 || ((m & 0xf) == 5 && !m_map_full) || ((m & 0xf) == 2 && (m & 0x200)) || m_garage;
+	}
+	// World's game flags word (the mode word is the one before it), by ROM revision
+	uint32_t world_flags_addr() const
+	{
+		return m_rom_version == "world-2.5" ? 0xEBDDu : m_rom_version == "world-2.4" ? 0xEBE3u : m_rom_version == "world-2.3" ? 0xEBE1u :
+		       m_rom_version == "world-2.0" ? 0xEBBDu : m_rom_version == "world-1.9" ? 0xEBBAu : m_rom_version == "world-1.7" ? 0xEB9Eu :
+		       m_rom_version == "world-1.3" ? 0xEE0Au : 0u;
+	}
 	uint32_t m_activehi_addr = 0;          // ACTIVEHI1 / ACTIVEHI in RAM (the object lists' active window), see run_frame
 	bool m_map_full = false;               // the road map of the bonus screen is fully unfolded
 	bool m_garage = false;                 // the car selection is on screen (updated once per frame)   // _MODE == MATTR: the attract mode (nobody is playing)
@@ -74,6 +108,14 @@ public:
 	uint32_t rom_word(uint32_t i) const { return i < m_rom.size() ? m_rom[i] : 0; }
 	uint64_t watchdog_resets = 0;          // times the game's watchdog fired (the main loop hung)
 	bool debug_routines = false;           // print the track's section routines as they are called (headless)
+	// Cruis'n World: single wrong texels in the sky pictures (they are in the ROM: dark blue dots in the clouds, Hawaii) are
+	// replaced by a neighbour when a sky is first drawn. See MidVUnit::sky_cleanup.
+	bool clean_sky = false;
+	uint32_t sky_texels_cleaned = 0;
+	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
+	int dbg_px = -1, dbg_py = -1;
+	uint32_t dbg_tex = ~0u;                // (headless TEXWHY): every write of this texture RAM byte is reported
+	bool fixed_clock = false;              // World's real-time clock reads a fixed time (headless: the game seeds its random numbers from it, runs repeat only this way)
 	bool auto_overclock = true;            // raise the CPU clock while a longer draw distance needs it (see update_clock)
 	int cpu_overclock = 1;                 // 1..4: more main CPU instructions per emulated time (the game's heavy frames finish sooner)
 	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU
@@ -240,6 +282,13 @@ private:
 	std::unique_ptr<Dcs1> m_dcs;
 	int run_cpu(int cycles);
 	void setup_idle_hooks();
+	void setup_world_feedback_hooks();
+	void sky_cleanup(const VQuad &q);
+	struct SortNode { int32_t key; uint32_t obj; };
+	std::vector<SortNode> m_sort_nodes;       // scratch of the object sort hook (World)
+	uint32_t m_world_active_cell = 0;         // World: the word that points to the first object of the active list
+	bool m_sort_wait = false;                 // the list is sorted and the main loop only waits for the page swap
+	std::map<uint32_t, uint64_t> m_sky_sum;   // texture page (first texel) -> checksum of the page after it was cleaned
 	uint32_t m_campos_ptr_addr = 0, m_dgroups_ptr_addr = 0;   // CAMERAPOSI / DGROUPSI (pointers in the code's constant area)
 	bool m_finish_loaded = false;          // the section with this leg's finish line is active (see the section activation hook)
 	bool m_tower_armed = false;            // the bridge tower palette is still the first bridge's (see setup_idle_hooks, (f))
@@ -297,6 +346,7 @@ private:
 	std::vector<int16_t> m_aud_pcm;
 
 	std::vector<uint32_t> m_code_orig;      // pristine first 128K words of the ROM (patches are applied to m_rom at reset)
+	size_t m_world_dd_table_start = 0, m_world_dd_table_words = 0; // World-only extended projection table to clear on reset
 	std::vector<uint32_t> m_ram0, m_ram1;   // 0x000000 / 0x400000, 128K words each
 	std::vector<uint32_t> m_rom;            // maindata, mapped at 0xc00000 (4M words)
 	std::vector<uint32_t> m_nvram;          // 0x2000 words

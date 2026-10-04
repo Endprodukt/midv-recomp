@@ -895,3 +895,22 @@ host a third as fast as this one keeps the cadence.
 6. **The warm-up:** thread creation is the trigger; the warm-up now repeats until the driver no longer reacts: 36 of 36.
    A proof for all cases it is not.
 7. **Weaker hardware:** the CPU first (interpreter, draw distance above 100 %), then fragments on integrated graphics.
+
+## Native blocks for the main CPU (JIT), stage 1 - 4 October 2026
+
+`src/cpu/tms320c3x/tms320c3x_jit.cpp`. Straight runs of instructions are compiled into x86-64 code that sets the program
+counter and the cycle count and calls the interpreter's own handler with the opcode as a constant; the fetch, the table
+lookup and the run loop's checks are gone. Off by default (`jit_enabled`; headless: `JIT=1`), not offered in the program.
+
+What it keeps, by construction and by test: the same instructions in the same number per time slice (a block only runs
+when the slice has room for it), hooks (a block ends before a hooked address), repeat blocks and RPTS (the run loop's
+test is emitted after every instruction), changed code (a block is only run while memory holds the opcodes it was made
+from). USA, track 1, 400 %, 9,000 frames with the autopilot: every telemetry line and every frame log line identical to
+the interpreter's.
+
+What it does not do yet: be faster. 4.27 ms per frame against 4.20: the handlers are the work, and what the blocks save in
+dispatch they spend on their own checks. The gain has to come from stage 2, native code for the frequent instructions
+instead of calls. By the first byte of the opcode (USA, 400 %): 08 (LDI) 18.6 %, 6A (conditional branches) 9.3 %, 04
+(compares) 6.2 %, 01 6.1 %, 09 5.6 %, 0A (multiplies) 5.4 %, 05 (FIX / FLOAT) 5.0 %, 26 and 24 (three-operand float)
+7.0 %, 15 (STI) 3.0 %; about 25 instruction types make 85 %. Each has to produce the interpreter's result and status
+flags bit for bit; the comparison above is the test for every one of them.

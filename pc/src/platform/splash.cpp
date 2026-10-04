@@ -15,6 +15,7 @@ struct Picture
 	std::string caption;
 };
 Picture g_pic;
+bool g_pic_world = false;
 
 void paint(HWND wnd, HDC dc)
 {
@@ -80,13 +81,15 @@ LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 } // namespace
 
-void Splash::show(HWND game, const char *caption)
+void Splash::show(HWND game, const char *caption, bool world)
 {
 	hide();
 	HINSTANCE hi = GetModuleHandleA(nullptr);
-	if (g_pic.w == 0)
+	if (g_pic.w == 0 || g_pic_world != world)
 	{
-		if (HRSRC res = FindResourceA(nullptr, "BACKGROUND", MAKEINTRESOURCEA(10)))   // RT_RCDATA
+		g_pic = Picture{};
+		g_pic_world = world;
+		if (HRSRC res = FindResourceA(nullptr, world ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10)))   // RT_RCDATA
 		{
 			HGLOBAL mem = LoadResource(nullptr, res);
 			const uint8_t *data = mem ? static_cast<const uint8_t *>(LockResource(mem)) : nullptr;
