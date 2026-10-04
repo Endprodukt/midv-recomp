@@ -83,15 +83,16 @@ public:
 	{
 		if (m_world)
 		{
-			// Cruis'n World: mode (the word before the flags) 2 attract, 3 selection screens and garage, 4 race (from the
-			// drive out of the garage on). A race view is shown in mode 4 and in the attract mode's demo races (flag 2).
-			// The car selection's garage is a 3D room, but only as wide as the 4:3 picture: beside it there is nothing, so
-			// it stays 4:3 like the other selection screens, also while the car drives out of it (mode 4 already, see
-			// run_frame).
+			// Cruis'n World: mode (the word before the flags) 2 attract, 3 selection screens and garage, 4 race, 5 and 7 results
+			// and tour map. Mode 4 begins before there is a race to see: the drive out of the garage (a room only as wide as the
+			// 4:3 picture) and, in the tour, the logo of the next track on black; both end when the countdown starts (flag 8).
+			// So the picture is wide in mode 4 with the countdown or the race flag (4) set, and in the attract mode's demo
+			// races (mode 2, flag 2); everything else is the arcade's 4:3 picture between black bars. (Read from the flags
+			// alone: a state looked up once per frame was a frame late and let the wide picture flash when the car is chosen.)
 			const uint32_t fa = world_flags_addr();
 			if (!fa) return false;
 			const uint32_t mode = m_ram0[fa - 1], flags = m_ram0[fa];
-			return (mode == 4 && !m_garage) || (mode == 2 && (flags & 0x2u));
+			return (mode == 4 && (flags & 0xcu)) || (mode == 2 && (flags & 0x2u));
 		}
 		const uint32_t m = m_ram0[0xC8F5]; return (m & 0xf) == 4 || ((m & 0xf) == 5 && !m_map_full) || ((m & 0xf) == 2 && (m & 0x200)) || m_garage;
 	}

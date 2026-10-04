@@ -1629,24 +1629,6 @@ bool MidVUnit::run_frame()
 	}
 	// the map stays open through the initials and the continue screen, until the next race (or the attract mode) starts
 	{ const uint32_t mm = m_ram0[0xC8F5] & 0xf; if (mm == 4 || mm == 2 || mm == 1) m_map_full = false; }
-	if (m_wide && m_world && m_world_active_cell)
-	{
-		// Cruis'n World: the selectable cars have the same object ids as in USA (0x481..0x484) and stay on the active list
-		// until the player's car has driven out of the garage, which is race mode already
-		const uint32_t fa = world_flags_addr();
-		if (fa && m_ram0[fa - 1] == 4 && !(m_ram0[fa] & 0xcu))
-		{
-			uint32_t o = m_ram0[m_world_active_cell];
-			for (int guard = 0; o && guard < 2000 && !m_garage; guard++)
-			{
-				const uint32_t *w = o + 0xF < m_ram0.size() ? &m_ram0[o] : (o >= 0x400000 && o - 0x400000 + 0xF < m_ram1.size()) ? &m_ram1[o - 0x400000] : nullptr;
-				if (!w) break;
-				const uint32_t id = w[0xF] & 0xffff;
-				if (id >= 0x481 && id <= 0x484) m_garage = true;
-				o = w[0];
-			}
-		}
-	}
 	if (m_wide && !m_world && (m_ram0[0xC8F5] & 0xf) == 3)
 		for (uint32_t list = 0x40; list <= 0x41 && !m_garage; list++)
 		{

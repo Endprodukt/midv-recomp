@@ -1065,7 +1065,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			rec.cpu = float(m.perf_cpu_ms - cpu0); rec.dsp = float(m.perf_dcs_ms - dcs0); rec.feed = float(m.perf_feed_ms - feed0) - rec.present;
 			if (rec.feed < 0) rec.feed = 0;
 			rec.quads = uint32_t(m.perf_quads - quads0); rec.draws = uint32_t(m.perf_draws - draws0);
-			rec.mode = m.ram_word(0xC8F5);
+			rec.mode = world ? (m.world_flags_addr() ? ((m.ram_word(m.world_flags_addr() - 1) & 0xf) << 16) | (m.ram_word(m.world_flags_addr()) & 0xffff) : 0u) : m.ram_word(0xC8F5);   // (World: mode << 16 | flags)
 			rec.flips = uint8_t(std::min<uint64_t>(255, m.page_flips - prof_flips)); prof_flips = m.page_flips;
 			rec.clock_q4 = uint8_t(m.clock_q4());
 			rec.late = uint8_t(std::min<uint64_t>(255, m.catchup_fails - prof_late)); prof_late = m.catchup_fails;

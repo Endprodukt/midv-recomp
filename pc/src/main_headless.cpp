@@ -411,6 +411,11 @@ int main(int argc, char **argv)
 				if (*e != 44) break;
 			}
 		}
+		if (getenv("SHOWNLOG") && m.is_world())
+		{   // SHOWNLOG=1 (with WM and WMPAGE): every change of "the picture is shown wide" with the game's mode and flags
+			static int last = -1; const int now = int(m.world_shown());
+			if (now != last) { fprintf(stderr, "SHOWN f%d wide=%d mode=%X flags=%04X%c", f, now, m.ram_peek(m.world_flags_addr() - 1), m.ram_peek(m.world_flags_addr()), 10); last = now; }
+		}
 		if (const char *cd = getenv("CPUDIV"))
 		{   // CPUDIV=<n>,<from>,<to>: the main CPU n times slower in those frames (what a long game frame does to the game)
 			int n = 1, from = 0, to = 0;
