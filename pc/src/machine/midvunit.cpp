@@ -1086,6 +1086,7 @@ void MidVUnit::world_backdrop(VQuad q)
 			}
 			if (x1 < -wide || x0 > 511.0f + wide) break;   // outside the picture: so are the ones after it
 			e.dma[14] = picture(e.dma[14], side);
+			if (clean_sky) sky_cleanup(e);   // (a picture the game itself has not drawn yet)
 			gpu_add_quad(e);
 			below(e);
 		}
