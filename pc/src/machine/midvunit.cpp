@@ -441,6 +441,12 @@ int MidVUnit::run_cpu(int cycles)
 	{
 		PerfTimer pt(perf_cpu_ms);
 		// overclock: the CPU gets m_oc_q4 / 4 times the instructions in the same emulated time
+		if (dbg_cpu_div > 1)
+		{
+			instr_total += uint64_t(m_cpu->run(std::max(1, cycles / dbg_cpu_div)));
+			sync_dcs();
+			return cycles;
+		}
 		const int ran = m_cpu->run(cycles * m_oc_q4 / 4);
 		instr_total += uint64_t(ran);
 		used = std::max(ran * 4 / m_oc_q4, std::min(cycles, ran));

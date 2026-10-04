@@ -387,6 +387,11 @@ int main(int argc, char **argv)
 					fprintf(stderr, "%c", 10);
 				}
 		}
+		if (const char *cd = getenv("CPUDIV"))
+		{   // CPUDIV=<n>,<from>,<to>: the main CPU n times slower in those frames (what a long game frame does to the game)
+			int n = 1, from = 0, to = 0;
+			if (sscanf(cd, "%d,%d,%d", &n, &from, &to) == 3) m.dbg_cpu_div = f >= from && f < to ? n : 1;
+		}
 		if (const char *rl = getenv("RECTLOG")) m.dbg_rects = f >= atoi(rl) && f < atoi(rl) + 2;   // RECTLOG=<frame>: the wide textured quads of two frames and the code that sent them
 		if (const char *pw = getenv("PIXWHY"))
 		{   // PIXWHY=<x>,<y>,<frame>: which polygon, texel and palette colour make that pixel (CPU rasterizer), for eight frames

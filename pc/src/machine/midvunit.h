@@ -119,6 +119,7 @@ public:
 	uint32_t dbg_tex = ~0u;                // (headless TEXWHY): every write of this texture RAM byte is reported
 	bool fixed_clock = false;              // World's real-time clock reads a fixed time (headless: the game seeds its random numbers from it, runs repeat only this way)
 	bool auto_overclock = true;            // raise the CPU clock while a longer draw distance needs it (see update_clock)
+	int dbg_cpu_div = 1;                   // diagnostics (headless CPUDIV): the main CPU gets one n-th of its instructions
 	int cpu_overclock = 1;                 // 1..4: more main CPU instructions per emulated time (the game's heavy frames finish sooner)
 	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU
 	int clock_q4() const { return m_oc_q4; }
