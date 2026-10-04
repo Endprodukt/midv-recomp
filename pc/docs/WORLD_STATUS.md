@@ -109,7 +109,7 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 - `PEEKLOG=<every>,<hex>,...` RAM words, ROM from C00000; `CALLWATCH=<pc>` registers at an address
 - `PIXWHY=<x>,<y>,<frame>` which polygon, texel and palette colour make a pixel; `TEXWHY=<hex texel>` who writes a byte
   of the texture RAM; `WORLDOBJ=<frame>,...` object ids on the active list and whether the view counts as wide
-  (`WM=192 WMPAGE=1`); `RECTLOG=<frame>` the wide textured quads of two frames with the code address; `CPUDIV=<n>,<from>,<to>` the main CPU n times slower in those frames; `BLITNS=<ns>` the drawing time per pixel (off in the headless tool unless given), `BLITLOG=<frame>` pixels and polygons per frame; `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
+  (`WM=192 WMPAGE=1`); `RECTLOG=<frame>` the wide textured quads of two frames with the code address; `CPUDIV=<n>,<from>,<to>` the main CPU n times slower in those frames; `BLITNS=<ns>` the drawing time per pixel (off in the headless tool unless given); `BLITLOG=<frame>` pixels and polygons per frame; `CPUDIV=<n>,<from>,<to>` the main CPU n times slower in those frames; `BLITNS=<ns>` the drawing time per pixel (off in the headless tool unless given), `BLITLOG=<frame>` pixels and polygons per frame; `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
 - the profiling build (`build_prof`, `PCPROF=<prefix>`) works for World: instructions per picture and by address
 - with `SPWATCH=1`: `MEMWATCH=<hex>[,<frame>]` (+ `MEMWATCH_DUMP=<n>`) who writes a word, `STEPLOG=<lo>,<hi>,<frame>`
   single steps, `VECWATCH_N=<n>` changes of the interrupt vectors
