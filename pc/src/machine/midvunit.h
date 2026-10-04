@@ -119,6 +119,11 @@ public:
 	uint32_t dbg_tex = ~0u;                // (headless TEXWHY): every write of this texture RAM byte is reported
 	bool fixed_clock = false;              // World's real-time clock reads a fixed time (headless: the game seeds its random numbers from it, runs repeat only this way)
 	bool auto_overclock = true;            // raise the CPU clock while a longer draw distance needs it (see update_clock)
+	// Cruis'n World: time the board's drawing hardware needs per pixel, in nanoseconds (0 = draws in no time, as MAME does).
+	// See MidVUnit::blit_account.
+	double blit_ns_per_pixel = 0.0;
+	double blit_ns_per_polygon = 0.0;
+	double dbg_blit_pixels = 0; uint64_t dbg_blit_polygons = 0;   // diagnostics (headless BLITLOG): what was given to it since the last report
 	int dbg_cpu_div = 1;                   // diagnostics (headless CPUDIV): the main CPU gets one n-th of its instructions
 	int cpu_overclock = 1;                 // 1..4: more main CPU instructions per emulated time (the game's heavy frames finish sooner)
 	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU
@@ -288,6 +293,8 @@ private:
 	void setup_world_feedback_hooks();
 	void sky_cleanup(const VQuad &q);
 	void world_backdrop(VQuad q);
+	void blit_account(const VQuad &q);
+	uint64_t m_blit_free = 0;                 // emulated time (CPU cycles) at which the drawing hardware has finished what it was given
 	// Cruis'n World's backdrop routine (sky and sea tiles behind the race), see world_backdrop
 	uint32_t m_bd_lo = 0, m_bd_hi = 0;        // its code
 	uint32_t m_bd_base_addr = 0;              // the word with the first sky picture's texture page

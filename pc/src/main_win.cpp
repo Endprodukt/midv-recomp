@@ -404,6 +404,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.cpu_overclock = S.smooth_frames ? 2 : 1;   // a frame per vblank needs the frame's work done within one vblank
 	m.dcs_thread = S.dsp_thread;
 	m.cpu_debug().jit_enabled = S.cpu_jit;
+	m.blit_ns_per_pixel = world ? double(S.world_draw_ns) : 0.0;
 	if (std::string v = arg_value(a, "--jit"); !v.empty()) m.cpu_debug().jit_enabled = v != "0";
 	m.steady_cadence = game_steady_cadence ? 1 : 0;
 	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = std::clamp(std::atoi(v.c_str()), 0, 2);

@@ -91,6 +91,7 @@ int main(int argc, char **argv)
 	}
 	if (const char *rb = getenv("RB")) m.rom_patches.rubberband_pct = atoi(rb);
 	if (const char *oc = getenv("OC")) m.cpu_overclock = atoi(oc);
+	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
 	if (getenv("ROUTINES")) m.debug_routines = true;
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
@@ -386,6 +387,11 @@ int main(int argc, char **argv)
 					for (const auto &[id, c] : ids) fprintf(stderr, " %04X x%d", id, c);
 					fprintf(stderr, "%c", 10);
 				}
+		}
+		if (const char *bl = getenv("BLITLOG"); bl && f >= atoi(bl))
+		{   // BLITLOG=<from frame>: pixels (inside 512 x 400) and polygons given to the drawing hardware per frame
+			fprintf(stderr, "BLIT f%d pixels %.0f polygons %llu%c", f, m.dbg_blit_pixels, (unsigned long long)m.dbg_blit_polygons, 10);
+			m.dbg_blit_pixels = 0; m.dbg_blit_polygons = 0;
 		}
 		if (const char *cd = getenv("CPUDIV"))
 		{   // CPUDIV=<n>,<from>,<to>: the main CPU n times slower in those frames (what a long game frame does to the game)

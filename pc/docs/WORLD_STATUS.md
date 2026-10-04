@@ -64,6 +64,18 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   100 % sorts the list itself instead of by dozens of emulated passes. Main CPU per frame, headless, whole run: 400 %
   4.17 -> 2.54 ms, 100 % 1.60 -> 1.16 ms. The two plain wait loops are skipped as well.
 
+- **Ground missing when the race starts** (every track; also in MAME, not on the cabinet). The car leaves the garage of
+  the car selection for a fixed number of game pictures (51) but drives by the clock. The board's drawing hardware needs
+  time for the garage's pictures (2,000 large polygons, 0.7 to 1 million pixels), and World's main loop waits for it:
+  FIFO_STATUS, 980082h, "FIFO not empty" and "DMA is plotting" (named in VUNIT.EQU of the USA source; World 2.4:
+  556B..5572). MAME answers "idle" always, and so did this program: garage pictures of two vblanks instead of three,
+  the car only two thirds of the way to the road when the garage is taken away, and no ground under the camera for 24
+  vblanks. `MidVUnit::blit_account` gives the drawing a time (pixels inside 512 x 400 times `world_draw_ns`, default
+  50 ns, cruisn.ini `[game]`; 0 = as before) and reports the status during that drive. The car now goes through the door
+  onto the road and the cut is seamless: Hawaii, Australia, Moscow in the window (4:3 and 21:9, 100 % and 400 %).
+  Races and menus are not touched: with one time per pixel the heaviest race pictures (Hawaii, New York) would take
+  three vblanks too, and whether the board does that is not known. Proof of the mechanism: `CPUDIV=3,2300,2700` (longer
+  pictures by a slower CPU) closes the gap as well.
 ## Cruis'n USA at 400 %: where the time goes (not changed)
 
 Track 1, 400 %: 1.89 million instructions per picture (100 %: 0.73 million), 4.0 ms of host time per frame (100 %: 2.0).
@@ -76,7 +88,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 | Problem | What is known |
 | --- | --- |
-| Ground missing for ~24 vblanks when the race starts | Open. The user has checked a cabinet: it does not happen there. Here it happens on every track looked at (Germany, England, France, Florida, China, New York, Hawaii), in 4:3 and wide, at 100 % and 400 %, in World 2.4 and 2.5, with the CPU and the GPU renderer, whether the car is chosen with the pedal or by the timer, and in a build of Codex's untouched state (`refs/backup/codex-wip`): it was never fixed in the code. What happens: the garage's objects are removed in one game frame (2,000 -> 1,250 polygons); from then on the camera moves from the garage camera's place to the race camera's, and that takes 24 vblanks of time, not a number of game frames (with the CPU 16 times slower in that window, `CPUDIV=16,2467,2497`, everything is later but the move still takes 24 vblanks). Until it is over the camera sees the ground in front of the first row of road piece 0, where the game sends no polygon, so the backdrop shows. Twice the CPU clock changes nothing. For the cabinet to show no gap, about 0.4 s must pass there between the removal of the garage and the first race picture; here that game frame takes two vblanks like any other. What takes that time on the board (drawing, sound board, memory) is not known: it needs footage of the cabinet's cut from garage to race, or a measurement. |
 | Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
 | Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
@@ -98,7 +109,7 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 - `PEEKLOG=<every>,<hex>,...` RAM words, ROM from C00000; `CALLWATCH=<pc>` registers at an address
 - `PIXWHY=<x>,<y>,<frame>` which polygon, texel and palette colour make a pixel; `TEXWHY=<hex texel>` who writes a byte
   of the texture RAM; `WORLDOBJ=<frame>,...` object ids on the active list and whether the view counts as wide
-  (`WM=192 WMPAGE=1`); `RECTLOG=<frame>` the wide textured quads of two frames with the code address; `CPUDIV=<n>,<from>,<to>` the main CPU n times slower in those frames; `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
+  (`WM=192 WMPAGE=1`); `RECTLOG=<frame>` the wide textured quads of two frames with the code address; `CPUDIV=<n>,<from>,<to>` the main CPU n times slower in those frames; `BLITNS=<ns>` the drawing time per pixel (off in the headless tool unless given), `BLITLOG=<frame>` pixels and polygons per frame; `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
 - the profiling build (`build_prof`, `PCPROF=<prefix>`) works for World: instructions per picture and by address
 - with `SPWATCH=1`: `MEMWATCH=<hex>[,<frame>]` (+ `MEMWATCH_DUMP=<n>`) who writes a word, `STEPLOG=<lo>,<hi>,<frame>`
   single steps, `VECWATCH_N=<n>` changes of the interrupt vectors

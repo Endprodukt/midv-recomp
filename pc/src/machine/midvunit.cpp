@@ -703,6 +703,13 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	switch (addr)
 	{
 	case 0x980000: return 0;                        // dma queue entries: always 0
+	case 0x980082:                                  // FIFO_STATUS (VUNIT.EQU): 1 FIFO not empty, 2 DMA is plotting
+	{
+		if (!m_world || now_cycles() >= m_blit_free) return 0;
+		// (only while the car drives out of the garage: race mode, neither countdown nor race running. See blit_account.)
+		const uint32_t fa = world_flags_addr();
+		return fa && m_ram0[fa - 1] == 4 && !(m_ram0[fa] & 0xcu) ? 3u : 0u;
+	}
 	case 0x980020: return uint32_t(m_vpos);         // scanline
 	case 0x980040: return m_page_control;
 	case 0x980083: dma_trigger(); return 0;
@@ -927,6 +934,7 @@ void MidVUnit::dma_trigger()
 	{
 		for (int i : {2, 4, 6, 8}) q.dma[i] = uint16_t(q.dma[i] + 203);
 	}
+	if (m_world && (blit_ns_per_pixel > 0 || blit_ns_per_polygon > 0)) blit_account(q);
 	if (dbg_rects && (q.dma[0] & 0x300) == 0x100)
 	{
 		int x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
@@ -952,6 +960,40 @@ void MidVUnit::dma_trigger()
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
+}
+
+// The time the board needs to draw.
+//
+// The V-Unit's drawing hardware takes the polygons from a FIFO and plots them one after the other; FIFO_STATUS (980082h,
+// VUNIT.EQU: bit 0 "FIFO is not empty", bit 1 "DMA is plotting an image") tells the program whether it is still at it.
+// Cruis'n World's main loop waits for both bits before it asks for the page swap (2.4: 556B..5572), so a picture with a
+// lot to draw takes longer than the CPU's own work. MAME answers "idle" always, and so did this program: every picture was
+// drawn in no time. It shows where the game counts in pictures what it moves by time: the car leaves the garage of the car
+// selection for a fixed number of pictures (2,000 polygons each, large ones), driving by the clock. On the board those
+// pictures take three vblanks and the car is through the door and on the road when the garage is taken away; with pictures
+// of two vblanks it has only come two thirds of the way, the garage's floor is gone and for 24 vblanks there is no ground
+// under the camera (seen on every track).
+// The model: a polygon takes its pixels inside the arcade's 512 x 400 picture times blit_ns_per_pixel, one after the
+// other; the status is busy until the last one is done. Pixels in the widescreen margins cost nothing (the board has none).
+// 50 ns is the smallest time with which the garage's pictures take three vblanks on every track (measured: 675,000 to
+// 1,030,000 pixels per garage picture, 320,000 to 765,000 per race picture).
+// The status is reported only during that drive (race mode before the countdown). With one time per pixel the heaviest
+// race pictures (Hawaii, New York) would take three vblanks as well, 2 to 9 % of them; whether the board does that is not
+// known, so races and menus keep the pace they had.
+void MidVUnit::blit_account(const VQuad &q)
+{
+	float x[4], y[4];
+	for (int i = 0; i < 4; i++)
+	{
+		x[i] = std::clamp(float(int16_t(q.dma[2 + i * 2])), 0.0f, 512.0f);
+		y[i] = std::clamp(float(int16_t(q.dma[3 + i * 2])), 0.0f, 400.0f);
+	}
+	float twice = 0;
+	for (int i = 0; i < 4; i++) { const int j = (i + 1) & 3; twice += x[i] * y[j] - x[j] * y[i]; }
+	const double pixels = std::max(1.0, double(std::fabs(twice)) * 0.5);
+	const uint64_t now = now_cycles();
+	m_blit_free = std::max(m_blit_free, now) + uint64_t((pixels * blit_ns_per_pixel + blit_ns_per_polygon) * double(CPU_HZ) * 1e-9 + 0.5);
+	dbg_blit_pixels += pixels; dbg_blit_polygons++;
 }
 
 // Cruis'n World draws what is behind the race as tiles: three 256 x 256 pictures of a six-picture panorama for the sky, placed

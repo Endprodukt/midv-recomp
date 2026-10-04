@@ -213,6 +213,7 @@ bool Settings::load(const std::string &path)
 	r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 	r.boolean("game", "steady_cadence", steady_cadence);
 	r.boolean("game", "cpu_jit", cpu_jit);
+	r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 
 	r.choice("video", "renderer", video.renderer, kRenderer);
 	r.choice("video", "window_mode", video.window_mode, kWindow);
@@ -341,7 +342,8 @@ bool Settings::save(const std::string &path) const
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world
 	  << "\n; sound DSP emulated on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception: the emulated CPU gets the instructions a frame still needs before\n; its vblank, and the legs of Cruise the USA after the first run at the race's frame rate instead of two thirds of it\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
-	  << "\n; experimental: the emulated CPU's instructions compiled to x86 code blocks instead of interpreted one by one\n; (the same results, about a fifth less CPU time in a race)\ncpu_jit = " << b(cpu_jit) << "\n\n";
+	  << "\n; experimental: the emulated CPU's instructions compiled to x86 code blocks instead of interpreted one by one\n; (the same results, about a fifth less CPU time in a race)\ncpu_jit = " << b(cpu_jit)
+	  << "\n; Cruis'n World: time the board's drawing hardware takes per pixel, in nanoseconds. The game waits for it before it shows\n; a picture; without it (0, as in MAME) the car has not left the garage when the race view begins and the ground is missing\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"
 	  << "renderer = " << to_string(video.renderer) << "\nwindow_mode = " << to_string(video.window_mode)

@@ -133,6 +133,7 @@ struct Settings
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
 	int rubberband_usa = 100, rubberband_world = 100;
 	bool steady_cadence = true; // give the emulated CPU what a game frame still needs before its vblank (no third vblank per picture)
+	int world_draw_ns = 50;    // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	bool cpu_jit = false;      // the emulated CPU's instructions as x86 code blocks (tms320c3x_jit.cpp): same results, less time; off until tested widely
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
 
