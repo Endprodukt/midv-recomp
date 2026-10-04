@@ -1120,6 +1120,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	controls.ffb_stop();
 	outputs.stop();
 	audio.stop();
+	if (m.texrepl.active()) m.texrepl.flush(m.texture_ram(), m.palette_rgb());   // the export's pictures still waiting to settle
 	m.save_nvram(exe_relative(S.nvram));
 	prepare_version_nvram(S, S.version, exe_relative(S.nvram));
 	if (video) video->shutdown();

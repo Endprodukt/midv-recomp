@@ -227,7 +227,7 @@ void main()
 		// its larger side scaled to the layer's.
 		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
 		float c0 = float((f_misc.w >> 12) & 0xffu), r0 = float(f_misc.z >> 16);
-		float side = float(((f_misc.w >> 20) & 0xffu) + 1u);
+		float side = float(((f_misc.w >> 20) & 0x1ffu) + 1u);
 		vec4 rc = texture(u_repl, vec3((uv.x - c0) / side, (ry - r0) / side, float((f_misc.w & 0xfffu) - 1u)));
 		if (mode != 0u && rc.a < 0.5) discard;
 		// a texture used as a mask takes the polygon's colour; the replacement gives the shape only

@@ -261,7 +261,8 @@ int TexRepl::load(std::string &log)
 // pictures: the game draws one font in several colours, and the texels are the picture (the first palette colours the
 // export; a replacement stands for every palette). In variants mode a picture is also one palette, and the replacement is
 // looked up by the palette in use, so that every colour of a car can have its own file.
-// A picture is at most 256 rows, a polygon's window: a rectangle that would make it taller starts a picture of its own.
+// A picture is at most 512 rows (a car's set of pictures is taller than the 256 rows of one polygon window): a rectangle
+// that would make it taller starts a picture of its own.
 void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen)
 {
 	const uint64_t key = uint64_t(r.c0) | (uint64_t(r.c1) << 8) | (uint64_t(r.r0) << 16) | (uint64_t(r.r1) << 32);
@@ -274,7 +275,7 @@ void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_
 	for (size_t i : around)
 	{
 		const Rect j = joined(u, m_pics[i].r);
-		if (j.r1 - j.r0 >= 256) continue;
+		if (j.r1 - j.r0 >= 512) continue;
 		u = j;
 		if (into == m_pics.size()) into = i;
 		else

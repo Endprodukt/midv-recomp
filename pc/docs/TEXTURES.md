@@ -34,7 +34,8 @@ game streams a track's textures in over many frames):
 
 A picture that grows after it was written (more of it came into view) is written again under its new name and the old
 file is removed. Rectangles up to 4 texels apart count as one picture (a font's letters are packed with one empty column
-between them). A picture is at most 256 rows.
+between them). A picture is at most 512 rows (a car's set is taller than one polygon window of 256). Pictures still
+waiting to settle when the game is closed are written at that moment.
 
 Only what is drawn is exported: for a complete set, play every track, in every car, through the finish, the initials and
 the tour map. `export_variants = false` gives one file per region of texels in the first palette seen (fewer files; a
