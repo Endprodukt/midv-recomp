@@ -95,6 +95,10 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   very hit. Telemetry now reports a spin only for the value 1 (the car really turns). Mean peak force in the 12 frames
   after a car hit, one autopilot race: 0.47 -> 0.57.
 - **JIT is the default** (`cpu_jit = true`); the interpreter remains as `cpu_jit = false`.
+- **Stutter at the initials screen and at the next track** (GPU): see PERFORMANCE.md, "The polygon pass: shade only
+  what is seen". Applies to both games (OpenGL); the shown picture is bit-identical to before.
+- **Finish in wide** like USA, 4:3 from the open tour map on (`world_shown`, `hud_shown`).
+
 ## Cruis'n USA at 400 %: where the time goes (not changed)
 
 Track 1, 400 %: 1.89 million instructions per picture (100 %: 0.73 million), 4.0 ms of host time per frame (100 %: 2.0).
@@ -108,10 +112,9 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 | Problem | What is known |
 | --- | --- |
 | Landscape cut off in the widescreen margins | Hills end with a vertical edge 80 to 110 pixels left of the 4:3 picture (Japan); sub-objects of the terrain are rejected there. The object rejection hook adds the margin for one routine only. |
-| Stutter when the initials roller comes down and when the next tour stage starts | Reported by the user (fullscreen, 8x, 21:9, 400 %, JIT, wheel). Not reproduced: an autopilot tour with weakened opponents (`--poke`, first place, next stage, initials) shows a new game picture every second refresh throughout and no frame over 20 ms, in the window with the same video settings; the emulated cadence (D4C1) is 2 everywhere. Not covered by that run: exclusive fullscreen on the user's display, the wheel's force feedback. Next: a `--perf` log of a real session. |
-| Hairlines in the road at 8x (Hawaii) | One found in eight frames at the user's settings (8x, FXAA, 21:9, 400 %): two road strips whose edges are rounded to whole pixels separately leave about a quarter of a pixel open, tens of pixels long. Letting flat strips reach further than the half pixel (0.8 or 1.0, both ways or down only) closes it but smears the lane markings, because the strips then overwrite each other's rows (tried 5 October, reverted). A real fix has to fill only what no polygon of the scene covers (a coverage mask over the 3D polygons, then the strips' border where the mask is empty), in both GPU backends. |
+| Stutter when the initials roller comes down and when the next tour stage starts | Found in a `--perf` recording of the user (fullscreen, 8x, 21:9): the polygon pass took 20 to 23 ms there. The graphics card clocks down at our small load, and these scenes shaded several pages of hidden and unseen pixels. The OpenGL backend now shades only what is seen (PERFORMANCE.md, last chapter): initials and logo at most 8 ms in the test run. Still up to 20 ms: the first pictures of the countdown over the new track. To be confirmed by the user. |
 | A dark dot in Hawaii's sky | One texel at game x = 336 in a frame at 8x although the sky clean-up is on; not looked into. |
-| World: wide / 4:3 changes | Wide only in mode 4 with the countdown or race flag (and in demo races). The finish (mode 5) switches to 4:3 at once although the car still rolls; USA keeps wide until the map is open. Not changed. |
+| World: wide / 4:3 changes | Wide in mode 4 with the countdown or race flag, in demo races, and at the finish (mode 5, flag 2) as long as the race scene is drawn, as in USA; 4:3 once the tour map is open (the game then draws the map alone; the sign is the backdrop routine, `m_bd_frame`). The HUD stays at the edges through the finish. The result texts slide in from the page edges while the map unfolds and stand in the map afterwards. |
 | Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
 | Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
