@@ -5,6 +5,10 @@ Background: [WORLD_BOOT.md](WORLD_BOOT.md), [WORLD_DISTANCE.md](WORLD_DISTANCE.m
 
 ## State (4 October 2026)
 
+Where the program is: every build copies the three programs and the documents to `pc/release/` (played here: cruisn.ini,
+nvram/ and textures/ stay) and to `pc/release CLEAN/` (only what is handed out). `pc/build/bin/Release/` keeps the
+development tools and test output. Both folders are ignored by git.
+
 Works: all seven revisions boot; 2.4 plays (CPU, OpenGL, Vulkan), sound, per-version saves, launcher with separate
 USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) with the HUD at the edges.
 

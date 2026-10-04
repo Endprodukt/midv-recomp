@@ -59,16 +59,22 @@ set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "Cruis'n Launcher")
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 
-# Every build puts the program into two places: bin/<config>/ (with the development tools, symbols and whatever the tests
-# leave there) and bin/<config>/RELEASE CLEAN/, which holds only what is handed out: the program and its documents.
-set(RELEASE_CLEAN "$<TARGET_FILE_DIR:cruisn_launcher>/RELEASE CLEAN")
-foreach(game IN ITEMS launcher usa world)
-add_custom_command(TARGET cruisn_${game} POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${RELEASE_CLEAN}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${RELEASE_CLEAN}/"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${RELEASE_CLEAN}/"
-  VERBATIM)
-endforeach()
+# Every build of the program also puts it into two folders beside the sources:
+#   release/        the program as it is played here: the three programs and the documents; cruisn.ini, nvram/ and
+#                   whatever else the program writes stay (nothing but the programs and documents is overwritten)
+#   release CLEAN/  only what is handed out: the three programs and the documents, nothing else
+# bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
+if(NOT C3X_PROFILE)
+  foreach(dir IN ITEMS "release" "release CLEAN")
+    foreach(game IN ITEMS launcher usa world)
+      add_custom_command(TARGET cruisn_${game} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/${dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${CMAKE_SOURCE_DIR}/${dir}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${CMAKE_SOURCE_DIR}/${dir}/"
+        VERBATIM)
+    endforeach()
+  endforeach()
+endif()
 
 add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp)
 target_include_directories(cpu_adsp PUBLIC src)

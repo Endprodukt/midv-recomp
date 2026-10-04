@@ -5,3 +5,5 @@ roms/
 *.zip
 texdump.png
 shot.png
+release/
+release CLEAN/
