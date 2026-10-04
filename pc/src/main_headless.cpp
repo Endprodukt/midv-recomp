@@ -98,6 +98,7 @@ int main(int argc, char **argv)
 	if (m.is_world()) m.steady_cadence = 0;   // (USA's cadence code reads USA addresses)
 	m.fixed_clock = true;   // test runs repeat exactly
 	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
+	if (getenv("JIT")) m.cpu_debug().jit_native = atoi(getenv("JIT")) != 2;    // JIT=2: calls of the handlers only
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM
 	m.reset();
@@ -586,6 +587,9 @@ int main(int argc, char **argv)
 	if (m.poly_log) fclose(m.poly_log);
 	if (getenv("PROFILE")) prof.stop_and_report(getenv("PROFILE_TOP") ? atoi(getenv("PROFILE_TOP")) : 40);
 	if (getenv("CPUTIME")) fprintf(stderr, "CPUTIME main cpu %.1f ms, dsp %.1f ms over %d frames (%.3f ms/frame)%c", m.perf_cpu_ms, m.perf_dcs_ms, frames, m.perf_cpu_ms / frames, 10);
+	if (getenv("CPUTIME") && m.cpu_debug().jit_enabled)
+		fprintf(stderr, "JIT %llu blocks compiled, %llu run with %llu instructions%c", (unsigned long long)m.cpu_debug().jit_compiled,
+		        (unsigned long long)m.cpu_debug().jit_blocks_run, (unsigned long long)m.cpu_debug().jit_insts_run, 10);
 	if (getenv("RAMUSE")) m.debug_ram_usage();
 	if (const char *path = getenv("RAMDUMP"))
 	{

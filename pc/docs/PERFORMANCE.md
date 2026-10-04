@@ -914,3 +914,55 @@ instead of calls. By the first byte of the opcode (USA, 400 %): 08 (LDI) 18.6 %,
 (compares) 6.2 %, 01 6.1 %, 09 5.6 %, 0A (multiplies) 5.4 %, 05 (FIX / FLOAT) 5.0 %, 26 and 24 (three-operand float)
 7.0 %, 15 (STI) 3.0 %; about 25 instruction types make 85 %. Each has to produce the interpreter's result and status
 flags bit for bit; the comparison above is the test for every one of them.
+
+## Native blocks, stage 2 - 4 October 2026
+
+Five steps, each compared with the interpreter before the next (see the test below). Still off by default; in the program
+`cpu_jit = true` under `[game]` in cruisn.ini or `--jit 1`, headless `JIT=1` (`JIT=2`: calls of the handlers only).
+
+1. **Checks only where an instruction can tell.** Every instruction has a class (`jit_class`): *plain* (registers and
+   constants, an ordinary destination), *memory* (may reach the bus, whose handlers read the program counter and the cycle
+   count and may end the time slice), *special* (names ST, IE, IF, IOF, BK, SP, RS, RE, RC: an interrupt may be taken, a
+   repeat mode may begin) and *flow* (ends the block). Plain instructions get neither a program counter nor a check; their
+   cycles are subtracted in one go before the next instruction that could see the count.
+2. **x86 code instead of calls** for the integer instructions between registers and constants (LDI, ADDI, SUBI, CMPI, AND,
+   OR, XOR, ANDN, NOT, TSTB, LSH by a constant, the three-operand register forms, NOP) and the conditional branch. The
+   flags are computed as the handlers' macros do. ADDI and SUBI with overflow mode set at run time call the handler.
+3. **Delayed branches with their three instructions in the block.** 4.7 % of the instructions are delayed branches, and
+   the handler ran the three after each of them through the interpreter: 14 % that never saw a block. Now the branch
+   decides, the three are compiled like any others, then the program counter is set. Only when the three are plain or
+   memory instructions, so nothing in them can take the interrupt a delayed branch holds back.
+4. **Memory operands**: direct and indirect (displacement, IR0, IR1, pre- and post-modify; not the circular forms) for the
+   same integer instructions and STI. The page's host pointer is looked up as RMEM / WMEM do; a page without one (the
+   board's I/O) goes to the handler before anything has been changed.
+5. **From block to block.** The blocks of a race are 3 to 6 instructions long, so the way from one to the next counts as
+   much as what is in them. After a block the run loop goes straight to the next one when it would have got there with
+   nothing else to do (time left, no repeat block, no hook, already compiled, unchanged). This step alone turned the
+   attract mode from 9 % slower to 27 % faster.
+
+Main CPU, ms per frame, interpreter -> blocks (headless, 9,000 / 7,000 frames, autopilot):
+
+| | interpreter | blocks | |
+|---|---|---|---|
+| USA track 1, 400 % | 4.09 | 3.23 | -21 % |
+| USA track 6, 100 % | 1.60 | 1.32 | -17 % |
+| USA attract | 1.75 | 1.28 | -27 % |
+| World England, 400 % | 2.36 | 1.95 | -17 % |
+| World Hawaii, 100 % | 1.17 | 1.00 | -15 % |
+
+**The test** (`jitfull.ps1` in the session's scratch files; the same can be done by hand with `JIT=0` / `JIT=1`,
+`TLOG`, `RAMDUMP`): in all five runs every telemetry and frame log line is identical and the whole RAM at the end is
+identical, byte for byte. It is sensitive: a wrong branch target in step 3 changed the logs within the first seconds.
+
+**What is left, and what is not to be had.** By count (USA, 400 %): about 45 % of the instructions are now x86 code, 35 %
+are floating point (ADDF, MPYF, SUBF3, FLOAT, FIX and the parallel multiply-and-store forms), the rest is spread thin
+(MPYI, ASH, LDIcond, PUSH / POP, calls and returns, DBcond). The floating point is the larger part of the time and stays
+with the handlers: the C3x format (32-bit mantissa, 8-bit exponent, its own rounding and flags) has to be computed in
+integer steps to be bit-identical, and code written out by hand would be the same steps the compiler already made of the
+handlers. Host floating point would be faster and not identical. So this road ends at roughly a quarter to a third less
+CPU time, not at a multiple. A multiple needs whole routines of the game replaced by host code, as the sort in World was
+(4.17 -> 2.54 ms).
+
+Known gap: an instruction that overwrites a later instruction of its own block runs the old one once (the block is
+checked against memory when it is entered, not in between). Neither game does it in the tested runs; the interpreter
+remains the reference and the default.

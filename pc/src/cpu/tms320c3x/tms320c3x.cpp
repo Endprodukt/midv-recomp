@@ -358,10 +358,21 @@ int tms320c3x_device::run(int cycles)
 				}
 				if (b && m_icount >= b->count)
 				{
-					if (std::memcmp(b->source, b->words, size_t(b->count) * 4) == 0)
+					const auto unchanged = [](const JitBlock *k) { for (int i = 0; i < k->count; i++) if (k->source[i] != k->words[i]) return false; return true; };
+					if (unchanged(b))
 					{
-						jit_blocks_run++; jit_insts_run += b->count;
-						b->code(this);
+						// From one block straight to the next, as long as this loop would have got there with nothing else to
+						// do: time left, no repeat block, no hook, a block that is already compiled, fits and is unchanged.
+						for (;;)
+						{
+							jit_blocks_run++; jit_insts_run += b->count;
+							b->code(this);
+							if (m_icount <= 0 || (IREG(TMR_ST) & RMFLAG) || m_is_lopower || m_pc >= kJitSpan || hook_filter[m_pc & kHookMask]) break;
+							const uint32_t ni = m_jit_index[m_pc];
+							if (ni == 0 || ni == kJitNone) break;
+							b = &m_jit_blocks[ni];
+							if (m_icount < b->count || !unchanged(b)) break;
+						}
 						continue;
 					}
 					m_jit_index[m_pc] = 0;   // the code there has changed: compile it again at the next visit
@@ -406,3 +417,5 @@ void tms320c3x_device::primary_bus_control_w(uint32_t data, uint32_t mem_mask)
 }
 
 #include "320c3x_ops.ipp"
+
+const uint32_t *tms320c3x_device::jit_conditions() { return condition_table; }

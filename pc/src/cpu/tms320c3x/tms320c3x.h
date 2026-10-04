@@ -88,6 +88,7 @@ public:
 	// Native blocks (tms320c3x_jit.cpp): straight runs of instructions compiled to x86-64 code that calls the interpreter's
 	// handlers directly. The same instructions in the same order and number per time slice as the interpreter.
 	bool jit_enabled = false;
+	bool jit_native = true;    // frequent instructions as x86 code of their own instead of a call of the handler
 	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
 	std::function<bool()> on_hook;
 	// Diagnostics (headless tool): with trace_jumps every change of the program flow is kept in a ring (from, to); trace_dump prints
@@ -744,6 +745,9 @@ protected:
 	bool m_jit_flush = false;
 	void jit_flush();
 	uint32_t jit_compile(uint32_t pc);
+	enum { kPure, kMemory, kSpecial, kFlow };
+	static int jit_class(uint32_t op);
+	static const uint32_t *jit_conditions();              // the condition table (flags -> conditions that hold)
 
 	static void (tms320c3x_device::*const s_tms320c3x_ops[])(uint32_t op);
 	static uint32_t (tms320c3x_device::*const s_indirect_d[0x20])(uint32_t, uint8_t);

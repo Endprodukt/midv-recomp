@@ -403,6 +403,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.rom_patches.cruise_leg_rate = game_steady_cadence && arg_value(a, "--steady") != "0";   // (steady_cadence = false: the machine as it is)
 	m.cpu_overclock = S.smooth_frames ? 2 : 1;   // a frame per vblank needs the frame's work done within one vblank
 	m.dcs_thread = S.dsp_thread;
+	m.cpu_debug().jit_enabled = S.cpu_jit;
+	if (std::string v = arg_value(a, "--jit"); !v.empty()) m.cpu_debug().jit_enabled = v != "0";
 	m.steady_cadence = game_steady_cadence ? 1 : 0;
 	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = std::clamp(std::atoi(v.c_str()), 0, 2);
 	if (std::string v = arg_value(a, "--dcs-thread"); !v.empty()) m.dcs_thread = std::atoi(v.c_str());   // -1 auto, 0 off, 1 on

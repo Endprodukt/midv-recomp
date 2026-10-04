@@ -142,8 +142,8 @@ bool vulkan_available()
 
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("Cruis'n for Windows - the original game code running on a native V-Unit, TMS320C31 and DCS sound "
-	                   "implementation. Everything configured here is written to cruisn.ini next to the program.");
+	ImGui::TextWrapped("Cruis'n for Windows - the original game code running on an emulation of its board (V-Unit, TMS320C31, DCS sound). "
+	                   "Everything configured here is written to cruisn.ini next to the program.");
 	ImGui::Spacing();
 	static const char *const usa_versions[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1"};
 	static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "2.3", "2.0", "1.9", "1.7", "1.3"};
