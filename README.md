@@ -41,7 +41,8 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 **Does not work yet**
 
 - Link play (Head 2 Head): the network transport is missing
-- Texture export and texture packs: unfinished, switched off in the menu
+- Texture export and texture packs: the game's pictures are exported one file each (`pc/docs/TEXTURES.md`); an
+  upscaled set is drawn in their place. No atlas yet, so a large pack is limited by GPU memory
 - Higher frame rates: a race is drawn at the arcade's rate of about 29 pictures per second; there is no 60 fps mode
 
 ## What this version adds

@@ -32,7 +32,6 @@ using GLchar_ = char;
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_DEPTH_COMPONENT24 0x81A6
-#define GL_CLIP_DISTANCE0 0x3000
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_TEXTURE0 0x84C0
 #define GL_RGBA8 0x8058
@@ -401,7 +400,6 @@ public:
 		if (!m_occ.empty())
 		{
 			glUseProgram(m_prog_occ);
-			for (int i = 0; i < 4; i++) glEnable(GL_CLIP_DISTANCE0 + i);   // the quad's outline pulled in, see the vertex shader
 			glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 			glDepthFunc(GL_GREATER);
 			set_params(pa, {0, kDepthStep, -1.0f, 1.0f});
@@ -413,7 +411,6 @@ public:
 				done += n;
 			}
 			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-			for (int i = 0; i < 4; i++) glDisable(GL_CLIP_DISTANCE0 + i);
 		}
 		quad_end();
 	}

@@ -1128,3 +1128,30 @@ they vary from run to run (the card clocks lower when it has less to do, so the 
 single race pictures do too (one in twenty takes 8 ms and more even with the GPU kept busy, before and after: 743 and
 386 of 7,200). The Vulkan backend has the outline test only; margins and hidden pixels are still shaded there. Whether
 the user's stutter is gone has to be seen on the user's display.
+
+## The same for Vulkan - 4 October 2026
+
+The three measures of the chapter above (only the shown part of the page; the outline, not the box; what a later quad
+hides is not shaded) are in the Vulkan backend too: a depth attachment in the page render pass, an occluder pipeline
+(depth only, no colour) and the quad pipeline with the depth test before the shader. The occluder's outline is tested
+in its fragment shader in both backends now (OpenGL used clip planes before: gone). Pictures bit-identical to the
+commit before: Cruis'n World 1x and 2x, Cruis'n USA 1x and 2x, soft shadows, each 40 pictures.
+
+One thing was different in Vulkan: copying only the shown part of the page (an image copy with an offset) took 3.5 ms
+at 8x where the whole page takes 0.3 - not the fast path on this driver (RTX 3060). The page is copied whole; the
+margins that were not drawn are simply not shown.
+
+Vulkan has no timers per pass, only the GPU time of the whole frame, and at this load that is mostly the card's clock
+state. Autopilot tour, 8x, 21:9, 400 %, drawing frames, median (99th percentile, maximum):
+
+| ms | commit before | now |
+|---|---|---|
+| initials screen | 0.96 (6.05, 6.74) | 1.98 (7.13, 7.26) |
+| next track's logo | 0.81 (6.43, 6.43) | 1.77 (7.87, 7.87) |
+| countdown over the new track | 0.58 (7.60, 7.60) | 1.13 (1.26, 1.26) |
+| race | 1.22 (1.40, 3.66) | 1.25 (2.05, 4.74) |
+
+The heavy pictures of the countdown are gone (7.6 to 1.3 ms); the race is the same; the 2D scenes read 0.4 to 1 ms
+higher at a level of 1 to 2 ms. On the selection screen (8x): commit before 1.13 ms, now 1.56; with the depth test
+switched off 1.64, with depth test and occluders off 1.40 - so the extra is not those two, and it is within what two runs
+differ by. Not isolated further; nothing of it is visible.

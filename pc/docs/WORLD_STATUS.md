@@ -98,6 +98,10 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
 - **Stutter at the initials screen and at the next track** (GPU): see PERFORMANCE.md, "The polygon pass: shade only
   what is seen". Applies to both games (OpenGL); the shown picture is bit-identical to before.
 - **Finish in wide** like USA, 4:3 from the open tour map on (`world_shown`, `hud_shown`).
+- **Vulkan has the same GPU measures** (crop, outline, occluders), pictures bit-identical; see PERFORMANCE.md,
+  "The same for Vulkan".
+- **Texture export rebuilt**: one file per picture (its own size, its palette), `pictures.txt` says where it sits, and
+  the replacement is chosen by place and palette; both games. See docs/TEXTURES.md.
 
 ## Cruis'n USA at 400 %: where the time goes (not changed)
 
@@ -120,6 +124,8 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
 | Force feedback | Software comparison only; the feel on the wheel has to be judged by the user. Object and car hit classification unverified beyond "events arrive". |
 | HUD hacks in `MidVUnit::dma_trigger` | Two World-only rules drop / move quads of the gear display by matching raw DMA words. To be replaced once the cause is known (possibly also the scrambler). |
+| Vulkan: 2D scenes 0.4-1 ms slower in the frame timer | At a level of 1-2 ms, after the GPU measures were ported; not the depth test and not the occluders (switched off: the same). Not visible; see PERFORMANCE.md. |
+| Texture packs | One GPU layer per picture (1 GB budget: 256 pictures at 1024 px); during palette fades the original shows. See docs/TEXTURES.md. |
 | World 1.3 | No attract text fix, no wall hit hook (patterns differ). |
 
 ## Tools (headless, World 2.4 unless noted)

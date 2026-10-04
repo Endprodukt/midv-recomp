@@ -28,6 +28,7 @@ common = grab("kCommon")
 jobs = [
     ("quad_vert", "vert", grab("kQuadVert")),
     ("quad_frag", "frag", grab("kQuadFrag")),
+    ("occluder_frag", "frag", grab("kOccluderFrag")),
     ("rect_vert", "vert", grab("kRectVert")),
     ("present_frag", "frag", grab("kPresentFrag")),
     ("overlay_frag", "frag", grab("kOverlayFrag")),

@@ -8,15 +8,21 @@ static const char *const kCommon = R"GLSL(
 #ifdef VULKAN
 #define BIND(b) set = 0, binding = b
 #define VID gl_VertexIndex
+#define IID gl_InstanceIndex
 #else
 #define BIND(b) binding = b
 #define VID gl_VertexID
+#define IID gl_InstanceID
 #endif
 )GLSL";
 
-// ---- occluder pass (OpenGL backend): depth only, the vertex shader does the work ------------
+// ---- occluder pass: depth only, for the part of the quad inside its outline pulled in (see the vertex shader) ------
 static const char *const kOccluderFrag = R"GLSL(
-void main() {}
+layout(location = 6) in vec4 v_edge;
+void main()
+{
+	if (min(min(v_edge.x, v_edge.y), min(v_edge.z, v_edge.w)) < 0.0) discard;
+}
 )GLSL";
 
 // ---- quad pass: one instance per hardware quad --------------------------------------------
@@ -62,15 +68,10 @@ void main()
 	// Only for a convex outline, where the filled area is what lies inside all edges; any other quad keeps its box.
 	//
 	// pb = depth: (first quad's place in the drawing order, step, offset, 1 for the occluder pass). In the occluder pass
-	// (OpenGL backend, occlude) the large opaque quads are drawn into the depth buffer alone, cut down to what they cover
-	// for certain - the outline pulled in instead of pushed out, as clip planes - with their place in the order (a_misc.w)
-	// as depth.
-#ifdef VULKAN
-	bool occl = false;
-#else
+	// (IVideoBackend::occlude) the large opaque quads are drawn into the depth buffer alone, cut down to what they cover
+	// for certain - the outline pulled in instead of pushed out - with their place in the order (a_misc.w) as depth.
 	bool occl = u_par.pb.w > 0.5;
-	gl_Position.z = (occl ? float(a_misc.w) : u_par.pb.x + float(gl_InstanceID)) * u_par.pb.y + u_par.pb.z;
-#endif
+	gl_Position.z = (occl ? float(a_misc.w) : u_par.pb.x + float(IID)) * u_par.pb.y + u_par.pb.z;
 	vec2 E[4];
 	float area = 0.0;
 	for (int i = 0; i < 4; i++)
@@ -98,9 +99,6 @@ void main()
 		}
 	}
 	v_edge = vec4(d[0], d[1], d[2], d[3]);
-#ifndef VULKAN
-	gl_ClipDistance[0] = d[0]; gl_ClipDistance[1] = d[1]; gl_ClipDistance[2] = d[2]; gl_ClipDistance[3] = d[3];
-#endif
 }
 )GLSL";
 
@@ -119,11 +117,9 @@ layout(BIND(2)) uniform sampler2DArray u_repl; // replacement texture blocks (f_
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
 
 layout(location = 0) out vec4 o_color;
-#ifndef VULKAN
-// the depth test (is the pixel under a large opaque quad drawn later? see the OpenGL backend's draw) comes before the
+// the depth test (is the pixel under a large opaque quad drawn later? see the backends' occlude) comes before the
 // shader, so that a hidden pixel costs nothing; the shader writes no depth, and what it discards changes nothing there
 layout(early_fragment_tests) in;
-#endif
 
 // evaluate the two boundary edges of the quad at height y; returns false if fewer than 2 cross.
 // clampsel: choose edges using y clamped into the vertical extent, but evaluate at the real y
@@ -168,7 +164,7 @@ uint texel(uint base, int col, int row)
 void main()
 {
 	if (min(min(v_edge.x, v_edge.y), min(v_edge.z, v_edge.w)) < 0.0) discard;   // outside the outline (see the vertex shader)
-	uint flags = f_misc.x, pix = f_misc.y, base = f_misc.z;
+	uint flags = f_misc.x, pix = f_misc.y, base = f_misc.z & 0xffffu;
 	vec2 P[4] = vec2[4](f_p01.xy, f_p01.zw, f_p23.xy, f_p23.zw);
 	vec2 T[4] = vec2[4](f_t01.xy, f_t01.zw, f_t23.xy, f_t23.zw);
 
@@ -226,17 +222,17 @@ void main()
 
 	if (f_misc.w != 0u)
 	{
-		// replacements are 256-row blocks of the texture strip: find the block this texel row falls in
-		float ry = float(base) + mod(uv.y, 256.0);
-		float blk = floor(ry * (1.0 / 256.0));
-		uint lw = uint(blk) == (base >> 8) ? (f_misc.w & 0xffffu) : (f_misc.w >> 16);
-		if (lw != 0u)
-		{
-			vec4 rc = texture(u_repl, vec3(uv.x * (1.0 / 256.0), (ry - blk * 256.0) * (1.0 / 256.0), float(lw - 1u)));
-			if (mode != 0u && rc.a < 0.5) discard;
-			o_color = vec4(rc.rgb, 1.0);
-			return;
-		}
+		// a replacement picture holds this polygon's texels: f_misc.w = its layer + 1, its first strip column and its larger
+		// side - 1 (see GpuQuad::edge); the high half of f_misc.z is its first strip row. The layer holds the picture with
+		// its larger side scaled to the layer's.
+		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
+		float c0 = float((f_misc.w >> 12) & 0xffu), r0 = float(f_misc.z >> 16);
+		float side = float(((f_misc.w >> 20) & 0xffu) + 1u);
+		vec4 rc = texture(u_repl, vec3((uv.x - c0) / side, (ry - r0) / side, float((f_misc.w & 0xfffu) - 1u)));
+		if (mode != 0u && rc.a < 0.5) discard;
+		// a texture used as a mask takes the polygon's colour; the replacement gives the shape only
+		o_color = vec4(mode == 0xc00u ? palette(pix + (flags & 0xffu)) : rc.rgb, 1.0);
+		return;
 	}
 
 	bool filt = u_par.pa.x > 0.5;

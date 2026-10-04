@@ -231,6 +231,7 @@ public:
 		vkDestroySampler(m_dev, m_samp_rep, nullptr);
 		vkDestroySampler(m_dev, m_samp_linear, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_quad, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_occ, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_present, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_ovl, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_smask, nullptr);
@@ -378,23 +379,64 @@ public:
 		}
 	}
 
-	void draw(int page, const GpuQuad *q, int count) override
+	// what draw() leaves out: the margins of a page drawn for the 4:3 picture, and the rows below the picture. A few arcade
+	// pixels beyond the picture are drawn all the same, for the output filters that read past its edge
+	static constexpr int kCropSlack = 8;
+	bool m_page_cropped[2] = {false, false}, m_disp_cropped = false;
+	int m_vis_rows = 512;
+	// depth = place in the drawing order (see occlude): 2^22 steps of the depth buffer, then the buffer starts over
+	static constexpr unsigned kDepthSteps = 1u << 22;
+	static constexpr float kDepthStep = 1.0f / float(kDepthSteps);
+	unsigned m_depth_next[2] = {1, 1}, m_occ_base[2] = {0, 0};
+	int m_occ_left[2] = {0, 0};            // announced quads (occlude) not drawn yet
+	static constexpr float kOccluderArea = 4096.0f;   // bounding box, in arcade pixels: smaller quads are not worth a draw of their own
+	std::vector<GpuQuad> m_occ;
+
+	// the next `count` places in the page's drawing order
+	unsigned depth_take(int p, int count)
 	{
-		CallPhase ph("polygons", page, (long long)count * (long long)sizeof(GpuQuad));
-		if (count <= 0) return;
-		begin_cb();
+		if (m_depth_next[p] + unsigned(count) >= kDepthSteps)
+		{
+			begin_page_pass(p);
+			VkClearAttachment ca{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
+			ca.clearValue.depthStencil = {0.0f, 0};
+			VkClearRect r{{{0, 0}, {uint32_t(page_w()), uint32_t(page_h())}}, 0, 1};
+			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
+			vkCmdEndRenderPass(m_cb);
+			m_depth_next[p] = 1;
+		}
+		const unsigned base = m_depth_next[p];
+		m_depth_next[p] += unsigned(count);
+		return base;
+	}
+
+	// one pass of quads over the page: the occluders into the depth buffer (occl), or the quads themselves from place `base`
+	void quad_pass(int page, const GpuQuad *q, int count, unsigned base, bool occl)
+	{
+		// Only what the monitor shows is shaded. The game's 2D scenes are made of quads far larger than the picture (the masks
+		// around the next track's logo reach from -456 to 967), and on a wide page with 512 rows every one of them was shaded
+		// across the margins and the 112 rows below the picture as well: twice the work for parts no one sees, in exactly the
+		// scenes that took longer than a refresh at 8x. While the 4:3 picture is shown (set_pillarbox) the margins are left
+		// out; the page remembers that, and a page drawn this way is shown as 4:3 whatever is asked at that moment.
+		const bool crop = m_pillar && m_opt.keep_aspect && m_opt.wide_margin > kCropSlack;
+		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
+		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
+		m_page_cropped[page & 1] = crop;
+		const VkRect2D sc{{cx, 0}, {uint32_t(page_w() - 2 * cx), uint32_t(ch)}};
 		const size_t stride = sizeof(GpuQuad);
 		for (int done = 0; done < count;)
 		{
 			size_t room = (m_inst_end - m_instbuf_off) / stride;
 			if (room < 256) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
 			int n = int(std::min<size_t>(size_t(count - done), room));
+			// (half a step above the quad's own place: its own entry in the depth buffer must not hide it)
+			Params p{{m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0},
+			         {occl ? 0.0f : float(base + unsigned(done)) + 0.5f, kDepthStep, 0, occl ? 1.0f : 0.0f}, {0, 0, 0, 0}};
+			uint32_t dyn = write_params(p);   // (may hand the frame over and start a new one: before the instance data is placed)
+			if (m_instbuf_off + size_t(n) * stride > m_inst_end) continue;
 			std::memcpy(m_instbuf.map + m_instbuf_off, q + done, size_t(n) * stride);
-
-			Params p{{m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
-			uint32_t dyn = write_params(p);
-			begin_page_pass(page);
-			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_quad);
+			begin_page_pass(page, &sc);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, occl ? m_pipe_occ : m_pipe_quad);
 			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
 			VkDeviceSize off = m_instbuf_off;
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
@@ -403,6 +445,52 @@ public:
 			m_instbuf_off += size_t(n) * stride;
 			done += n;
 		}
+	}
+
+	void occlude(int page, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("occluders", page, (long long)count * (long long)sizeof(GpuQuad));
+		if (count <= 0) return;
+		begin_cb();
+		// What a later quad hides is not shaded. The game paints back to front: the whole race scene and then, when the next
+		// track opens, four black triangles over all of it; a cleared page, the masks and the logo before that; in a race
+		// the far scenery and then the ground and the road over it. Every quad has its place in the drawing order as depth
+		// (counted on from batch to batch, so that what comes later lies above what is on the page). First the large opaque
+		// quads - no texture or one without transparent texels, not dithered - write their place into the depth buffer, for
+		// the part they cover for certain. Then all quads are painted in the game's order, and a pixel passes only where no
+		// such quad with a later place lies: the picture is the same, the hidden pixels are never shaded.
+		// (The quads arrive here before they are drawn, all of a picture at once: the masks come last, after the scene, the
+		// shadows and the cars, which are separate draw calls.)
+		const int p = page & 1;
+		const unsigned base = depth_take(p, count);
+		m_occ_base[p] = base;
+		m_occ_left[p] = count;
+		m_occ.clear();
+		for (int i = 0; i < count; i++)
+		{
+			const uint32_t f = q[i].flags;
+			if ((f & 0x2000) || ((f & 0x300) == 0x100 && (f & 0x800))) continue;   // dithered, or a texture with transparent texels
+			const float *v = q[i].p;
+			const float w = std::max(std::max(v[0], v[2]), std::max(v[4], v[6])) - std::min(std::min(v[0], v[2]), std::min(v[4], v[6]));
+			const float h = std::max(std::max(v[1], v[3]), std::max(v[5], v[7])) - std::min(std::min(v[1], v[3]), std::min(v[5], v[7]));
+			if (w * h < kOccluderArea) continue;
+			m_occ.push_back(q[i]);
+			m_occ.back().edge = base + unsigned(i);
+		}
+		if (!m_occ.empty()) quad_pass(page, m_occ.data(), int(m_occ.size()), 0, true);
+	}
+
+	void draw(int page, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("polygons", page, (long long)count * (long long)sizeof(GpuQuad));
+		if (count <= 0) return;
+		begin_cb();
+		// the quads' places in the order: as announced (occlude), or the next ones
+		const int p = page & 1;
+		unsigned base;
+		if (m_occ_left[p] >= count) { base = m_occ_base[p]; m_occ_base[p] += unsigned(count); m_occ_left[p] -= count; }
+		else { m_occ_left[p] = 0; base = depth_take(p, count); }
+		quad_pass(page, q, count, base, false);
 	}
 
 	void draw_shadows(int page, const GpuQuad *q, int count) override
@@ -500,7 +588,12 @@ public:
 	{
 		CallPhase ph("latch", page);
 		begin_cb();
-		int sz = std::clamp(visible_rows, 1, 512) * m_opt.scale, pw = page_w();
+		m_vis_rows = std::clamp(visible_rows, 1, 512);
+		int sz = m_vis_rows * m_opt.scale, pw = page_w();
+		// a page whose margins were not drawn (see quad_pass) is shown as 4:3; it is copied whole all the same: a copy of a part
+		// of the image, with an offset, took 3.5 ms at 8x where the whole takes 0.3 (measured on an RTX 3060: not the fast path)
+		m_disp_cropped = m_page_cropped[page & 1];
+		const int cx = 0;
 		Img &src = m_page[page & 1];
 		barrier(src.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -509,7 +602,8 @@ public:
 		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 		VkImageCopy c{};
 		c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-		c.extent = {uint32_t(pw), uint32_t(sz), 1};
+		c.srcOffset = c.dstOffset = {cx, 0, 0};
+		c.extent = {uint32_t(pw - 2 * cx), uint32_t(sz), 1};
 		vkCmdCopyImage(m_cb, src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 		barrier(m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
@@ -541,7 +635,7 @@ public:
 		// letterbox rect
 		float dw = float(m_sc_ext.width), dh = float(m_sc_ext.height);
 		float tw = dw, th = dh;
-		const bool pillar = m_pillar && m_opt.wide_margin > 0 && m_opt.keep_aspect;
+		const bool pillar = (m_pillar || m_disp_cropped) && m_opt.wide_margin > 0 && m_opt.keep_aspect;
 		if (m_opt.keep_aspect)
 		{
 			float a = pillar ? 4.0f / 3.0f : m_opt.aspect;
@@ -670,7 +764,7 @@ private:
 		b = Buf{};
 	}
 
-	bool make_image(Img &im, int w, int h, VkFormat fmt, VkImageUsageFlags usage, std::string &err)
+	bool make_image(Img &im, int w, int h, VkFormat fmt, VkImageUsageFlags usage, std::string &err, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT)
 	{
 		VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		ii.imageType = VK_IMAGE_TYPE_2D; ii.format = fmt; ii.extent = {uint32_t(w), uint32_t(h), 1};
@@ -686,7 +780,7 @@ private:
 		vkBindImageMemory(m_dev, im.img, im.mem, 0);
 		VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
 		vi.image = im.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
-		vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+		vi.subresourceRange = {aspect, 0, 1, 0, 1};
 		VKCHECK(vkCreateImageView(m_dev, &vi, nullptr, &im.view), "vkCreateImageView");
 		return true;
 	}
@@ -700,12 +794,12 @@ private:
 	}
 
 	void barrier(VkImage img, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags ss, VkPipelineStageFlags ds,
-	             VkAccessFlags sa, VkAccessFlags da)
+	             VkAccessFlags sa, VkAccessFlags da, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT)
 	{
 		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b.oldLayout = from; b.newLayout = to; b.srcAccessMask = sa; b.dstAccessMask = da;
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.image = img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+		b.image = img; b.subresourceRange = {aspect, 0, 1, 0, 1};
 		vkCmdPipelineBarrier(m_cb, ss, ds, 0, 0, nullptr, 0, nullptr, 1, &b);
 	}
 
@@ -807,7 +901,7 @@ private:
 		m_stage_off += (bytes + 255) & ~size_t(255);
 	}
 
-	void begin_page_pass(int page)
+	void begin_page_pass(int page, const VkRect2D *scissor = nullptr)
 	{
 		int sz = page_h(), pw = page_w();
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -818,7 +912,7 @@ private:
 		VkViewport vp{0, 0, float(pw), float(sz), 0, 1};
 		VkRect2D sc{{0, 0}, {uint32_t(pw), uint32_t(sz)}};
 		vkCmdSetViewport(m_cb, 0, 1, &vp);
-		vkCmdSetScissor(m_cb, 0, 1, &sc);
+		vkCmdSetScissor(m_cb, 0, 1, scissor ? scissor : &sc);
 	}
 
 	void draw_rect_pass(int page, VkPipeline pipe, VkDescriptorSet set, const Params &p)
@@ -897,22 +991,30 @@ private:
 		a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		a.initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; a.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		// ...with the depth buffer that holds the quads' drawing order (see occlude), kept between uses
+		VkAttachmentDescription pa[2] = {a, a};
+		pa[1].format = kDepthFormat;
+		pa[1].initialLayout = pa[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+		VkAttachmentReference dref{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
 		VkSubpassDescription sp{};
 		sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &ref;
+		sp.pDepthStencilAttachment = &dref;
+		const VkPipelineStageFlags depth_st = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		const VkAccessFlags depth_ac = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 		VkSubpassDependency deps[2]{};
 		deps[0].srcSubpass = VK_SUBPASS_EXTERNAL; deps[0].dstSubpass = 0;
-		deps[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-		deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-		deps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-		deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+		deps[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | depth_st;
+		deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | depth_st;
+		deps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | depth_ac;
+		deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | depth_ac;
 		deps[1].srcSubpass = 0; deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-		deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depth_st;
+		deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depth_st;
+		deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | depth_ac;
+		deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | depth_ac;
 		VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-		rp.attachmentCount = 1; rp.pAttachments = &a; rp.subpassCount = 1; rp.pSubpasses = &sp;
+		rp.attachmentCount = 2; rp.pAttachments = pa; rp.subpassCount = 1; rp.pSubpasses = &sp;
 		rp.dependencyCount = 2; rp.pDependencies = deps;
 		VKCHECK(vkCreateRenderPass(m_dev, &rp, nullptr, &m_rp_page), "render pass (page)");
 
@@ -929,7 +1031,9 @@ private:
 			md[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; md[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 			md[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; md[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			VkRenderPassCreateInfo mr = rp;
-			mr.pAttachments = &ma; mr.pDependencies = md;
+			mr.attachmentCount = 1; mr.pAttachments = &ma; mr.pDependencies = md;
+			VkSubpassDescription msp = sp; msp.pDepthStencilAttachment = nullptr;
+			mr.pSubpasses = &msp;
 			VKCHECK(vkCreateRenderPass(m_dev, &mr, nullptr, &m_rp_mask), "render pass (mask)");
 		}
 
@@ -951,7 +1055,8 @@ private:
 		sd.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; sd.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 		sd.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 		VkRenderPassCreateInfo sp2 = rp;
-		sp2.pAttachments = &sa; sp2.dependencyCount = 1; sp2.pDependencies = &sd;
+		VkSubpassDescription ssp = sp; ssp.pDepthStencilAttachment = nullptr;
+		sp2.attachmentCount = 1; sp2.pAttachments = &sa; sp2.dependencyCount = 1; sp2.pDependencies = &sd; sp2.pSubpasses = &ssp;
 		VKCHECK(vkCreateRenderPass(m_dev, &sp2, nullptr, &m_rp_swap), "render pass (swap)");
 		return true;
 	}
@@ -1025,7 +1130,9 @@ private:
 		return m;
 	}
 
-	bool make_pipeline(VkPipeline &out, VkRenderPass rp, VkShaderModule vs, VkShaderModule fs, bool instanced, std::string &err, bool blend = false)
+	// depth: 0 = none, 1 = the quads (pass where the stored place is not later: GEQUAL, nothing written), 2 = the occluders
+	// (write the place where it is later than the stored one, no colour)
+	bool make_pipeline(VkPipeline &out, VkRenderPass rp, VkShaderModule vs, VkShaderModule fs, bool instanced, std::string &err, bool blend = false, int depth = 0)
 	{
 		VkPipelineShaderStageCreateInfo st[2]{};
 		st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
@@ -1047,7 +1154,11 @@ private:
 		VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
 		ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 		VkPipelineColorBlendAttachmentState cba{};
-		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+		cba.colorWriteMask = depth == 2 ? 0 : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
+		VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+		dss.depthTestEnable = depth != 0 ? VK_TRUE : VK_FALSE;
+		dss.depthWriteEnable = depth == 2 ? VK_TRUE : VK_FALSE;
+		dss.depthCompareOp = depth == 2 ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_GREATER_OR_EQUAL;
 		if (blend)
 		{
 			cba.blendEnable = VK_TRUE;
@@ -1065,6 +1176,7 @@ private:
 		VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
 		gp.stageCount = 2; gp.pStages = st; gp.pVertexInputState = &vi; gp.pInputAssemblyState = &ia;
 		gp.pViewportState = &vp; gp.pRasterizationState = &rs; gp.pMultisampleState = &ms; gp.pColorBlendState = &cb;
+		gp.pDepthStencilState = rp == m_rp_page ? &dss : nullptr;
 		gp.pDynamicState = &ds; gp.layout = m_pl; gp.renderPass = rp;
 		VKCHECK(vkCreateGraphicsPipelines(m_dev, VK_NULL_HANDLE, 1, &gp, nullptr, &out), "vkCreateGraphicsPipelines");
 		return true;
@@ -1080,13 +1192,15 @@ private:
 		VkShaderModule sm = make_module(spv_shadow_mask_frag, sizeof(spv_shadow_mask_frag));
 		VkShaderModule sc = make_module(spv_shadow_comp_frag, sizeof(spv_shadow_comp_frag));
 		VkShaderModule sb = make_module(spv_shadow_blur_frag, sizeof(spv_shadow_blur_frag));
-		bool ok = make_pipeline(m_pipe_quad, m_rp_page, qv, qf, true, err) &&
+		VkShaderModule oc = make_module(spv_occluder_frag, sizeof(spv_occluder_frag));
+		bool ok = make_pipeline(m_pipe_quad, m_rp_page, qv, qf, true, err, false, 1) &&
+		          make_pipeline(m_pipe_occ, m_rp_page, qv, oc, true, err, false, 2) &&
 		          make_pipeline(m_pipe_smask, m_rp_mask, qv, sm, true, err) &&
 		          make_pipeline(m_pipe_scomp, m_rp_page, rv, sc, false, err, true) &&
 		          make_pipeline(m_pipe_sblur, m_rp_mask, rv, sb, false, err) &&
 		          make_pipeline(m_pipe_ovl, m_rp_page, rv, of, false, err) &&
 		          make_pipeline(m_pipe_present, m_rp_swap, rv, pf, false, err);
-		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb}) vkDestroyShaderModule(m_dev, m, nullptr);
+		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb, oc}) vkDestroyShaderModule(m_dev, m, nullptr);
 		return ok;
 	}
 
@@ -1099,10 +1213,14 @@ private:
 			                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
 			                    VK_IMAGE_USAGE_TRANSFER_DST_BIT, err))
 				return false;
+			if (!make_image(m_depth[i], pw, sz, kDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err, VK_IMAGE_ASPECT_DEPTH_BIT))
+				return false;   // the quads' drawing order, see occlude
+			VkImageView att[2] = {m_page[i].view, m_depth[i].view};
 			VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-			fi.renderPass = m_rp_page; fi.attachmentCount = 1; fi.pAttachments = &m_page[i].view;
+			fi.renderPass = m_rp_page; fi.attachmentCount = 2; fi.pAttachments = att;
 			fi.width = uint32_t(pw); fi.height = uint32_t(sz); fi.layers = 1;
 			VKCHECK(vkCreateFramebuffer(m_dev, &fi, nullptr, &m_page_fb[i]), "framebuffer");
+			m_depth_next[i] = 1; m_occ_left[i] = 0;
 		}
 		if (!make_image(m_disp, pw, sz, VK_FORMAT_R8G8B8A8_UNORM,
 		                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err))
@@ -1136,6 +1254,13 @@ private:
 			vkCmdClearColorImage(m_cb, m_page[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cc, 1, &rg);
 			barrier(m_page[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 			        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+			barrier(m_depth[i].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+			VkClearDepthStencilValue cd{0.0f, 0};
+			VkImageSubresourceRange rd{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+			vkCmdClearDepthStencilImage(m_cb, m_depth[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cd, 1, &rd);
+			barrier(m_depth[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+			        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 		}
 		submit_wait();
 		write_present_sets();
@@ -1148,6 +1273,7 @@ private:
 		{
 			if (m_page_fb[i]) { vkDestroyFramebuffer(m_dev, m_page_fb[i], nullptr); m_page_fb[i] = VK_NULL_HANDLE; }
 			destroy_img(m_page[i]);
+			destroy_img(m_depth[i]);
 		}
 		if (m_mask_fb) { vkDestroyFramebuffer(m_dev, m_mask_fb, nullptr); m_mask_fb = VK_NULL_HANDLE; }
 		if (m_mask2_fb) { vkDestroyFramebuffer(m_dev, m_mask2_fb, nullptr); m_mask2_fb = VK_NULL_HANDLE; }
@@ -1258,7 +1384,8 @@ private:
 	Img m_tex_ram, m_tex_pal, m_tex_ovl, m_repl;
 	VkSampler m_samp_rep = VK_NULL_HANDLE;
 	int m_repl_res = 0;
-	Img m_page[2], m_disp;
+	Img m_page[2], m_depth[2], m_disp;
+	static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 	VkFramebuffer m_page_fb[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
 	VkSampler m_samp_nearest = VK_NULL_HANDLE, m_samp_linear = VK_NULL_HANDLE;
 
@@ -1272,7 +1399,7 @@ private:
 	VkFramebuffer m_mask_fb = VK_NULL_HANDLE, m_mask2_fb = VK_NULL_HANDLE;
 	Img m_mask, m_mask2;
 	VkDescriptorSet m_set_shadow = VK_NULL_HANDLE, m_set_shadow2 = VK_NULL_HANDLE;
-	VkPipeline m_pipe_quad = VK_NULL_HANDLE, m_pipe_present = VK_NULL_HANDLE, m_pipe_ovl = VK_NULL_HANDLE;
+	VkPipeline m_pipe_quad = VK_NULL_HANDLE, m_pipe_occ = VK_NULL_HANDLE, m_pipe_present = VK_NULL_HANDLE, m_pipe_ovl = VK_NULL_HANDLE;
 
 	VkSwapchainKHR m_sc = VK_NULL_HANDLE;
 	VkSurfaceFormatKHR m_sc_fmt{};

@@ -958,7 +958,7 @@ void MidVUnit::dma_trigger()
 		return;
 	}
 	if (texrepl.active() && (q.dma[0] & 0x300) == 0x100 && (q.dma[0] & 0xc00) != 0x400)   // texture export without a GPU (headless)
-		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen);
+		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, nullptr);
 	if (!skip_raster)
 		draw_quad(q);
 	quads_last_frame++;
@@ -1973,12 +1973,12 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 			else x += shift;
 		}
 	}
-	g.edge = 0;
-	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
-		g.edge = texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen);
 	g.flags = d[0];
 	g.pixdata = d[1];
 	g.texbase = d[14];
+	g.edge = 0;
+	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
+		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
 	std::vector<GpuQuad> &dst = modern ? m_gs : m_gq;
 	if (m_gseg.empty() || m_gseg.back().shadow != modern) m_gseg.push_back({modern, int(dst.size()), 0});
 	m_gseg.back().count++;

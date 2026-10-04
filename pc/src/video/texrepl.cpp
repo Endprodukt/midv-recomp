@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <cstdio>
@@ -11,44 +12,77 @@
 #include <filesystem>
 
 #include "png_io.h"
+#include "video_backend.h"
 
 namespace fs = std::filesystem;
 
 namespace {
-uint64_t key3(uint32_t base, uint32_t pix, uint32_t hash) { return (uint64_t(base & 0xffff) << 48) | (uint64_t(pix & 0xffff) << 32) | hash; }
-
-// resample an RGBA image to n x n (bilinear when growing, box when shrinking by an integer factor is good enough with bilinear too)
-std::vector<uint8_t> resample(const std::vector<uint8_t> &src, int sw, int sh, int n)
+// resample an RGBA image to dw x dh (bilinear)
+std::vector<uint8_t> resample(const std::vector<uint8_t> &src, int sw, int sh, int dw, int dh)
 {
-	if (sw == n && sh == n) return src;
-	std::vector<uint8_t> out(size_t(n) * n * 4);
-	for (int y = 0; y < n; y++)
+	if (sw == dw && sh == dh) return src;
+	std::vector<uint8_t> out(size_t(dw) * dh * 4);
+	for (int y = 0; y < dh; y++)
 	{
-		float fy = (float(y) + 0.5f) * float(sh) / float(n) - 0.5f;
+		float fy = (float(y) + 0.5f) * float(sh) / float(dh) - 0.5f;
 		int y0 = std::clamp(int(std::floor(fy)), 0, sh - 1), y1 = std::min(y0 + 1, sh - 1);
 		float ty = std::clamp(fy - float(y0), 0.0f, 1.0f);
-		for (int x = 0; x < n; x++)
+		for (int x = 0; x < dw; x++)
 		{
-			float fx = (float(x) + 0.5f) * float(sw) / float(n) - 0.5f;
+			float fx = (float(x) + 0.5f) * float(sw) / float(dw) - 0.5f;
 			int x0 = std::clamp(int(std::floor(fx)), 0, sw - 1), x1 = std::min(x0 + 1, sw - 1);
 			float tx = std::clamp(fx - float(x0), 0.0f, 1.0f);
 			for (int c = 0; c < 4; c++)
 			{
 				float a = src[(size_t(y0) * sw + x0) * 4 + c] * (1 - tx) + src[(size_t(y0) * sw + x1) * 4 + c] * tx;
 				float b = src[(size_t(y1) * sw + x0) * 4 + c] * (1 - tx) + src[(size_t(y1) * sw + x1) * 4 + c] * tx;
-				out[(size_t(y) * n + x) * 4 + c] = uint8_t(a * (1 - ty) + b * ty + 0.5f);
+				out[(size_t(y) * dw + x) * 4 + c] = uint8_t(a * (1 - ty) + b * ty + 0.5f);
 			}
 		}
 	}
 	return out;
 }
+
+// A picture of the pack in a layer of n x n: scaled so that its larger side is n, in the top left corner, its edge pixels
+// repeated a few pixels around it (the filtered read at the picture's edge must not reach into the empty rest of the layer).
+std::vector<uint8_t> place_in_layer(const std::vector<uint8_t> &rgba, int w, int h, int n)
+{
+	const int dw = w >= h ? n : std::max(1, int(std::lround(double(w) * n / h)));
+	const int dh = h >= w ? n : std::max(1, int(std::lround(double(h) * n / w)));
+	const std::vector<uint8_t> pic = resample(rgba, w, h, dw, dh);
+	std::vector<uint8_t> out(size_t(n) * n * 4, 0);
+	const int pad = 8;
+	for (int y = 0; y < std::min(n, dh + pad); y++)
+	{
+		const int sy = std::min(y, dh - 1);
+		for (int x = 0; x < std::min(n, dw + pad); x++)
+			std::memcpy(&out[(size_t(y) * n + x) * 4], &pic[(size_t(sy) * dw + std::min(x, dw - 1)) * 4], 4);
+	}
+	return out;
 }
 
-// Export: PNG encoding (zlib) takes a few milliseconds per block, too long for the emulation thread (a hitch whenever new textures
-// appear). The pixels are converted on the emulation thread and handed to one persistent writer thread.
+// run fn(i) for i in [0, n) on a few threads (startup work only; the threads end with the call)
+template <class F> void parallel_for(size_t n, F fn)
+{
+	const size_t hw = std::max(1u, std::thread::hardware_concurrency());
+	const size_t nt = std::min<size_t>({n, hw, 8});
+	if (nt <= 1) { for (size_t i = 0; i < n; i++) fn(i); return; }
+	std::atomic<size_t> next{0};
+	std::vector<std::thread> ts;
+	for (size_t t = 0; t + 1 < nt; t++)
+		ts.emplace_back([&] { for (size_t i; (i = next.fetch_add(1)) < n;) fn(i); });
+	for (size_t i; (i = next.fetch_add(1)) < n;) fn(i);
+	for (auto &t : ts) t.join();
+}
+
+const char *kIndexName = "pictures.txt";
+}
+
+// Export: PNG encoding (zlib) takes a few milliseconds per picture, too long for the emulation thread (a hitch whenever new
+// textures appear). The pixels are converted on the emulation thread and handed to one persistent writer thread.
 struct TexRepl::DumpWriter
 {
-	struct Job { std::string path; std::vector<uint8_t> rgba; };
+	struct Job { std::string path; int w, h; std::vector<uint8_t> rgba; };
 	std::mutex mx;
 	std::condition_variable cv;
 	std::deque<Job> jobs;
@@ -68,7 +102,7 @@ struct TexRepl::DumpWriter
 					j = std::move(jobs.front());
 					jobs.pop_front();
 				}
-				png_write_rgba(j.path, 256, 256, j.rgba.data());
+				png_write_rgba(j.path, j.w, j.h, j.rgba.data());
 			}
 		});
 	}
@@ -78,9 +112,9 @@ struct TexRepl::DumpWriter
 		cv.notify_one();
 		thread.join();
 	}
-	void post(std::string path, std::vector<uint8_t> rgba)
+	void post(std::string path, int w, int h, std::vector<uint8_t> rgba)
 	{
-		{ std::lock_guard<std::mutex> lk(mx); jobs.push_back({std::move(path), std::move(rgba)}); }
+		{ std::lock_guard<std::mutex> lk(mx); jobs.push_back({std::move(path), w, h, std::move(rgba)}); }
 		cv.notify_one();
 	}
 };
@@ -88,258 +122,305 @@ struct TexRepl::DumpWriter
 TexRepl::TexRepl() = default;
 TexRepl::~TexRepl() = default;
 
-namespace {
-// run fn(i) for i in [0, n) on a few threads (startup work only; the threads end with the call)
-template <class F> void parallel_for(size_t n, F fn)
+TexRepl::Rect TexRepl::joined(const Rect &a, const Rect &b)
 {
-	const size_t hw = std::max(1u, std::thread::hardware_concurrency());
-	const size_t nt = std::min<size_t>({n, hw, 8});
-	if (nt <= 1) { for (size_t i = 0; i < n; i++) fn(i); return; }
-	std::atomic<size_t> next{0};
-	std::vector<std::thread> ts;
-	for (size_t t = 0; t + 1 < nt; t++)
-		ts.emplace_back([&] { for (size_t i; (i = next.fetch_add(1)) < n;) fn(i); });
-	for (size_t i; (i = next.fetch_add(1)) < n;) fn(i);
-	for (auto &t : ts) t.join();
-}
+	return {std::min(a.c0, b.c0), std::max(a.c1, b.c1), std::min(a.r0, b.r0), std::max(a.r1, b.r1)};
 }
 
-// Identity of a block = hash of the colours it shows (bytes seen through the palette) and hash of its bytes. `used` marks the palette
-// entries it reads.
-uint64_t TexRepl::colour_hash(const uint8_t *ram, uint32_t block, const uint32_t *pal, uint32_t pix, bool *used, int *colours, uint64_t *data_hash)
+// identity of a picture: its texels and its size
+uint64_t TexRepl::data_hash(const uint8_t *ram, const Rect &r, uint32_t *used)
 {
-	uint64_t h = 0x9E3779B97F4A7C15ull, dh = 0x7654321ull;
-	const uint8_t *p = ram + size_t(block) * 65536;
-	std::memset(used, 0, 256);
-	uint32_t first = 0xffffffffu;
-	int distinct = 0;
-	for (size_t i = 0; i < 65536; i++)
+	uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t(r.c1 - r.c0 + 1) << 32) ^ uint64_t(r.r1 - r.r0 + 1);
+	if (used) std::memset(used, 0, 32);
+	for (int row = r.r0; row <= r.r1; row++)
 	{
-		uint8_t t = p[i];
-		used[t] = true;
-		uint32_t c = t == 0 ? 0xff000000u : (pal[(pix + t) & 0x7fff] & 0xffffffu);
-		if (c != first) { if (first == 0xffffffffu) first = c; else distinct = 1; }
-		h = (h ^ c) * 0xff51afd7ed558ccdull;
-		h ^= h >> 29;
-		dh = (dh ^ t) * 0xc4ceb9fe1a85ec53ull;
-		dh ^= dh >> 31;
+		const uint8_t *p = ram + size_t(row) * 256;
+		for (int c = r.c0; c <= r.c1; c++)
+		{
+			h = (h ^ p[c]) * 0xff51afd7ed558ccdull;
+			h ^= h >> 29;
+			if (used) used[p[c] >> 5] |= 1u << (p[c] & 31);
+		}
 	}
-	if (data_hash) *data_hash = dh ? dh : 1;
-	if (colours) *colours = distinct;
 	return h ? h : 1;
 }
 
+// (only the entries the picture reads: the game fades and swaps other entries of the same 256 all the time)
+uint64_t TexRepl::palette_hash(const uint32_t *pal, uint32_t pix, const uint32_t *used)
+{
+	uint64_t h = 0x7654321ull;
+	for (uint32_t i = 0; i < 256; i++)
+	{
+		if (!(used[i >> 5] & (1u << (i & 31)))) continue;
+		h = (h ^ (pal[(pix + i) & 0x7fff] & 0xffffffu) ^ (uint64_t(i) << 24)) * 0xc4ceb9fe1a85ec53ull;
+		h ^= h >> 31;
+	}
+	return h ? h : 1;
+}
+
+std::vector<TexRepl::Entry> TexRepl::read_index(const std::string &dir)
+{
+	std::vector<Entry> out;
+	std::ifstream in(fs::path(dir) / kIndexName);
+	std::string line;
+	while (std::getline(in, line))
+	{
+		char name[80];
+		Entry e;
+		unsigned long long hh = 0, ph = 0;
+		if (std::sscanf(line.c_str(), "%79s %d %d %d %d %llx %llx", name, &e.c0, &e.r0, &e.w, &e.h, &hh, &ph) < 6) continue;
+		if (e.w < 1 || e.h < 1 || e.c0 < 0 || e.c0 + e.w > 256 || e.r0 < 0 || e.r0 + e.h > 16384) continue;
+		e.file = name; e.hash = hh; e.pal = ph;
+		out.push_back(std::move(e));
+	}
+	return out;
+}
+
+// ---- replacement ---------------------------------------------------------------------------------------------------------
+
 int TexRepl::load(std::string &log)
 {
-	m_table.clear(); m_pages.clear(); m_cache.clear();
+	m_places.clear(); m_pages.clear(); m_cache.clear();
 	m_res = 0; m_layers = 0;
 	if (!m_c.replace || m_c.repl_dir.empty()) return 0;
 	std::error_code ec;
 	if (!fs::is_directory(m_c.repl_dir, ec)) { log += "replacement folder not found: " + m_c.repl_dir + "\n"; return 0; }
 
-	struct Item { std::string path, name, err; uint64_t hash64 = 0; int w = 0, h = 0; bool ok = false; std::vector<uint8_t> rgba; };
-	std::vector<Item> found;
+	// where the pictures sit: the replace folder's list first, the dump folder's for what it does not have
+	std::vector<Entry> entries = read_index(m_c.repl_dir);
+	for (Entry &e : read_index(m_c.dump_dir))
+	{
+		bool have = false;
+		for (const Entry &k : entries) if (k.file == e.file && k.c0 == e.c0 && k.r0 == e.r0) { have = true; break; }
+		if (!have) entries.push_back(std::move(e));
+	}
+	struct Item { std::string path, name, err; int w = 0, h = 0; bool ok = false; std::vector<uint8_t> rgba; };
+	std::vector<Item> items;
+	int unlisted = 0;
 	for (auto &de : fs::directory_iterator(m_c.repl_dir, ec))
 	{
 		if (!de.is_regular_file()) continue;
-		std::string name = de.path().filename().string();
+		const std::string name = de.path().filename().string();
 		unsigned long long hh;
-		bool is_idx = false;
-		if (std::sscanf(name.c_str(), "tex_%llx.png", &hh) != 1) { if (std::sscanf(name.c_str(), "idx_%llx.png", &hh) != 1) continue; is_idx = true; }
+		if (std::sscanf(name.c_str(), "tex_%llx.png", &hh) != 1) continue;
+		bool listed = false;
+		for (const Entry &e : entries) if (e.file == name) { listed = true; break; }
+		if (!listed) { unlisted++; continue; }
 		Item it;
-		it.path = de.path().string();
-		it.name = name;
-		it.hash64 = is_idx ? (hh | (1ull << 63)) : (hh & ~(1ull << 63));
-		found.push_back(std::move(it));
-	}
-	// decoding is independent per file: spread it over the cores (an upscaled pack can be hundreds of large PNGs)
-	parallel_for(found.size(), [&](size_t i) {
-		Item &it = found[i];
-		it.ok = png_read_rgba(it.path, it.w, it.h, it.rgba, &it.err) && it.w >= 16 && it.h >= 16;
-	});
-	std::vector<Item> items;
-	int maxres = 256;
-	for (Item &it : found)
-	{
-		if (!it.ok) { if (!it.err.empty()) log += it.name + ": " + it.err + "\n"; continue; }
-		maxres = std::max(maxres, std::max(it.w, it.h));
+		it.path = de.path().string(); it.name = name;
 		items.push_back(std::move(it));
 	}
-	if (items.empty()) return 0;
+	if (unlisted) log += std::to_string(unlisted) + " replacement pictures are not listed in " + kIndexName + " (export them again)\n";
+	// decoding is independent per file: spread it over the cores (an upscaled pack can be hundreds of large PNGs)
+	parallel_for(items.size(), [&](size_t i) {
+		Item &it = items[i];
+		it.ok = png_read_rgba(it.path, it.w, it.h, it.rgba, &it.err) && it.w >= 1 && it.h >= 1;
+	});
+	std::vector<Item> good;
+	int maxres = 256;
+	for (Item &it : items)
+	{
+		if (!it.ok) { if (!it.err.empty()) log += it.name + ": " + it.err + "\n"; continue; }
+		// the picture's larger side fills the layer; the layer is as fine as the largest picture of the pack wants
+		maxres = std::max(maxres, std::max(it.w, it.h));
+		good.push_back(std::move(it));
+	}
+	if (good.empty()) return 0;
 
 	int res = 256;
 	while (res < maxres && res < m_c.max_res) res *= 2;
-	// memory budget for the layers on the GPU
-	const size_t budget = size_t(384) << 20;
+	// memory budget for the layers on the GPU (every picture takes a whole layer; an atlas would be the fix)
+	const size_t budget = size_t(1024) << 20;
 	size_t max_layers = std::max<size_t>(1, budget / (size_t(res) * res * 4));
 	max_layers = std::min<size_t>(max_layers, 512);
-	if (items.size() > max_layers)
+	if (good.size() > max_layers)
 	{
-		log += "replacement pack has " + std::to_string(items.size()) + " textures; only the first " + std::to_string(max_layers) + " fit at " + std::to_string(res) + " px\n";
-		items.resize(max_layers);
+		log += "replacement pack has " + std::to_string(good.size()) + " pictures; only the first " + std::to_string(max_layers) + " fit at " + std::to_string(res) + " px\n";
+		good.resize(max_layers);
 	}
-	m_pages.resize(items.size());
-	parallel_for(items.size(), [&](size_t i) {
-		m_pages[i] = resample(items[i].rgba, items[i].w, items[i].h, res);
-		items[i].rgba.clear(); items[i].rgba.shrink_to_fit();
+	m_pages.resize(good.size());
+	parallel_for(good.size(), [&](size_t i) {
+		m_pages[i] = place_in_layer(good[i].rgba, good[i].w, good[i].h, res);
+		good[i].rgba.clear(); good[i].rgba.shrink_to_fit();
 	});
-	for (size_t i = 0; i < items.size(); i++) m_table[items[i].hash64] = int(i);
+	for (size_t i = 0; i < good.size(); i++)
+		for (const Entry &e : entries)
+			if (e.file == good[i].name)
+				m_places.push_back({{e.c0, e.c0 + e.w - 1, e.r0, e.r0 + e.h - 1}, e.hash, e.pal, int(i), std::max(e.w, e.h), ~0ull, false, {}});
+	m_variant_places = false;
+	for (const Place &p : m_places) if (p.pal) m_variant_places = true;
 	m_res = res;
 	m_layers = int(m_pages.size());
-	log += "loaded " + std::to_string(m_layers) + " replacement textures at " + std::to_string(res) + " px\n";
+	log += "loaded " + std::to_string(m_layers) + " replacement pictures (" + std::to_string(m_places.size()) + " places) at " + std::to_string(res) + " px\n";
 	return m_layers;
 }
 
-TexRepl::Entry &TexRepl::block_entry(uint32_t block, uint32_t pix, const uint8_t *ram, const uint32_t *pal, uint64_t tex_gen)
-{
-	Entry &e = m_cache[(block << 16) | (pix & 0xffff)];
-	bool same = e.tex_gen == tex_gen;
-	if (same)
-		for (int i = 0; i < 256 && same; i++) same = !e.used[i] || e.pal[i] == (pal[(pix + uint32_t(i)) & 0x7fff] & 0xffffffu);
-	if (!same)
-	{
-		e.tex_gen = tex_gen;
-		int varied = 0;
-		e.hash = colour_hash(ram, block, pal, pix, e.used, &varied, &e.dhash);
-		e.hash &= ~(1ull << 63); e.dhash |= (1ull << 63);
-		e.varied = varied != 0;
-		for (int i = 0; i < 256; i++) e.pal[i] = pal[(pix + uint32_t(i)) & 0x7fff] & 0xffffffu;
-		auto it = m_table.find(e.hash);
-		if (it == m_table.end()) it = m_table.find(e.dhash);
-		e.layer = it == m_table.end() ? 0 : it->second + 1;
-	}
-	return e;
-}
+// ---- export --------------------------------------------------------------------------------------------------------------
 
-// paint the texels [u0..u1] x [v0..v1] of a block (block coordinates) into its export picture, coloured as the polygon draws them:
-// through its palette, or all in one colour when the texture only serves as a mask (`solid` >= 0). Texels that are already painted
-// keep their colour (merged mode: the first palette wins).
-void TexRepl::paint(Picture &pic, uint32_t block, int u0, int v0, int u1, int v1, uint32_t pix, int solid, bool keyed, const uint8_t *ram, const uint32_t *pal)
+// a polygon's rectangle joins the picture it touches; pictures it connects become one. The palette does not separate
+// pictures: the game draws one font in several colours, and the texels are the picture (the first palette colours the
+// export; a replacement stands for every palette). In variants mode a picture is also one palette, and the replacement is
+// looked up by the palette in use, so that every colour of a car can have its own file.
+// A picture is at most 256 rows, a polygon's window: a rectangle that would make it taller starts a picture of its own.
+void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen)
 {
-	if (pic.rgba.empty()) { pic.rgba.assign(256 * 256 * 4, 0); pic.how.assign(256 * 256, 0); }
-	const uint32_t how = 1u | ((pix & 0x7fff) << 1) | (uint32_t(solid + 1) << 16) | (keyed ? 1u << 25 : 0u);
-	const uint32_t key = uint32_t(u0) | (uint32_t(v0) << 8) | (uint32_t(u1) << 16) | (uint32_t(v1) << 24);
-	pic.block = block; pic.pix = pix;
-	if (!pic.rects.insert(key).second) return;
-	const uint8_t *p = ram + size_t(block) * 65536;
-	for (int v = v0; v <= v1; v++)
-		for (int u = u0; u <= u1; u++)
-		{
-			uint8_t *d = &pic.rgba[(size_t(v) * 256 + size_t(u)) * 4];
-			uint32_t &h = pic.how[size_t(v) * 256 + size_t(u)];
-			if (h) continue;
-			h = how;
-			const uint8_t t = p[v * 256 + u];
-			const uint32_t col = pal[(pix + uint32_t(solid >= 0 && t ? solid : t)) & 0x7fff];
-			d[0] = uint8_t(col >> 16); d[1] = uint8_t(col >> 8); d[2] = uint8_t(col);
-			d[3] = (keyed && t == 0) ? 0 : 255;
-		}
-	pic.painted++;
-	pic.age = 0;
-	m_dirty = true;
-}
-
-// The export picture with the parts no polygon has drawn filled in: every such texel is coloured the way the nearest drawn texel
-// was (same palette, same transparency), found by spreading outwards from the drawn parts.
-std::vector<uint8_t> TexRepl::completed(const Picture &pic, const uint8_t *ram, const uint32_t *pal) const
-{
-	std::vector<uint8_t> out = pic.rgba;
-	std::vector<uint32_t> how = pic.how;
-	std::vector<uint32_t> queue;
-	queue.reserve(65536);
-	for (uint32_t i = 0; i < 65536; i++) if (how[i]) queue.push_back(i);
-	const uint8_t *p = ram + size_t(pic.block) * 65536;
-	for (size_t head = 0; head < queue.size(); head++)
+	const uint64_t key = uint64_t(r.c0) | (uint64_t(r.c1) << 8) | (uint64_t(r.r0) << 16) | (uint64_t(r.r1) << 32);
+	std::vector<size_t> around;   // (`near` is a macro of windows.h)
+	for (size_t i = 0; i < m_pics.size(); i++)
+		if ((!m_c.variants || (m_pics[i].pix == pix && m_pics[i].solid == solid)) && touches(m_pics[i].r, r)) around.push_back(i);
+	size_t into = m_pics.size();
+	Rect u = r;
+	bool merged = false;
+	for (size_t i : around)
 	{
-		const uint32_t i = queue[head], h = how[i];
-		const int x = int(i & 255), y = int(i >> 8);
-		const int nb[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
-		for (const auto &n : nb)
+		const Rect j = joined(u, m_pics[i].r);
+		if (j.r1 - j.r0 >= 256) continue;
+		u = j;
+		if (into == m_pics.size()) into = i;
+		else
 		{
-			if (n[0] < 0 || n[0] > 255 || n[1] < 0 || n[1] > 255) continue;
-			const uint32_t j = uint32_t(n[1]) * 256 + uint32_t(n[0]);
-			if (how[j]) continue;
-			how[j] = h;
-			queue.push_back(j);
-			const uint32_t pix = (h >> 1) & 0x7fff;
-			const int solid = int((h >> 16) & 0x1ff) - 1;
-			const uint8_t t = p[j];
-			const uint32_t col = pal[(pix + uint32_t(solid >= 0 && t ? solid : t)) & 0x7fff];
-			uint8_t *d = &out[size_t(j) * 4];
-			d[0] = uint8_t(col >> 16); d[1] = uint8_t(col >> 8); d[2] = uint8_t(col);
-			d[3] = ((h >> 25) & 1 && t == 0) ? 0 : 255;
+			// the second and further pictures go into the first
+			Picture &p = m_pics[i], &q = m_pics[into];
+			q.rects.insert(p.rects.begin(), p.rects.end());
+			q.keyed = q.keyed || p.keyed;
+			if (!p.file.empty()) forget_file(p.file);
+			p.rects.clear(); p.r = {0, -1, 0, -1};   // emptied; removed below
+			merged = true;
 		}
 	}
-	return out;
+	if (into == m_pics.size()) { m_pics.push_back(Picture{}); m_pics.back().pix = pix; m_pics.back().solid = solid; }
+	else if (m_pics[into].solid >= 0 && solid < 0) { m_pics[into].solid = -1; m_pics[into].pix = pix; }   // drawn as a picture, not only as a mask
+	Picture &p = m_pics[into];
+	const bool grown = p.r.c0 != u.c0 || p.r.c1 != u.c1 || p.r.r0 != u.r0 || p.r.r1 != u.r1;
+	p.r = u;
+	p.keyed = p.keyed || keyed;
+	const bool fresh = p.rects.insert(key).second;
+	if (fresh || grown || merged)
+	{
+		p.gen = tex_gen; p.age = 0; p.dirty = true; p.hash = 0;
+		m_dirty = true;
+	}
+	if (merged)
+		m_pics.erase(std::remove_if(m_pics.begin(), m_pics.end(), [](const Picture &k) { return k.rects.empty() && k.r.c1 < k.r.c0; }), m_pics.end());
+}
+
+void TexRepl::forget_file(const std::string &file)
+{
+	std::error_code ec;
+	fs::remove(fs::path(m_c.dump_dir) / file, ec);
+	m_index.erase(std::remove_if(m_index.begin(), m_index.end(), [&](const Entry &e) { return e.file == file; }), m_index.end());
+}
+
+void TexRepl::write_index()
+{
+	std::ofstream out(fs::path(m_c.dump_dir) / kIndexName, std::ios::trunc);
+	out << "# exported pictures: file, first column and row in the texture strip, width, height, hash of the texels, hash of the palette (0: any)\n";
+	for (const Entry &e : m_index)
+	{
+		char line[160];
+		std::snprintf(line, sizeof line, "%s %d %d %d %d %016llx %016llx\n", e.file.c_str(), e.c0, e.r0, e.w, e.h, (unsigned long long)e.hash, (unsigned long long)e.pal);
+		out << line;
+	}
 }
 
 void TexRepl::flush_pending(const uint8_t *ram, const uint32_t *pal, bool all)
 {
 	constexpr int kStableFrames = 45;
-	bool open = false;
-	for (auto it = m_pics.begin(); it != m_pics.end();)
+	if (!m_index_loaded) { m_index = read_index(m_c.dump_dir); m_index_loaded = true; }
+	bool open = false, index_changed = false;
+	for (Picture &p : m_pics)
 	{
-		Picture &pic = it->second;
-		if (pic.painted == pic.written) { ++it; continue; }
-		if (!all && ++pic.age < kStableFrames) { open = true; ++it; continue; }
-		// still the same block (and, for a palette variant, the same colours)? A state that was only passed through (texture
-		// still loading, palette fading) is dropped.
-		bool used[256];
-		uint64_t dh = 0;
-		uint64_t h = colour_hash(ram, pic.block, pal, pic.pix, used, nullptr, &dh);
-		h &= ~(1ull << 63); dh |= (1ull << 63);
-		if ((m_c.variants ? h : dh) != it->first) { it = m_pics.erase(it); continue; }
+		if (!p.dirty) continue;
+		if (!all && ++p.age < kStableFrames) { open = true; continue; }
+		// its texels must have stood still for a whole period: the game streams a track's textures in over many frames, and
+		// a picture seen while its rows were still being written would be a mixture
+		uint32_t used[8];
+		const uint64_t h = data_hash(ram, p.r, used);
+		if (h != p.hash && !all) { p.hash = h; p.age = 0; open = true; continue; }
+		p.hash = h;
+		const int w = p.r.c1 - p.r.c0 + 1, hgt = p.r.r1 - p.r.r0 + 1;
+		std::vector<uint8_t> rgba(size_t(w) * hgt * 4);
+		uint64_t name_hash = h;
+		// (a mask is one colour whatever the palette: its file stands for every palette)
+		const uint64_t ph = m_c.variants && p.solid < 0 ? palette_hash(pal, p.pix, used) : 0;
+		if (m_c.variants) name_hash ^= ph;
+		uint32_t first = 0xffffffffu;
+		bool varied = false;
+		for (int row = p.r.r0; row <= p.r.r1; row++)
+			for (int c = p.r.c0; c <= p.r.c1; c++)
+			{
+				const uint8_t t = ram[size_t(row) * 256 + c];
+				const uint32_t col = pal[(p.pix + uint32_t(p.solid >= 0 && t ? p.solid : t)) & 0x7fff] & 0xffffffu;
+				uint8_t *d = &rgba[(size_t(row - p.r.r0) * w + size_t(c - p.r.c0)) * 4];
+				d[0] = uint8_t(col >> 16); d[1] = uint8_t(col >> 8); d[2] = uint8_t(col);
+				d[3] = (p.keyed && t == 0) ? 0 : 255;
+				if (first == 0xffffffffu) first = col; else if (col != first) varied = true;
+			}
+		p.dirty = false;
+		if (!varied) continue;   // one colour: nothing to upscale
+		char name[64];
+		std::snprintf(name, sizeof name, "tex_%016llX.png", (unsigned long long)(name_hash ? name_hash : 1));
 		std::error_code ec;
 		fs::create_directories(m_c.dump_dir, ec);
-		char name[64];
-		std::snprintf(name, sizeof name, "%s_%016llX.png", m_c.variants ? "tex" : "idx", (unsigned long long)it->first);
 		if (!m_writer) m_writer = std::make_unique<DumpWriter>();
-		// merged sheets are completed; a palette variant only shows what was drawn with that palette
-		m_writer->post((fs::path(m_c.dump_dir) / name).string(), m_c.variants ? pic.rgba : completed(pic, ram, pal));
-		if (pic.written == 0) m_written++;
-		pic.written = pic.painted;
-		++it;
+		if (p.file != name)
+		{
+			if (!p.file.empty()) forget_file(p.file);   // grown since: the earlier, smaller file goes
+			else m_written++;
+			p.file = name;
+		}
+		m_writer->post((fs::path(m_c.dump_dir) / name).string(), w, hgt, std::move(rgba));
+		bool listed = false;
+		for (const Entry &e : m_index) if (e.file == p.file && e.c0 == p.r.c0 && e.r0 == p.r.r0) { listed = true; break; }
+		if (!listed) m_index.push_back({p.file, p.r.c0, p.r.r0, w, hgt, h, ph});
+		index_changed = true;
 	}
+	if (index_changed) write_index();
 	m_dirty = open;
 }
 
-uint32_t TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pal, uint64_t tex_gen)
+// ---- per polygon ---------------------------------------------------------------------------------------------------------
+
+void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pal, uint64_t tex_gen, GpuQuad *g)
 {
-	if (!m_c.dump && m_layers == 0) return 0;
-	const uint32_t base = dma[14], pix = dma[1], mode = dma[0] & 0xc00;
-	if (base >= 0x4000) return 0;   // outside texture RAM (the hardware reads zeros)
-	const uint32_t b0 = base >> 8;
-	const bool two = (base & 255) != 0 && b0 + 1 < 64;
-	Entry &e0 = block_entry(b0, pix, ram, pal, tex_gen);
-	uint32_t r = uint32_t(e0.layer);
-	const uint64_t name0 = m_c.variants ? e0.hash : e0.dhash;
-	const bool varied0 = e0.varied;
-	uint64_t name1 = 0; bool varied1 = false;
-	if (two)
+	if (!m_c.dump && m_layers == 0) return;
+	const uint32_t base = dma[14], pix = dma[1] & 0x7fff, mode = dma[0] & 0xc00;
+	if (base >= 0x4000) return;   // outside texture RAM (the hardware reads zeros)
+	// the polygon's texture rectangle, in strip coordinates
+	int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+	for (int i = 0; i < 4; i++)
 	{
-		Entry &e1 = block_entry(b0 + 1, pix, ram, pal, tex_gen);   // (may rehash the map: e0 is not used after this)
-		r |= uint32_t(e1.layer) << 16;
-		name1 = m_c.variants ? e1.hash : e1.dhash;
-		varied1 = e1.varied;
+		const int u = dma[10 + i] & 0xff, v = dma[10 + i] >> 8;
+		u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
 	}
-	if (m_c.dump)
+	const Rect r{u0, u1, int(base) + v0, std::min(int(base) + v1, 16383)};
+	if (r.r0 > r.r1) return;
+	if (m_c.dump) record(r, pix, mode == 0xc00 ? int(dma[0] & 0xff) : -1, mode != 0, tex_gen);
+	if (!g || m_layers == 0) return;
+
+	// (a palette variant is looked up by the palette in use as well: the key then holds the palette base, and the answer
+	// holds as long as the palette still gives the picture's texels the colours it was found with)
+	const uint64_t key = (uint64_t(base) << 32) | uint64_t(u0) | (uint64_t(u1) << 8) | (uint64_t(v0) << 16) | (uint64_t(v1) << 24) | (m_variant_places ? uint64_t(pix) << 46 : 0);
+	Found &f = m_cache[key];
+	if (f.gen == tex_gen && f.place >= 0 && m_places[size_t(f.place)].pal && m_places[size_t(f.place)].pal != palette_hash(pal, pix, m_places[size_t(f.place)].used)) f.gen = 0;
+	if (f.gen != tex_gen || f.gen == 0)
 	{
-		// the polygon's texture rectangle (one texel more on every side for the filtered edge), as rows of the texture strip
-		int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
-		for (int i = 0; i < 4; i++)
+		f = Found{tex_gen, 0, 0, -1, 0};
+		for (size_t i = 0; i < m_places.size(); i++)
 		{
-			const int u = dma[10 + i] & 0xff, v = dma[10 + i] >> 8;
-			u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
+			Place &p = m_places[i];
+			if (!contains(p.r, r)) continue;
+			if (p.checked != tex_gen) { p.ok = data_hash(ram, p.r, p.used) == p.hash; p.checked = tex_gen; }
+			if (!p.ok || (p.pal && p.pal != palette_hash(pal, pix, p.used))) continue;
+			f.edge = uint32_t(p.layer + 1) | (uint32_t(p.r.c0) << 12) | (uint32_t(p.side - 1) << 20);
+			f.row0 = uint32_t(p.r.r0);
+			f.place = int(i);
+			break;
 		}
-		u0 = std::max(0, u0 - 1); u1 = std::min(255, u1 + 1); v0 = std::max(0, v0 - 1); v1 = std::min(255, v1 + 1);
-		const int solid = mode == 0xc00 ? int(dma[0] & 0xff) : -1;
-		const bool keyed = mode != 0;
-		const int row0 = int(base) + v0, row1 = int(base) + v1;   // strip rows
-		const int split = int(b0 + 1) * 256;
-		if (varied0 && row0 < split)
-			paint(m_pics[name0], b0, u0, row0 - int(b0) * 256, u1, std::min(row1, split - 1) - int(b0) * 256, pix, solid, keyed, ram, pal);
-		if (two && varied1 && row1 >= split)
-			paint(m_pics[name1], b0 + 1, u0, std::max(row0, split) - split, u1, row1 - split, pix, solid, keyed, ram, pal);
 	}
-	return r;
+	if (f.edge)
+	{
+		g->edge = f.edge;
+		g->texbase = (g->texbase & 0xffffu) | (f.row0 << 16);
+	}
 }
