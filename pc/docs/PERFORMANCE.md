@@ -1155,3 +1155,64 @@ The heavy pictures of the countdown are gone (7.6 to 1.3 ms); the race is the sa
 higher at a level of 1 to 2 ms. On the selection screen (8x): commit before 1.13 ms, now 1.56; with the depth test
 switched off 1.64, with depth test and occluders off 1.40 - so the extra is not those two, and it is within what two runs
 differ by. Not isolated further; nothing of it is visible.
+
+## A systematic pass over both games - 4 October 2026
+
+Asked for: better speed, less memory or shorter loading with the game unchanged, each change measured and compared with
+the version before. Everything below is on the usual machine (RTX 3060, display 60 Hz), the user's settings unless said
+otherwise: 8x, 21:9, draw distance 400 %, FXAA, soft shadows, JIT.
+
+### Where the time goes (baseline, `--perf`, 60 s of an autopilot race)
+
+| per displayed frame, average / maximum ms | Cruis'n USA (track 1) | Cruis'n World (Hawaii) |
+|---|---|---|
+| main CPU (translated to x86) | 4.17 / 8.49 | 2.17 / 8.08 |
+| sound CPU (on its own thread) | 0.70 / 1.60 | 0.50 / 5.54 |
+| handing polygons to the driver ("gpu feed") | 0.01 / 0.39 | 0.29 / 6.41 |
+| the pacing wait (display sync) | 11.43 | 13.28 |
+| present | 0.11 / 0.92 | 0.14 / 2.27 |
+| frames over 20 ms | 0 | 0 |
+| draw calls per game picture | 1 - 17 | about 440 - 620 (soft shadows: each car's shadow is its own three passes between the polygons) |
+
+Headless, CPU only (`jbench.ps1`, best of one round): USA 400 % 2.62 ms per game frame (interpreter 4.33), World 100 %
+0.84 ms (1.22).
+
+**Loading.** The arcade's power-up tests run unseen behind the loading picture: USA 1355 frames in 1.37 s (1.0 ms a
+frame), World 208 frames in 0.87 s (4.2 ms a frame: the program is being copied and checked, nothing is translated
+yet). With Vulkan USA took 1.78 s. The ROMs (two zip files, 16 MB each) and the OpenGL set-up are a few tenths more.
+
+**Memory.** The emulator itself is small: 50 MB headless, 97 MB with the CPU renderer. With a GPU renderer the working
+set is 166 MB at 1x and 8x alike; the private commit is 220 MB at 1x and 956 MB at 8x / 21:9, which is the driver's
+copy of the page images (7168 x 4096 pixels, two pages, the display copy, two depth buffers). Measured on the way: the
+test build had a replacement pack of 175 pictures in `textures/replace`, and that alone was 1 GB on load and 1.1 GB
+more on the GPU upload - every picture takes a whole layer of the pack's finest size (docs/TEXTURES.md, limitation 1).
+An atlas is the fix; not done here.
+
+### What was changed
+
+1. **No GPU work for frames nobody sees** (`MidVUnit::gpu_hidden` / `gpu_show`). During the fast boot every frame
+   still uploaded the CPU-drawn page (about 1 MB a frame, 1.3 GB in all) and latched a picture for a display that
+   showed the loading screen. Now the hidden frames only note what they changed, and the first attract picture is sent
+   once. USA on Vulkan: boot 1.78 s -> 1.37 s; on OpenGL 1.37 -> 1.38 s (the driver did that work on its own thread);
+   World 0.87 -> 0.89 s (noise). Pictures of the attract mode and the first race identical to the commit before, both
+   games (40 each).
+2. **The boot's time is in the `--perf` summary** ("fast boot: N frames in X s").
+
+### Looked at and not changed
+
+- **The World draw calls** (440 - 620 a picture with soft shadows): a shadow is drawn where the game draws it, between
+  the polygons under and over it, so the quads before and after it are separate batches. Drawing all shadows in one
+  pass would need their place in the order kept by depth, as the occluders do now: a larger change than this pass
+  allows. Cost today: 0.3 ms of CPU a frame on average, 6 ms once in 60 s.
+- **The main CPU at 400 %**: 4 ms a frame of translated code; the next step is the display routine in native code
+  (section "Cruis'n USA at 400 %"), not a small change.
+- **Depth buffers at 8x** (234 MB of private commit since the occluders): commit, not resident memory; a 16 bit depth
+  buffer would halve it at the price of a clear every 15 pictures. Not worth the change.
+- **The game's own cadence at 400 %** (USA: one picture in twenty takes three refreshes) is the emulated CPU's clock,
+  section "Game cadence with a longer draw distance"; not a host bottleneck.
+
+### Tests run
+
+Pictures of both games against the commit before (above); the JIT identity test (`jitfull.ps1`: five races of both
+games, telemetry lines and the RAM at the end, translated against interpreted): all five identical, USA track 1 at 400 % 4.16 -> 2.52 ms a frame, England at
+400 % 2.46 -> 1.53 ms.

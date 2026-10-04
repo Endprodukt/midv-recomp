@@ -100,6 +100,8 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
 - **Finish in wide** like USA, 4:3 from the open tour map on (`world_shown`, `hud_shown`).
 - **Vulkan has the same GPU measures** (crop, outline, occluders), pictures bit-identical; see PERFORMANCE.md,
   "The same for Vulkan".
+- **Systematic pass (4 October, evening)**: baseline of both games measured (PERFORMANCE.md, last chapter); the fast
+  boot no longer feeds the GPU (Vulkan boot 1.78 -> 1.37 s); the rest documented, not changed.
 - **Texture export rebuilt**: one file per picture (its own size, its palette), `pictures.txt` says where it sits, and
   the replacement is chosen by place and palette; both games. See docs/TEXTURES.md.
 

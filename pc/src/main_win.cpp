@@ -625,7 +625,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		Splash splash;
 		if (shot.empty()) splash.show(hwnd, "LOADING ...", world);
 		hook_audio(false);
-		for (int f = 0; f < 6000 && !g_quit; f++)
+		m.gpu_hidden = true;   // (no picture per frame: the GPU is not fed what nobody sees)
+		const double boot_t0 = perf_now_ms();
+		int f = 0;
+		for (; f < 6000 && !g_quit; f++)
 		{
 			m.inputs = MachineInputs{};
 			m.inputs.dsw = S.dsw;
@@ -634,6 +637,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (f % 45 == 0)
 				while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
 		}
+		prof.boot_frames = f + 1; prof.boot_ms = perf_now_ms() - boot_t0;
+		m.gpu_show();
 		audio.clear();
 		if (video) video->set_pillarbox(!m.world_shown());
 		present();          // the game's first picture is in the window before the loading picture goes

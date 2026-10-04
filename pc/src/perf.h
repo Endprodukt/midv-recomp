@@ -134,6 +134,8 @@ public:
 	bool on = false;
 	double spike_ms = 0;          // 0 = automatic: 1.5 x the median frame time
 	std::string spike_path, csv_path;
+	int boot_frames = 0;          // the fast boot (the board's power-up tests behind the loading picture): frames run and time taken
+	double boot_ms = 0;
 
 	void gpu_done(uint32_t gl_frame, double ms)
 	{
@@ -233,6 +235,7 @@ public:
 				for (int k = 0; k < 9; k++) std::fprintf(f, " %s %.2f/%.2f |", nm[k], sum[k] / nn, mx[k]);
 				std::fprintf(f, "\n   display frames per game picture: 1:%u 2:%u 3:%u 4:%u 5:%u 6:%u 7+:%u\n", hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7]);
 				std::fprintf(f, "   in the race (%u frames): 1:%u 2:%u 3:%u 4+:%u | game pictures late for lack of host time: %u\n", race, race_h[1], race_h[2], race_h[3], race_h[4], late);
+				if (boot_frames) std::fprintf(f, "   fast boot: %d frames in %.2f s (%.2f ms per frame, behind the loading picture)\n", boot_frames, boot_ms / 1000.0, boot_ms / double(boot_frames));
 				std::fprintf(f, "   on the display: refreshes per presented frame 0:%u 1:%u 2:%u 3:%u 4+:%u | refreshes per game picture in the race 1:%u 2:%u 3:%u 4:%u 5:%u 6+:%u\n\n",
 				             shown[0], shown[1], shown[2], shown[3], shown[4], pic[1], pic[2], pic[3], pic[4], pic[5], pic[6] + pic[7]);
 				std::fclose(f);

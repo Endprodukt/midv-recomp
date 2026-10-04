@@ -198,6 +198,10 @@ public:
 	// ---- GPU video path -------------------------------------------------------------------------
 	// With a backend attached, quads are rendered on the GPU (soft rasterizer disabled).
 	void attach_video_backend(IVideoBackend *gpu);
+	// frames nobody sees (the fast boot behind the loading picture): the GPU gets no picture per frame, only what the frames
+	// changed, once, at gpu_show()
+	bool gpu_hidden = false;
+	void gpu_show();
 	void set_shadow_mode(int m) { m_shadow_mode = m; }
 	void set_wide_margin(int m) { m_wide = m; }
 	TexRepl texrepl;                         // texture export / replacement (configure + load before attach_video_backend)

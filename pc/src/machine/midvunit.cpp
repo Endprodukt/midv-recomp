@@ -1654,7 +1654,7 @@ bool MidVUnit::run_frame()
 	for (m_vpos = 0; m_vpos < m_vtotal; m_vpos++)
 	{
 		// visible area ends here: draw the remainder of the visible page (vblank start)
-		if (m_vpos == m_vis_h && m_gpu)
+		if (m_vpos == m_vis_h && m_gpu && !gpu_hidden)
 		{
 			// vblank: freeze what the monitor shows (the game already starts drawing the next frame)
 			m_present_page = m_page_control & 1;
@@ -1821,6 +1821,26 @@ void MidVUnit::attach_video_backend(IVideoBackend *gpu)
 		for (size_t i = 0; i < 0x40000; i++)
 			m_cpu_layer[size_t(pg) * 0x40000 + i] = uint16_t((m_videoram[size_t(pg) * 0x40000 + i] & 0x7fff) | 0x8000);
 	}
+}
+
+// The picture after frames nobody saw (gpu_hidden): what those frames left for the GPU - the palette, texture and
+// CPU-drawn rows they changed, the margins to clear - goes over now, once, and the page on display is shown.
+void MidVUnit::gpu_show()
+{
+	if (!m_gpu)
+		return;
+	gpu_hidden = false;
+	m_present_page = m_page_control & 1;
+	gpu_flush_quads();
+	gpu_sync_state();
+	for (int pg = 0; pg < 2; pg++)
+	{
+		if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) m_gpu->clear_margins(pg);
+		m_cpu_page_writes[pg] = 0;
+	}
+	m_gpu->latch(m_present_page, m_vis_h);
+	m_display_dirty = true;
+	m_latched_flips = page_flips; m_latched_page = m_present_page; m_front_drawn = false;
 }
 
 void MidVUnit::gpu_sync_state()
