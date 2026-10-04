@@ -91,6 +91,8 @@ public:
 	bool jit_enabled = false;
 	bool jit_native = true;    // frequent instructions as x86 code of their own instead of a call of the handler
 	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
+	bool jit_stats = false;          // count the instructions run in blocks and those among them done by a handler
+	uint64_t jit_calls_run = 0;
 	uint32_t jit_ahead = 0;          // blocks made by the last translation ahead
 	double jit_ahead_ms = 0;         // ...and the host time it took
 	bool jit_translate_ahead = true; // translate the whole program when it is in memory (false: block by block as it runs)
@@ -138,12 +140,14 @@ protected:
 		const uint32_t *p = m_bus->rpage[addr >> PAGE_SHIFT];
 		return p ? p[addr & (PAGE_WORDS - 1)] : m_bus->slow_read(m_bus->ctx, addr);
 	}
-	inline void WMEM(offs_t addr, uint32_t data)
+	__forceinline void WMEM(offs_t addr, uint32_t data)
 	{
 		addr &= 0xffffff;
 		uint32_t *p = m_bus->wpage[addr >> PAGE_SHIFT];
 		if (p) p[addr & (PAGE_WORDS - 1)] = data;
 		else m_bus->slow_write(m_bus->ctx, addr, data);
+		// a page native blocks were made from: their check at entry is the page's count (see run)
+		if (m_jit_codepage[addr >> PAGE_SHIFT] && ++m_jit_pagegen[addr >> PAGE_SHIFT] == 0) m_jit_pagegen[addr >> PAGE_SHIFT] = 1;
 	}
 
 	// misc helpers
@@ -740,6 +744,8 @@ protected:
 		const uint32_t *source = nullptr;                 // where the block's opcodes are in memory
 		uint32_t pc = 0;
 		uint16_t count = 0;
+		uint16_t calls = 0;                               // instructions of the block that are done by calling their handler
+		uint32_t gen = 0;                                 // the page's write count when the block was last compared with memory (0: never)
 		uint32_t words[kJitMax] = {};                     // ...and what they were when it was compiled
 	};
 	std::vector<JitBlock> m_jit_blocks;
@@ -751,6 +757,12 @@ protected:
 	uint32_t jit_compile(uint32_t pc, bool ahead = false);
 	void jit_precompile();
 	bool m_jit_ahead_due = false;
+	// Pages blocks have run from: every write to one is counted (WMEM), so a block need only be compared with memory again
+	// when its page's count has moved. The blocks' own stores use m_jit_wpage, the bus' table without those pages.
+	uint8_t m_jit_codepage[PAGE_COUNT] = {};
+	uint32_t m_jit_pagegen[PAGE_COUNT] = {};
+	std::vector<uint32_t *> m_jit_wpage;
+	bool jit_valid(JitBlock *b);
 	enum { kPure, kMemory, kSpecial, kFlow };
 	static int jit_class(uint32_t op);
 	static const uint32_t *jit_conditions();              // the condition table (flags -> conditions that hold)

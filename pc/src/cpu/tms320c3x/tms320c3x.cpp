@@ -290,6 +290,19 @@ void tms320c3x_device::set_input(int inputnum, int state)
 		IREG(TMR_IF) |= m_irq_state & 0x0f;
 }
 
+// Is the block still what memory holds? Its page's write count has not moved since the last comparison: yes. Otherwise
+// the words are compared; when they are the same the page becomes a code page (its writes are counted from now on, and
+// the blocks' own stores to it go through the handlers) and the block takes the count.
+__forceinline bool tms320c3x_device::jit_valid(JitBlock *b)
+{
+	const uint32_t page = b->pc >> PAGE_SHIFT;
+	if (b->gen != 0 && b->gen == m_jit_pagegen[page]) return true;
+	for (int i = 0; i < b->count; i++) if (b->source[i] != b->words[i]) return false;
+	if (!m_jit_codepage[page]) { m_jit_codepage[page] = 1; m_jit_wpage[page] = nullptr; if (m_jit_pagegen[page] == 0) m_jit_pagegen[page] = 1; }
+	b->gen = m_jit_pagegen[page];
+	return true;
+}
+
 int tms320c3x_device::run(int cycles)
 {
 	m_icount = cycles;
@@ -359,7 +372,7 @@ int tms320c3x_device::run(int cycles)
 			}
 			if (bi != kJitNone)
 			{
-				const JitBlock *b = &m_jit_blocks[bi];
+				JitBlock *b = &m_jit_blocks[bi];
 				// a repeat block that ends inside this block (it was compiled without it, or with another one): compile it again
 				if ((IREG(TMR_ST) & RMFLAG) && uint32_t(IREG(TMR_RE) - m_pc) < uint32_t(b->count - 1))
 				{
@@ -369,20 +382,20 @@ int tms320c3x_device::run(int cycles)
 				}
 				if (b && m_icount >= b->count)
 				{
-					const auto unchanged = [](const JitBlock *k) { for (int i = 0; i < k->count; i++) if (k->source[i] != k->words[i]) return false; return true; };
-					if (unchanged(b))
+					if (jit_valid(b))
 					{
 						// From one block straight to the next, as long as this loop would have got there with nothing else to
 						// do: time left, no repeat block, no hook, a block that is already compiled, fits and is unchanged.
 						for (;;)
 						{
-							jit_blocks_run++; jit_insts_run += b->count;
+							jit_blocks_run++;
+							if (jit_stats) { jit_insts_run += b->count; jit_calls_run += b->calls; }
 							b->code(this);
 							if (m_icount <= 0 || (IREG(TMR_ST) & RMFLAG) || m_is_lopower || m_pc >= kJitSpan || hook_filter[m_pc & kHookMask]) break;
 							const uint32_t ni = m_jit_index[m_pc];
 							if (ni == 0 || ni == kJitNone) break;
 							b = &m_jit_blocks[ni];
-							if (m_icount < b->count || !unchanged(b)) break;
+							if (m_icount < b->count || !jit_valid(b)) break;
 						}
 						continue;
 					}
