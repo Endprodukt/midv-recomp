@@ -6,8 +6,10 @@ force feedback and an options menu built around it. No MAME installation needed.
 
 **What this is, and what it is not.** The game's own program runs on an emulation of its TMS320C31 processor and its
 DCS sound board (the CPU cores come from MAME). The main processor's program is translated to x86 code: the whole program
-when it is loaded, the rest block by block as it runs (dynamic recompilation), with the interpreter as the reference
-that the translation is checked against. So this is not a source port and not a decompilation, and not a static
+when it is loaded, the rest block by block as it runs (dynamic recompilation). About 96 % of the instructions a race
+executes run as translated code; floating point arithmetic and hardware access call a runtime library, and the
+interpreter remains as the reference that the translation is checked against, bit for bit. The sound processor is
+interpreted. So this is not a source port and not a decompilation, and not a static
 recompilation in the strict sense either: it is emulation.
 Native are the parts around the game: the renderer that draws the board's polygons on the GPU, input, force
 feedback, sound output and the menus. Changes to the game itself (widescreen, draw distance, fixes) are small

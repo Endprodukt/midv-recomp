@@ -443,3 +443,6 @@ void tms320c3x_device::primary_bus_control_w(uint32_t data, uint32_t mem_mask)
 #include "320c3x_ops.ipp"
 
 const uint32_t *tms320c3x_device::jit_conditions() { return condition_table; }
+
+void tms320c3x_device::jit_ash(uint32_t dreg, uint32_t src, uint32_t count) { ASH(dreg, src, count); }
+void tms320c3x_device::jit_lsh(uint32_t dreg, uint32_t src, uint32_t count) { LSH(dreg, src, count); }

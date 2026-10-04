@@ -998,3 +998,49 @@ Main CPU, ms per frame, interpreter -> blocks (same five runs as above, logs and
 | World Hawaii, 100 % | 1.18 | 0.96 | -19 % |
 
 (World England at 400 % was measured while the machine was busy: 2.46 -> 2.35; the run before gave 2.36 -> 1.95.)
+
+## Native blocks, stage 4: nearly the whole program as translated code - 5 October 2026
+
+Measured share of the executed instructions that are x86 code of their own (not a call of the interpreter's handler),
+`JITSTAT=1`: **USA 96.4 %, World 2.4 96.1 %, World 1.3 95.5 %** (before this stage: 55 %).
+
+What was added, each step compared with the interpreter before the next:
+
+- **A cheaper way from block to block.** A sampling profile showed the run loop itself at 13 % of the host time: every block
+  was compared with memory, word by word, each time it was entered. Now every write to a page that blocks have run from is
+  counted (`WMEM`; the blocks' own stores to such pages go through the handlers), and a block is only compared again when
+  its page's count has moved.
+- **Memory instructions keep their books on the bus path only.** The cycle count and the program counter are brought up to
+  date, and the time slice's end is tested, only when the operand is not plain memory and the handler has to ask the bus.
+- **Floating point.** ADDF, SUBF, MPYF, CMPF, FLOAT and FIX with register, constant and memory operands, the three-operand
+  forms with one or two memory operands: the operands are put where the handlers put them (LONG2FP / SHORT2FP written out)
+  and the interpreter's arithmetic routine is called directly. The arithmetic itself stays the interpreter's C++: the C3x
+  format has to be computed in integer steps to be exact, and that code is the runtime library of the translation.
+- **Parallel instructions.** MPYF3 || ADDF3 / SUBF3 (all eight operand orders) and the operation || STF / STI pairs
+  (MPYF3, ADDF3, SUBF3, LDF, FLOAT, FIX, LDI), with the handlers' order of the two register updates.
+- **What ends a block.** BR, CALL, RETScond, DBcond, DBcondD (with its three instructions, like the delayed branches) and
+  RPTB; LDFcond between registers; ASH and LSH by a register (the handlers' macros as routines of their own); NOP with an
+  indirect operand.
+
+What still calls a handler (about 4 %): instructions that name ST, IE, IF, IOF, BK, SP, RS, RE, RC, the circular addressing
+forms, ABSF / NEGF / RND and a few rare forms, branches through registers, RPTS, IDLE.
+
+Main CPU, ms per frame, interpreter -> blocks. Logs and the whole RAM identical in all eight runs (the five from above,
+USA track 9 for 14,000 frames, a World tour with a stage change for 13,000 frames, World 1.3):
+
+| | interpreter | blocks | |
+|---|---|---|---|
+| USA track 1, 400 % | 4.27 | 2.59 | -39 % |
+| USA track 9, 400 % | 3.48 | 2.07 | -41 % |
+| USA track 6, 100 % | 1.66 | 1.10 | -34 % |
+| USA attract | 1.75 | 1.14 | -35 % |
+| World England, 400 % | 2.59 | 1.65 | -36 % |
+| World tour, 400 %, 21:9 | 2.32 | 1.45 | -37 % |
+| World Hawaii, 100 % | 1.23 | 0.82 | -34 % |
+| World 1.3 | 1.17 | 0.79 | -32 % |
+
+(The machine was not idle during these runs; the ratios repeat, the absolute times move by a tenth.)
+
+**Where the time is now** (sampling profile, USA at 400 %): the sound board's CPU (ADSP-2105, an interpreter) about 17 % of
+the process, the floating point routines about 20 %, the translated code about 15 %, the run loop under 10 %. The next
+step of this kind would be the same translation for the ADSP-2105; for the main CPU what is left is small.

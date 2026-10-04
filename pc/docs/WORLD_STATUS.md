@@ -137,6 +137,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 1. User test of the current build: transmission selection, ground lines, widescreen in menus and garage, wheel feel.
 2. HUD placement details in widescreen (flag girl, results screens), 16:9 check on all screens.
-3. Native blocks: default, stage 3 and the translation ahead are done (PERFORMANCE.md). Next towards native code: whole
-   routines of the games as host code (object sort in USA first), each checked against the original.
+3. Native blocks: 96 % of the executed instructions of both games are translated code (PERFORMANCE.md, stage 4). Next of
+   this kind: the same for the sound board's ADSP-2105 (17 % of the process' time); whole routines as host code after that.
 4. Replace the gear-display hacks; World 1.3 patterns.

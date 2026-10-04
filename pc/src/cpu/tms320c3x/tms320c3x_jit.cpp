@@ -120,7 +120,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 			// interpreter; here the three become part of the block when they are plain or memory instructions (nothing that
 			// could take an interrupt, which a delayed branch holds back) and no repeat block ends among them.
 			const auto h = s_tms320c3x_ops[op >> 21];
-			if (jit_native && (h == &tms320c3x_device::brcd_imm || h == &tms320c3x_device::brd_imm) && n + 4 <= kJitMax && uint32_t(n) + 4 <= in_page &&
+			if (jit_native && (h == &tms320c3x_device::brcd_imm || h == &tms320c3x_device::brd_imm || h == &tms320c3x_device::dbcd_imm) && n + 4 <= kJitMax && uint32_t(n) + 4 <= in_page &&
 			    !(repeat && repeat_end - a < 4u))
 			{
 				bool plain = true;
@@ -548,6 +548,46 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 			else { load_edx(R(sreg)); e.b({0x89, 0x93}); e.d(R(dreg)); }
 			return true;
 		}
+		// LDFcond between registers: both words of the register when the condition holds; no flags
+		if ((op >> 24) >= 0x40 && (op >> 24) < 0x50 && ((op >> 21) & 3) == 0)
+		{
+			const uint32_t from = R(sreg & 7), to = R(dreg & 7);
+			e.b({0x0F, 0xB6, 0x83}); e.d(st_off);       // movzx eax, byte [rbx + ST]
+			e.b({0x83, 0xE0, 0x7F});                    // and eax, 0x7f
+			e.b({0x48, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(jit_conditions())));   // mov rdx, table
+			e.b({0x8B, 0x04, 0x82});                    // mov eax, [rdx + rax*4]
+			e.b({0xA9}); e.d(1u << ((op >> 23) & 31));  // test eax, 1 << condition
+			e.b({0x74, 24});                            // jz over
+			load_edx(from); e.b({0x89, 0x93}); e.d(to);
+			load_edx(from + 4); e.b({0x89, 0x93}); e.d(to + 4);
+			return true;
+		}
+		// ASH and LSH by a register's value: the handler's macro as a routine of its own (jit_ash / jit_lsh), called with the
+		// destination, the value and the count
+		if (h == &D::ash_reg || h == &D::lsh_reg || h == &D::ash3_regreg || h == &D::lsh3_regreg)
+		{
+			const bool three = h == &D::ash3_regreg || h == &D::lsh3_regreg;
+			void (D::*fn)(uint32_t, uint32_t, uint32_t) = (h == &D::ash_reg || h == &D::ash3_regreg) ? &D::jit_ash : &D::jit_lsh;
+			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			e.b({0x48, 0x89, 0xD9});                                // mov rcx, rbx
+			e.b({0xBA}); e.d(dreg);                                 // mov edx, destination
+			e.b({0x44, 0x8B, 0x83}); e.d(R(three ? s1reg : dreg));  // mov r8d, [rbx + value]
+			e.b({0x44, 0x8B, 0x8B}); e.d(R(sreg));                  // mov r9d, [rbx + count]
+			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});      // mov rax, the routine / call rax
+			return true;
+		}
+		// NOP with an indirect operand: the register's change; the dummy read only matters outside plain memory
+		if (h == &D::nop_ind)
+		{
+			const Ind i = ind_of(op >> 8, op & 0xff);
+			if (!i.ok) return false;
+			std::vector<uint8_t *> slow;
+			address(i, false);
+			page_r8(slow);
+			if (i.changes) { e.b({0x44, 0x89, 0x8B}); e.d(R(i.areg)); }   // mov [rbx + ARn], r9d
+			tail(slow);
+			return true;
+		}
 		if (h == &D::lsh_imm || h == &D::ash_imm)
 		{
 			const bool arith = h == &D::ash_imm;
@@ -716,6 +756,86 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 		tail(slow);
 		return true;
 	};
+	// Instructions that end a block (the program counter holds the next address and the cycle count is up to date when they
+	// run): branch, call, return, decrement-and-branch, repeat block. A taken one costs three cycles more.
+	auto flow_native = [&](uint32_t op, void (tms320c3x_device::*h)(uint32_t), uint64_t target, uint32_t next) -> bool {
+		using D = tms320c3x_device;
+		const uint32_t rel = uint32_t(int32_t(int16_t(op)));
+		auto taken = [&]() { e.b({0x83, 0xAB}); e.d(ic_off); e.b({0x03}); };            // sub dword [rbx + icount], 3
+		auto condition_to_eax = [&](uint32_t cond) {
+			e.b({0x0F, 0xB6, 0x83}); e.d(st_off);       // movzx eax, byte [rbx + ST]
+			e.b({0x83, 0xE0, 0x7F});                    // and eax, 0x7f
+			e.b({0x48, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(jit_conditions())));   // mov rdx, table
+			e.b({0x8B, 0x04, 0x82});                    // mov eax, [rdx + rax*4]
+			e.b({0x25}); e.d(1u << cond);               // and eax, 1 << condition
+		};
+		if (h == &D::br_imm) { e.b({0xC7, 0x83}); e.d(pc_off); e.d(op & 0xffffff); taken(); return true; }
+		if (h == &D::rptb_imm)
+		{
+			e.b({0xC7, 0x83}); e.d(R(25)); e.d(next);               // mov dword [rbx + RS], next
+			e.b({0xC7, 0x83}); e.d(R(26)); e.d(op & 0xffffff);      // mov dword [rbx + RE], the block's end
+			e.b({0x81, 0x8B}); e.d(st_off); e.d(0x100);             // or dword [rbx + ST], RM
+			taken();
+			return true;
+		}
+		if (h == &D::call_imm)
+		{
+			e.b({0x8B, 0x83}); e.d(R(20));                          // mov eax, [rbx + SP]
+			e.b({0x83, 0xC0, 0x01, 0x44, 0x8B, 0xC8});              // add eax, 1 / mov r9d, eax
+			e.b({0x25}); e.d(0xffffff);                             // and eax, 0xffffff
+			e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});     // mov edx, eax / shr edx, 12
+			e.b({0x49, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(m_jit_wpage.data())));   // mov r10, the page table (stores)
+			e.b({0x4D, 0x8B, 0x04, 0xD2, 0x4D, 0x85, 0xC0});        // mov r8, [r10 + rdx*8] / test r8, r8
+			e.b({0x0F, 0x84}); uint8_t *slow = e.p; e.d(0);         // jz slow
+			e.b({0x44, 0x89, 0x8B}); e.d(R(20));                    // mov [rbx + SP], r9d
+			e.b({0x25}); e.d(PAGE_WORDS - 1);                       // and eax, 0xfff
+			e.b({0x41, 0xC7, 0x04, 0x80}); e.d(next);               // mov dword [r8 + rax*4], the return address
+			e.b({0xC7, 0x83}); e.d(pc_off); e.d(op & 0xffffff);     // mov dword [rbx + pc], the routine
+			taken();
+			e.b({0xEB, 20});                                        // jmp over the call
+			{ const int32_t r = int32_t(e.p - (slow + 4)); std::memcpy(slow, &r, 4); }
+			call_handler(op, target);
+			return true;
+		}
+		if (h == &D::retsc_reg)
+		{
+			condition_to_eax((op >> 16) & 31);
+			e.b({0x0F, 0x84}); uint8_t *skip = e.p; e.d(0);         // jz done
+			e.b({0x8B, 0x83}); e.d(R(20));                          // mov eax, [rbx + SP]
+			e.b({0x44, 0x8B, 0xC8, 0x41, 0x83, 0xE9, 0x01});        // mov r9d, eax / sub r9d, 1
+			e.b({0x25}); e.d(0xffffff);                             // and eax, 0xffffff
+			e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});     // mov edx, eax / shr edx, 12
+			e.b({0x49, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(&m_bus->rpage[0])));   // mov r10, the page table
+			e.b({0x4D, 0x8B, 0x04, 0xD2, 0x4D, 0x85, 0xC0});        // mov r8, [r10 + rdx*8] / test r8, r8
+			e.b({0x0F, 0x84}); uint8_t *slow = e.p; e.d(0);         // jz slow
+			e.b({0x44, 0x89, 0x8B}); e.d(R(20));                    // mov [rbx + SP], r9d
+			e.b({0x25}); e.d(PAGE_WORDS - 1);                       // and eax, 0xfff
+			e.b({0x41, 0x8B, 0x04, 0x80});                          // mov eax, [r8 + rax*4]
+			e.b({0x89, 0x83}); e.d(pc_off);                         // mov [rbx + pc], eax
+			taken();
+			e.b({0xEB, 20});                                        // jmp over the call
+			{ const int32_t r = int32_t(e.p - (slow + 4)); std::memcpy(slow, &r, 4); }
+			call_handler(op, target);
+			{ const int32_t r = int32_t(e.p - (skip + 4)); std::memcpy(skip, &r, 4); }
+			return true;
+		}
+		if (h == &D::dbc_imm)
+		{
+			const uint32_t ar = R(8 + ((op >> 22) & 7));
+			e.b({0x8B, 0x83}); e.d(ar);                             // mov eax, [rbx + ARn]
+			e.b({0x8D, 0x50, 0xFF, 0x81, 0xE2}); e.d(0xffffff);     // lea edx, [rax - 1] / and edx, 0xffffff
+			e.b({0x25}); e.d(0xff000000); e.b({0x0B, 0xC2});        // and eax, 0xff000000 / or eax, edx
+			e.b({0x89, 0x83}); e.d(ar);                             // mov [rbx + ARn], eax
+			e.b({0xF7, 0xC2}); e.d(0x800000);                       // test edx, 0x800000
+			e.b({0x75, uint8_t(23 + 5 + 2 + 17)});                  // jnz done    (the counter ran out)
+			condition_to_eax((op >> 16) & 31);                      // (23 + 5 bytes)
+			e.b({0x74, 17});                                        // jz done
+			e.b({0xC7, 0x83}); e.d(pc_off); e.d(next + rel);        // mov dword [rbx + pc], target
+			taken();
+			return true;
+		}
+		return false;
+	};
 	int pending = 0;       // cycles of instructions that cannot see the cycle count, not yet subtracted
 	bool pc_stored = false;
 	for (int k = 0; k < n; k++)
@@ -737,6 +857,25 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 				e.b({0x8B, 0x04, 0x82});                    // mov eax, [rdx + rax*4]
 				e.b({0xA9}); e.d(1u << ((op >> 16) & 31));  // test eax, 1 << condition
 				e.b({0x0F, 0x95, 0x44, 0x24, 0x20});        // setnz byte [rsp + 32]
+			}
+			else if (handler == &tms320c3x_device::dbcd_imm)
+			{
+				// the counter (the low 24 bits of ARn) is decremented now; the branch goes when the condition holds and the
+				// counter has not run out
+				const uint32_t ar = R(8 + ((op >> 22) & 7));
+				e.b({0x8B, 0x83}); e.d(ar);                             // mov eax, [rbx + ARn]
+				e.b({0x8D, 0x50, 0xFF, 0x81, 0xE2}); e.d(0xffffff);     // lea edx, [rax - 1] / and edx, 0xffffff
+				e.b({0x25}); e.d(0xff000000); e.b({0x0B, 0xC2});        // and eax, 0xff000000 / or eax, edx
+				e.b({0x89, 0x83}); e.d(ar);                             // mov [rbx + ARn], eax
+				e.b({0xF7, 0xC2}); e.d(0x800000);                       // test edx, 0x800000
+				e.b({0x41, 0x0F, 0x94, 0xC0});                          // setz r8b
+				e.b({0x0F, 0xB6, 0x83}); e.d(st_off);                   // movzx eax, byte [rbx + ST]
+				e.b({0x83, 0xE0, 0x7F});                                // and eax, 0x7f
+				e.b({0x48, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(jit_conditions())));   // mov rdx, table
+				e.b({0x8B, 0x04, 0x82});                                // mov eax, [rdx + rax*4]
+				e.b({0xA9}); e.d(1u << ((op >> 16) & 31));              // test eax, 1 << condition
+				e.b({0x0F, 0x95, 0xC0, 0x41, 0x22, 0xC0});              // setnz al / and al, r8b
+				e.b({0x88, 0x44, 0x24, 0x20});                          // mov [rsp + 32], al
 			}
 			pc_stored = false;
 			continue;
@@ -764,6 +903,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 			e.b({0xC7, 0x83}); e.d(pc_off); e.d(next + uint32_t(int32_t(int16_t(op))));   // mov dword [rbx + pc], target
 			e.b({0x83, 0xAB}); e.d(ic_off); e.b({0x03});                                  // sub dword [rbx + icount], 3
 		}
+		else if (jit_native && cls == kFlow && flow_native(op, handler, target, next)) {}
 		else if (!jit_native || cls != kPure || !native(op, handler, target)) { call_handler(op, target); blk.calls++; }
 		if (cls == kPure || k + 1 == n || delay >= 0 && k > delay) continue;   // (nothing interrupts a delayed branch's three)
 		if (cls == kSpecial)

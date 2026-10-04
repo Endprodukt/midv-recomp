@@ -756,6 +756,8 @@ protected:
 	void jit_flush();
 	uint32_t jit_compile(uint32_t pc, bool ahead = false);
 	void jit_precompile();
+	void jit_ash(uint32_t dreg, uint32_t src, uint32_t count);   // ASH / LSH by a register (the handlers' macros)
+	void jit_lsh(uint32_t dreg, uint32_t src, uint32_t count);
 	bool m_jit_ahead_due = false;
 	// Pages blocks have run from: every write to one is counted (WMEM), so a block need only be compared with memory again
 	// when its page's count has moved. The blocks' own stores use m_jit_wpage, the bus' table without those pages.
