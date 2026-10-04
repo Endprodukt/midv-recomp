@@ -39,9 +39,15 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
 - A save that cannot be prepared or read no longer stops the start. Test switches that poke USA addresses leave World
   alone. Headless runs use a fixed clock (World seeds its random numbers from the real-time clock), so they repeat exactly.
 
-- **Widescreen screens**: the selection screens stay 4:3 behind black bars; the garage is wide, as in USA (found by the
-  selectable cars' object ids 0x481..0x484 on the active list, `run_frame`); the whole race mode is wide, from the drive
-  out of the garage on.
+- **Widescreen screens**: the selection screens stay 4:3 behind black bars, and so does the garage (the room is only as
+  wide as the 4:3 picture), including the drive out of it, which is race mode already (found by the selectable cars' object
+  ids 0x481..0x484 on the active list, `run_frame`). The race is wide.
+- **Sky and sea in widescreen**: the backdrop is three 256-pixel tiles of a six-picture panorama placed by the heading, three
+  more for the sea, and a plain box. Three tiles cover the arcade's 512 pixels wherever the row starts, not a wide picture:
+  the part they missed kept an old picture (right edge in 21:9, depending on the heading). The routine has no room for
+  more tiles (positions and picture table are followed by other data), so `MidVUnit::world_backdrop` continues the row:
+  tiles before the first and after the third with the panorama's previous / next picture, the box made longer; it works
+  for the rolled row as well. Hawaii and England, 21:9 and 16:9, whole races: covered in every picture.
 - **Dots in the sky**: single dark blue pixels in the clouds (Hawaii) are wrong texels of the sky pictures in the ROM (the
   loader copies them as they are, they sit in different ROM byte lanes; MAME shows them at the same places).
   `MidVUnit::sky_cleanup` replaces a texel of a sky rectangle that is clearly darker than all eight neighbours by its
@@ -70,9 +76,8 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 | Problem | What is known |
 | --- | --- |
-| Ground missing for ~25 frames when the race starts | In the CPU renderer the same as in MAME: the player stands on road piece 0, there is no road behind it, the camera flies in from behind. The user reports it as fixed in the program; not looked at again. |
+| Ground missing for ~28 frames when the race starts | Open. The user has checked a cabinet: it does not happen there. Here (4:3 and wide, 100 % and 400 %, World 2.4 and 2.5, CPU and GPU renderer, also in MAME): the garage's objects are removed at one frame (2,000 -> 1,250 polygons), the camera is still behind the first row of road piece 0 and moves in over 28 vblanks; the game sends no polygon for the strip below that row, so the backdrop (sea) shows. Not from our patches or hooks, not changed by twice the CPU clock. Nothing in Codex's state fixed it either. Suspected: on the board the garage scene (2,000 polygons) takes longer per game frame than here, where drawing costs no time, so camera and removal are in a different step. Needs: what the cabinet shows in that half second (garage floor until the camera is through the door?). |
 | Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
-| Garage in widescreen | The room is only a little wider than 4:3: beside it the picture is empty, and while the car drives out the track shows there. As the user asked for the garage to be wide; a mask would be the alternative. |
 | Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
 | Force feedback | Software comparison only; the feel on the wheel has to be judged by the user. Object and car hit classification unverified beyond "events arrive". |
@@ -93,12 +98,12 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 - `PEEKLOG=<every>,<hex>,...` RAM words, ROM from C00000; `CALLWATCH=<pc>` registers at an address
 - `PIXWHY=<x>,<y>,<frame>` which polygon, texel and palette colour make a pixel; `TEXWHY=<hex texel>` who writes a byte
   of the texture RAM; `WORLDOBJ=<frame>,...` object ids on the active list and whether the view counts as wide
-  (`WM=192 WMPAGE=1`); `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
+  (`WM=192 WMPAGE=1`); `RECTLOG=<frame>` the wide textured quads of two frames with the code address; `CLEANSKY=1`; `CPUTIME=1` host time of the emulation; `NOIDLESKIP=1` without the wait hooks
 - the profiling build (`build_prof`, `PCPROF=<prefix>`) works for World: instructions per picture and by address
 - with `SPWATCH=1`: `MEMWATCH=<hex>[,<frame>]` (+ `MEMWATCH_DUMP=<n>`) who writes a word, `STEPLOG=<lo>,<hi>,<frame>`
   single steps, `VECWATCH_N=<n>` changes of the interrupt vectors
 - GUI: `"Cruis'n World.exe" --autoplay --shot f.png --shot-frames A --shot-seq N --shot-step S` saves the internal picture
-  (the whole wide page, without the 4:3 mask of the menus)
+  (the whole wide page, without the 4:3 mask of the menus); `--autopilot --track <0..13>` drives a chosen track (2.4)
 - MAME only as a second opinion (`mame -video none -autoboot_script x.lua`); the cabinet is the reference.
 
 ## Next

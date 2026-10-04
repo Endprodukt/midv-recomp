@@ -904,6 +904,19 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					Telemetry t;
 					if (m.read_telemetry(t) && t.speed > 30) rolling = true;
 				}
+				// (World 2.4: the chosen race is replaced where the game reads it, as the headless tool's WORLDTRACK does)
+				static bool world_track_hooked = false;
+				if (test_track >= 0 && world && m.world_flags_addr() == 0xEBE3 && !world_track_hooked && af > 200)
+				{
+					world_track_hooked = true;
+					auto previous = m.cpu_debug().on_hook;
+					m.cpu_debug().hook_pc[14] = 0x6A81; m.cpu_debug().hook_pc[13] = 0x7FD6; m.cpu_debug().hook_pc[12] = 0x7A6F;
+					m.cpu_debug().refresh_hooks();
+					m.cpu_debug().on_hook = [&m, previous]() {
+						if (m.cpu_pc() == 0x6A81 || m.cpu_pc() == 0x7FD6 || m.cpu_pc() == 0x7A6F) m.ram_poke(0xEBE6, uint32_t(test_track));
+						return previous ? previous() : false;
+					};
+				}
 				if (autopilot)
 				{
 					static float prev = 0, dfilt = 0;

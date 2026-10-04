@@ -921,12 +921,21 @@ void MidVUnit::dma_trigger()
 	{
 		for (int i : {2, 4, 6, 8}) q.dma[i] = uint16_t(q.dma[i] + 203);
 	}
+	if (dbg_rects && (q.dma[0] & 0x300) == 0x100)
+	{
+		int x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
+		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]), y = int16_t(q.dma[3 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+		if (x1 - x0 > 100)
+			fprintf(stderr, "RECT f%llu pc=%06X x %d..%d y %d..%d flags=%04X pal=%04X tex=%04X uv %04X %04X %04X %04X%c", (unsigned long long)m_frame_count, m_cpu->pc(), x0, x1, y0, y1,
+			        q.dma[0], q.dma[1], q.dma[14], q.dma[10], q.dma[11], q.dma[12], q.dma[13], 10);
+	}
 	if (m_world && clean_sky) sky_cleanup(q);
 	if (quad_stats) poly_stat(q);
 	q.page = (m_page_control & 4) ? 1 : 0;
 	if (m_gpu)
 	{
-		gpu_add_quad(q);
+		if (m_world && m_wide && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi && world_shown()) world_backdrop(q);
+		else { m_bd_n = 0; gpu_add_quad(q); }
 		quads_last_frame++;
 		m_dma_data_index = 0;
 		return;
@@ -937,6 +946,81 @@ void MidVUnit::dma_trigger()
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
+}
+
+// Cruis'n World draws what is behind the race as tiles: three 256 x 256 pictures of a six-picture panorama for the sky, placed
+// by the heading, three for the sea or the ground below the horizon, and a plain box under them; with the camera rolled the
+// row is turned. Three tiles are 766 pixels: enough for the arcade's 512 wherever the row starts, not for a wide picture, and
+// what the row does not cover keeps the last picture drawn there (seen at the right edge in 21:9, Hawaii). The routine has
+// no room for more (its tile positions and the picture table are five words from other data), so the row is continued here:
+// after the third tile of a row, tiles are added before the first and after the third, each one step of the row further and
+// with the panorama's previous / next picture, as long as they reach into the picture. The plain box is made longer.
+void MidVUnit::world_backdrop(VQuad q)
+{
+	const float wide = float(m_wide);
+	auto vx = [](const VQuad &v, int i) { return float(int16_t(v.dma[2 + i * 2])); };
+	auto vy = [](const VQuad &v, int i) { return float(int16_t(v.dma[3 + i * 2])); };
+	if ((q.dma[0] & 0x300) != 0x100)
+	{
+		// the box: longer by the margin at both ends of its long side
+		m_bd_n = 0;
+		const float ax = vx(q, 1) - vx(q, 0), ay = vy(q, 1) - vy(q, 0), bx = vx(q, 2) - vx(q, 1), by = vy(q, 2) - vy(q, 1);
+		const bool first = ax * ax + ay * ay >= bx * bx + by * by;   // the long side is 0 -> 1 (and 3 -> 2), else 1 -> 2 (and 0 -> 3)
+		const float lx = first ? ax : bx, ly = first ? ay : by, len = std::sqrt(lx * lx + ly * ly);
+		if (len > 400.0f)
+		{
+			const float ux = lx / len * (wide + 8.0f), uy = ly / len * (wide + 8.0f);
+			static const int near_first[4] = {0, 3, 1, 2}, near_second[4] = {1, 0, 2, 3};   // two vertices at the side's start, two at its end
+			const int *o = first ? near_first : near_second;
+			for (int k = 0; k < 4; k++)
+			{
+				const float sgn = k < 2 ? -1.0f : 1.0f;
+				q.dma[2 + o[k] * 2] = uint16_t(int16_t(std::clamp(vx(q, o[k]) + sgn * ux, -32000.0f, 32000.0f)));
+				q.dma[3 + o[k] * 2] = uint16_t(int16_t(std::clamp(vy(q, o[k]) + sgn * uy, -32000.0f, 32000.0f)));
+			}
+		}
+		gpu_add_quad(q);
+		return;
+	}
+	gpu_add_quad(q);
+	m_bd_run[m_bd_n++] = q;
+	if (m_bd_n < 3) return;
+	m_bd_n = 0;
+	const VQuad &a = m_bd_run[0], &b = m_bd_run[1], &c = m_bd_run[2];
+	float sx[4], sy[4];
+	for (int i = 0; i < 4; i++)
+	{
+		sx[i] = vx(b, i) - vx(a, i); sy[i] = vy(b, i) - vy(a, i);
+		if (std::fabs(vx(c, i) - vx(b, i) - sx[i]) > 3.0f || std::fabs(vy(c, i) - vy(b, i) - sy[i]) > 3.0f) return;   // not a row
+	}
+	if (sx[0] * sx[0] + sy[0] * sy[0] < 100.0f * 100.0f) return;
+	// the panorama's pictures: texture pages base, base + step, ... (count of them); a row of one picture repeats it
+	const bool panorama = a.dma[14] != b.dma[14] && m_bd_step && m_bd_count && m_bd_base_addr < m_ram0.size();
+	const int base = panorama ? int(m_ram0[m_bd_base_addr] & 0xffff) : 0;
+	auto picture = [&](uint16_t tex, int by) -> uint16_t {
+		if (!panorama) return tex;
+		const int k = (int(tex) - base) / int(m_bd_step);
+		if (k < 0 || k >= int(m_bd_count) || base + k * int(m_bd_step) != int(tex)) return tex;
+		return uint16_t(base + ((k + by) % int(m_bd_count) + int(m_bd_count)) % int(m_bd_count) * int(m_bd_step));
+	};
+	for (int side = -1; side <= 1; side += 2)
+	{
+		VQuad e = side < 0 ? a : c;
+		for (int k = 1; k <= 3; k++)
+		{
+			float x0 = 1e9f, x1 = -1e9f;
+			for (int i = 0; i < 4; i++)
+			{
+				const float x = vx(e, i) + float(side) * sx[i], y = vy(e, i) + float(side) * sy[i];
+				e.dma[2 + i * 2] = uint16_t(int16_t(std::clamp(x, -32000.0f, 32000.0f)));
+				e.dma[3 + i * 2] = uint16_t(int16_t(std::clamp(y, -32000.0f, 32000.0f)));
+				x0 = std::min(x0, x); x1 = std::max(x1, x);
+			}
+			if (x1 < -wide || x0 > 511.0f + wide) break;   // outside the picture: so are the ones after it
+			e.dma[14] = picture(e.dma[14], side);
+			gpu_add_quad(e);
+		}
+	}
 }
 
 // Cruis'n World's sky is a row of 256 x 256 pictures drawn as plain rectangles behind the race. The pictures in the ROM have
@@ -1478,11 +1562,10 @@ bool MidVUnit::run_frame()
 	{ const uint32_t mm = m_ram0[0xC8F5] & 0xf; if (mm == 4 || mm == 2 || mm == 1) m_map_full = false; }
 	if (m_wide && m_world && m_world_active_cell)
 	{
-		// Cruis'n World: the selectable cars have the same object ids as in USA (0x481..0x484) and are on the active list
-		// from the car selection until the player's car has driven out of the garage
+		// Cruis'n World: the selectable cars have the same object ids as in USA (0x481..0x484) and stay on the active list
+		// until the player's car has driven out of the garage, which is race mode already
 		const uint32_t fa = world_flags_addr();
-		const uint32_t mode = fa ? m_ram0[fa - 1] : 0;
-		if (mode == 3 || (mode == 4 && !(m_ram0[fa] & 0xcu)))
+		if (fa && m_ram0[fa - 1] == 4 && !(m_ram0[fa] & 0xcu))
 		{
 			uint32_t o = m_ram0[m_world_active_cell];
 			for (int guard = 0; o && guard < 2000 && !m_garage; guard++)
@@ -2047,11 +2130,32 @@ void MidVUnit::setup_world_feedback_hooks()
 	uint32_t wait_vbl_pc = ~0u, wait_vbl_addr = 0, wait_swap_pc = ~0u, wait_swap_addr = 0;
 	m_world_active_cell = 0;
 	m_sort_wait = false;
+	m_bd_lo = m_bd_hi = m_bd_base_addr = m_bd_step = m_bd_count = 0; m_bd_n = 0;
 	const bool idle = idle_skip && !std::getenv("NOIDLESKIP");
 	uint32_t sort_pc = ~0u, sort_head_addr = 0, sort_busy_addr = 0;
 	m_wreck_addr = 0;
 	for (uint32_t i = 0; i + 4 < 0x20000; ++i)
 	{
+		// The backdrop routine (world_backdrop): MPYF 244.4375,R2 / FIX R2,R2 / LDI R2,R6 / AND $FF,R6 turns the heading into
+		// a place in the sky panorama; before it the pointer to the picture table is loaded (LDI (p),AR4 comes after), and in
+		// its loops the picture's texture page is "LDI (base),R7 / ADDI *AR4++,R7".
+		if (!m_bd_lo && c[i] == 0x0A627747u && c[i + 1] == 0x05020002u && c[i + 2] == 0x08060002u && c[i + 3] == 0x02E600FFu)
+		{
+			m_bd_lo = i - 0x12; m_bd_hi = i + 0x1D0;
+			for (uint32_t k = i; k < i + 0x60; k++)
+			{
+				if ((c[k] & 0xffff0000u) == 0x082C0000u && c[k + 1] == 0x020C0002u)
+				{
+					const uint32_t table = c[c[k] & 0xffffu];
+					if (table + 8 < 0x20000 && c[table] == 0)
+					{
+						m_bd_step = c[table + 1];
+						for (uint32_t n = 1; n < 8 && !m_bd_count; n++) if (c[table + n] == 0) m_bd_count = n;
+					}
+				}
+				if ((c[k] & 0xffff0000u) == 0x08270000u && c[k + 1] == 0x02472401u) m_bd_base_addr = c[k] & 0xffffu;
+			}
+		}
 		// PLYRSPIN: compare AR1 with the player object, then call BEHINDCK.
 		// The address of PLYCAR changes with the ROM revision; the instructions do not.
 		if (carhit_pc == ~0u && (c[i] & 0xffff0000u) == 0x04A90000u &&

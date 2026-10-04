@@ -85,12 +85,13 @@ public:
 		{
 			// Cruis'n World: mode (the word before the flags) 2 attract, 3 selection screens and garage, 4 race (from the
 			// drive out of the garage on). A race view is shown in mode 4 and in the attract mode's demo races (flag 2).
-			// The garage of the car selection (the cars on their lifts, see run_frame) is a 3D room and is shown wide as
-			// well, as in USA; the other selection screens are flat pictures made for 4:3.
+			// The car selection's garage is a 3D room, but only as wide as the 4:3 picture: beside it there is nothing, so
+			// it stays 4:3 like the other selection screens, also while the car drives out of it (mode 4 already, see
+			// run_frame).
 			const uint32_t fa = world_flags_addr();
 			if (!fa) return false;
 			const uint32_t mode = m_ram0[fa - 1], flags = m_ram0[fa];
-			return mode == 4 || (mode == 2 && (flags & 0x2u)) || m_garage;
+			return (mode == 4 && !m_garage) || (mode == 2 && (flags & 0x2u));
 		}
 		const uint32_t m = m_ram0[0xC8F5]; return (m & 0xf) == 4 || ((m & 0xf) == 5 && !m_map_full) || ((m & 0xf) == 2 && (m & 0x200)) || m_garage;
 	}
@@ -114,6 +115,7 @@ public:
 	uint32_t sky_texels_cleaned = 0;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
 	int dbg_px = -1, dbg_py = -1;
+	bool dbg_rects = false;                // (headless RECTLOG): every textured quad wider than 100 pixels is reported with the code address
 	uint32_t dbg_tex = ~0u;                // (headless TEXWHY): every write of this texture RAM byte is reported
 	bool fixed_clock = false;              // World's real-time clock reads a fixed time (headless: the game seeds its random numbers from it, runs repeat only this way)
 	bool auto_overclock = true;            // raise the CPU clock while a longer draw distance needs it (see update_clock)
@@ -284,6 +286,13 @@ private:
 	void setup_idle_hooks();
 	void setup_world_feedback_hooks();
 	void sky_cleanup(const VQuad &q);
+	void world_backdrop(VQuad q);
+	// Cruis'n World's backdrop routine (sky and sea tiles behind the race), see world_backdrop
+	uint32_t m_bd_lo = 0, m_bd_hi = 0;        // its code
+	uint32_t m_bd_base_addr = 0;              // the word with the first sky picture's texture page
+	uint32_t m_bd_step = 0, m_bd_count = 0;   // texture page step from one picture to the next, pictures in the panorama
+	VQuad m_bd_run[3];
+	int m_bd_n = 0;
 	struct SortNode { int32_t key; uint32_t obj; };
 	std::vector<SortNode> m_sort_nodes;       // scratch of the object sort hook (World)
 	uint32_t m_world_active_cell = 0;         // World: the word that points to the first object of the active list

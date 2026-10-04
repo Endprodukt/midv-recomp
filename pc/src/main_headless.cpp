@@ -387,6 +387,7 @@ int main(int argc, char **argv)
 					fprintf(stderr, "%c", 10);
 				}
 		}
+		if (const char *rl = getenv("RECTLOG")) m.dbg_rects = f >= atoi(rl) && f < atoi(rl) + 2;   // RECTLOG=<frame>: the wide textured quads of two frames and the code that sent them
 		if (const char *pw = getenv("PIXWHY"))
 		{   // PIXWHY=<x>,<y>,<frame>: which polygon, texel and palette colour make that pixel (CPU rasterizer), for eight frames
 			int x = 0, y = 0, fr = 0;
