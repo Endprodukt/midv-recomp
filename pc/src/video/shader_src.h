@@ -14,6 +14,11 @@ static const char *const kCommon = R"GLSL(
 #endif
 )GLSL";
 
+// ---- occluder pass (OpenGL backend): depth only, the vertex shader does the work ------------
+static const char *const kOccluderFrag = R"GLSL(
+void main() {}
+)GLSL";
+
 // ---- quad pass: one instance per hardware quad --------------------------------------------
 static const char *const kQuadVert = R"GLSL(
 layout(location = 0) in vec4 a_p01;
@@ -28,6 +33,7 @@ layout(location = 2) flat out vec4 f_p23;
 layout(location = 3) flat out vec4 f_t01;
 layout(location = 4) flat out vec4 f_t23;
 layout(location = 5) flat out uvec4 f_misc;
+layout(location = 6) out vec4 v_edge;
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.y = page width in arcade pixels
 
 void main()
@@ -48,6 +54,53 @@ void main()
 	gl_Position = vec4(pos / pg * 2.0 - 1.0, 0.0, 1.0);
 	v_pos = pos;
 	f_p01 = a_p01; f_p23 = a_p23; f_t01 = a_t01; f_t23 = a_t23; f_misc = a_misc;
+	// The rectangle above is the quad's bounding box, and the fragment shader throws away what lies outside the outline -
+	// after working out the edges for every such pixel. For a triangle that is half of the box, and the game's large
+	// polygons are triangles and slanted quads (the masks that open over the next track's picture: four triangles the size
+	// of the page each). v_edge is the distance to each edge, pushed out far enough for everything the fragment shader can
+	// accept (half a pixel of border, half a pixel for the page's edge): a pixel outside one of them is dropped at once.
+	// Only for a convex outline, where the filled area is what lies inside all edges; any other quad keeps its box.
+	//
+	// pb = depth: (first quad's place in the drawing order, step, offset, 1 for the occluder pass). In the occluder pass
+	// (OpenGL backend, occlude) the large opaque quads are drawn into the depth buffer alone, cut down to what they cover
+	// for certain - the outline pulled in instead of pushed out, as clip planes - with their place in the order (a_misc.w)
+	// as depth.
+#ifdef VULKAN
+	bool occl = false;
+#else
+	bool occl = u_par.pb.w > 0.5;
+	gl_Position.z = (occl ? float(a_misc.w) : u_par.pb.x + float(gl_InstanceID)) * u_par.pb.y + u_par.pb.z;
+#endif
+	vec2 E[4];
+	float area = 0.0;
+	for (int i = 0; i < 4; i++)
+	{
+		int j = (i + 1) & 3;
+		E[i] = P[j] - P[i];
+		area += P[i].x * P[j].y - P[j].x * P[i].y;
+	}
+	float s = area > 0.0 ? 1.0 : -1.0;
+	bool convex = abs(area) > 2.0;
+	for (int i = 0; i < 4; i++)
+	{
+		vec2 a = E[i], b = E[(i + 1) & 3];
+		if (s * (a.x * b.y - a.y * b.x) < 0.0) convex = false;
+	}
+	float d[4];
+	for (int i = 0; i < 4; i++)
+	{
+		float len = length(E[i]);
+		d[i] = occl && !convex ? -1.0 : 1.0;
+		if (convex && len > 1e-3)
+		{
+			vec2 n = s * vec2(-E[i].y, E[i].x) / len;   // towards the inside
+			d[i] = dot(n, pos - P[i]) + (occl ? -1.5 : 1.5) * (abs(n.x) + abs(n.y));
+		}
+	}
+	v_edge = vec4(d[0], d[1], d[2], d[3]);
+#ifndef VULKAN
+	gl_ClipDistance[0] = d[0]; gl_ClipDistance[1] = d[1]; gl_ClipDistance[2] = d[2]; gl_ClipDistance[3] = d[3];
+#endif
 }
 )GLSL";
 
@@ -58,6 +111,7 @@ layout(location = 2) flat in vec4 f_p23;
 layout(location = 3) flat in vec4 f_t01;
 layout(location = 4) flat in vec4 f_t23;
 layout(location = 5) flat in uvec4 f_misc;
+layout(location = 6) in vec4 v_edge;
 
 layout(BIND(0)) uniform usampler2D u_tex;    // 256 x 16384, R8UI texture RAM
 layout(BIND(1)) uniform sampler2D u_pal;     // 256 x 128, RGBA8 palette (32768 entries)
@@ -65,6 +119,11 @@ layout(BIND(2)) uniform sampler2DArray u_repl; // replacement texture blocks (f_
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
 
 layout(location = 0) out vec4 o_color;
+#ifndef VULKAN
+// the depth test (is the pixel under a large opaque quad drawn later? see the OpenGL backend's draw) comes before the
+// shader, so that a hidden pixel costs nothing; the shader writes no depth, and what it discards changes nothing there
+layout(early_fragment_tests) in;
+#endif
 
 // evaluate the two boundary edges of the quad at height y; returns false if fewer than 2 cross.
 // clampsel: choose edges using y clamped into the vertical extent, but evaluate at the real y
@@ -108,6 +167,7 @@ uint texel(uint base, int col, int row)
 
 void main()
 {
+	if (min(min(v_edge.x, v_edge.y), min(v_edge.z, v_edge.w)) < 0.0) discard;   // outside the outline (see the vertex shader)
 	uint flags = f_misc.x, pix = f_misc.y, base = f_misc.z;
 	vec2 P[4] = vec2[4](f_p01.xy, f_p01.zw, f_p23.xy, f_p23.zw);
 	vec2 T[4] = vec2[4](f_t01.xy, f_t01.zw, f_t23.xy, f_t23.zw);

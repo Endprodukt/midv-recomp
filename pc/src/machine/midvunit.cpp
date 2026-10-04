@@ -935,20 +935,23 @@ void MidVUnit::dma_trigger()
 		for (int i : {2, 4, 6, 8}) q.dma[i] = uint16_t(q.dma[i] + 203);
 	}
 	if (m_world && (blit_ns_per_pixel > 0 || blit_ns_per_polygon > 0)) blit_account(q);
-	if (dbg_rects && (q.dma[0] & 0x300) == 0x100)
+	if (dbg_rects && ((q.dma[0] & 0x300) == 0x100 || dbg_rects_all))
 	{
 		int x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
 		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]), y = int16_t(q.dma[3 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
-		if (x1 - x0 > 100)
-			fprintf(stderr, "RECT f%llu pc=%06X x %d..%d y %d..%d flags=%04X pal=%04X tex=%04X uv %04X %04X %04X %04X%c", (unsigned long long)m_frame_count, m_cpu->pc(), x0, x1, y0, y1,
-			        q.dma[0], q.dma[1], q.dma[14], q.dma[10], q.dma[11], q.dma[12], q.dma[13], 10);
+		if (x1 - x0 > 100 || dbg_rects_all)
+			fprintf(stderr, "RECT f%llu pc=%06X x %d..%d y %d..%d flags=%04X pal=%04X tex=%04X uv %04X %04X %04X %04X v %d,%d %d,%d %d,%d %d,%d%c", (unsigned long long)m_frame_count, m_cpu->pc(), x0, x1, y0, y1,
+			        q.dma[0], q.dma[1], q.dma[14], q.dma[10], q.dma[11], q.dma[12], q.dma[13],
+			        int16_t(q.dma[2]), int16_t(q.dma[3]), int16_t(q.dma[4]), int16_t(q.dma[5]), int16_t(q.dma[6]), int16_t(q.dma[7]), int16_t(q.dma[8]), int16_t(q.dma[9]), 10);
 	}
 	if (m_world && clean_sky) sky_cleanup(q);
 	if (quad_stats) poly_stat(q);
 	q.page = (m_page_control & 4) ? 1 : 0;
 	if (m_gpu)
 	{
-		if (m_world && m_wide && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi && world_shown()) world_backdrop(q);
+		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
+		if (backdrop) m_bd_frame = m_frame_count;
+		if (backdrop && m_wide && world_shown()) world_backdrop(q);
 		else { m_bd_n = 0; gpu_add_quad(q); }
 		quads_last_frame++;
 		m_dma_data_index = 0;
@@ -1802,6 +1805,8 @@ void MidVUnit::attach_video_backend(IVideoBackend *gpu)
 {
 	m_gpu = gpu;
 	m_gq.clear();
+	m_gs.clear();
+	m_gseg.clear();
 	m_gq.reserve(4096);
 	if (!gpu)
 		return;
@@ -1874,31 +1879,26 @@ void MidVUnit::gpu_sync_state()
 	}
 }
 
-void MidVUnit::gpu_flush_shadows()
-{
-	if (!m_gpu || m_gs.empty())
-		return;
-	PerfTimer pt(perf_feed_ms);
-	perf_draws++;
-	gpu_sync_state();
-	m_gpu->draw_shadows(m_gq_page, m_gs.data(), int(m_gs.size()));
-	m_gs.clear();
-}
-
 void MidVUnit::gpu_flush_quads()
 {
-	if (!m_gpu)
-		return;
-	gpu_flush_shadows();
-	if (m_gq.empty())
+	if (!m_gpu || m_gseg.empty())
 		return;
 	PerfTimer pt(perf_feed_ms);
-	perf_draws++;
 	perf_quads += m_gq.size();
 	gpu_sync_state();
-	if (m_gq_page == int(m_page_control & 1)) m_front_drawn = true;   // drawn into the page that is on display
-	m_gpu->draw(m_gq_page, m_gq.data(), int(m_gq.size()));
+	if (!m_gq.empty() && m_gq_page == int(m_page_control & 1)) m_front_drawn = true;   // drawn into the page that is on display
+	// quads and (modern) shadow passes go out in the order the game sent them, but together: the backend sees all quads
+	// before the first is painted, and need not shade what a later one hides (IVideoBackend::occlude)
+	m_gpu->occlude(m_gq_page, m_gq.data(), int(m_gq.size()));
+	for (const GSeg &s : m_gseg)
+	{
+		perf_draws++;
+		if (s.shadow) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
+		else m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count);
+	}
 	m_gq.clear();
+	m_gs.clear();
+	m_gseg.clear();
 }
 
 void MidVUnit::gpu_add_quad(const VQuad &q)
@@ -1909,12 +1909,8 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	if (is_shadow && m_shadow_mode == 2)
 		return;
 	const bool modern = is_shadow && m_shadow_mode == 1;
-	if ((!m_gq.empty() || !m_gs.empty()) && q.page != m_gq_page)
+	if (!m_gseg.empty() && q.page != m_gq_page)
 		gpu_flush_quads();
-	if (modern && !m_gq.empty())
-		gpu_flush_quads();
-	else if (!modern && !m_gs.empty())
-		gpu_flush_shadows();
 	m_gq_page = q.page;
 
 	const uint16_t *d = q.dma;
@@ -1984,8 +1980,10 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	g.pixdata = d[1];
 	g.texbase = d[14];
 	std::vector<GpuQuad> &dst = modern ? m_gs : m_gq;
+	if (m_gseg.empty() || m_gseg.back().shadow != modern) m_gseg.push_back({modern, int(dst.size()), 0});
+	m_gseg.back().count++;
 	dst.push_back(g);
-	if (dst.size() >= 4096)
+	if (m_gq.size() + m_gs.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
 		gpu_flush_quads();
 }
 
@@ -2126,7 +2124,7 @@ void MidVUnit::text_begin()
 // back to the middle (leaving its pieces in the margins) when the race ends
 bool MidVUnit::hud_shown() const
 {
-	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && m_ram0[fa - 1] == 4 && (m_ram0[fa] & 0xcu); }   // a race
+	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && ((m_ram0[fa - 1] == 4 && (m_ram0[fa] & 0xcu)) || (m_ram0[fa - 1] == 5 && (m_ram0[fa] & 0x2u))); }   // a race and its finish
 	const uint32_t m = m_ram0[0xC8F5] & 0xf;
 	return m == 4 || m == 5 || m == 7;
 }

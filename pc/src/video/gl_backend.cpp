@@ -30,6 +30,9 @@ using GLchar_ = char;
 #define GL_DYNAMIC_DRAW 0x88E8
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_COLOR_ATTACHMENT0 0x8CE0
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_DEPTH_COMPONENT24 0x81A6
+#define GL_CLIP_DISTANCE0 0x3000
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_TEXTURE0 0x84C0
 #define GL_RGBA8 0x8058
@@ -305,14 +308,122 @@ public:
 	void set_overlay_offsets(int l, int c, int r) override { m_ovl_off[0] = l; m_ovl_off[1] = c; m_ovl_off[2] = r; }
 	void set_pillarbox(bool on) override { m_pillar = on; }
 	bool m_pillar = false;
+	// what draw() leaves out: the margins of a page drawn for the 4:3 picture, and the rows below the picture. A few arcade
+	// pixels beyond the picture are drawn all the same, for the output filters that read past its edge
+	static constexpr int kCropSlack = 8;
+	bool m_page_cropped[2] = {false, false}, m_disp_cropped = false;
+	int m_vis_rows = 512;
+	// depth = place in the drawing order (see draw): 2^22 steps of the 24 bit depth buffer, then the buffer starts over
+	static constexpr unsigned kDepthSteps = 1u << 22;
+	static constexpr float kDepthStep = 2.0f / float(kDepthSteps);
+	unsigned m_occ_base[2] = {0, 0};
+	int m_occ_left[2] = {0, 0};            // announced quads (occlude) not drawn yet
+	static constexpr float kOccluderArea = 4096.0f;   // bounding box, in arcade pixels: smaller quads are not worth a draw of their own
+	GLuint m_depth_tex[2] = {0, 0}, m_prog_occ = 0;
+	unsigned m_depth_next[2] = {1, 1};
+	std::vector<GpuQuad> m_occ;
+
+	struct V4 { float x, y, z, w; };
+	// the state both quad passes share; returns Params.pa
+	V4 quad_begin(int page)
+	{
+		bind_page(page);
+		glBindVertexArray(m_vao_quad);
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_inst);
+		// Only what the monitor shows is shaded. The game's 2D scenes are made of quads far larger than the picture (the masks
+		// around the next track's logo reach from -456 to 967), and on a wide page with 512 rows every one of them was shaded
+		// across the margins and the 112 rows below the picture as well: twice the work for parts no one sees, in exactly the
+		// scenes that took longer than a refresh at 8x. While the 4:3 picture is shown (set_pillarbox) the margins are left
+		// out; the page remembers that, and a page drawn this way is shown as 4:3 whatever is asked at that moment.
+		const bool crop = m_pillar && m_opt.keep_aspect && m_opt.wide_margin > kCropSlack;
+		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
+		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
+		m_page_cropped[page & 1] = crop;
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(cx, 0, page_w() - 2 * cx, ch);
+		glEnable(GL_DEPTH_TEST);
+		return {m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0};
+	}
+
+	void quad_end()
+	{
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	// the next `count` places in the page's drawing order
+	unsigned depth_take(int p, int count)
+	{
+		if (m_depth_next[p] + unsigned(count) >= kDepthSteps)
+		{
+			glDisable(GL_SCISSOR_TEST);
+			glClearDepth(0.0);
+			glClear(GL_DEPTH_BUFFER_BIT);
+			glEnable(GL_SCISSOR_TEST);
+			m_depth_next[p] = 1;
+		}
+		const unsigned base = m_depth_next[p];
+		m_depth_next[p] += unsigned(count);
+		return base;
+	}
+
+	void occlude(int page, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("occluders", page, (long long)count * (long long)sizeof(GpuQuad));
+		GpuScope gq(*this, GpuPolygons);
+		if (count <= 0) return;
+		const V4 pa = quad_begin(page);
+		// What a later quad hides is not shaded. The game paints back to front: the whole race scene and then, when the next
+		// track opens, four black triangles over all of it; a cleared page, the masks and the logo before that; in a race
+		// the far scenery and then the ground and the road over it. Every quad has its place in the drawing order as depth
+		// (counted on from batch to batch, so that what comes later lies above what is on the page). First the large opaque
+		// quads - no texture or one without transparent texels, not dithered - write their place into the depth buffer, for
+		// the part they cover for certain. Then all quads are painted in the game's order, and a pixel passes only where no
+		// such quad with a later place lies: the picture is the same, the hidden pixels are never shaded.
+		// (The quads arrive here before they are drawn, all of a picture at once: the masks come last, after the scene, the
+		// shadows and the cars, which are separate draw calls.)
+		const int p = page & 1;
+		const unsigned base = depth_take(p, count);
+		m_occ_base[p] = base;
+		m_occ_left[p] = count;
+		m_occ.clear();
+		for (int i = 0; i < count; i++)
+		{
+			const uint32_t f = q[i].flags;
+			if ((f & 0x2000) || ((f & 0x300) == 0x100 && (f & 0x800))) continue;   // dithered, or a texture with transparent texels
+			const float *v = q[i].p;
+			const float w = std::max(std::max(v[0], v[2]), std::max(v[4], v[6])) - std::min(std::min(v[0], v[2]), std::min(v[4], v[6]));
+			const float h = std::max(std::max(v[1], v[3]), std::max(v[5], v[7])) - std::min(std::min(v[1], v[3]), std::min(v[5], v[7]));
+			if (w * h < kOccluderArea) continue;
+			m_occ.push_back(q[i]);
+			m_occ.back().edge = base + unsigned(i);
+		}
+		if (!m_occ.empty())
+		{
+			glUseProgram(m_prog_occ);
+			for (int i = 0; i < 4; i++) glEnable(GL_CLIP_DISTANCE0 + i);   // the quad's outline pulled in, see the vertex shader
+			glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+			glDepthFunc(GL_GREATER);
+			set_params(pa, {0, kDepthStep, -1.0f, 1.0f});
+			for (size_t done = 0; done < m_occ.size();)
+			{
+				const size_t n = std::min(m_occ.size() - done, size_t(MAX_BATCH));
+				glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), m_occ.data() + done, GL_DYNAMIC_DRAW);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(n));
+				done += n;
+			}
+			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+			for (int i = 0; i < 4; i++) glDisable(GL_CLIP_DISTANCE0 + i);
+		}
+		quad_end();
+	}
 
 	void draw(int page, const GpuQuad *q, int count) override
 	{
 		CallPhase ph("polygons", page, (long long)count * (long long)sizeof(GpuQuad));
 		GpuScope gq(*this, GpuPolygons);
 		if (count <= 0) return;
-		bind_page(page);
-		glUseProgram(m_prog_quad);
+		const V4 pa = quad_begin(page);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, m_tex_ram);
 		glActiveTexture(GL_TEXTURE0 + 1);
@@ -320,16 +431,25 @@ public:
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
 		glActiveTexture(GL_TEXTURE0);
-		set_params({m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0}, {0, 0, 0, 0});
-		glBindVertexArray(m_vao_quad);
-		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_inst);
+		// the quads' places in the order: as announced (occlude), or the next ones
+		const int p = page & 1;
+		unsigned base;
+		if (m_occ_left[p] >= count) { base = m_occ_base[p]; m_occ_base[p] += unsigned(count); m_occ_left[p] -= count; }
+		else { m_occ_left[p] = 0; base = depth_take(p, count); }
+		glUseProgram(m_prog_quad);
+		glDepthFunc(GL_GEQUAL);
+		glDepthMask(GL_FALSE);
 		for (int done = 0; done < count;)
 		{
 			int n = std::min(count - done, MAX_BATCH);
+			// (half a step above the quad's own place: its own entry in the depth buffer must not hide it)
+			set_params(pa, {float(base + unsigned(done)) + 0.5f, kDepthStep, -1.0f, 0});
 			glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), q + done, GL_DYNAMIC_DRAW);
 			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
 			done += n;
 		}
+		glDepthMask(GL_TRUE);
+		quad_end();
 	}
 
 	void draw_shadows(int page, const GpuQuad *q, int count) override
@@ -409,8 +529,12 @@ public:
 	{
 		CallPhase ph("latch", page);
 		GpuScope gq(*this, GpuLatch);
-		int rows = std::clamp(visible_rows, 1, 512) * m_opt.scale;
-		glCopyImageSubData(m_page_tex[page & 1], GL_TEXTURE_2D, 0, 0, 0, 0, m_disp_tex, GL_TEXTURE_2D, 0, 0, 0, 0, page_w(), rows, 1);
+		m_vis_rows = std::clamp(visible_rows, 1, 512);
+		int rows = m_vis_rows * m_opt.scale;
+		// a page whose margins were not drawn (see draw) is copied without them
+		m_disp_cropped = m_page_cropped[page & 1];
+		const int cx = m_disp_cropped ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
+		glCopyImageSubData(m_page_tex[page & 1], GL_TEXTURE_2D, 0, cx, 0, 0, m_disp_tex, GL_TEXTURE_2D, 0, cx, 0, 0, page_w() - 2 * cx, rows, 1);
 	}
 
 	void present(int vis_w, int vis_h) override
@@ -425,7 +549,7 @@ public:
 		// letterbox rect in pixels
 		float dw = float(m_win_w), dh = float(m_win_h);
 		float tw = dw, th = dh;
-		const bool pillar = m_pillar && m_opt.wide_margin > 0 && m_opt.keep_aspect;
+		const bool pillar = (m_pillar || m_disp_cropped) && m_opt.wide_margin > 0 && m_opt.keep_aspect;
 		if (m_opt.keep_aspect)
 		{
 			float a = pillar ? 4.0f / 3.0f : m_opt.aspect;
@@ -666,12 +790,13 @@ private:
 	bool build_programs(std::string &err)
 	{
 		m_prog_quad = link(shader_src::kQuadVert, shader_src::kQuadFrag, err);
+		m_prog_occ = link(shader_src::kQuadVert, shader_src::kOccluderFrag, err);
 		m_prog_present = link(shader_src::kRectVert, shader_src::kPresentFrag, err);
 		m_prog_ovl = link(shader_src::kRectVert, shader_src::kOverlayFrag, err);
 		m_prog_smask = link(shader_src::kQuadVert, shader_src::kShadowMaskFrag, err);
 		m_prog_scomp = link(shader_src::kRectVert, shader_src::kShadowCompFrag, err);
 		m_prog_sblur = link(shader_src::kRectVert, shader_src::kShadowBlurFrag, err);
-		return m_prog_quad && m_prog_present && m_prog_ovl && m_prog_smask && m_prog_scomp && m_prog_sblur;
+		return m_prog_quad && m_prog_occ && m_prog_present && m_prog_ovl && m_prog_smask && m_prog_scomp && m_prog_sblur;
 	}
 
 	void new_tex(GLuint &t, GLenum fmt, int w, int h)
@@ -729,6 +854,7 @@ private:
 		for (int i = 0; i < 2; i++)
 		{
 			if (m_page_tex[i]) { glDeleteTextures(1, &m_page_tex[i]); m_page_tex[i] = 0; }
+			if (m_depth_tex[i]) { glDeleteTextures(1, &m_depth_tex[i]); m_depth_tex[i] = 0; }
 			if (i == 0 && m_disp_tex) { glDeleteTextures(1, &m_disp_tex); m_disp_tex = 0; }
 			if (m_fbo[i]) { /* FBOs are re-attached below; reuse the object */ }
 		}
@@ -739,9 +865,13 @@ private:
 			if (!m_fbo[i]) glGenFramebuffers(1, &m_fbo[i]);
 			glBindFramebuffer(GL_FRAMEBUFFER, m_fbo[i]);
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_page_tex[i], 0);
+			new_tex(m_depth_tex[i], GL_DEPTH_COMPONENT24, pw, sz);   // the quads' drawing order, see draw()
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depth_tex[i], 0);
 			glViewport(0, 0, pw, sz);
 			glClearColor(0, 0, 0, 1);
-			glClear(GL_COLOR_BUFFER_BIT);
+			glClearDepth(0.0);
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+			m_depth_next[i] = 1;
 		}
 		new_tex(m_disp_tex, GL_RGBA8, pw, sz);
 		// the two shadow masks (see draw_shadows)
@@ -792,7 +922,6 @@ private:
 	int page_h() const { return 512 * m_opt.scale; }
 	float page_w_px() const { return float(512 + 2 * m_opt.wide_margin); }
 
-	struct V4 { float x, y, z, w; };
 	void set_params(V4 a, V4 b, V4 c = {0, 0, 0, 0})
 	{
 		Params p{{a.x, a.y, a.z, a.w}, {b.x, b.y, b.z, b.w}, {c.x, c.y, c.z, c.w}};

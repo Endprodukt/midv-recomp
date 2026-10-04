@@ -1071,3 +1071,60 @@ tool) and the main CPU's RAM at the end are identical with and without it (`DCSN
 at about 5 ns each by one large switch. A translation to x86 like the main CPU's is possible; it is a second translator
 (another instruction set: ALU / MAC / shifter with their status rules, the address generators with modulo addressing,
 DO UNTIL loops with their stacks), and what it could still save is about 0.3 ms per frame.
+
+## The polygon pass: shade only what is seen (OpenGL) - 4 October 2026
+
+**What the user saw.** A short stutter when the initials screen appears and when the next track of the tour opens
+(fullscreen 3440x1440, 8x, 21:9). A `--perf` recording of such a session shows it on the GPU: the polygon pass took 20 to
+23 ms for the initials screen, for the next track's logo and for the first pictures of the countdown, and those game
+pictures stayed three refreshes instead of two.
+
+**Two causes.**
+1. The graphics card clocks down. The same 299 quads of the initials screen cost 20.0, 16.6, 13.9, 11.6 and finally
+   10.4 ms in the recording, in steps over 0.7 s. A race at these settings is 2 to 5 ms of GPU work per 33 ms; at that
+   load the card sits in a low power state and needs a few tenths of a second to leave it. With the GPU kept busy
+   (`--gl-debug 15424`: 60 extra window passes per frame, for measuring only) the same scenes cost a fifth. This cannot
+   be switched off from the program (and driver settings are the user's). What can be done is to ask less of the card.
+2. These scenes shaded far more than is seen. A quad was drawn as its bounding box over the whole page (896 x 512 arcade
+   pixels at 21:9, of which 512 x 400 are shown in a 4:3 scene), the fragment shader worked out the edges for every pixel
+   of the box, and every layer was shaded in full although the next one covered it: the next track's logo is a cleared
+   page, four black triangles of page size and the logo; the countdown that follows is the whole race scene and then
+   the same four triangles over all of it.
+
+**What was done** (`gl_backend.cpp`, `shader_src.h`, `MidVUnit::gpu_flush_quads`):
+- *Only the shown part of the page.* The rows below the picture are never drawn (scissor), and while the 4:3 picture is
+  shown the margins are left out too. The page remembers that it was drawn this way and is then shown as 4:3 whatever is
+  asked at that moment; the latch copies only that part.
+- *The outline, not the box.* The vertex shader hands on the distance to each edge of a convex quad (pushed out by 1.5
+  pixels, more than the shader's border can reach); a pixel outside is dropped before any edge is worked out. The pixel
+  positions the shader computes with are untouched, so the picture is the same bit for bit. (Cutting the box with clip
+  planes saves more, but the positions interpolated over the cut polygon differ in the last bit and tip pixels that sit
+  exactly on an edge or a texel border: 100 to 300 pixels per picture at 2x, 1 to 3 thousand at 1x. Not used.)
+- *What a later quad hides is not shaded.* Each quad's place in the drawing order is its depth. The machine now hands
+  over a picture's quads and shadow passes together (`IVideoBackend::occlude`, then the draws in the game's order). The
+  large opaque quads (no texture, or one without transparent texels; not dithered; convex) first write their place into
+  a depth buffer, for the part they cover for certain (outline pulled in by 1.5 pixels, as clip planes). Then everything
+  is painted in order with the depth test before the shader (`early_fragment_tests`, no depth written): a pixel passes
+  only where no such quad with a later place lies. Same picture, the hidden pixels cost nothing. (Simply drawing in
+  reverse order with the depth test does nothing on this driver: a shader that discards gets its depth test late.)
+
+**Verified.** 40 pictures each of the attract mode and a played race start, new against the previous commit: Cruis'n
+World at 1x, 2x and 3x, Cruis'n USA at 1x and 2x - the shown picture is identical in all 200 (in 4:3 scenes the margins
+of the page, which are not shown, differ: they are no longer drawn). Vulkan against the previous commit: identical.
+
+Polygon pass, autopilot tour (Hawaii, initials, next track), 8x, 21:9, 400 %, FXAA, modern shadows, in a window:
+
+| ms, median (max) | before | now | GPU kept busy: before | now |
+|---|---|---|---|---|
+| initials screen | 10.5 (22.5) | 6.2 (8.0) | 6.3 | 1.0 |
+| next track's logo | 7.8 (21.9) | 5.3 (6.1) | 4.0 | 0.8 |
+| countdown over the new track | 10.3 (22.4) | 8.2 (23.7) | 9.5 | 2.1 |
+| race | 6.6 (12.2) | 5.4 (20.4) | 4.1 | 2.8 |
+
+The columns "GPU kept busy" are the work itself; the others are what the card makes of it at the clock it chooses, and
+they vary from run to run (the card clocks lower when it has less to do, so the median hardly moves).
+
+**Open.** The first pictures of the countdown still reach 20 ms on a card that has just idled through the logo, and
+single race pictures do too (one in twenty takes 8 ms and more even with the GPU kept busy, before and after: 743 and
+386 of 7,200). The Vulkan backend has the outline test only; margins and hidden pixels are still shaded there. Whether
+the user's stutter is gone has to be seen on the user's display.

@@ -89,10 +89,14 @@ public:
 			// So the picture is wide in mode 4 with the countdown or the race flag (4) set, and in the attract mode's demo
 			// races (mode 2, flag 2); everything else is the arcade's 4:3 picture between black bars. (Read from the flags
 			// alone: a state looked up once per frame was a frame late and let the wide picture flash when the car is chosen.)
+			// The finish (mode 5, flag 2) stays wide as in Cruis'n USA: the race scene goes on behind the clock, the trophy
+			// girl and the tour map while it unfolds. Once the map is open the game draws the map alone, no scene behind it
+			// (the flags do not change there): from then on 4:3. The sign is the scene's backdrop, drawn first in every
+			// picture of the scene (m_bd_frame).
 			const uint32_t fa = world_flags_addr();
 			if (!fa) return false;
 			const uint32_t mode = m_ram0[fa - 1], flags = m_ram0[fa];
-			return (mode == 4 && (flags & 0xcu)) || (mode == 2 && (flags & 0x2u));
+			return (mode == 4 && (flags & 0xcu)) || (mode == 5 && (flags & 0x2u) && m_frame_count - m_bd_frame <= 4) || (mode == 2 && (flags & 0x2u));
 		}
 		const uint32_t m = m_ram0[0xC8F5]; return (m & 0xf) == 4 || ((m & 0xf) == 5 && !m_map_full) || ((m & 0xf) == 2 && (m & 0x200)) || m_garage;
 	}
@@ -116,6 +120,7 @@ public:
 	uint32_t sky_texels_cleaned = 0;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
 	int dbg_px = -1, dbg_py = -1;
+	bool dbg_rects_all = false;            // (RECTALL): every quad, not only the wide textured ones
 	bool dbg_rects = false;                // (headless RECTLOG): every textured quad wider than 100 pixels is reported with the code address
 	uint32_t dbg_tex = ~0u;                // (headless TEXWHY): every write of this texture RAM byte is reported
 	bool fixed_clock = false;              // World's real-time clock reads a fixed time (headless: the game seeds its random numbers from it, runs repeat only this way)
@@ -298,6 +303,7 @@ private:
 	uint64_t m_blit_free = 0;                 // emulated time (CPU cycles) at which the drawing hardware has finished what it was given
 	// Cruis'n World's backdrop routine (sky and sea tiles behind the race), see world_backdrop
 	uint32_t m_bd_lo = 0, m_bd_hi = 0;        // its code
+	uint64_t m_bd_frame = 0;                  // the frame it last drew in: a picture of the 3D scene (world_shown)
 	uint32_t m_bd_base_addr = 0;              // the word with the first sky picture's texture page
 	uint32_t m_bd_step = 0, m_bd_count = 0;   // texture page step from one picture to the next, pictures in the panorama
 	VQuad m_bd_run[3];
@@ -325,6 +331,8 @@ private:
 	IVideoBackend *m_gpu = nullptr;
 	std::vector<GpuQuad> m_gq;
 	std::vector<GpuQuad> m_gs;             // shadow quads (modern shadow mode), same page as m_gq_page
+	struct GSeg { bool shadow; int first, count; };
+	std::vector<GSeg> m_gseg;              // the order the two were sent in: runs of m_gq and of m_gs
 	float m_hud_spread = 0;
 	std::unordered_map<uint32_t, uint8_t> m_pc2d;   // writer PC -> is the 2D (rdma) routine
 	bool writer_is_2d();
@@ -349,7 +357,6 @@ private:
 	int m_ovl_lo[2] = {0x7fffffff, 0x7fffffff}, m_ovl_hi[2] = {-1, -1};
 	std::vector<uint16_t> m_cpu_layer;     // CPU-written video RAM pixels, bit 15 = valid
 	void gpu_flush_quads();
-	void gpu_flush_shadows();
 	void gpu_sync_state();
 	void gpu_add_quad(const VQuad &q);
 	void dcs_write(uint8_t d);

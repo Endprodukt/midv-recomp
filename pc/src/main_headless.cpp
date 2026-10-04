@@ -421,6 +421,7 @@ int main(int argc, char **argv)
 			int n = 1, from = 0, to = 0;
 			if (sscanf(cd, "%d,%d,%d", &n, &from, &to) == 3) m.dbg_cpu_div = f >= from && f < to ? n : 1;
 		}
+		m.dbg_rects_all = getenv("RECTALL") != nullptr;
 		if (const char *rl = getenv("RECTLOG")) m.dbg_rects = f >= atoi(rl) && f < atoi(rl) + 2;   // RECTLOG=<frame>: the wide textured quads of two frames and the code that sent them
 		if (const char *pw = getenv("PIXWHY"))
 		{   // PIXWHY=<x>,<y>,<frame>: which polygon, texel and palette colour make that pixel (CPU rasterizer), for eight frames

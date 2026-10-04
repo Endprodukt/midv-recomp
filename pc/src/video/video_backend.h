@@ -69,6 +69,9 @@ public:
 	virtual void upload_overlay(int page, const uint16_t *layer512, int first_row, int last_row) = 0;
 
 	virtual void draw(int page, const GpuQuad *quads, int count) = 0;
+	// announces the quads of the draw calls that follow (in this order, in one or several calls, shadow passes in between):
+	// a backend can use it to find what the later ones hide before the earlier ones are painted
+	virtual void occlude(int page, const GpuQuad *quads, int count) { (void)page; (void)quads; (void)count; }
 	// the game's shadow quads (flat dithered triangles): rendered as a soft blended shadow instead
 	virtual void draw_shadows(int page, const GpuQuad *quads, int count) = 0;
 	// freeze the given page as the displayed image (what the monitor shows at vblank); draws recorded
