@@ -29,7 +29,7 @@
 
 namespace {
 constexpr size_t kCodeBytes = 48u << 20;
-constexpr int kBytesPerInst = 320, kBlockOverhead = 64;
+constexpr int kBytesPerInst = 480, kBlockOverhead = 64;
 
 struct Emit
 {
@@ -224,22 +224,79 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 			}
 		};
 
-		// ---- floating point arithmetic: the operands are put where the handler puts them, then ADDF / SUBF / MPYF itself is
-		// called (the interpreter's routine, the bit-exact C3x arithmetic) without the handler's decoding in between
+		// ---- memory operands of the floating point and the parallel instructions
+		struct Ind { uint32_t mode, areg, disp, how, by; bool ok, changes; };
+		auto ind_of = [&](uint32_t o, uint32_t disp) {
+			Ind i; i.mode = (o >> 3) & 31; i.areg = 8 + (o & 7); i.disp = disp; i.how = i.mode & 7; i.by = i.mode >> 3;
+			i.ok = i.mode == 0x18 || (i.by <= 2 && i.how <= 5); i.changes = i.mode != 0x18 && i.how >= 2;
+			return i;
+		};
+		// eax = the operand's address (24 bits); r9d (first) / ecx (second) = the register's new value when it changes
+		auto address = [&](const Ind &i, bool is_second) {
+			load_eax(R(i.areg));
+			if (i.mode == 0x18) { e.b({0x25}); e.d(0xffffff); return; }
+			const bool sub = (i.how & 1) != 0;
+			if (i.how <= 3)
+			{
+				if (i.by == 0) { e.b({uint8_t(sub ? 0x2D : 0x05)}); e.d(i.disp); }                    // add / sub eax, d
+				else { e.b({uint8_t(sub ? 0x2B : 0x03), 0x83}); e.d(R(i.by == 1 ? 17 : 18)); }        // add / sub eax, [rbx + IRn]
+				if (i.how >= 2) { if (is_second) e.b({0x8B, 0xC8}); else e.b({0x44, 0x8B, 0xC8}); }   // mov ecx / r9d, eax
+			}
+			else if (is_second)
+			{
+				e.b({0x8B, 0xC8});                                                                    // mov ecx, eax
+				if (i.by == 0) { e.b({0x81, uint8_t(sub ? 0xE9 : 0xC1)}); e.d(i.disp); }              // add / sub ecx, d
+				else { e.b({uint8_t(sub ? 0x2B : 0x03), 0x8B}); e.d(R(i.by == 1 ? 17 : 18)); }        // add / sub ecx, [rbx + IRn]
+			}
+			else
+			{
+				e.b({0x44, 0x8B, 0xC8});                                                              // mov r9d, eax
+				if (i.by == 0) { e.b({0x41, 0x81, uint8_t(sub ? 0xE9 : 0xC1)}); e.d(i.disp); }        // add / sub r9d, d
+				else { e.b({0x44, uint8_t(sub ? 0x2B : 0x03), 0x8B}); e.d(R(i.by == 1 ? 17 : 18)); }  // add / sub r9d, [rbx + IRn]
+			}
+			e.b({0x25}); e.d(0xffffff);                                                               // and eax, 0xffffff
+		};
+		// r8 (r10) = the host pointer of the page of the address in eax, or to the handler
+		auto page_r8 = [&](std::vector<uint8_t *> &slow) {
+			e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});         // mov edx, eax / shr edx, 12
+			e.b({0x49, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(&m_bus->rpage[0])));   // mov r10, the page table
+			e.b({0x4D, 0x8B, 0x04, 0xD2});                              // mov r8, [r10 + rdx*8]
+			e.b({0x4D, 0x85, 0xC0});                                    // test r8, r8
+			e.b({0x0F, 0x84}); slow.push_back(e.p); e.d(0);             // jz slow
+		};
+		auto page_r10 = [&](std::vector<uint8_t *> &slow, bool for_write) {
+			const uintptr_t table = for_write ? reinterpret_cast<uintptr_t>(m_jit_wpage.data()) : reinterpret_cast<uintptr_t>(&m_bus->rpage[0]);
+			e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});         // mov edx, eax / shr edx, 12
+			e.b({0x49, 0xBA}); e.q(uint64_t(table));                    // mov r10, the page table
+			e.b({0x4D, 0x8B, 0x14, 0xD2});                              // mov r10, [r10 + rdx*8]
+			e.b({0x4D, 0x85, 0xD2});                                    // test r10, r10
+			e.b({0x0F, 0x84}); slow.push_back(e.p); e.d(0);             // jz slow
+		};
+		// LONG2FP of edx into a register (eax is used)
+		auto long2fp = [&](uint32_t reg) {
+			e.b({0x8B, 0xC2, 0xC1, 0xE0, 0x08}); store_eax(reg);        // mov eax, edx / shl eax, 8 / mov [mantissa], eax
+			e.b({0xC1, 0xFA, 0x18, 0x89, 0x93}); e.d(reg + 4);          // sar edx, 24 / mov [exponent], edx
+		};
+
+		// ---- floating point: the operands are put where the handler puts them, then the interpreter's own routine (ADDF,
+		// SUBF, MPYF, int2float, float2int: the bit-exact C3x arithmetic) is called, without the handler's decoding
 		{
-			enum { fnAdd, fnSub, fnMpy };
+			enum { fnAdd, fnSub, fnMpy, fnFloat, fnFix };
 			enum { oD7, oD31, oS7, oS31, oS1, oT1, oT2 };
-			enum { sNone, sImm, sDir, sInd, sInd1a, sInd1b };   // where the memory / constant operand comes from (it goes to TEMP1; sInd1b: TEMP2)
+			// where the memory / constant operand comes from (it goes to TEMP1; sInd1b: TEMP2; sIndInd: both)
+			enum { sNone, sImm, sDir, sInd, sInd1a, sInd1b, sIndInd };
 			static const struct { void (D::*h)(uint32_t); int fn, dst, a, b, src; } ftab[] = {
 				{&D::addf_reg, fnAdd, oD7, oD7, oS7, sNone}, {&D::addf_imm, fnAdd, oD7, oD7, oT1, sImm}, {&D::addf_dir, fnAdd, oD7, oD7, oT1, sDir}, {&D::addf_ind, fnAdd, oD7, oD7, oT1, sInd},
 				{&D::subf_reg, fnSub, oD7, oD7, oS7, sNone}, {&D::subf_imm, fnSub, oD7, oD7, oT1, sImm}, {&D::subf_dir, fnSub, oD7, oD7, oT1, sDir}, {&D::subf_ind, fnSub, oD7, oD7, oT1, sInd},
 				{&D::mpyf_reg, fnMpy, oD31, oD31, oS31, sNone}, {&D::mpyf_imm, fnMpy, oD31, oD31, oT1, sImm}, {&D::mpyf_dir, fnMpy, oD31, oD31, oT1, sDir}, {&D::mpyf_ind, fnMpy, oD31, oD31, oT1, sInd},
 				{&D::cmpf_reg, fnSub, oT2, oD7, oS7, sNone}, {&D::cmpf_imm, fnSub, oT2, oD7, oT1, sImm}, {&D::cmpf_dir, fnSub, oT2, oD7, oT1, sDir}, {&D::cmpf_ind, fnSub, oT2, oD7, oT1, sInd},
 				{&D::subrf_reg, fnSub, oD7, oS7, oD7, sNone},
-				{&D::addf3_regreg, fnAdd, oD7, oS1, oS7, sNone}, {&D::addf3_indreg, fnAdd, oD7, oT1, oS7, sInd1a}, {&D::addf3_regind, fnAdd, oD7, oS1, oT2, sInd1b},
-				{&D::subf3_regreg, fnSub, oD7, oS1, oS7, sNone}, {&D::subf3_indreg, fnSub, oD7, oT1, oS7, sInd1a}, {&D::subf3_regind, fnSub, oD7, oS1, oT2, sInd1b},
-				{&D::mpyf3_regreg, fnMpy, oD7, oS1, oS7, sNone}, {&D::mpyf3_indreg, fnMpy, oD7, oT1, oS7, sInd1a}, {&D::mpyf3_regind, fnMpy, oD7, oS1, oT2, sInd1b},
-				{&D::cmpf3_regreg, fnSub, oT1, oS1, oS7, sNone}, {&D::cmpf3_indreg, fnSub, oT1, oT1, oS7, sInd1a}, {&D::cmpf3_regind, fnSub, oT1, oS1, oT2, sInd1b},
+				{&D::addf3_regreg, fnAdd, oD7, oS1, oS7, sNone}, {&D::addf3_indreg, fnAdd, oD7, oT1, oS7, sInd1a}, {&D::addf3_regind, fnAdd, oD7, oS1, oT2, sInd1b}, {&D::addf3_indind, fnAdd, oD7, oT1, oT2, sIndInd},
+				{&D::subf3_regreg, fnSub, oD7, oS1, oS7, sNone}, {&D::subf3_indreg, fnSub, oD7, oT1, oS7, sInd1a}, {&D::subf3_regind, fnSub, oD7, oS1, oT2, sInd1b}, {&D::subf3_indind, fnSub, oD7, oT1, oT2, sIndInd},
+				{&D::mpyf3_regreg, fnMpy, oD7, oS1, oS7, sNone}, {&D::mpyf3_indreg, fnMpy, oD7, oT1, oS7, sInd1a}, {&D::mpyf3_regind, fnMpy, oD7, oS1, oT2, sInd1b}, {&D::mpyf3_indind, fnMpy, oD7, oT1, oT2, sIndInd},
+				{&D::cmpf3_regreg, fnSub, oT1, oS1, oS7, sNone}, {&D::cmpf3_indreg, fnSub, oT1, oT1, oS7, sInd1a}, {&D::cmpf3_regind, fnSub, oT1, oS1, oT2, sInd1b}, {&D::cmpf3_indind, fnSub, oT1, oT1, oT2, sIndInd},
+				{&D::float_reg, fnFloat, oD7, 0, 0, sNone}, {&D::float_imm, fnFloat, oD7, 0, 0, sImm}, {&D::float_dir, fnFloat, oD7, 0, 0, sDir}, {&D::float_ind, fnFloat, oD7, 0, 0, sInd},
+				{&D::fix_reg, fnFix, oD31, 0, 0, sNone}, {&D::fix_imm, fnFix, oD31, 0, 0, sImm}, {&D::fix_dir, fnFix, oD31, 0, 0, sDir}, {&D::fix_ind, fnFix, oD31, 0, 0, sInd},
 			};
 			for (const auto &f : ftab)
 			{
@@ -252,60 +309,87 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 					case oS1: return R(s1reg & 7); case oT1: return R(kTemp1); default: return R(kTemp2);
 					}
 				};
-				// the memory operand's address: direct, or indirect through ARn with a constant (1 in the three-operand
-				// instructions), IR0 or IR1, not the circular forms
-				const uint32_t o = f.src == sInd1b ? op : op >> 8;
-				const uint32_t fmode = (o >> 3) & 31, fareg = 8 + (o & 7), fdisp = f.src == sInd ? (op & 0xff) : 1, fhow = fmode & 7, fby = fmode >> 3;
-				const bool ind = f.src == sInd || f.src == sInd1a || f.src == sInd1b;
-				if (ind && fmode != 0x18 && (fby > 2 || fhow > 5)) return false;
+				// a memory operand: direct, or indirect through ARn with a constant (1 in the three-operand instructions), IR0
+				// or IR1; not the circular forms
+				const Ind first = ind_of(op >> 8, f.src == sInd ? (op & 0xff) : 1), second = ind_of(op, 1);
+				if ((f.src == sInd || f.src == sInd1a || f.src == sIndInd) && !first.ok) return false;
+				if ((f.src == sInd1b || f.src == sIndInd) && !second.ok) return false;
 				std::vector<uint8_t *> slow;
 				const uint32_t temp = f.src == sInd1b ? R(kTemp2) : R(kTemp1);
-				if (f.src == sImm)
+				bool have_word = false;   // edx holds the operand as a memory word
+				if (f.src == sIndInd)
 				{
-					// SHORT2FP
-					const bool zero = uint16_t(op) == 0x8000;
-					e.b({0xC7, 0x83}); e.d(temp); e.d(zero ? 0u : op << 20);
-					e.b({0xC7, 0x83}); e.d(temp + 4); e.d(zero ? uint32_t(-128) : uint32_t(int32_t(int16_t(op)) >> 12));
+					// both addresses from the registers as they are, the second register's change at once, the first one's
+					// after it (the handlers' "deferred" update)
+					address(first, false);
+					page_r8(slow);
+					e.b({0x44, 0x8B, 0xD8});                                    // mov r11d, eax          (first address)
+					address(second, true);
+					page_r10(slow, false);
+					if (second.changes) { e.b({0x89, 0x8B}); e.d(R(second.areg)); }         // mov [rbx + ARm], ecx
+					if (first.changes) { e.b({0x44, 0x89, 0x8B}); e.d(R(first.areg)); }     // mov [rbx + ARn], r9d
+					e.b({0x25}); e.d(PAGE_WORDS - 1);                           // and eax, 0xfff
+					e.b({0x41, 0x8B, 0x14, 0x82});                              // mov edx, [r10 + rax*4]  (second operand)
+					long2fp(R(kTemp2));
+					e.b({0x41, 0x81, 0xE3}); e.d(PAGE_WORDS - 1);               // and r11d, 0xfff
+					e.b({0x43, 0x8B, 0x14, 0x98});                              // mov edx, [r8 + r11*4]   (first operand)
+					long2fp(R(kTemp1));
 				}
-				else if (f.src != sNone)
+				else if (f.src == sDir || f.src == sInd || f.src == sInd1a || f.src == sInd1b)
 				{
+					const Ind &i = f.src == sInd1b ? second : first;
 					if (f.src == sDir)
 					{
 						e.b({0x0F, 0xB6, 0x83}); e.d(R(16));                    // movzx eax, byte [rbx + DP]
 						e.b({0xC1, 0xE0, 0x10});                                // shl eax, 16
 						e.b({0x0D}); e.d(uimm);                                 // or eax, the address' low word
 					}
-					else
-					{
-						load_eax(R(fareg));
-						if (fmode != 0x18 && fhow <= 3)
-						{
-							if (fby == 0) { e.b({uint8_t((fhow & 1) ? 0x2D : 0x05)}); e.d(fdisp); }              // add / sub eax, d
-							else { e.b({uint8_t((fhow & 1) ? 0x2B : 0x03), 0x83}); e.d(R(fby == 1 ? 17 : 18)); }   // add / sub eax, [rbx + IRn]
-							if (fhow >= 2) e.b({0x44, 0x8B, 0xC8});             // mov r9d, eax
-						}
-						e.b({0x25}); e.d(0xffffff);                             // and eax, 0xffffff
-					}
-					e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});         // mov edx, eax / shr edx, 12
-					e.b({0x49, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(&m_bus->rpage[0])));   // mov r10, the page table
-					e.b({0x4D, 0x8B, 0x04, 0xD2});                              // mov r8, [r10 + rdx*8]
-					e.b({0x4D, 0x85, 0xC0});                                    // test r8, r8
-					e.b({0x0F, 0x84}); slow.push_back(e.p); e.d(0);             // jz slow
-					if (ind && fmode != 0x18 && fhow >= 2)
-					{
-						if (fhow <= 3) { e.b({0x44, 0x89, 0x8B}); e.d(R(fareg)); }   // mov [rbx + ARn], r9d
-						else if (fby == 0) { e.b({0x81, uint8_t(fhow == 4 ? 0x83 : 0xAB)}); e.d(R(fareg)); e.d(fdisp); }   // add / sub dword [rbx + ARn], d
-						else
-						{
-							load_edx(R(fby == 1 ? 17 : 18));
-							e.b({uint8_t(fhow == 4 ? 0x01 : 0x29), 0x93}); e.d(R(fareg));   // add / sub [rbx + ARn], edx
-						}
-					}
+					else address(i, false);
+					page_r8(slow);
+					if (f.src != sDir && i.changes) { e.b({0x44, 0x89, 0x8B}); e.d(R(i.areg)); }   // mov [rbx + ARn], r9d
 					e.b({0x25}); e.d(PAGE_WORDS - 1);                           // and eax, 0xfff
 					e.b({0x41, 0x8B, 0x14, 0x80});                              // mov edx, [r8 + rax*4]
-					// LONG2FP
-					e.b({0x8B, 0xC2, 0xC1, 0xE0, 0x08}); store_eax(temp);       // mov eax, edx / shl eax, 8 / mov [mantissa], eax
-					e.b({0xC1, 0xFA, 0x18, 0x89, 0x93}); e.d(temp + 4);         // sar edx, 24 / mov [exponent], edx
+					have_word = true;
+				}
+				if (f.fn == fnFloat)
+				{
+					// FLOAT: the integer goes into the register, int2float turns it into a float in place
+					if (f.src == sNone) load_edx(R(sreg)); else if (f.src == sImm) { e.b({0xBA}); e.d(simm); }
+					e.b({0x89, 0x93}); e.d(where(oD7));                         // mov [rbx + register], edx
+					void (D::*fn)(tmsreg &) = &D::int2float;
+					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					e.b({0x48, 0x89, 0xD9});                                    // mov rcx, rbx
+					e.b({0x48, 0x8D, 0x93}); e.d(where(oD7));                   // lea rdx, [rbx + register]
+					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, int2float / call rax
+					tail(slow);
+					return true;
+				}
+				// the operand as a float in TEMP1 (TEMP2)
+				if (have_word) long2fp(temp);
+				else if (f.src == sImm)
+				{
+					// SHORT2FP
+					const bool zero = uint16_t(op) == 0x8000;
+					e.b({0xC7, 0x83}); e.d(temp); e.d(zero ? 0u : op << 20);
+					e.b({0xC7, 0x83}); e.d(temp + 4); e.d(zero ? uint32_t(-128) : uint32_t(int32_t(int16_t(op)) >> 12));
+				}
+				if (f.fn == fnFix)
+				{
+					// FIX: the float in TEMP1 becomes an integer there (float2int), its mantissa word is the result
+					if (f.src == sNone)
+					{
+						load_eax(R(sreg & 7)); store_eax(R(kTemp1));
+						e.b({0x8B, 0x83}); e.d(R(sreg & 7) + 4); e.b({0x89, 0x83}); e.d(R(kTemp1) + 4);   // (the exponent word)
+					}
+					void (D::*fn)(tmsreg &, bool) = &D::float2int;
+					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					e.b({0x48, 0x89, 0xD9});                                    // mov rcx, rbx
+					e.b({0x48, 0x8D, 0x93}); e.d(R(kTemp1));                    // lea rdx, [rbx + TEMP1]
+					e.b({0x41, 0xB8}); e.d(flags ? 1u : 0u);                    // mov r8d, set the flags?
+					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, float2int / call rax
+					load_eax(R(kTemp1)); store_eax(R(dreg));                    // the result
+					tail(slow);
+					return true;
 				}
 				void (D::*fn)(tmsreg &, tmsreg &, tmsreg &) = f.fn == fnAdd ? &D::addf : f.fn == fnSub ? &D::subf : &D::mpyf;
 				uint64_t fnaddr;
@@ -317,6 +401,122 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 				e.b({0x4C, 0x8D, 0x8B}); e.d(where(f.b));                       // lea r9, [rbx + second operand]
 				e.b({0x48, 0xB8}); e.q(fnaddr);                                 // mov rax, the routine
 				e.b({0xFF, 0xD0});                                              // call rax
+				tail(slow);
+				return true;
+			}
+		}
+		// ---- parallel instructions. Both addresses are taken from the registers as they are; the change of the register of the
+		// operand the handler takes second is made at once, that of the first ("deferred") after it.
+		{
+			const uint32_t kTemp1 = 32, kTemp2 = 33, kTemp3 = 34;
+			const uint32_t d22 = R((op >> 22) & 7), s19 = R((op >> 19) & 7), r16 = R((op >> 16) & 7);
+			auto call3 = [&](void (D::*fn)(tmsreg &, tmsreg &, tmsreg &), uint32_t dst, uint32_t a1, uint32_t a2) {
+				uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+				e.b({0x48, 0x89, 0xD9});                                        // mov rcx, rbx
+				e.b({0x48, 0x8D, 0x93}); e.d(dst);                              // lea rdx, [rbx + destination]
+				e.b({0x4C, 0x8D, 0x83}); e.d(a1);                               // lea r8, [rbx + first operand]
+				e.b({0x4C, 0x8D, 0x8B}); e.d(a2);                               // lea r9, [rbx + second operand]
+				e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});              // mov rax, the routine / call rax
+			};
+			// MPYF3 || ADDF3 and MPYF3 || SUBF3: two memory operands (TEMP1, TEMP2), the product to R0 / R1 through TEMP3,
+			// the sum to R2 / R3
+			enum { pT1, pT2, pS19, pS16 };
+			static const struct { void (D::*h)(uint32_t); int ma, mb, sa, sb; bool sub; } ptab[] = {
+				{&D::mpyaddf_0, pT1, pT2, pS19, pS16, false}, {&D::mpyaddf_1, pT1, pS19, pT2, pS16, false}, {&D::mpyaddf_2, pS19, pS16, pT1, pT2, false}, {&D::mpyaddf_3, pT1, pS19, pS16, pT2, false},
+				{&D::mpysubf_0, pT1, pT2, pS19, pS16, true}, {&D::mpysubf_1, pT1, pS19, pT2, pS16, true}, {&D::mpysubf_2, pS19, pS16, pT1, pT2, true}, {&D::mpysubf_3, pT1, pS19, pS16, pT2, true},
+			};
+			for (const auto &pm : ptab)
+			{
+				if (pm.h != h) continue;
+				const Ind first = ind_of(op >> 8, 1), second = ind_of(op, 1);
+				if (!first.ok || !second.ok) return false;
+				std::vector<uint8_t *> slow;
+				address(first, false);
+				page_r8(slow);
+				e.b({0x44, 0x8B, 0xD8});                                        // mov r11d, eax
+				address(second, true);
+				page_r10(slow, false);
+				if (second.changes) { e.b({0x89, 0x8B}); e.d(R(second.areg)); }             // mov [rbx + ARm], ecx
+				if (first.changes) { e.b({0x44, 0x89, 0x8B}); e.d(R(first.areg)); }         // mov [rbx + ARn], r9d
+				e.b({0x25}); e.d(PAGE_WORDS - 1);                               // and eax, 0xfff
+				e.b({0x41, 0x8B, 0x14, 0x82});                                  // mov edx, [r10 + rax*4]
+				long2fp(R(kTemp2));
+				e.b({0x41, 0x81, 0xE3}); e.d(PAGE_WORDS - 1);                   // and r11d, 0xfff
+				e.b({0x43, 0x8B, 0x14, 0x98});                                  // mov edx, [r8 + r11*4]
+				long2fp(R(kTemp1));
+				auto at = [&](int k) { return k == pT1 ? R(kTemp1) : k == pT2 ? R(kTemp2) : k == pS19 ? s19 : r16; };
+				call3(&D::mpyf, R(kTemp3), at(pm.ma), at(pm.mb));
+				call3(pm.sub ? &D::subf : &D::addf, R(((op >> 22) & 1) | 2), at(pm.sa), at(pm.sb));
+				const uint32_t prod = R((op >> 23) & 1);
+				load_eax(R(kTemp3)); store_eax(prod);                           // the product: both words
+				e.b({0x8B, 0x83}); e.d(R(kTemp3) + 4); e.b({0x89, 0x83}); e.d(prod + 4);
+				tail(slow);
+				return true;
+			}
+			// <operation> || STF and <operation> || STI: a memory operand read, a register stored (its value from before the
+			// operation) to a second place
+			enum { xMpyf, xAddf, xSubf, xLdf, xFix, xLdi, xFloat };
+			static const struct { void (D::*h)(uint32_t); int what; bool storef; } stab[] = {
+				{&D::mpyf3stf, xMpyf, true}, {&D::addf3stf, xAddf, true}, {&D::subf3stf, xSubf, true}, {&D::ldfstf, xLdf, true}, {&D::floatstf, xFloat, true},
+				{&D::fixsti, xFix, false}, {&D::ldisti, xLdi, false},
+			};
+			for (const auto &st : stab)
+			{
+				if (st.h != h) continue;
+				const Ind rd = ind_of(op, 1), wr = ind_of(op >> 8, 1);
+				if (!rd.ok || !wr.ok) return false;
+				std::vector<uint8_t *> slow;
+				// the word to store, kept in the frame ([rsp + 36]) across the routine calls
+				if (st.storef)
+				{
+					e.b({0x8B, 0x8B}); e.d(r16 + 4); e.b({0xC1, 0xE1, 0x18});   // mov ecx, [exponent] / shl ecx, 24
+					e.b({0x8B, 0x93}); e.d(r16); e.b({0xC1, 0xEA, 0x08});       // mov edx, [mantissa] / shr edx, 8
+					e.b({0x0B, 0xCA});                                          // or ecx, edx
+				}
+				else { e.b({0x8B, 0x8B}); e.d(r16); }                           // mov ecx, [rbx + register]
+				e.b({0x89, 0x4C, 0x24, 0x24});                                  // mov [rsp + 36], ecx
+				address(rd, false);
+				page_r8(slow);
+				e.b({0x44, 0x8B, 0xD8});                                        // mov r11d, eax          (where the operand is read)
+				address(wr, true);
+				page_r10(slow, true);
+				if (wr.changes) { e.b({0x89, 0x8B}); e.d(R(wr.areg)); }         // mov [rbx + ARm], ecx
+				if (rd.changes) { e.b({0x44, 0x89, 0x8B}); e.d(R(rd.areg)); }   // mov [rbx + ARn], r9d
+				e.b({0x25}); e.d(PAGE_WORDS - 1);                               // and eax, 0xfff
+				e.b({0x49, 0x8D, 0x04, 0x82});                                  // lea rax, [r10 + rax*4]
+				e.b({0x48, 0x89, 0x44, 0x24, 0x28});                            // mov [rsp + 40], rax    (where the register is stored)
+				e.b({0x41, 0x81, 0xE3}); e.d(PAGE_WORDS - 1);                   // and r11d, 0xfff
+				e.b({0x43, 0x8B, 0x14, 0x98});                                  // mov edx, [r8 + r11*4]
+				switch (st.what)
+				{
+				case xLdi: e.b({0x89, 0x93}); e.d(d22); break;                  // mov [rbx + register], edx
+				case xLdf: long2fp(d22); break;
+				case xFix:
+				{
+					long2fp(d22);
+					void (D::*fn)(tmsreg &, bool) = &D::float2int;
+					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					e.b({0x48, 0x89, 0xD9}); e.b({0x48, 0x8D, 0x93}); e.d(d22); // mov rcx, rbx / lea rdx, [rbx + register]
+					e.b({0x41, 0xB8}); e.d(1u);                                 // mov r8d, 1
+					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, float2int / call rax
+					break;
+				}
+				case xFloat:
+				{
+					e.b({0x89, 0x93}); e.d(d22);                                // mov [rbx + register], edx
+					void (D::*fn)(tmsreg &) = &D::int2float;
+					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					e.b({0x48, 0x89, 0xD9}); e.b({0x48, 0x8D, 0x93}); e.d(d22); // mov rcx, rbx / lea rdx, [rbx + register]
+					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, int2float / call rax
+					break;
+				}
+				case xMpyf: long2fp(R(kTemp1)); call3(&D::mpyf, d22, s19, R(kTemp1)); break;
+				case xAddf: long2fp(R(kTemp1)); call3(&D::addf, d22, s19, R(kTemp1)); break;
+				case xSubf: long2fp(R(kTemp1)); call3(&D::subf, d22, R(kTemp1), s19); break;
+				}
+				e.b({0x48, 0x8B, 0x44, 0x24, 0x28});                            // mov rax, [rsp + 40]
+				e.b({0x8B, 0x4C, 0x24, 0x24});                                  // mov ecx, [rsp + 36]
+				e.b({0x89, 0x08});                                              // mov [rax], ecx
 				tail(slow);
 				return true;
 			}
