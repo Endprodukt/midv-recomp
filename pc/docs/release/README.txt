@@ -1,7 +1,8 @@
 Cruis'n USA and Cruis'n World for Windows
 ========================================
 
-PC port by Endprodukt, 2026.  https://github.com/Endprodukt/cruisin-usa-pc
+Windows version by Endprodukt, 2026. An emulator made for these two games: the original arcade
+programs run on an emulation of their board; it is not a port of the games' code.  https://github.com/Endprodukt/cruisin-usa-pc
 
 What you need
   * crusnusa.zip for USA and crusnwld.zip for World. ROM sets are NOT included. Choose each zip under Home in the launcher.
