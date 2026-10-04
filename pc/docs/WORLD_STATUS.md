@@ -137,8 +137,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 1. User test of the current build: transmission selection, ground lines, widescreen in menus and garage, wheel feel.
 2. HUD placement details in widescreen (flag girl, results screens), 16:9 check on all screens.
-3. Native blocks for the main CPU (both games, `cpu_jit` in cruisn.ini, off by default): stage 2 is done and identical to
-   the interpreter in five headless runs, 15 to 27 % less CPU time (PERFORMANCE.md). Not yet run in the window by anyone:
-   try `cpu_jit = true` in real play before it becomes the default. Left for a stage 3: MPYI, ASH, LDIcond, PUSH / POP,
-   calls and returns; the floating point stays with the handlers.
+3. Native blocks: default, stage 3 and the translation ahead are done (PERFORMANCE.md). Next towards native code: whole
+   routines of the games as host code (object sort in USA first), each checked against the original.
 4. Replace the gear-display hacks; World 1.3 patterns.

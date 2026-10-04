@@ -4,9 +4,11 @@ Midway's 1994 arcade racer as a standalone Windows program. It is an emulator ma
 arcade program runs unchanged on an emulation of its board (Midway V-Unit), with a GPU renderer, real widescreen,
 force feedback and an options menu built around it. No MAME installation needed.
 
-**What this is, and what it is not.** The game's own code is not translated to PC code: its TMS320C31 processor and
-the DCS sound board are emulated, instruction by instruction, by interpreters (the CPU cores come from MAME). So this
-is not a source port, not a static recompilation and not a decompilation: it is emulation.
+**What this is, and what it is not.** The game's own program runs on an emulation of its TMS320C31 processor and its
+DCS sound board (the CPU cores come from MAME). The main processor's program is translated to x86 code: the whole program
+when it is loaded, the rest block by block as it runs (dynamic recompilation), with the interpreter as the reference
+that the translation is checked against. So this is not a source port and not a decompilation, and not a static
+recompilation in the strict sense either: it is emulation.
 Native are the parts around the game: the renderer that draws the board's polygons on the GPU, input, force
 feedback, sound output and the menus. Changes to the game itself (widescreen, draw distance, fixes) are small
 patches of the original program in memory.
@@ -81,7 +83,7 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 
 **Under the hood**
 
-- Emulation of the board: TMS320C31 interpreter and DCS sound (ADSP-2105) taken from MAME's cores, V-Unit video after
+- Emulation of the board: TMS320C31 (MAME's core, translated to x86 code) and DCS sound (ADSP-2105, MAME's core), V-Unit video after
   MAME's driver, all built into the one program; WASAPI audio
 - Changes to the game are small patches in the RAM copy of the program, located by instruction pattern with the
   original source as the reference; the ROM files stay untouched

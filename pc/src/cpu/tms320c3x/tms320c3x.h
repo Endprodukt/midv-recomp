@@ -84,12 +84,16 @@ public:
 		for (uint8_t &f : hook_filter) f = 0;
 		for (uint32_t h : hook_pc) if (h != ~0u) hook_filter[h & kHookMask] = 1;
 		m_jit_flush = true;   // native blocks end before a hooked address
+		m_jit_ahead_due = true;   // ...and the program is in memory now: translate it ahead (jit_precompile)
 	}
 	// Native blocks (tms320c3x_jit.cpp): straight runs of instructions compiled to x86-64 code that calls the interpreter's
 	// handlers directly. The same instructions in the same order and number per time slice as the interpreter.
 	bool jit_enabled = false;
 	bool jit_native = true;    // frequent instructions as x86 code of their own instead of a call of the handler
 	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
+	uint32_t jit_ahead = 0;          // blocks made by the last translation ahead
+	double jit_ahead_ms = 0;         // ...and the host time it took
+	bool jit_translate_ahead = true; // translate the whole program when it is in memory (false: block by block as it runs)
 	std::function<bool()> on_hook;
 	// Diagnostics (headless tool): with trace_jumps every change of the program flow is kept in a ring (from, to); trace_dump prints
 	// the last `n` of them, repeated loops collapsed. Used to see how the program got to a crash or a hang.
@@ -744,7 +748,9 @@ protected:
 	size_t m_jit_used = 0;
 	bool m_jit_flush = false;
 	void jit_flush();
-	uint32_t jit_compile(uint32_t pc);
+	uint32_t jit_compile(uint32_t pc, bool ahead = false);
+	void jit_precompile();
+	bool m_jit_ahead_due = false;
 	enum { kPure, kMemory, kSpecial, kFlow };
 	static int jit_class(uint32_t op);
 	static const uint32_t *jit_conditions();              // the condition table (flags -> conditions that hold)

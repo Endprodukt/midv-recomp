@@ -2,6 +2,7 @@
 // copyright-holders:Aaron Giles
 // Freestanding adaptation of MAME's TMS320C3x core for the Cruis'n USA PC port.
 
+#include <chrono>
 #include "tms320c3x.h"
 
 //  CONSTANTS
@@ -293,6 +294,16 @@ int tms320c3x_device::run(int cycles)
 {
 	m_icount = cycles;
 	if (m_jit_flush && m_jit_mem) jit_flush();
+	if (m_jit_ahead_due)
+	{
+		m_jit_ahead_due = false;
+		if (jit_enabled && jit_translate_ahead)
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			jit_precompile();
+			jit_ahead_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		}
+	}
 	check_irqs();
 
 	if (m_is_idling)

@@ -28,8 +28,8 @@
 #include <windows.h>
 
 namespace {
-constexpr size_t kCodeBytes = 12u << 20;
-constexpr int kBytesPerInst = 256, kBlockOverhead = 64;
+constexpr size_t kCodeBytes = 48u << 20;
+constexpr int kBytesPerInst = 288, kBlockOverhead = 64;
 
 struct Emit
 {
@@ -75,7 +75,7 @@ void tms320c3x_device::jit_flush()
 }
 
 // compiles the block that starts at `pc`; returns its index, or kJitNone when there is nothing to compile there
-uint32_t tms320c3x_device::jit_compile(uint32_t pc)
+uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead)
 {
 	if (!m_jit_mem)
 	{
@@ -84,12 +84,16 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 		m_jit_index.assign(kJitSpan, 0u);
 		jit_flush();
 	}
-	if (m_jit_used + size_t(kJitMax) * kBytesPerInst + kBlockOverhead > kCodeBytes || m_jit_blocks.size() > 0x7ffffff0u) jit_flush();
+	if (m_jit_used + size_t(kJitMax) * kBytesPerInst + kBlockOverhead > kCodeBytes || m_jit_blocks.size() > 0x7ffffff0u)
+	{
+		if (ahead) return kJitNone;
+		jit_flush();
+	}
 
 	const uint32_t *page = m_bus->rpage[pc >> PAGE_SHIFT];
 	if (!page) return kJitNone;
 	const uint32_t in_page = PAGE_WORDS - (pc & (PAGE_WORDS - 1));
-	const bool repeat = (m_r[kRegST].i32[0] & 0x100) != 0;   // RM: a repeat block is active
+	const bool repeat = !ahead && (m_r[kRegST].i32[0] & 0x100) != 0;   // RM: a repeat block is active
 	const uint32_t repeat_end = m_r[kRegRE].i32[0];
 
 	JitBlock blk;
@@ -167,7 +171,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 	//   * a memory operand outside the pages with a host pointer (the board's I/O): the handler asks the bus.
 	auto native = [&](uint32_t op, void (tms320c3x_device::*h)(uint32_t), uint64_t target) -> bool {
 		using D = tms320c3x_device;
-		enum { kLoad, kAnd, kOr, kXor, kAndn, kNot, kTstb, kAdd, kSub, kCmp, kStore, kLoadU };
+		enum { kLoad, kAnd, kOr, kXor, kAndn, kNot, kTstb, kAdd, kSub, kCmp, kStore, kLoadU, kMul, kStoreF, kLoadF };
 		enum { fReg, fImm, fRegReg, fDir, fInd };
 		static const struct { void (D::*h)(uint32_t); int what, form; } table[] = {
 			{&D::ldi_reg, kLoad, fReg}, {&D::ldi_dir, kLoad, fDir}, {&D::ldi_ind, kLoad, fInd},
@@ -182,6 +186,9 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 			{&D::subi_reg, kSub, fReg}, {&D::subi_imm, kSub, fImm}, {&D::subi3_regreg, kSub, fRegReg}, {&D::subi_dir, kSub, fDir}, {&D::subi_ind, kSub, fInd},
 			{&D::cmpi_reg, kCmp, fReg}, {&D::cmpi_imm, kCmp, fImm}, {&D::cmpi3_regreg, kCmp, fRegReg}, {&D::cmpi_dir, kCmp, fDir}, {&D::cmpi_ind, kCmp, fInd},
 			{&D::sti_dir, kStore, fDir}, {&D::sti_ind, kStore, fInd},
+			{&D::mpyi_reg, kMul, fReg}, {&D::mpyi_imm, kMul, fImm}, {&D::mpyi3_regreg, kMul, fRegReg}, {&D::mpyi_dir, kMul, fDir}, {&D::mpyi_ind, kMul, fInd},
+			{&D::stf_dir, kStoreF, fDir}, {&D::stf_ind, kStoreF, fInd}, {&D::ldf_reg, kLoadF, fReg}, {&D::ldf_dir, kLoadF, fDir}, {&D::ldf_ind, kLoadF, fInd},
+			{&D::push, kStore, fInd}, {&D::pop, kLoad, fInd}, {&D::pushf, kStoreF, fInd}, {&D::popf, kLoadF, fInd},   // (through SP, see below)
 		};
 		const uint32_t dreg = (op >> 16) & 31, sreg = op & 31, s1reg = (op >> 8) & 31;
 		const uint32_t simm = uint32_t(int32_t(int16_t(op))), uimm = uint16_t(op);
@@ -199,13 +206,29 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 			}
 			return true;
 		}
-		if (h == &D::lsh_imm)
+		// LDIcond with a register or a constant: the load happens when the condition holds; no flags
+		if ((op >> 24) >= 0x50 && (op >> 24) < 0x60 && (((op >> 21) & 3) == 0 || ((op >> 21) & 3) == 3))
 		{
+			const bool imm = ((op >> 21) & 3) == 3;
+			e.b({0x0F, 0xB6, 0x83}); e.d(st_off);       // movzx eax, byte [rbx + ST]
+			e.b({0x83, 0xE0, 0x7F});                    // and eax, 0x7f
+			e.b({0x48, 0xBA}); e.q(uint64_t(reinterpret_cast<uintptr_t>(jit_conditions())));   // mov rdx, table
+			e.b({0x8B, 0x04, 0x82});                    // mov eax, [rdx + rax*4]
+			e.b({0xA9}); e.d(1u << ((op >> 23) & 31));  // test eax, 1 << condition
+			e.b({0x74, uint8_t(imm ? 10 : 12)});        // jz over
+			if (imm) { e.b({0xC7, 0x83}); e.d(R(dreg)); e.d(simm); }
+			else { load_edx(R(sreg)); e.b({0x89, 0x93}); e.d(R(dreg)); }
+			return true;
+		}
+		if (h == &D::lsh_imm || h == &D::ash_imm)
+		{
+			const bool arith = h == &D::ash_imm;
 			const int32_t count = int32_t(op << 25) >> 25;   // 7 bits, signed
 			load_eax(R(dreg));
 			if (flags) e.b({0x44, 0x8B, 0xC0});                             // mov r8d, eax
-			if (count < -31 || count > 31) e.b({0x33, 0xC0});               // xor eax, eax
-			else if (count < 0) e.b({0xC1, 0xE8, uint8_t(-count)});         // shr eax, -count
+			if (count < -31 && arith) e.b({0xC1, 0xF8, 0x1F});              // sar eax, 31
+			else if (count < -31 || count > 31) e.b({0x33, 0xC0});          // xor eax, eax
+			else if (count < 0) e.b({0xC1, uint8_t(arith ? 0xF8 : 0xE8), uint8_t(-count)});   // sar / shr eax, -count
 			else if (count > 0) e.b({0xC1, 0xE0, uint8_t(count)});          // shl eax, count
 			store_eax(R(dreg));
 			if (flags)
@@ -216,6 +239,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 					if (-count - 1 > 0) e.b({0x41, 0xC1, 0xE8, uint8_t(-count - 1)});   // shr r8d, -count - 1
 					e.b({0x41, 0x83, 0xE0, 0x01, 0x41, 0x0B, 0xC8});                    // and r8d, 1 / or ecx, r8d
 				}
+				else if (count < -32 && arith) e.b({0x41, 0xC1, 0xE8, 0x1F, 0x41, 0x0B, 0xC8});   // shr r8d, 31 / or ecx, r8d   (the sign)
 				else if (count > 0 && count <= 32)
 				{
 					if (count - 1 > 0) e.b({0x41, 0xC1, 0xE0, uint8_t(count - 1)});     // shl r8d, count - 1
@@ -231,12 +255,17 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 
 		// the memory operand's address. Indirect: *+ARn(d), *-ARn(d), *++ARn(d), *--ARn(d), *ARn++(d), *ARn--(d) with a constant,
 		// IR0 or IR1 as d, and *ARn; the circular and bit-reversed forms stay with the handlers.
-		const uint32_t mode = (op >> 11) & 31, areg = 8 + ((op >> 8) & 7), disp = op & 0xff, how = mode & 7, by = mode >> 3;
+		// PUSH, PUSHF, POP, POPF are *++SP(1) and *SP--(1).
+		uint32_t mode = (op >> 11) & 31, areg = 8 + ((op >> 8) & 7), disp = op & 0xff;
+		if (h == &D::push || h == &D::pushf) { mode = 2; areg = 20; disp = 1; }
+		if (h == &D::pop || h == &D::popf) { mode = 5; areg = 20; disp = 1; }
+		const uint32_t how = mode & 7, by = mode >> 3;
+		const uint32_t freg = (op >> 16) & 7;   // the floating point instructions' register
 		const bool changes_ar = form == fInd && mode != 0x18 && how >= 2;
 		if (form == fInd && mode != 0x18 && (by > 2 || how > 5)) return false;
 		if (what == kStore && changes_ar && dreg == areg) return false;   // (which value is stored is the compiler's choice there)
 		std::vector<uint8_t *> slow;
-		if (what == kAdd || what == kSub)
+		if (what == kAdd || what == kSub || what == kMul)
 		{
 			e.b({0xF6, 0x83}); e.d(st_off); e.b({0x80});                    // test byte [rbx + ST], OVM
 			e.b({0x0F, 0x85}); slow.push_back(e.p); e.d(0);                 // jnz slow
@@ -261,7 +290,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 				e.b({0x25}); e.d(0xffffff);                                 // and eax, 0xffffff
 			}
 			// the page's host pointer; none: the handler
-			const uintptr_t pages = what == kStore ? reinterpret_cast<uintptr_t>(&m_bus->wpage[0]) : reinterpret_cast<uintptr_t>(&m_bus->rpage[0]);
+			const uintptr_t pages = (what == kStore || what == kStoreF) ? reinterpret_cast<uintptr_t>(&m_bus->wpage[0]) : reinterpret_cast<uintptr_t>(&m_bus->rpage[0]);
 			e.b({0x8B, 0xD0, 0xC1, 0xEA, uint8_t(PAGE_SHIFT)});             // mov edx, eax / shr edx, 12
 			e.b({0x49, 0xBA}); e.q(uint64_t(pages));                        // mov r10, the page table
 			e.b({0x4D, 0x8B, 0x04, 0xD2});                                  // mov r8, [r10 + rdx*8]
@@ -283,6 +312,14 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 				load_edx(R(dreg));
 				e.b({0x41, 0x89, 0x14, 0x80});                              // mov [r8 + rax*4], edx
 			}
+			else if (what == kStoreF)
+			{
+				// FP2LONG: the exponent's low byte on top of the mantissa's upper 24 bits
+				e.b({0x8B, 0x93}); e.d(R(freg) + 4); e.b({0xC1, 0xE2, 0x18});   // mov edx, [exponent] / shl edx, 24
+				e.b({0x8B, 0x8B}); e.d(R(freg)); e.b({0xC1, 0xE9, 0x08});       // mov ecx, [mantissa] / shr ecx, 8
+				e.b({0x0B, 0xD1});                                              // or edx, ecx
+				e.b({0x41, 0x89, 0x14, 0x80});                                  // mov [r8 + rax*4], edx
+			}
 			else e.b({0x41, 0x8B, 0x14, 0x80});                             // mov edx, [r8 + rax*4]
 		}
 		else if (form == fImm) { e.b({0xBA}); e.d(what >= kAdd ? simm : uimm); }   // mov edx, constant
@@ -300,6 +337,33 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 		case kAndn: load_eax(first); e.b({0xF7, 0xD2, 0x23, 0xC2}); break;  // not edx / and eax, edx
 		case kAdd: load_eax(first); e.b({0x03, 0xC2}); break;               // add eax, edx
 		case kSub: case kCmp: load_eax(first); e.b({0x2B, 0xC2}); break;    // sub eax, edx
+		case kMul:
+			// MPYI: the 24-bit operands' 64-bit product; the register gets its low word, V and LV when it does not fit
+			load_eax(first);
+			e.b({0xC1, 0xE0, 0x08, 0xC1, 0xF8, 0x08, 0x48, 0x63, 0xC0});    // shl eax, 8 / sar eax, 8 / movsxd rax, eax
+			e.b({0xC1, 0xE2, 0x08, 0xC1, 0xFA, 0x08, 0x48, 0x63, 0xD2});    // shl edx, 8 / sar edx, 8 / movsxd rdx, edx
+			e.b({0x48, 0x0F, 0xAF, 0xC2});                                  // imul rax, rdx
+			store_eax(R(dreg));
+			if (flags)
+			{
+				e.b({0x48, 0x63, 0xC8, 0x48, 0x3B, 0xC8, 0x41, 0x0F, 0x95, 0xC1});   // movsxd rcx, eax / cmp rcx, rax / setne r9b
+				flags_begin(0x1E);
+				e.b({0x45, 0x0F, 0xB6, 0xC9, 0x45, 0x6B, 0xC9, 0x22, 0x41, 0x0B, 0xC9});   // movzx r9d, r9b / imul r9d, r9d, V|LV / or ecx, r9d
+				flags_nz_end();
+			}
+			break;
+		case kLoadF:
+			// LONG2FP (from memory) or a register copy, then N from the mantissa's sign and Z from the exponent -128
+			if (form == fReg) { load_eax(R(sreg & 7)); e.b({0x8B, 0x93}); e.d(R(sreg & 7) + 4); }   // mov eax, [mantissa] / mov edx, [exponent]
+			else e.b({0x8B, 0xC2, 0xC1, 0xE0, 0x08, 0xC1, 0xFA, 0x18});     // mov eax, edx / shl eax, 8 / sar edx, 24
+			store_eax(R(freg));
+			e.b({0x89, 0x93}); e.d(R(freg) + 4);                            // mov [exponent], edx
+			flags_begin(0x1E);
+			e.b({0x44, 0x8B, 0xC0, 0x41, 0xC1, 0xE8, 0x1C, 0x41, 0x83, 0xE0, 0x08, 0x41, 0x0B, 0xC8});   // mov r8d, eax / shr r8d, 28 / and r8d, 8 / or ecx, r8d
+			e.b({0x83, 0xFA, 0x80, 0x41, 0x0F, 0x94, 0xC0, 0x45, 0x0F, 0xB6, 0xC0});                     // cmp edx, -128 / sete r8b / movzx r8d, r8b
+			e.b({0x41, 0xC1, 0xE0, 0x02, 0x41, 0x0B, 0xC8});                                             // shl r8d, 2 / or ecx, r8d
+			e.b({0x89, 0x8B}); e.d(st_off);                                                              // mov [rbx + ST], ecx
+			break;
 		}
 		if (what <= kTstb)
 		{
@@ -408,4 +472,47 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc)
 	blk.code = reinterpret_cast<void (*)(tms320c3x_device *)>(start);
 	m_jit_blocks.push_back(blk);
 	return uint32_t(m_jit_blocks.size() - 1);
+}
+
+// The program translated before it runs.
+//
+// When the game's program is in memory (the machine has found its hooks, which is when refresh_hooks() is called), every
+// place a block can start at is looked for and compiled at once: the word after each instruction that ends a block and the
+// target of each branch and call with a fixed address, over the whole code area. Words that are data give a few blocks that
+// never run. What cannot be found this way (jumps through registers and tables into the middle of such a run) is compiled
+// when it is first reached, as before; code the game loads later is recognised by the comparison at a block's entry.
+// Blocks are made without a repeat block in mind: where one ends inside a block, the run loop compiles it again.
+void tms320c3x_device::jit_precompile()
+{
+	jit_ahead = 0;
+	if (!m_jit_mem && jit_compile(m_pc, true) == kJitNone && !m_jit_mem) return;   // (allocates)
+	std::vector<uint8_t> leader(kJitSpan, 0);
+	std::vector<uint32_t> work;
+	auto add = [&](uint32_t a) { if (a < kJitSpan && !leader[a] && m_bus->rpage[a >> PAGE_SHIFT]) { leader[a] = 1; work.push_back(a); } };
+	for (uint32_t a = 0; a < kJitSpan; a++)
+	{
+		const uint32_t *page = m_bus->rpage[a >> PAGE_SHIFT];
+		if (!page) { a |= PAGE_WORDS - 1; continue; }
+		const uint32_t op = page[a & (PAGE_WORDS - 1)];
+		if (a < 0x40) { add(op); continue; }   // the reset and interrupt vectors
+		if (jit_class(op) != kFlow) continue;
+		const auto h = s_tms320c3x_ops[op >> 21];
+		const uint32_t rel = uint32_t(int32_t(int16_t(op)));
+		add(a + 1); add(a + 4);
+		if (h == &tms320c3x_device::brc_imm || h == &tms320c3x_device::dbc_imm) add(a + 1 + rel);
+		else if (h == &tms320c3x_device::brcd_imm || h == &tms320c3x_device::dbcd_imm) add(a + 3 + rel);
+		else if (h == &tms320c3x_device::br_imm || h == &tms320c3x_device::brd_imm || h == &tms320c3x_device::call_imm) add(op & 0xffffff);
+		else if (h == &tms320c3x_device::callc_imm) add(a + 1 + rel);
+	}
+	for (uint32_t h : hook_pc) if (h != ~0u) add(h);
+	while (!work.empty())
+	{
+		const uint32_t a = work.back(); work.pop_back();
+		if (m_jit_index[a] != 0) continue;
+		const uint32_t bi = jit_compile(a, true);
+		if (bi == kJitNone) { if (m_jit_used + size_t(kJitMax) * kBytesPerInst + kBlockOverhead > kCodeBytes) break; continue; }
+		m_jit_index[a] = bi;
+		jit_ahead++;
+		add(a + m_jit_blocks[bi].count);   // where a block was cut (its length, a hook) the next one begins
+	}
 }

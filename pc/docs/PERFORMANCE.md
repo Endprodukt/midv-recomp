@@ -966,3 +966,35 @@ CPU time, not at a multiple. A multiple needs whole routines of the game replace
 Known gap: an instruction that overwrites a later instruction of its own block runs the old one once (the block is
 checked against memory when it is entered, not in between). Neither game does it in the tested runs; the interpreter
 remains the reference and the default.
+
+## Native blocks, stage 3, and the program translated ahead - 5 October 2026
+
+The blocks are the default now (`cpu_jit = true`; `false` is the interpreter, which stays the reference).
+
+**More instructions as x86 code**: LDIcond with a register or a constant (all conditions, through the condition table),
+MPYI (24-bit operands, 64-bit product, V / LV when it does not fit; overflow mode calls the handler), ASH by a constant,
+STF and LDF with direct and indirect operands and LDF between registers (FP2LONG / LONG2FP and the N and Z flags), PUSH,
+POP, PUSHF, POPF (as `*++SP(1)` and `*SP--(1)` through the same memory path). About 55 % of the executed instructions
+are x86 code now; the rest is floating point arithmetic and the instructions that end a block other than the two
+branches.
+
+**Translated ahead** (`jit_precompile`): when the game's program is in memory - the machine has found its hooks - every
+place a block can start at is collected over the whole code area (the word after each instruction that ends a block, the
+target of each branch and call with a fixed address, the vectors, the hooks) and compiled at once: 33,000 blocks in
+25 ms for USA, 22,000 in 17 ms for World. Words that are data give blocks that never run. What cannot be found that way
+(jumps through registers and tables to other places, repeat blocks, code the game brings in later) is compiled when it is
+first reached, as before: about 5,000 blocks over a session. `NOAHEAD=1` in the headless tool turns it off.
+This is the nearest thing to a static recompilation these programs allow without giving up exactness: the translation is
+made from the program as it is in memory, patches included, and every block is still checked against memory when it is
+entered, so a game that rewrites its code is followed.
+
+Main CPU, ms per frame, interpreter -> blocks (same five runs as above, logs and RAM identical in all of them):
+
+| | interpreter | blocks | |
+|---|---|---|---|
+| USA track 1, 400 % | 4.09 | 3.08 | -25 % |
+| USA track 6, 100 % | 1.60 | 1.27 | -20 % |
+| USA attract | 1.69 | 1.28 | -24 % |
+| World Hawaii, 100 % | 1.18 | 0.96 | -19 % |
+
+(World England at 400 % was measured while the machine was busy: 2.46 -> 2.35; the run before gave 2.36 -> 1.95.)
