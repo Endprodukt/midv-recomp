@@ -68,6 +68,11 @@ public:
 	int32_t  mreg(int i) const { return m_m[i]; }
 	uint32_t lreg(int i) const { return m_l[i]; }
 	uint32_t pc() const { return m_pc; }
+	uint64_t *pc_hist = nullptr;   // diagnostics: executed instructions by address (0x4000 entries), see the headless DCSPROF
+	uint64_t instructions = 0;
+	// A wait loop is run once and then counted, not executed (see run): false = every pass is executed
+	bool skip_wait_loops = true;
+	uint64_t wait_skipped = 0;     // instructions that were counted only
 
 	std::function<void(int port, uint32_t data)> on_sport_tx;
 	std::function<uint32_t(int port)>            on_sport_rx;
@@ -272,6 +277,12 @@ protected:
 	void *              m_mac_xregs[8];
 	void *              m_mac_yregs[4];
 	void *              m_shift_xregs[8];
+
+	// the last short backward jump taken in this time slice, and the registers at that moment (wait loops, see run)
+	uint32_t            m_spin_from = ~0u, m_spin_to = ~0u;
+	int                 m_spin_icount = 0;
+	adsp_core           m_spin_core;
+	uint32_t            m_spin_astat = 0;
 
 	// alternate core registers (at end for performance)
 	adsp_core           m_alt;

@@ -1044,3 +1044,30 @@ USA track 9 for 14,000 frames, a World tour with a stage change for 13,000 frame
 **Where the time is now** (sampling profile, USA at 400 %): the sound board's CPU (ADSP-2105, an interpreter) about 17 % of
 the process, the floating point routines about 20 %, the translated code about 15 %, the run loop under 10 %. The next
 step of this kind would be the same translation for the ADSP-2105; for the main CPU what is left is small.
+
+## The sound board's CPU: wait loops counted, not executed - 5 October 2026
+
+A profile of the ADSP-2105 (`DCSPROF=1` in the headless tool: executed instructions by address) shows that it never
+rests: 172,696 instructions per frame, its whole clock. 42 % of them in USA (57 % in World) are two loops of three
+instructions at 011B and 0121 of the DCS program: copy the play pointer (I7, which the sound output moves) to AR, compare,
+jump back. The program waits there until enough of its output buffer has been played.
+
+`adsp21xx_device::run` now recognises such a loop when it is taken: a short backward jump whose loop body only moves
+between registers and computes in the ALU / MAC (nothing that reaches memory or has a side effect, no counter condition,
+no DO UNTIL end inside). Such a body can change the core registers and ASTAT only; when those are, after one pass, what
+they were before it, every further pass of the time slice is the same pass again - interrupts are taken and the host
+moves the pointer between slices only. The passes that fit into the slice are subtracted from the cycle count instead of
+executed; the remainder of a pass that does not fit runs as always. The time the CPU has is the same to the cycle.
+
+Verified: the complete sound output (4.8 million samples in USA, 4.3 million in World: checksum printed by the headless
+tool) and the main CPU's RAM at the end are identical with and without it (`DCSNOSKIP=1`).
+
+| sound CPU, ms per frame | every pass executed | wait loops counted | |
+|---|---|---|---|
+| USA | 0.79 | 0.54 | -31 % |
+| World | 0.76 | 0.40 | -47 % |
+
+**What is left there.** About 108,000 (USA) / 74,000 (World) instructions per frame of real decoding work, interpreted
+at about 5 ns each by one large switch. A translation to x86 like the main CPU's is possible; it is a second translator
+(another instruction set: ALU / MAC / shifter with their status rules, the address generators with modulo addressing,
+DO UNTIL loops with their stacks), and what it could still save is about 0.3 ms per frame.

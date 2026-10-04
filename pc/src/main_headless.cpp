@@ -101,6 +101,9 @@ int main(int argc, char **argv)
 	m.fixed_clock = true;   // test runs repeat exactly
 	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
 	if (getenv("JIT")) m.cpu_debug().jit_native = atoi(getenv("JIT")) != 2;    // JIT=2: calls of the handlers only
+	static std::vector<uint64_t> dcs_hist;
+	if (getenv("DCSPROF") && m.dcs()) { dcs_hist.assign(0x4000, 0); m.dcs()->cpu_debug().pc_hist = dcs_hist.data(); m.dcs_thread = 0; }   // DCSPROF=1: where the sound CPU's instructions go
+	if (getenv("DCSNOSKIP") && m.dcs()) m.dcs()->cpu_debug().skip_wait_loops = false;   // every pass of the sound CPU's wait loops is executed
 	if (getenv("JITSTAT")) m.cpu_debug().jit_stats = true;   // JITSTAT=1: how many of the executed instructions are x86 code of their own
 	if (getenv("NOAHEAD")) m.cpu_debug().jit_translate_ahead = false;   // blocks only as the program reaches them
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
@@ -620,6 +623,20 @@ int main(int argc, char **argv)
 		fprintf(stderr, "JIT instructions run in blocks: %llu, by a handler call %llu (%.1f %%), written out %.1f %%%c", (unsigned long long)m.cpu_debug().jit_insts_run, (unsigned long long)m.cpu_debug().jit_calls_run,
 		        100.0 * double(m.cpu_debug().jit_calls_run) / double(m.cpu_debug().jit_insts_run), 100.0 - 100.0 * double(m.cpu_debug().jit_calls_run) / double(m.cpu_debug().jit_insts_run), 10);
 		fprintf(stderr, "JIT %llu blocks compiled while running, %llu blocks run%c", (unsigned long long)m.cpu_debug().jit_compiled, (unsigned long long)m.cpu_debug().jit_blocks_run, 10);
+	if (!dcs_hist.empty() && m.dcs())
+	{
+		uint64_t tot = 0; std::vector<std::pair<uint64_t, int>> v;
+		for (int i = 0; i < 0x4000; i++) { tot += dcs_hist[i]; v.push_back({dcs_hist[i], i}); }
+		std::sort(v.rbegin(), v.rend());
+		fprintf(stderr, "DCS %llu instructions over %d frames (%.0f per frame)%c", (unsigned long long)tot, frames, double(tot) / frames, 10);
+		for (int i = 0; i < 60 && v[i].first; i++)
+			fprintf(stderr, "DCS %04X %06X %5.2f %%%c", v[i].second, m.dcs()->program_word(uint32_t(v[i].second)), 100.0 * double(v[i].first) / double(tot), 10);
+		// by runs of addresses: how much of the time is in how few places
+		uint64_t acc = 0; int n = 0;
+		for (; n < 0x4000 && acc < tot * 9 / 10; n++) acc += v[n].first;
+		fprintf(stderr, "DCS 90 %% of the instructions are at %d addresses%c", n, 10);
+		fprintf(stderr, "DCS wait loop instructions not executed: %llu%c", (unsigned long long)m.dcs()->cpu_debug().wait_skipped, 10);
+	}
 	if (getenv("RAMUSE")) m.debug_ram_usage();
 	if (const char *path = getenv("RAMDUMP"))
 	{
@@ -659,6 +676,11 @@ int main(int argc, char **argv)
 		fprintf(stderr, "audio: %zu samples @ %.1f Hz, %d blocks, peak %d\n", pcm.size(), rate, blocks, peak);
 	}
 	else fprintf(stderr, "audio: none (%zu samples)\n", pcm.size());
+	{   // a checksum of everything the sound board put out (to compare runs)
+		uint64_t hsum = 1469598103934665603ull;
+		for (int16_t v : pcm) { hsum ^= uint16_t(v); hsum *= 1099511628211ull; }
+		fprintf(stderr, "audio checksum %016llX over %zu samples%c", (unsigned long long)hsum, pcm.size(), 10);
+	}
 	if (m.dcs()) fprintf(stderr, "dcs: writes %llu overwrites(lost) %llu reads %llu\n", (unsigned long long)m.dcs()->stat_writes, (unsigned long long)m.dcs()->stat_overwrites, (unsigned long long)m.dcs()->stat_reads);
 	if (!savenv.empty() && !m.save_nvram(savenv)) { fprintf(stderr, "cannot save NVRAM: %s\n", savenv.c_str()); return 1; }
 	int w = m.screen_w(), h = m.screen_h();

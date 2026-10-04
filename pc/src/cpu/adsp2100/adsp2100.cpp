@@ -366,12 +366,14 @@ int adsp21xx_device::run(int cycles)
 {
 	m_icount = cycles;
 	check_irqs();
+	m_spin_from = ~0u;   // (what happened before this slice is no evidence: an interrupt or the host may have changed anything)
 
 	do
 	{
 		// debugging
 		m_ppc = m_pc;   // copy PC to previous PC
 
+		if (pc_hist) { pc_hist[m_pc & 0x3fff]++; instructions++; }
 #if ADSP_TRACK_HOTSPOTS
 		m_pcbucket[m_pc & 0x3fff]++;
 #endif
@@ -639,6 +641,40 @@ int adsp21xx_device::run(int cycles)
 					// check for a busy loop
 					if (m_pc == m_ppc)
 						m_icount = 0;
+					// A wait loop. The DCS program spends two fifths of its time in loops of three instructions that copy
+					// the play pointer (an index register the sound output moves) to AR, compare it and jump back. A loop
+					// whose instructions only move between registers and compute in the ALU / MAC can change nothing but
+					// the core registers and ASTAT; when those are, after one pass, what they were before it, every
+					// further pass of this time slice is the same pass again (interrupts and the host act between slices
+					// only). The passes that fit into the slice are then counted instead of executed; the rest of a pass
+					// that does not fit is executed as always.
+					else if (skip_wait_loops && m_pc < m_ppc && m_ppc - m_pc <= 6)
+					{
+						const int len = int(m_ppc - m_pc) + 1;
+						if (m_spin_from == m_ppc && m_spin_to == m_pc && m_spin_icount - m_icount == len &&
+						    m_spin_astat == m_astat && std::memcmp(&m_spin_core, &m_core, sizeof(m_core)) == 0)
+						{
+							const int passes = (m_icount - 1) / len;
+							m_icount -= passes * len;
+							wait_skipped += uint64_t(passes) * uint64_t(len);
+							m_spin_icount = m_icount;
+						}
+						else
+						{
+							// only register moves into the core registers from core, index, modify and length registers
+							// (0D 0x / 1x / 2x), ALU and MAC operations (20..27), and no DO UNTIL loop ending inside
+							// (condition 14, "counter not expired", counts the counter down when it is tested)
+							bool pure = !(m_loop >= m_pc && m_loop <= m_ppc) && BIT(op, 0, 4) != 14;
+							for (uint32_t a = m_pc; a < m_ppc && pure; a++)
+							{
+								const uint32_t w = m_bus->ppage[a >> 8] ? m_bus->ppage[a >> 8][a & 0xff] : 0xffffff;
+								const uint32_t top = (w >> 16) & 0xff;
+								pure = (top == 0x0d && ((w >> 8) & 0xff) <= 0x02) || (top >= 0x20 && top <= 0x27 && (w & 0xf) != 14);
+							}
+							if (pure) { m_spin_from = m_ppc; m_spin_to = m_pc; m_spin_icount = m_icount; m_spin_core = m_core; m_spin_astat = m_astat; }
+							else m_spin_from = ~0u;
+						}
+					}
 				}
 				break;
 			case 0x1c: case 0x1d: case 0x1e: case 0x1f:

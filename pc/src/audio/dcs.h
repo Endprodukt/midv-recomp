@@ -67,6 +67,10 @@ private:
 
 	std::unique_ptr<adsp21xx_device::bus_t> m_bus;
 	std::unique_ptr<adsp21xx_device> m_cpu;
+public:
+	adsp21xx_device &cpu_debug() { return *m_cpu; }
+	uint32_t program_word(uint32_t a) const { return a < 0x400 ? m_internal_program_ram[a] : m_external_program_ram[a & 0x7ff]; }
+private:
 
 	const uint16_t *m_rom;
 	size_t m_rom_words;
