@@ -76,6 +76,8 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   Races and menus are not touched: with one time per pixel the heaviest race pictures (Hawaii, New York) would take
   three vblanks too, and whether the board does that is not known. Proof of the mechanism: `CPUDIV=3,2300,2700` (longer
   pictures by a slower CPU) closes the gap as well.
+- **Rubber banding** (checked 4 October 2026, it was right): the table has ten racers of four words (acceleration, relativity, two ids; 2.4: ROM C10F48); the patch scales the ten relativity values by the setting and keeps their ratios (1.0, and 0.35 / 0.30 for two racers), as the USA patch does. The racer's init copies the value to +26h of its process, and World's power routine (2.4: 5185..51B9) is USA's GETPOWER word for word: correction by the distance to the player (0.1 / 0.2 to 0.4, plus up to 0.15 while the player leads) times relativity, plus 1. Measured in a Hawaii race for the nine opponents: 0 % -> power factor exactly 1.0 once the start's random boost (1.20 to 1.25, not part of the rubber band) has run out; 50 % 0.8 to 1.2; 100 % 0.6 to 1.4; 150 % 0.4 to 1.47. The table is found in all seven revisions. A new value applies from the next race. cruisn.ini accepts up to 300, where the factor can become negative (-0.17 measured): the launcher's steps end at 150.
+
 ## Cruis'n USA at 400 %: where the time goes (not changed)
 
 Track 1, 400 %: 1.89 million instructions per picture (100 %: 0.73 million), 4.0 ms of host time per frame (100 %: 2.0).
@@ -92,7 +94,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 | Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
 | Force feedback | Software comparison only; the feel on the wheel has to be judged by the user. Object and car hit classification unverified beyond "events arrive". |
-| Opponent rubber banding patch | Sets all ten values of a table to one percentage; never verified against the game's logic. |
 | HUD hacks in `MidVUnit::dma_trigger` | Two World-only rules drop / move quads of the gear display by matching raw DMA words. To be replaced once the cause is known (possibly also the scrambler). |
 | World 1.3 | No attract text fix, no wall hit hook (patterns differ). |
 
@@ -125,4 +126,4 @@ interpreter's time is dispatch); the display routine in native code (half of eve
    the interpreter in five headless runs, 15 to 27 % less CPU time (PERFORMANCE.md). Not yet run in the window by anyone:
    try `cpu_jit = true` in real play before it becomes the default. Left for a stage 3: MPYI, ASH, LDIcond, PUSH / POP,
    calls and returns; the floating point stays with the handlers.
-4. Replace the gear-display hacks; verify the rubber banding patch; World 1.3 patterns.
+4. Replace the gear-display hacks; World 1.3 patterns.

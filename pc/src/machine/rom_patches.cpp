@@ -496,8 +496,13 @@ int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &o
 	widescreen(ram, opt.wide_margin, distance_applied, log);
 	if (opt.rubberband_pct == 100) return distance_applied;
 	const int pct = std::clamp(opt.rubberband_pct, 0, 300);
-	// World racer entries are four words wide, versus six in USA. The first three
+	// World racer entries are four words wide, versus six in USA (acceleration, relativity, two ids). The first three
 	// acceleration values and the two exceptional relativity values match all seven revisions.
+	// Checked against the code (2.4): the racer's init copies the entry's second word to its +26h (4EBD), and the power
+	// routine at 5185..51B9 is USA's GETPOWER word for word, "MPYF *+AR7(26h),R3 / ADDF 1.0,R3" included. The table is read
+	// from the ROM (C10F48) when a race's racers are made, so a change applies from the next race. The nine opponents of a
+	// race use the entries 0..8. Measured in a race: 0 % gives a power factor of exactly 1.0 after the start (the start's
+	// random "blast" of 1.20 to 1.25 is not part of the rubber band, as in USA), 100 % 0.6 to 1.4, 150 % 0.4 to 1.47.
 	for (size_t i = 0; i + 40 < std::min<size_t>(0x20000, ram.size()); i++)
 	{
 		if (ram[i] != c3x_float(0.90) || ram[i + 4] != c3x_float(0.87) ||
@@ -509,7 +514,7 @@ int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &o
 			const double value = rel[k] * double(pct) / 100.0;
 			ram[i + 1 + size_t(k) * 4] = c3x_float(value);
 		}
-		log += "  World opponent rubber banding " + std::to_string(pct) + "%\n";
+		{ char at[32]; std::snprintf(at, sizeof at, " (table at %zX)", i); log += "  World opponent rubber banding " + std::to_string(pct) + "%" + at + "\n"; }
 		return distance_applied + 1;
 	}
 	log += "  World opponent rubber banding table not found\n";
