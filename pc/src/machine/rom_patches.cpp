@@ -485,11 +485,35 @@ void world_code_checksum(std::vector<uint32_t> &ram, int &applied, std::string &
 	log += "  World code checksum: guard not found\n";
 }
 
+// The drive out of the garage (World 2.4: 689D..68B3, USA's MOVELOOP): the car drives, one game picture per pass, until it
+// is within 700 units of its starting place on the road; then the garage is taken away and the race view begins. A counter
+// beside it takes the garage away after 52 passes whatever the car has reached ("ADDI 1,AR6 / CMPI 34h,AR6 / CALLEQ"). The
+// car moves by the clock, the counter counts pictures: on the board the garage's pictures take three vblanks (the drawing
+// hardware is busy with 2,000 large polygons and the main loop waits for it), 52 of them are 156 vblanks, and the car
+// arrives after about 130, so the counter never ends the scene. Here a picture is drawn in no time and takes two vblanks:
+// the 52 passes are over after 104 vblanks, the garage goes while the car is still 2,000 units from the road, and for 24
+// vblanks there is no ground under the camera (every track; MAME shows the same). The counter gets the same time in
+// pictures of two vblanks: 78.
+void world_garage_timeout(std::vector<uint32_t> &ram, int &applied, std::string &log)
+{
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+	for (size_t i = 0; i + 2 < scan; ++i)
+		if (ram[i] == 0x026E0001u && ram[i + 1] == 0x04EE0034u && (ram[i + 2] & 0xffff0000u) == 0x72050000u)
+		{
+			ram[i + 1] = 0x04EE004Eu;   // CMPI 78,AR6
+			applied++;
+			log += "  World garage: the car reaches the road before the garage is removed\n";
+			return;
+		}
+	log += "  World garage: counter not found\n";
+}
+
 int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log)
 {
 	int distance_applied = 0;
 	world_code_checksum(ram, distance_applied, log);   // (needed by every other patch)
 	world_attract_text_palette(ram, distance_applied, log);   // (a fault of the game itself, always corrected)
+	if (opt.world_garage_timeout) world_garage_timeout(ram, distance_applied, log);
 	world_draw_distance(ram, opt.draw_distance_pct, distance_applied, log);
 	// (the polygon clipper is USA's, word for word: its two changes apply; the object rejection is done by a hook, see
 	// MidVUnit::setup_world_feedback_hooks)

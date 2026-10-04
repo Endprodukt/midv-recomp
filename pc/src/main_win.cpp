@@ -405,6 +405,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.dcs_thread = S.dsp_thread;
 	m.cpu_debug().jit_enabled = S.cpu_jit;
 	m.blit_ns_per_pixel = world ? double(S.world_draw_ns) : 0.0;
+	m.rom_patches.world_garage_timeout = S.world_draw_ns == 0;   // (with the board's drawing time the original counter is right)
 	if (std::string v = arg_value(a, "--jit"); !v.empty()) m.cpu_debug().jit_enabled = v != "0";
 	m.steady_cadence = game_steady_cadence ? 1 : 0;
 	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = std::clamp(std::atoi(v.c_str()), 0, 2);
@@ -918,6 +919,19 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 						return previous ? previous() : false;
 					};
 				}
+				// --poke <hex addr>=<hex word>,... (testing): written to RAM before every frame from --poke-from <frame> on
+				static const std::string poke = arg_value(a, "--poke");
+				static const int poke_from = arg_value(a, "--poke-from").empty() ? 0 : std::atoi(arg_value(a, "--poke-from").c_str());
+				if (!poke.empty() && af >= poke_from)
+					for (const char *s = poke.c_str(); *s;)
+					{
+						char *e = nullptr; const uint32_t pa = uint32_t(std::strtoul(s, &e, 16));
+						if (*e != '=') break;
+						const uint32_t pv = uint32_t(std::strtoul(e + 1, &e, 16));
+						m.ram_poke(pa, pv);
+						if (*e != ',') break;
+						s = e + 1;
+					}
 				if (autopilot)
 				{
 					static float prev = 0, dfilt = 0;

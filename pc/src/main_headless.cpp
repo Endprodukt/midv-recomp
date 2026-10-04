@@ -91,6 +91,7 @@ int main(int argc, char **argv)
 	}
 	if (const char *rb = getenv("RB")) m.rom_patches.rubberband_pct = atoi(rb);
 	if (const char *oc = getenv("OC")) m.cpu_overclock = atoi(oc);
+	if (getenv("NOGARAGEFIX") || getenv("BLITNS")) m.rom_patches.world_garage_timeout = false;
 	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
 	if (getenv("ROUTINES")) m.debug_routines = true;
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
@@ -392,6 +393,18 @@ int main(int argc, char **argv)
 		{   // BLITLOG=<from frame>: pixels (inside 512 x 400) and polygons given to the drawing hardware per frame
 			fprintf(stderr, "BLIT f%d pixels %.0f polygons %llu%c", f, m.dbg_blit_pixels, (unsigned long long)m.dbg_blit_polygons, 10);
 			m.dbg_blit_pixels = 0; m.dbg_blit_polygons = 0;
+		}
+		if (const char *pk = getenv("POKE"); pk && f >= (getenv("POKEFROM") ? atoi(getenv("POKEFROM")) : 0))
+		{   // POKE=<hex addr>=<hex word>,...  written to RAM before every frame from POKEFROM on (test set-ups, e.g. slow opponents)
+			for (const char *s = pk; *s;)
+			{
+				char *e = nullptr; const uint32_t a = uint32_t(strtoul(s, &e, 16));
+				if (*e != 61) break;
+				const uint32_t v = uint32_t(strtoul(e + 1, &e, 16));
+				m.ram_poke(a, v);
+				s = *e == 44 ? e + 1 : e;
+				if (*e != 44) break;
+			}
 		}
 		if (const char *cd = getenv("CPUDIV"))
 		{   // CPUDIV=<n>,<from>,<to>: the main CPU n times slower in those frames (what a long game frame does to the game)

@@ -1051,6 +1051,26 @@ void MidVUnit::world_backdrop(VQuad q)
 		if (k < 0 || k >= int(m_bd_count) || base + k * int(m_bd_step) != int(tex)) return tex;
 		return uint16_t(base + ((k + by) % int(m_bd_count) + int(m_bd_count)) % int(m_bd_count) * int(m_bd_step));
 	};
+	// Below the row: on tracks without a sea (Japan) the sky ends at y = 166 and nothing but the landscape covers the
+	// rest. In the arcade's picture the landscape is always there; in the margins it is not everywhere, and what is not
+	// drawn keeps an old picture (smears at the horizon). Every tile of an upright row gets a strip below it down to the
+	// picture's bottom edge with the tile's last texel row, drawn here, behind everything that follows.
+	auto below = [&](const VQuad &t) {
+		int top = 32767, bottom = -32768;
+		for (int i = 0; i < 4; i++) { const int y = int16_t(t.dma[3 + i * 2]); top = std::min(top, y); bottom = std::max(bottom, y); }
+		if (bottom >= 399 || bottom - top < 100) return;
+		int vlast = 0;
+		for (int i = 0; i < 4; i++) { const int y = int16_t(t.dma[3 + i * 2]); if (y != top && y != bottom) return; if (y == bottom) vlast = t.dma[10 + i] >> 8; }
+		VQuad s = t;
+		for (int i = 0; i < 4; i++)
+		{
+			const int y = int16_t(t.dma[3 + i * 2]);
+			s.dma[3 + i * 2] = uint16_t(int16_t(y == top ? bottom : 400));
+			s.dma[10 + i] = uint16_t((t.dma[10 + i] & 0xff) | (vlast << 8));
+		}
+		gpu_add_quad(s);
+	};
+	below(a); below(b); below(c);
 	for (int side = -1; side <= 1; side += 2)
 	{
 		VQuad e = side < 0 ? a : c;
@@ -1067,6 +1087,7 @@ void MidVUnit::world_backdrop(VQuad q)
 			if (x1 < -wide || x0 > 511.0f + wide) break;   // outside the picture: so are the ones after it
 			e.dma[14] = picture(e.dma[14], side);
 			gpu_add_quad(e);
+			below(e);
 		}
 	}
 }

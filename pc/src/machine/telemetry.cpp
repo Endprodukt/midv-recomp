@@ -84,7 +84,10 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 		t.v_rot = f(0x46);
 		t.d_rot = f(0x47);
 		t.over_rot = f(0x48);
-		t.spin = n(0x4a);
+		// (+0x4A is 1 while the car spins, as USA's CAR_SPIN. After a knock from another car World also uses it as a timer:
+		// 6 to 15, counted down by two per picture while the car is slowed, without any rotation. Taken as a spin, that
+		// switched the aligning torque off and suppressed the sideways kick of the very hit that set it.)
+		t.spin = n(0x4a) == 1 ? 1 : 0;
 		// (+0x4C is not USA's bump strength: World sets it to 1 when another car hits hard and leaves it set. Car hits are
 		// reported by their own hook; a value that stays at 1 would let every loss of speed count as a collision.)
 		t.bump = 0;

@@ -77,7 +77,20 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   three vblanks too, and whether the board does that is not known. Proof of the mechanism: `CPUDIV=3,2300,2700` (longer
   pictures by a slower CPU) closes the gap as well.
 - **Rubber banding** (checked 4 October 2026, it was right): the table has ten racers of four words (acceleration, relativity, two ids; 2.4: ROM C10F48); the patch scales the ten relativity values by the setting and keeps their ratios (1.0, and 0.35 / 0.30 for two racers), as the USA patch does. The racer's init copies the value to +26h of its process, and World's power routine (2.4: 5185..51B9) is USA's GETPOWER word for word: correction by the distance to the player (0.1 / 0.2 to 0.4, plus up to 0.15 while the player leads) times relativity, plus 1. Measured in a Hawaii race for the nine opponents: 0 % -> power factor exactly 1.0 once the start's random boost (1.20 to 1.25, not part of the rubber band) has run out; 50 % 0.8 to 1.2; 100 % 0.6 to 1.4; 150 % 0.4 to 1.47. The table is found in all seven revisions. A new value applies from the next race. cruisn.ini accepts up to 300, where the factor can become negative (-0.17 measured): the launcher's steps end at 150.
-
+- **Missing ground, second take (no slow pictures)**: the drive out of the garage is USA's MOVELOOP (2.4: 689D..68B3): it
+  ends when the car is within 700 units of its starting place; a counter beside it removes the garage after 52 pictures
+  regardless. On the board 52 garage pictures are 156 vblanks and the car needs about 130, so the counter never fires; with
+  pictures of two vblanks it fired after 104. `world_garage_timeout` (rom_patches.cpp) sets the counter to 78 pictures, the
+  same time. The picture cadence stays at two vblanks (the drawing-time model made the garage run at three, which the user
+  saw as stutter); `world_draw_ns` is now 0 by default and remains as an option (it switches the patch off).
+- **Smears at the horizon in the margins (Japan and other tracks without a sea)**: the sky ends at y = 166 there and only
+  the landscape covers the rest; in the margins it does not everywhere, and what is not drawn keeps an old picture.
+  `world_backdrop` now puts a strip with the tile's last texel row under every tile of an upright row.
+- **Car hits felt weaker than in USA**: World uses the car's "spin" word (+4Ah) also as a timer after a knock (6..15,
+  counted down, no rotation). The force feedback took that for a spin: aligning torque off and no sideways kick for the
+  very hit. Telemetry now reports a spin only for the value 1 (the car really turns). Mean peak force in the 12 frames
+  after a car hit, one autopilot race: 0.47 -> 0.57.
+- **JIT is the default** (`cpu_jit = true`); the interpreter remains as `cpu_jit = false`.
 ## Cruis'n USA at 400 %: where the time goes (not changed)
 
 Track 1, 400 %: 1.89 million instructions per picture (100 %: 0.73 million), 4.0 ms of host time per frame (100 %: 2.0).
@@ -90,6 +103,8 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 | Problem | What is known |
 | --- | --- |
+| Landscape cut off in the widescreen margins | Hills end with a vertical edge 80 to 110 pixels left of the 4:3 picture (Japan); sub-objects of the terrain are rejected there. The object rejection hook adds the margin for one routine only. |
+| Stutter when the initials roller comes down and when the next tour stage starts | Reported by the user (fullscreen, 8x, 21:9, 400 %, JIT, wheel). Not reproduced: an autopilot tour with weakened opponents (`--poke`, first place, next stage, initials) shows a new game picture every second refresh throughout and no frame over 20 ms, in the window with the same video settings; the emulated cadence (D4C1) is 2 everywhere. Not covered by that run: exclusive fullscreen on the user's display, the wheel's force feedback. Next: a `--perf` log of a real session. |
 | Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
 | Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
 | Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
