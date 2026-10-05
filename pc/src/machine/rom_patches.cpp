@@ -38,6 +38,54 @@ long find_seq(const std::vector<uint32_t> &ram, const uint32_t *seq, size_t n, s
 
 constexpr uint32_t OP_CMPI_IMM_R2 = 0x04E20000;   // CMPI imm16,R2
 
+// No level of detail. Both games choose an object's model in the object loop (USA: TRIVIAL_REJECTION in DIRQ.ASM):
+//     CMPI  DEGRADE_DIST,R2          ; the object's distance (USA 8000, World 10000)
+//     LDIGT <degraded model>,AR1     ; beyond it: the cruder model
+//     ...
+//     CMPI  DEGRADE_DIST_LEVEL2,R2   ; 15000
+//     LDIGT <degraded model 2>,AR1   ; beyond it: the crudest
+// for objects that have such models: in both games the cars. The two loads are turned into NOPs: AR1 keeps the model the
+// object has when it is near. `second` = where the second comparison follows the first (USA 4 words on, World 6).
+// USA decides how to transform a car by the model it got (DYNAMIC_OBJECT compares the pointers), so that is all.
+void no_lod(std::vector<uint32_t> &ram, uint32_t near_dist, size_t second, int &applied, std::string &log)
+{
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+	for (size_t i = 0; i + second + 1 < scan; ++i)
+		if (ram[i] == (0x04E20000u | near_dist) && (ram[i + 1] & 0xffff0000u) == 0x54C90000u &&
+		    ram[i + second] == (0x04E20000u | 15000u) && (ram[i + second + 1] & 0xffff0000u) == 0x54C90000u)
+		{
+			ram[i + 1] = 0x0C800000u;
+			ram[i + second + 1] = 0x0C800000u;
+			applied += 2;
+			log += "  level of detail off: the full model at any distance\n";
+			return;
+		}
+	log += "  level of detail: the model choice was not found\n";
+}
+
+// World has two more switches by distance (2.4: 4B9 and 62C):
+//  * a car beyond 10000 is transformed as a rigid model - right for the cruder model, which has no moving parts. With the
+//    full model kept, that reading of it gave a striped band across the sky. "CMPI 10000,R0 / BLE <moving parts>" becomes
+//    an unconditional branch: the full model is always read as what it is.
+//  * the road's pieces and the scenery along it (objects with flag 1, not 800h) keep their points beyond a distance held
+//    in RAM (15000 or 20000, set per track) but are drawn with a cruder list of polygons common to their class: the far
+//    road is a plain dark surface that turns into the real one as it comes near. "CMPI @dist,R1 / BLTD <own polygons>"
+//    becomes an unconditional branch.
+void world_no_lod(std::vector<uint32_t> &ram, int &applied, std::string &log)
+{
+	const size_t scan = std::min<size_t>(0x20000, ram.size());
+	int cars = 0, road = 0;
+	for (size_t i = 0; i + 2 < scan; ++i)
+	{
+		if (!cars && ram[i] == 0x04E02710u && (ram[i + 1] & 0xffff0000u) == 0x6A080000u && (ram[i - 1] & 0xffff0000u) == 0x08400000u)
+		{ ram[i + 1] = 0x6A000000u | (ram[i + 1] & 0xffffu); cars = 1; }
+		if (!road && (ram[i] & 0xffff0000u) == 0x04A10000u && (ram[i + 1] & 0xffff0000u) == 0x6A270000u && ram[i + 2] == 0x02F1F000u)
+		{ ram[i + 1] = 0x6A200000u | (ram[i + 1] & 0xffffu); road = 1; }
+	}
+	applied += cars + road;
+	log += std::string("  level of detail off: cars read with their moving parts ") + (cars ? "yes" : "NOT FOUND") + ", road and scenery with their own polygons " + (road ? "yes" : "NOT FOUND") + "\n";
+}
+
 void draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::string &log)
 {
 	pct = std::clamp(pct, 10, 400);
@@ -427,6 +475,7 @@ int apply_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, st
 	int applied = 0;
 	fix_unlink_return(ram, applied, log);
 	fix_debris_maxdist(ram, applied, log);
+	if (opt.no_lod) no_lod(ram, 8000, 4, applied, log);   // (before draw_distance, which moves the two distances)
 	draw_distance(ram, opt.draw_distance_pct, applied, log);
 	rubberband(ram, opt.rubberband_pct, applied, log);
 	widescreen(ram, opt.wide_margin, applied, log);
@@ -514,6 +563,7 @@ int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &o
 	world_code_checksum(ram, distance_applied, log);   // (needed by every other patch)
 	world_attract_text_palette(ram, distance_applied, log);   // (a fault of the game itself, always corrected)
 	if (opt.world_garage_timeout) world_garage_timeout(ram, distance_applied, log);
+	if (opt.no_lod) { no_lod(ram, 10000, 6, distance_applied, log); world_no_lod(ram, distance_applied, log); }
 	world_draw_distance(ram, opt.draw_distance_pct, distance_applied, log);
 	// (the polygon clipper is USA's, word for word: its two changes apply; the object rejection is done by a hook, see
 	// MidVUnit::setup_world_feedback_hooks)

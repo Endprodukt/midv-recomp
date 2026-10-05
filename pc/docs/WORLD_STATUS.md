@@ -111,6 +111,16 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Option "Full detail at any distance"** (`no_lod` in `[video]`, launcher: Video; off by default; both games;
+  5 October). World has three switches by distance, all in the object loop: the cars' cruder models beyond 10000 and
+  15000 (2.4: 94..9B), the rigid reading of a far car (4B9), and - what one sees - a cruder polygon list for the road's
+  pieces and the scenery beyond a distance set per track (15000 or 20000; 62C): the far road is a plain dark surface
+  until it comes near. The option removes all three (`no_lod` / `world_no_lod` in rom_patches.cpp). Keeping only the
+  cars' full model without the second change gives a striped band across the sky: the full model read as a rigid one
+  (that is what the old note "forcing the nearest LOD made distant objects read beyond their model" had seen).
+  USA has only the cars' models (8000 / 15000), already switched off from a draw distance of 200 % on.
+  Cost in World: 76 -> 126 polygons per logged picture on Hawaii's first stretch. Checked: all 14 World tracks 9000
+  frames at 400 % with the JIT, no reset; pictures of Hawaii, England, Japan; USA's first race.
 - **"Choose transmission" garbled, second cause** (5 October; Germany, England, France, Italy, at any draw distance and
   with or without a texture pack). The clock rule of the entry below was only half of it: these four tracks have so many
   textures that the end of their set lies on the selection screens' sheet (strip rows 14654 to about 14800: the title

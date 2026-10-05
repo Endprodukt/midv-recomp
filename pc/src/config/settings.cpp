@@ -237,6 +237,7 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "replace_textures", video.replace_textures);
 	r.integer("video", "texture_pack_mb", video.texture_pack_mb, 64, 4032);
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
+	r.boolean("video", "no_lod", video.no_lod);
 	r.choice("video", "hud", video.hud, kHud);
 	r.integer("video", "draw_distance", video.draw_distance, 25, 400);
 	r.choice("video", "shadows", video.shadows, kShadow);
@@ -359,6 +360,7 @@ bool Settings::save(const std::string &path) const
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
+	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars)\nno_lod = " << b(video.no_lod)
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)
 	  << "\nshadow_strength = " << video.shadow_strength << "\nshadow_softness = " << video.shadow_softness << "\n\n";

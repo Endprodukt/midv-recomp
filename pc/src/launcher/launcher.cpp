@@ -311,6 +311,11 @@ void page_video(Launcher &L)
 	ImGui::SeparatorText("Widescreen");
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Real widescreen (show more of the world at the sides)", &v.widescreen_hack));
+	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
+	help("The games draw far things more crudely and switch as they come near. Cruis'n World: the road and the scenery along it get "
+	     "simpler polygons beyond a distance (the far road is a plain dark surface), the cars cruder models. Cruis'n USA: the cars only "
+	     "(already off there from a draw distance of 200 % on). On: always the full version. About half as many polygons again in "
+	     "Cruis'n World. Takes effect at the next start of the game.");
 	ImGui::EndDisabled();
 	help("With the aspect ratio set to 16:9 or 21:9 the 3D view is widened instead of stretched: the game's culling is extended and the "
 	     "image gets extra room left and right (about +86 px at 16:9, 192 px at 21:9 on the arcade's 512). "
