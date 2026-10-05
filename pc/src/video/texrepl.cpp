@@ -12,6 +12,7 @@
 #include <filesystem>
 
 #include "png_io.h"
+#include "../../third_party/miniz/miniz.h"
 #include "video_backend.h"
 
 namespace fs = std::filesystem;
@@ -208,13 +209,70 @@ std::vector<TexRepl::Entry> TexRepl::read_index(const std::string &dir)
 
 // ---- replacement ---------------------------------------------------------------------------------------------------------
 
+// A pack file (tools/texpack/mkpack.py): the atlas as the loader below would build it from the loose PNGs, with the places
+// and with the layers in BC7 (zlib around each).
+bool TexRepl::load_pack(const std::string &path, std::string &log)
+{
+	std::ifstream in(path, std::ios::binary | std::ios::ate);
+	if (!in) return false;
+	std::vector<uint8_t> file(size_t(in.tellg()));
+	in.seekg(0);
+	in.read(reinterpret_cast<char *>(file.data()), std::streamsize(file.size()));
+	const auto u16 = [&](size_t o) { return uint32_t(file[o]) | (uint32_t(file[o + 1]) << 8); };
+	const auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
+	const auto u64 = [&](size_t o) { return uint64_t(u32(o)) | (uint64_t(u32(o + 4)) << 32); };
+	if (!in || file.size() < 32 || std::memcmp(file.data(), "CTP1", 4) != 0 || u32(4) != 1 || u32(8) != 1) { log += "pack.ctp: not a pack file of this version\n"; return false; }
+	const uint32_t res = u32(12), layers = u32(16), lk = u32(20), nplaces = u32(24);
+	if ((res != 2048 && res != 4096) || layers < 1 || layers > 63 || lk > 3 || file.size() < 32 + size_t(nplaces) * 32) { log += "pack.ctp: bad header\n"; return false; }
+	const size_t need = size_t(layers) * res * res;
+	if (need > (size_t(m_c.budget_mb) << 20))
+	{
+		log += "pack.ctp needs " + std::to_string(need >> 20) + " MB of graphics memory; texture_pack_mb is " + std::to_string(m_c.budget_mb) + "\n";
+		return false;
+	}
+	std::vector<Place> places;
+	for (uint32_t i = 0; i < nplaces; i++)
+	{
+		const size_t o = 32 + size_t(i) * 32;
+		const int c0 = int(u16(o)), r0 = int(u16(o + 2)), w = int(u16(o + 4)), h = int(u16(o + 6));
+		const uint32_t layer = u16(o + 24), ux = file[o + 26], uy = file[o + 27];
+		if (w < 1 || h < 1 || c0 + w > 256 || r0 + h > 16384 || layer >= layers) continue;
+		places.push_back({{c0, c0 + w - 1, r0, r0 + h - 1}, u64(o + 8), u64(o + 16),
+		                  (layer + 1) | (ux << 6) | (uy << 14) | (uint32_t(c0) << 22), uint32_t(r0) | (lk << 14), ~0ull, false, {}});
+	}
+	std::vector<std::pair<size_t, size_t>> parts;   // (offset, size) of each layer's stream
+	size_t o = 32 + size_t(nplaces) * 32;
+	for (uint32_t i = 0; i < layers; i++)
+	{
+		if (o + 4 > file.size() || o + 4 + u32(o) > file.size()) { log += "pack.ctp: cut short\n"; return false; }
+		parts.push_back({o + 4, u32(o)});
+		o += 4 + u32(o);
+	}
+	m_pages.assign(layers, {});
+	std::atomic<bool> ok{true};
+	parallel_for(layers, [&](size_t i) {
+		m_pages[i].resize(size_t(res) * res);
+		mz_ulong n = mz_ulong(m_pages[i].size());
+		if (mz_uncompress(m_pages[i].data(), &n, file.data() + parts[i].first, mz_ulong(parts[i].second)) != MZ_OK || n != m_pages[i].size()) ok = false;
+	});
+	if (!ok) { m_pages.clear(); log += "pack.ctp: damaged\n"; return false; }
+	m_places = std::move(places);
+	m_variant_places = false;
+	for (const Place &p : m_places) if (p.pal) m_variant_places = true;
+	m_res = int(res); m_layers = int(layers); m_bc7 = true;
+	log += "loaded pack.ctp: " + std::to_string(m_places.size()) + " places at " + std::to_string(1 << lk) + "x in " + std::to_string(layers) +
+	       " BC7 layers of " + std::to_string(res) + " px (" + std::to_string(need >> 20) + " MB)\n";
+	return true;
+}
+
 int TexRepl::load(std::string &log)
 {
 	m_places.clear(); m_pages.clear(); m_cache.clear();
-	m_res = 0; m_layers = 0;
+	m_res = 0; m_layers = 0; m_bc7 = false;
 	if (!m_c.replace || m_c.repl_dir.empty()) return 0;
 	std::error_code ec;
 	if (!fs::is_directory(m_c.repl_dir, ec)) { log += "replacement folder not found: " + m_c.repl_dir + "\n"; return 0; }
+	if (load_pack((fs::path(m_c.repl_dir) / "pack.ctp").string(), log)) return int(m_places.size());
 
 	// where the pictures sit: the replace folder's list first, the dump folder's for what it does not have
 	std::vector<Entry> entries = read_index(m_c.repl_dir);

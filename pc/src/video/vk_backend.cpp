@@ -179,6 +179,12 @@ public:
 		const char *dext[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 		VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
 		dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
+		// (BC7 for texture packs; every desktop GPU has it)
+		VkPhysicalDeviceFeatures have{}, want{};
+		vkGetPhysicalDeviceFeatures(m_pd, &have);
+		want.textureCompressionBC = have.textureCompressionBC;
+		m_has_bc = have.textureCompressionBC != 0;
+		dci.pEnabledFeatures = &want;
 		dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = dext;
 		VKCHECK(vkCreateDevice(m_pd, &dci, nullptr, &m_dev), "vkCreateDevice");
 		volkLoadDevice(m_dev);
@@ -283,13 +289,18 @@ public:
 		copy_rows_to_image(m_tex_pal, argb + r0 * 256, 256 * 4, 256, r0, r1 - r0 + 1);
 	}
 
-	bool init_replacements(int res, int layers) override
+	bool init_replacements(int res, int layers, bool bc7) override
 	{
 		submit_wait();
 		vkDeviceWaitIdle(m_dev);
 		destroy_img(m_repl);
 		std::string err;
-		if (!make_array_image(m_repl, res, res, layers, err)) { make_array_image(m_repl, 1, 1, 1, err); m_repl_res = 0; }
+		m_repl_bc7 = bc7;
+		if ((bc7 && !m_has_bc) || !make_array_image(m_repl, res, res, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM))
+		{
+			destroy_img(m_repl);
+			make_array_image(m_repl, 1, 1, 1, err); m_repl_res = 0; m_repl_bc7 = false;
+		}
 		else m_repl_res = res;
 		begin_cb();
 		{
@@ -305,14 +316,13 @@ public:
 		return m_repl_res > 0;
 	}
 
-	void upload_replacement(int layer, const uint8_t *rgba) override
+	void upload_replacement(int layer, const uint8_t *data) override
 	{
-		CallPhase ph("replace", layer, (long long)m_repl_res * m_repl_res * 4);
+		// bytes per row of pixels: RGBA8 four per pixel; BC7 sixteen per block of 4 x 4, i.e. one per pixel
+		const size_t row = size_t(m_repl_res) * (m_repl_bc7 ? 1 : 4);
+		CallPhase ph("replace", layer, (long long)(row * size_t(m_repl_res)));
 		if (m_repl_res <= 0) return;
-		const size_t bytes = size_t(m_repl_res) * size_t(m_repl_res) * 4;
 		begin_cb();
-		if (m_stage_off + bytes > m_stage_end) { submit_wait(); begin_cb(); }
-		std::memcpy(m_stage.map + m_stage_off, rgba, bytes);
 		VkImageSubresourceRange rg{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, uint32_t(layer), 1};
 		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -320,15 +330,28 @@ public:
 		b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-		VkBufferImageCopy c{};
-		c.bufferOffset = m_stage_off;
-		c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(layer), 1};
-		c.imageExtent = {uint32_t(m_repl_res), uint32_t(m_repl_res), 1};
-		vkCmdCopyBufferToImage(m_cb, m_stage.buf, m_repl.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+		// in bands that fit the staging buffer (a layer of 4096 x 4096 RGBA8 is twice a slot's share of it)
+		const int band = std::max(4, int(std::min<size_t>(size_t(m_repl_res), (STAGE_BYTES / 2) / row)) & ~3);
+		for (int y = 0; y < m_repl_res; y += band)
+		{
+			const int rows = std::min(band, m_repl_res - y);
+			const size_t bytes = row * size_t(rows);
+			if (m_stage_off + bytes > m_stage_end)
+			{   // (the image stays in the transfer layout across the submit)
+				submit_wait(); begin_cb();
+			}
+			std::memcpy(m_stage.map + m_stage_off, data + row * size_t(y), bytes);
+			VkBufferImageCopy c{};
+			c.bufferOffset = m_stage_off;
+			c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(layer), 1};
+			c.imageOffset = {0, y, 0};
+			c.imageExtent = {uint32_t(m_repl_res), uint32_t(rows), 1};
+			vkCmdCopyBufferToImage(m_cb, m_stage.buf, m_repl.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+			m_stage_off += (bytes + 255) & ~size_t(255);
+		}
 		b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-		m_stage_off += (bytes + 255) & ~size_t(255);
 	}
 
 	void upload_texture_rows(const uint8_t *ram, int first, int last) override
@@ -933,10 +956,10 @@ private:
 		       make_buffer(m_ubo, UBO_BYTES * 2, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, err);
 	}
 
-	bool make_array_image(Img &im, int w, int h, int layers, std::string &err)
+	bool make_array_image(Img &im, int w, int h, int layers, std::string &err, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
 	{
 		VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-		ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R8G8B8A8_UNORM; ii.extent = {uint32_t(w), uint32_t(h), 1};
+		ii.imageType = VK_IMAGE_TYPE_2D; ii.format = format; ii.extent = {uint32_t(w), uint32_t(h), 1};
 		ii.mipLevels = 1; ii.arrayLayers = uint32_t(layers); ii.samples = VK_SAMPLE_COUNT_1_BIT;
 		ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		VKCHECK(vkCreateImage(m_dev, &ii, nullptr, &im.img), "vkCreateImage(array)");
@@ -1384,6 +1407,7 @@ private:
 	Img m_tex_ram, m_tex_pal, m_tex_ovl, m_repl;
 	VkSampler m_samp_rep = VK_NULL_HANDLE;
 	int m_repl_res = 0;
+	bool m_repl_bc7 = false, m_has_bc = false;
 	Img m_page[2], m_depth[2], m_disp;
 	static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 	VkFramebuffer m_page_fb[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};

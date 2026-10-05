@@ -126,6 +126,28 @@ Such pictures keep the original texture; playing with `export_textures = true` a
 
 With a pack, the modern shadows read the wrong texels until 5 October (the car's shadow was missing): the shadow mask
 took the texture base with the replacement's bits in its upper half.
+## Pack files: BC7 (5 October)
+
+`textures/<game>/replace/pack.ctp` is the atlas made beforehand, with its layers in BC7, the block compression the
+graphics card reads directly. When it is there, it is used and the loose PNGs are not read.
+
+| | loose PNGs | pack.ctp |
+|---|---|---|
+| World, 808 pictures at 4x: on disk | 1009 MB | 481 MB |
+| World: graphics memory | 3.1 GB | 784 MB |
+| World: loading | 2.5 s | 0.6 s |
+| USA, 423 pictures at 4x: on disk | 353 MB | 176 MB |
+| USA: graphics memory | 1.2 GB | 288 MB |
+
+`py -3.10 tools/texpack/mkpack.py <folder of PNGs with pictures.txt> <pack.ctp>` builds it: the same packing as the
+loader's, BC7 by Microsoft's texconv (the one that comes with chaiNNer; it encodes on the GPU: 2 minutes for World),
+zlib around each layer. The file format is described at the top of the script. Against the PNG pack a game picture
+differs by less than 16/255 in all but 100 to 200 pixels (cut-out edges); a layer decoded again: 41.5 dB.
+The upscaled PNGs are kept in `textures/<game>/upscaled` (not read by the game): after changing one, build the pack again.
+A pack file that needs more than `texture_pack_mb` is not loaded (the log says so); the PNGs, if present, are then used.
+
+Found on the way: Vulkan copied a layer of the atlas through the staging buffer in one piece, and a 4096 x 4096 RGBA8
+layer is 64 MB against a slot's 32 MB. It is copied in bands now.
 ## Limitations, in order of weight
 
 1. **GPU memory.** The pictures of a pack share the layers of one array texture (an atlas, since 5 October; before,

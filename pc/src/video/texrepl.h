@@ -30,6 +30,8 @@
 //             the texels there are checked to be the exported ones, and the palette in use to give the exported colours.
 //             The pictures of the pack share the layers of one array texture (an atlas): each at the pack's scale (pixels
 //             per texel: 1, 2, 4 or 8), in a cell of its own.
+//             pack.ctp in the replace folder is such an atlas made beforehand (tools/texpack/mkpack.py), its layers in
+//             BC7: it is used instead of the loose PNGs, takes a quarter of their graphics memory and needs no decoding.
 #pragma once
 
 #include <cstdint>
@@ -63,6 +65,7 @@ public:
 	int load(std::string &log);
 	int resolution() const { return m_res; }
 	int layers() const { return m_layers; }
+	bool bc7() const { return m_bc7; }   // the layers are BC7 blocks (a pack file), not RGBA8
 	const std::vector<uint8_t> &layer_rgba(int i) const { return m_pages[size_t(i)]; }
 	void release_layers() { m_pages.clear(); m_pages.shrink_to_fit(); }   // once they are on the GPU (up to budget_mb of RAM)
 
@@ -140,5 +143,7 @@ private:
 
 	Config m_c;
 	int m_res = 0, m_layers = 0;
+	bool m_bc7 = false;
+	bool load_pack(const std::string &path, std::string &log);
 	std::vector<std::vector<uint8_t>> m_pages;
 };

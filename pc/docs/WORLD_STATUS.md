@@ -111,6 +111,9 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Texture packs in BC7** (5 October). `replace/pack.ctp`, built by `tools/texpack/mkpack.py`: a quarter of the graphics memory
+  (World 3.1 GB -> 784 MB, USA 1.2 GB -> 288 MB), half the disk space, no decoding. Both games are exported whole and
+  upscaled 4x (World 808 pictures, USA 423). With a pack the car's shadow was missing (fixed). See `TEXTURES.md`.
 - **Texture packs: atlas, a folder per game** (5 October). Replacement pictures share layers instead of taking one
   each: a full 4x pack loads (416 pictures: 19 layers, 1.2 GB; before, 64 pictures). `texture_pack_mb` limits the memory,
   a larger pack is loaded at half its scale. Export and packs live in `textures/usa/...` and `textures/world/...`; the

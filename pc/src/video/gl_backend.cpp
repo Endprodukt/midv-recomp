@@ -35,6 +35,7 @@ using GLchar_ = char;
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_TEXTURE0 0x84C0
 #define GL_RGBA8 0x8058
+#define GL_COMPRESSED_RGBA_BPTC_UNORM 0x8E8C
 #define GL_R8UI 0x8232
 #define GL_R16UI 0x8234
 #define GL_RED_INTEGER 0x8D94
@@ -84,6 +85,7 @@ using GLchar_ = char;
 	X(void, glTexStorage2D, (GLenum, GLsizei, GLenum, GLsizei, GLsizei))                                \
 	X(void, glTexStorage3D, (GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei))                       \
 	X(void, glTexSubImage3D, (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
+	X(void, glCompressedTexSubImage3D, (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, const void *)) \
 	X(void, glGenQueries, (GLsizei, GLuint *))                                                          \
 	X(void, glBeginQuery, (GLenum, GLuint))                                                             \
 	X(void, glEndQuery, (GLenum))                                                                       \
@@ -221,13 +223,15 @@ public:
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, r0, 256, r1 - r0 + 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, argb + r0 * 256);
 	}
 
-	bool init_replacements(int res, int layers) override
+	bool init_replacements(int res, int layers, bool bc7) override
 	{
 		if (m_tex_repl) glDeleteTextures(1, &m_tex_repl);
 		m_tex_repl = 0;
+		while (glGetError()) {}
 		glGenTextures(1, &m_tex_repl);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
-		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, res, res, layers);
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, bc7 ? GL_COMPRESSED_RGBA_BPTC_UNORM : GL_RGBA8, res, res, layers);
+		m_repl_bc7 = bc7;
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -238,13 +242,14 @@ public:
 
 	void upload_replacement(int layer, const uint8_t *rgba) override
 	{
-		CallPhase ph("replace", layer, (long long)m_repl_res * m_repl_res * 4);
+		CallPhase ph("replace", layer, (long long)m_repl_res * m_repl_res * (m_repl_bc7 ? 1 : 4));
 		GpuScope gq(*this, GpuUpload);
 		if (!m_tex_repl || m_repl_res <= 0) return;
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_res, m_repl_res, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+		if (m_repl_bc7) glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_res, m_repl_res, 1, GL_COMPRESSED_RGBA_BPTC_UNORM, m_repl_res * m_repl_res, rgba);
+		else glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_res, m_repl_res, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 	}
 
 	void upload_texture_rows(const uint8_t *ram, int first, int last) override
@@ -911,6 +916,7 @@ private:
 	int m_ovl_off[3] = {0, 0, 0};
 	GLuint m_tex_repl = 0;
 	int m_repl_res = 0;
+	bool m_repl_bc7 = false;
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
 	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 8); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
 	int mask_w() const { return (512 + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
