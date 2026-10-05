@@ -310,6 +310,7 @@ private:
 	uint32_t m_bd_lo = 0, m_bd_hi = 0;        // its code
 	uint64_t m_bd_frame = 0;                  // the frame it last drew in: a picture of the 3D scene (world_shown)
 	uint32_t m_bd_base_addr = 0;              // the word with the first sky picture's texture page
+	void export_panorama(const VQuad &q);     // texture export: all of the sky's pictures, not only the ones in view
 	uint32_t m_bd_step = 0, m_bd_count = 0;   // texture page step from one picture to the next, pictures in the panorama
 	VQuad m_bd_run[3];
 	int m_bd_n = 0;

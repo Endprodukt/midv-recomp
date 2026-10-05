@@ -61,6 +61,7 @@ public:
 
 	void configure(const Config &c) { m_c = c; }
 	bool active() const { return m_c.dump || m_layers > 0; }
+	bool exporting() const { return m_c.dump; }
 	// load the replacement folder; returns the number of pictures found
 	int load(std::string &log);
 	int resolution() const { return m_res; }
@@ -81,6 +82,7 @@ public:
 	void flush(const uint8_t *ram, const uint32_t *pal) { flush_pending(ram, pal, true); }
 
 	int dumped() const { return int(m_written); }
+
 
 private:
 	struct Rect { int c0, c1, r0, r1; };   // texels of the strip, inclusive: columns 0..255, rows 0..16383

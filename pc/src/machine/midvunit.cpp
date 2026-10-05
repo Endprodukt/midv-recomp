@@ -960,6 +960,7 @@ void MidVUnit::dma_trigger()
 	{
 		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
 		if (backdrop) m_bd_frame = m_frame_count;
+		if (backdrop && texrepl.exporting()) export_panorama(q);
 		if (backdrop && m_wide && world_shown()) world_backdrop(q);
 		else { m_bd_n = 0; gpu_add_quad(q); }
 		quads_last_frame++;
@@ -968,6 +969,7 @@ void MidVUnit::dma_trigger()
 	}
 	if (texrepl.active() && (q.dma[0] & 0x300) == 0x100 && (q.dma[0] & 0xc00) != 0x400)   // texture export without a GPU (headless)
 		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, nullptr);
+	if (texrepl.exporting() && m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi) export_panorama(q);
 	if (!skip_raster)
 		draw_quad(q);
 	quads_last_frame++;
@@ -1057,6 +1059,24 @@ void MidVUnit::blit_account(const VQuad &q)
 // no room for more (its tile positions and the picture table are five words from other data), so the row is continued here:
 // after the third tile of a row, tiles are added before the first and after the third, each one step of the row further and
 // with the panorama's previous / next picture, as long as they reach into the picture. The plain box is made longer.
+// World's sky is a panorama of several pictures (six), of which the game draws the three in the direction the car looks.
+// A track that never turns the car all the way round would leave some of them out of a texture export, and in widescreen
+// the margins show exactly those: with a texture pack, parts of the sky stayed in the original resolution. The export
+// therefore records every picture of the panorama whenever one of them is drawn.
+void MidVUnit::export_panorama(const VQuad &q)
+{
+	if ((q.dma[0] & 0x300) != 0x100 || !m_bd_step || !m_bd_count || !m_bd_base_addr || m_bd_base_addr >= m_ram0.size()) return;
+	const int base = int(m_ram0[m_bd_base_addr] & 0xffff), k = (int(q.dma[14]) - base) / int(m_bd_step);
+	if (k < 0 || k >= int(m_bd_count) || base + k * int(m_bd_step) != int(q.dma[14])) return;
+	VQuad t = q;
+	for (int j = 0; j < int(m_bd_count); j++)
+	{
+		if (j == k) continue;
+		t.dma[14] = uint16_t(base + j * int(m_bd_step));
+		texrepl.lookup(t.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, nullptr);
+	}
+}
+
 void MidVUnit::world_backdrop(VQuad q)
 {
 	const float wide = float(m_wide);
