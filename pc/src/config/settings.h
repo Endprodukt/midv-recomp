@@ -31,8 +31,9 @@ struct VideoSettings
 	bool display_sync = true;                 // one game frame per display refresh (game speed follows the display, within 6 %); implies vsync
 	bool texture_filter = false;              // bilinear texture filtering on the GPU
 	bool export_textures = false;
-	bool export_variants = true;              // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/dump
-	bool replace_textures = true;             // draw textures from textures/replace when a matching file exists
+	bool export_variants = true;              // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
+	int texture_pack_mb = 2048;               // GPU memory for the replacement textures; a larger pack is loaded at half its scale
+	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists
 	int aa = 0;                               // 0 off, 1..3 FXAA light/normal/strong
 	bool smooth_output = true;                // linear scaling of the final image
 	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)

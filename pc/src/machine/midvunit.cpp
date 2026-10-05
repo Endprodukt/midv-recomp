@@ -1867,6 +1867,7 @@ void MidVUnit::gpu_sync_state()
 		m_repl_pending = false;
 		if (m_gpu->init_replacements(texrepl.resolution(), texrepl.layers()))
 			for (int i = 0; i < texrepl.layers(); i++) m_gpu->upload_replacement(i, texrepl.layer_rgba(i).data());
+		texrepl.release_layers();
 	}
 	if (m_pal_hi >= 0)
 	{

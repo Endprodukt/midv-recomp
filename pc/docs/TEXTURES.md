@@ -1,6 +1,11 @@
 # Texture export and texture packs
 
-State: 4 October 2026. Both games, both GPU backends.
+State: 5 October 2026. Both games, both GPU backends.
+
+Each game has its own folders next to the program: `textures/usa/dump` and `textures/usa/replace`,
+`textures/world/dump` and `textures/world/replace` (below: `textures/<game>/...`). Until 5 October both games used
+`textures/dump` and `textures/replace`; those are not read any more. Move their contents into the game's folders
+(with `pictures.txt`), or export again.
 
 ## How the games keep their textures
 
@@ -24,7 +29,7 @@ Two things follow from that and shape the export:
 ## Export
 
 `export_textures = true` in `cruisn.ini` (or `--export-textures`), then play. Every picture the game draws is written
-to `textures/dump/` once nothing new was added to it for about a second and its texels have stood still that long (the
+to `textures/<game>/dump/` once nothing new was added to it for about a second and its texels have stood still that long (the
 game streams a track's textures in over many frames):
 
 - `tex_<hash>.png`: the picture at its own size, in the colours it was drawn with, texel 0 transparent where the game
@@ -66,8 +71,8 @@ not move the parts. The seams between a figure's parts are the model's polygon e
 
 ## Replacement
 
-Put PNGs with the same names into `textures/replace/`, together with `pictures.txt` (or leave the list in
-`textures/dump/`; both are read). Any size in the picture's proportions works, e.g. an AI upscale by 4. `replace_textures`
+Put PNGs with the same names into `textures/<game>/replace/`, together with `pictures.txt` (or leave the list in
+`textures/<game>/dump/`; both are read). Any size in the picture's proportions works, e.g. an AI upscale by 4. `replace_textures`
 is true by default. A polygon draws the replacement when the strip holds the exported texels at the picture's place and
 the palette in use gives them the exported colours; otherwise the original texture.
 
@@ -92,15 +97,17 @@ four as packs in the game (Hawaii, 165 pictures, at 2x so that all fit the memor
 
 Transparency goes through `4xHDcube-Alpha` apart from the colour: resizing the mask leaves steps of 4 pixels.
 `D:\Chainner\Cruisn Texturen - <model>.chn` does both for a whole folder and keeps the file names (generated; chaiNNer
-says the file was changed outside it, once). A full 4x pack does not fit yet: see limitation 1.
+says the file was changed outside it, once), one per game: they read `textures/<game>/dump`.
 
 ## Limitations, in order of weight
 
-1. **GPU memory.** Every picture gets a square layer of the pack's finest resolution (the largest picture's larger side,
-   rounded up to a power of two, at most 2048): a 10 x 13 glyph upscaled to 40 x 52 still takes a full layer. The budget
-   is 1 GB; at 1024 x 1024 that is 256 pictures, at 2048 x 2048 64, and the rest of the pack is not loaded (said in the
-   log). The fix is an atlas: pictures packed into shared layers, which the lookup already allows for (it hands the
-   shader the picture's place, not a block). Not done.
+1. **GPU memory.** The pictures of a pack share the layers of one array texture (an atlas, since 5 October; before,
+   every picture took a layer of its own and a 4x pack stopped after 64 pictures). All pictures are brought to the
+   pack's scale - pixels per texel, the finest picture's, as 1, 2, 4 or 8 - and packed in rows into layers of 4096 x 4096
+   (2048 below 4x). `texture_pack_mb` in `cruisn.ini` (2048) limits the memory; a pack that needs more is loaded as a
+   whole at half its scale, and the log says so. Measured: 416 pictures of World (14 million texels) at 4x take 19 layers,
+   1.2 GB, and 1.1 s to decode and pack; three quarters of the layers' area is used. A complete pack of a game at 4x will
+   be larger than 2 GB; loading only the track's pictures would be the next step. Not done.
 2. **Palette fades.** The palette must give the picture's texels exactly the exported colours. While the game fades a
    palette (the start of a race, the end of the attract mode) the original texture shows and the replacement comes
    back when the fade is over. A tolerant match (the exported colours of the used entries kept in the list, nearest
@@ -112,5 +119,5 @@ says the file was changed outside it, once). A full 4x pack does not fit yet: se
 ## Where it lives
 
 `pc/src/video/texrepl.{h,cpp}` (export, index, lookup), the replacement branch of `kQuadFrag` in
-`pc/src/video/shader_src.h` (the layer, the picture's place in the strip and its larger side come with the polygon:
+`pc/src/video/shader_src.h` (the layer, the picture's origin in it, its place in the strip and the pack's scale come with the polygon:
 `GpuQuad::edge` and the high half of `GpuQuad::texbase`), `MidVUnit::gpu_add_quad` (the call per polygon).

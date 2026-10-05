@@ -111,6 +111,11 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Texture packs: atlas, a folder per game** (5 October). Replacement pictures share layers instead of taking one
+  each: a full 4x pack loads (416 pictures: 19 layers, 1.2 GB; before, 64 pictures). `texture_pack_mb` limits the memory,
+  a larger pack is loaded at half its scale. Export and packs live in `textures/usa/...` and `textures/world/...`; the
+  old `textures/dump` and `textures/replace` are not read. OpenGL and Vulkan give the same picture, pixel for pixel.
+  See `TEXTURES.md`.
 - **Texture export rebuilt**: one file per picture (its own size, its palette), `pictures.txt` says where it sits, and
   the replacement is chosen by place and palette; both games. See docs/TEXTURES.md.
 

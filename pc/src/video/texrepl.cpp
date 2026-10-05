@@ -43,22 +43,16 @@ std::vector<uint8_t> resample(const std::vector<uint8_t> &src, int sw, int sh, i
 	return out;
 }
 
-// A picture of the pack in a layer of n x n: scaled so that its larger side is n, in the top left corner, its edge pixels
-// repeated a few pixels around it (the filtered read at the picture's edge must not reach into the empty rest of the layer).
-std::vector<uint8_t> place_in_layer(const std::vector<uint8_t> &rgba, int w, int h, int n)
+// A picture of the pack into its cell of a layer (n x n): at (ox, oy), its right and bottom edge pixels repeated over the
+// rest of the cell (the filtered read at the picture's edge must not reach the next picture).
+void place_in_layer(std::vector<uint8_t> &layer, int n, const std::vector<uint8_t> &pic, int w, int h, int ox, int oy, int cw, int ch)
 {
-	const int dw = w >= h ? n : std::max(1, int(std::lround(double(w) * n / h)));
-	const int dh = h >= w ? n : std::max(1, int(std::lround(double(h) * n / w)));
-	const std::vector<uint8_t> pic = resample(rgba, w, h, dw, dh);
-	std::vector<uint8_t> out(size_t(n) * n * 4, 0);
-	const int pad = 8;
-	for (int y = 0; y < std::min(n, dh + pad); y++)
+	for (int y = 0; y < ch && oy + y < n; y++)
 	{
-		const int sy = std::min(y, dh - 1);
-		for (int x = 0; x < std::min(n, dw + pad); x++)
-			std::memcpy(&out[(size_t(y) * n + x) * 4], &pic[(size_t(sy) * dw + std::min(x, dw - 1)) * 4], 4);
+		const int sy = std::min(y, h - 1);
+		for (int x = 0; x < cw && ox + x < n; x++)
+			std::memcpy(&layer[(size_t(oy + y) * n + size_t(ox + x)) * 4], &pic[(size_t(sy) * w + std::min(x, w - 1)) * 4], 4);
 	}
-	return out;
 }
 
 // run fn(i) for i in [0, n) on a few threads (startup work only; the threads end with the call)
@@ -230,7 +224,13 @@ int TexRepl::load(std::string &log)
 		for (const Entry &k : entries) if (k.file == e.file && k.c0 == e.c0 && k.r0 == e.r0) { have = true; break; }
 		if (!have) entries.push_back(std::move(e));
 	}
-	struct Item { std::string path, name, err; int w = 0, h = 0; bool ok = false; std::vector<uint8_t> rgba; };
+	struct Item
+	{
+		std::string path, name, err;
+		int w = 0, h = 0; bool ok = false; std::vector<uint8_t> rgba;
+		int tw = 0, th = 0;                  // the picture's size in texels (pictures.txt)
+		int layer = -1, ux = 0, uy = 0;      // its cell in the atlas: layer and origin in units of kUnit pixels
+	};
 	std::vector<Item> items;
 	int unlisted = 0;
 	for (auto &de : fs::directory_iterator(m_c.repl_dir, ec))
@@ -239,10 +239,9 @@ int TexRepl::load(std::string &log)
 		const std::string name = de.path().filename().string();
 		unsigned long long hh;
 		if (std::sscanf(name.c_str(), "tex_%llx.png", &hh) != 1) continue;
-		bool listed = false;
-		for (const Entry &e : entries) if (e.file == name) { listed = true; break; }
-		if (!listed) { unlisted++; continue; }
 		Item it;
+		for (const Entry &e : entries) if (e.file == name) { it.tw = e.w; it.th = e.h; break; }
+		if (!it.tw) { unlisted++; continue; }
 		it.path = de.path().string(); it.name = name;
 		items.push_back(std::move(it));
 	}
@@ -253,42 +252,81 @@ int TexRepl::load(std::string &log)
 		it.ok = png_read_rgba(it.path, it.w, it.h, it.rgba, &it.err) && it.w >= 1 && it.h >= 1;
 	});
 	std::vector<Item> good;
-	int maxres = 256;
+	double ratio = 1;
 	for (Item &it : items)
 	{
 		if (!it.ok) { if (!it.err.empty()) log += it.name + ": " + it.err + "\n"; continue; }
-		// the picture's larger side fills the layer; the layer is as fine as the largest picture of the pack wants
-		maxres = std::max(maxres, std::max(it.w, it.h));
+		ratio = std::max({ratio, double(it.w) / it.tw, double(it.h) / it.th});
 		good.push_back(std::move(it));
 	}
 	if (good.empty()) return 0;
 
-	int res = 256;
-	while (res < maxres && res < m_c.max_res) res *= 2;
-	// memory budget for the layers on the GPU (every picture takes a whole layer; an atlas would be the fix)
-	const size_t budget = size_t(1024) << 20;
-	size_t max_layers = std::max<size_t>(1, budget / (size_t(res) * res * 4));
-	max_layers = std::min<size_t>(max_layers, 512);
-	if (good.size() > max_layers)
+	// The atlas: every picture is brought to the pack's scale (k pixels per texel: the finest picture's, as a power of two)
+	// and the pictures are packed into shared layers, in rows, the tallest first. A cell starts on a multiple of kUnit pixels
+	// (the polygon carries the origin in 8 bits per axis) and is at least 8 pixels larger than its picture.
+	// When the layers would not fit the memory budget, the whole pack is loaded at half the scale instead of in part.
+	constexpr int kUnit = 16;
+	int k = 1;
+	while (k < 8 && double(k) < ratio - 0.01) k *= 2;
+	std::vector<size_t> order(good.size());
+	for (size_t i = 0; i < order.size(); i++) order[i] = i;
+	std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return good[a].th != good[b].th ? good[a].th > good[b].th : good[a].tw > good[b].tw; });
+	const int want = k;
+	int res = 0, layers = 0;
+	size_t placed = 0;
+	for (;; k /= 2)
 	{
-		log += "replacement pack has " + std::to_string(good.size()) + " pictures; only the first " + std::to_string(max_layers) + " fit at " + std::to_string(res) + " px\n";
-		good.resize(max_layers);
+		res = k >= 4 ? 4096 : 2048;
+		const int units = res / kUnit;
+		const int max_layers = int(std::min<size_t>(63, std::max<size_t>(1, (size_t(m_c.budget_mb) << 20) / (size_t(res) * res * 4))));
+		int layer = 0, x = 0, y = 0, rowh = 0;
+		placed = 0;
+		for (size_t i : order)
+		{
+			Item &it = good[i];
+			const int cw = std::min(units, (it.tw * k + 8 + kUnit - 1) / kUnit), ch = std::min(units, (it.th * k + 8 + kUnit - 1) / kUnit);
+			if (x + cw > units) { x = 0; y += rowh; rowh = 0; }
+			if (y + ch > units) { layer++; x = 0; y = 0; rowh = 0; }
+			if (layer >= max_layers) { it.layer = -1; continue; }
+			it.layer = layer; it.ux = x; it.uy = y;
+			x += cw; rowh = std::max(rowh, ch);
+			placed++;
+		}
+		layers = std::min(layer + 1, max_layers);
+		if (placed == good.size() || k == 1) break;
 	}
-	m_pages.resize(good.size());
+	if (k != want) log += "replacement pack is " + std::to_string(want) + "x; loaded at " + std::to_string(k) + "x to fit " + std::to_string(m_c.budget_mb) + " MB\n";
+	if (placed != good.size()) log += "replacement pack has " + std::to_string(good.size()) + " pictures; only " + std::to_string(placed) + " fit\n";
+	m_pages.assign(size_t(layers), {});
+	for (auto &pg : m_pages) pg.assign(size_t(res) * res * 4, 0);
+	// (every picture has its own cell: the layers can be filled from several threads)
 	parallel_for(good.size(), [&](size_t i) {
-		m_pages[i] = place_in_layer(good[i].rgba, good[i].w, good[i].h, res);
-		good[i].rgba.clear(); good[i].rgba.shrink_to_fit();
+		Item &it = good[i];
+		if (it.layer < 0) return;
+		const int w = it.tw * k, h = it.th * k;
+		const std::vector<uint8_t> pic = resample(it.rgba, it.w, it.h, w, h);
+		const int cw = (w + 8 + kUnit - 1) / kUnit * kUnit, ch = (h + 8 + kUnit - 1) / kUnit * kUnit;
+		place_in_layer(m_pages[size_t(it.layer)], res, pic, w, h, it.ux * kUnit, it.uy * kUnit, cw, ch);
+		it.rgba.clear(); it.rgba.shrink_to_fit();
 	});
-	for (size_t i = 0; i < good.size(); i++)
+	int lk = 0;
+	while ((1 << lk) < k) lk++;
+	for (const Item &it : good)
+	{
+		if (it.layer < 0) continue;
 		for (const Entry &e : entries)
-			if (e.file == good[i].name)
-				m_places.push_back({{e.c0, e.c0 + e.w - 1, e.r0, e.r0 + e.h - 1}, e.hash, e.pal, int(i), std::max(e.w, e.h), ~0ull, false, {}});
+			if (e.file == it.name)
+				m_places.push_back({{e.c0, e.c0 + e.w - 1, e.r0, e.r0 + e.h - 1}, e.hash, e.pal,
+				                    uint32_t(it.layer + 1) | (uint32_t(it.ux) << 6) | (uint32_t(it.uy) << 14) | (uint32_t(e.c0) << 22),
+				                    uint32_t(e.r0) | (uint32_t(lk) << 14), ~0ull, false, {}});
+	}
 	m_variant_places = false;
 	for (const Place &p : m_places) if (p.pal) m_variant_places = true;
 	m_res = res;
-	m_layers = int(m_pages.size());
-	log += "loaded " + std::to_string(m_layers) + " replacement pictures (" + std::to_string(m_places.size()) + " places) at " + std::to_string(res) + " px\n";
-	return m_layers;
+	m_layers = layers;
+	log += "loaded " + std::to_string(placed) + " replacement pictures (" + std::to_string(m_places.size()) + " places) at " + std::to_string(k) + "x in " +
+	       std::to_string(layers) + " layers of " + std::to_string(res) + " px\n";
+	return int(placed);
 }
 
 // ---- export --------------------------------------------------------------------------------------------------------------
@@ -462,8 +500,8 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 			if (!contains(p.r, r)) continue;
 			if (p.checked != tex_gen) { p.ok = data_hash(ram, p.r, p.used) == p.hash; p.checked = tex_gen; }
 			if (!p.ok || (p.pal && p.pal != palette_hash(pal, pix, p.used))) continue;
-			f.edge = uint32_t(p.layer + 1) | (uint32_t(p.r.c0) << 12) | (uint32_t(p.side - 1) << 20);
-			f.row0 = uint32_t(p.r.r0);
+			f.edge = p.edge;
+			f.row0 = p.row0;
 			f.place = int(i);
 			break;
 		}

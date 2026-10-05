@@ -28,6 +28,8 @@
 //             the export) is drawn instead of the original texture. pictures.txt (the replace folder's, else the dump
 //             folder's) says where the picture sits in the strip and which palette it was drawn with; before it is used,
 //             the texels there are checked to be the exported ones, and the palette in use to give the exported colours.
+//             The pictures of the pack share the layers of one array texture (an atlas): each at the pack's scale (pixels
+//             per texel: 1, 2, 4 or 8), in a cell of its own.
 #pragma once
 
 #include <cstdint>
@@ -46,7 +48,7 @@ public:
 	{
 		std::string dump_dir, repl_dir;
 		bool dump = false, replace = false;
-		int max_res = 2048;
+		int budget_mb = 2048;    // replace: GPU memory for the pack; a pack that needs more is loaded at half its scale
 		bool variants = true;    // export: a picture is one region and one palette (see above); false: one file per region
 	};
 
@@ -62,6 +64,7 @@ public:
 	int resolution() const { return m_res; }
 	int layers() const { return m_layers; }
 	const std::vector<uint8_t> &layer_rgba(int i) const { return m_pages[size_t(i)]; }
+	void release_layers() { m_pages.clear(); m_pages.shrink_to_fit(); }   // once they are on the GPU (up to budget_mb of RAM)
 
 	// For a textured polygon: `dma` = its 16 queue words (flags, palette base, texture coordinates, texture base), `ram` = texture
 	// RAM (4 MB), `pal` = palette (0x00RRGGBB, 32768 entries), `tex_gen` changes whenever texture RAM is written. Fills the
@@ -125,7 +128,7 @@ private:
 	{
 		Rect r{};
 		uint64_t hash = 0, pal = 0;
-		int layer = 0, side = 0;          // side = the picture's larger dimension in texels (the layer holds it scaled to that)
+		uint32_t edge = 0, row0 = 0;      // what the polygon carries (GpuQuad::edge, the high half of GpuQuad::texbase)
 		uint64_t checked = ~0ull;         // tex_gen for which `ok` was decided (the strip holds the exported texels there)
 		bool ok = false;
 		uint32_t used[8] = {};            // the texel values of the picture (found with `ok`)

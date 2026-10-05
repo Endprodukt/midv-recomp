@@ -324,7 +324,7 @@ void page_video(Launcher &L)
 
 	ImGui::SeparatorText("Textures");
 	edited(L, ImGui::Checkbox("Export textures while playing", &v.export_textures));
-	help("Writes every picture the game draws to textures/dump next to the program, each as a PNG of its own size (tex_<hash>.png), and lists "
+	help("Writes every picture the game draws to textures/usa/dump or textures/world/dump next to the program, each as a PNG of its own size (tex_<hash>.png), and lists "
 	     "where it belongs in pictures.txt. Only what you see gets exported: play every track, car and screen. Upscale the PNGs with any tool, "
 	     "keep their names and proportions. The export is switched here only (there is no key for it in the game).");
 	edited(L, ImGui::Checkbox("Export every palette variant (car colours etc.)", &v.export_variants));
@@ -333,14 +333,18 @@ void page_video(Launcher &L)
 	     "texels in the first colours seen - fewer files, but a replacement then shows those colours everywhere the texels are drawn.");
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Use replacement textures", &v.replace_textures));
-	help("PNGs with the same names in textures/replace (any size, the picture's proportions), together with pictures.txt from the export, "
+	help("PNGs with the same names in textures/usa/replace or textures/world/replace (any size, the picture's proportions), together with pictures.txt from the export, "
 	     "are drawn instead of the original textures. Takes effect at the next start of the game. See docs/TEXTURES.md.");
 	if (ImGui::Button("Open texture folder"))
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		CreateDirectoryA((d + "/dump").c_str(), nullptr);
-		CreateDirectoryA((d + "/replace").c_str(), nullptr);
+		for (const char *game : {"/usa", "/world"})
+		{
+			CreateDirectoryA((d + game).c_str(), nullptr);
+			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
+			CreateDirectoryA((d + game + "/replace").c_str(), nullptr);
+		}
 		ShellExecuteA(nullptr, "open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 	}
 	ImGui::EndDisabled();

@@ -84,7 +84,7 @@ int main(int argc, char **argv)
 	if (const char *ex = getenv("EXPORT")) { TexRepl::Config tc; tc.dump = true; tc.dump_dir = ex; tc.variants = getenv("EXPORTVAR") != nullptr; m.texrepl.configure(tc); }
 	if (const char *rp = getenv("REPLACE"))
 	{   // load timing of a replacement pack
-		TexRepl::Config tc; tc.replace = true; tc.repl_dir = rp; m.texrepl.configure(tc);
+		TexRepl::Config tc; tc.replace = true; tc.repl_dir = rp; if (const char *mb = getenv("REPLACEMB")) tc.budget_mb = atoi(mb); m.texrepl.configure(tc);
 		std::string log; const auto t0 = std::chrono::steady_clock::now();
 		m.texrepl.load(log);
 		fprintf(stderr, "REPLACE load %.0f ms: %s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), log.c_str());

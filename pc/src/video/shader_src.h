@@ -113,7 +113,7 @@ layout(location = 6) in vec4 v_edge;
 
 layout(BIND(0)) uniform usampler2D u_tex;    // 256 x 16384, R8UI texture RAM
 layout(BIND(1)) uniform sampler2D u_pal;     // 256 x 128, RGBA8 palette (32768 entries)
-layout(BIND(2)) uniform sampler2DArray u_repl; // replacement texture blocks (f_misc.w = layer + 1 of the two blocks the window covers)
+layout(BIND(2)) uniform sampler2DArray u_repl; // replacement pictures, packed into layers (see the replacement branch below)
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
 
 layout(location = 0) out vec4 o_color;
@@ -222,13 +222,14 @@ void main()
 
 	if (f_misc.w != 0u)
 	{
-		// a replacement picture holds this polygon's texels: f_misc.w = its layer + 1, its first strip column and its larger
-		// side - 1 (see GpuQuad::edge); the high half of f_misc.z is its first strip row. The layer holds the picture with
-		// its larger side scaled to the layer's.
+		// a replacement picture holds this polygon's texels: f_misc.w = its layer + 1, its origin in the layer (units of 16
+		// pixels) and its first strip column (see GpuQuad::edge); the high half of f_misc.z is its first strip row and the
+		// pack's scale (pixels per texel, as a power of two). The layers are an atlas: many pictures in each.
 		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
-		float c0 = float((f_misc.w >> 12) & 0xffu), r0 = float(f_misc.z >> 16);
-		float side = float(((f_misc.w >> 20) & 0x1ffu) + 1u);
-		vec4 rc = texture(u_repl, vec3((uv.x - c0) / side, (ry - r0) / side, float((f_misc.w & 0xfffu) - 1u)));
+		float c0 = float((f_misc.w >> 22) & 0xffu), r0 = float((f_misc.z >> 16) & 0x3fffu);
+		vec2 org = vec2(float((f_misc.w >> 6) & 0xffu), float((f_misc.w >> 14) & 0xffu)) * 16.0;
+		vec2 at = org + vec2(uv.x - c0, ry - r0) * float(1u << (f_misc.z >> 30));
+		vec4 rc = texture(u_repl, vec3(at / float(textureSize(u_repl, 0).x), float((f_misc.w & 0x3fu) - 1u)));
 		if (mode != 0u && rc.a < 0.5) discard;
 		// a texture used as a mask takes the polygon's colour; the replacement gives the shape only
 		// Drawn without the key, texel 0 is seen in the palette's colour for it (the black panel behind the checkpoint's

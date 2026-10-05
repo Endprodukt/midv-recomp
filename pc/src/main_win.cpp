@@ -488,8 +488,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			tc.dump = S.video.export_textures;
 			tc.variants = S.video.export_variants;
 			tc.replace = S.video.replace_textures;
-			tc.dump_dir = exe_relative("textures/dump");
-			tc.repl_dir = exe_relative("textures/replace");
+			tc.budget_mb = S.video.texture_pack_mb;
+			// (a folder per game: the two games' pictures.txt would otherwise list each other's places in the strip)
+			const std::string tdir = m.is_world() ? "textures/world/" : "textures/usa/";
+			tc.dump_dir = exe_relative(tdir + "dump");
+			tc.repl_dir = exe_relative(tdir + "replace");
 			m.texrepl.configure(tc);
 			std::string tlog;
 			m.texrepl.load(tlog);

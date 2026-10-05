@@ -24,8 +24,9 @@ struct GpuQuad
 	uint32_t flags;          // DMA word 0 (mode bits)
 	uint32_t pixdata;        // DMA word 1 (palette base)
 	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows)
-	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (12 bits), the picture's first strip column (8) and its
-	                         // larger side - 1 (9); its first strip row is in the high half of texbase
+	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (6 bits), the picture's origin in the layer in
+	                         // units of 16 pixels (8 + 8) and its first strip column (8); the high half of texbase holds its
+	                         // first strip row (14) and the pack's scale as a power of two (2)
 };
 static_assert(sizeof(GpuQuad) == 80, "GpuQuad layout");
 
