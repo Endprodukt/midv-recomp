@@ -99,6 +99,33 @@ Transparency goes through `4xHDcube-Alpha` apart from the colour: resizing the m
 `D:\Chainner\Cruisn Texturen - <model>.chn` does both for a whole folder and keeps the file names (generated; chaiNNer
 says the file was changed outside it, once), one per game: they read `textures/<game>/dump`.
 
+## The complete export and the 4x packs (5 October)
+
+Both games were exported whole, without the GPU and at several times the game's speed (`cruisn_headless`, `EXPORT=<folder>
+EXPORTVAR=1 NORASTER=1`, runs side by side), and the runs' folders merged:
+
+- **Cruis'n World**: the tour goes on by itself after every race when credits are there ("next race: ..."), so one run with
+  the autopilot drives all 14 tracks to the shuttle, the moon and the credits (about 115,000 frames). Five such tours
+  (other lanes, the three camera views, other traffic through `REALCLOCK=1`), the attract mode, a game that runs out of
+  time, and the car selection: 12 cars in three sets of four (the wheel picks one of four; View 1 held shows the
+  second set, View 2 held the third) in 5 colours each (View 3 steps through them). 808 pictures, 35 million texels.
+- **Cruis'n USA**: "Cruise the USA" is the selection screen's default; five cruises over all 14 legs to the White House
+  and the closing scene (about 133,000 frames), attract mode, a timed-out game, the 7 cars (four by the wheel, three
+  more with a view button held; the game has no colour choice). 423 pictures, 13 million texels.
+
+`tools/texpack/merge.py` joins the runs: equal names are equal pictures, and a picture that another run saw more of is
+left out (480 of 1307 places in World). The pictures were sorted into photographs and drawn art (`classify.py`: fewer
+than 48 colours is drawn; then the maps, logos, signs, digits and the HUD picked by eye from review sheets,
+`classfinal.py`; the list is `textures/<game>/classes.txt`) and upscaled by 4 (`upscale.py`, chaiNNer's Python):
+photographs with `4x_RealisticRescaler`, drawn art with `4xHDcube4`, the transparency with `4xHDcube-Alpha`.
+World 710 + 98 pictures, USA 322 + 101. World's pack takes 49 layers (3.1 GB of graphics memory) at 4x, USA's 18
+(1.2 GB); `texture_pack_mb = 4032` is needed for World at 4x, otherwise it is loaded at 2x.
+
+Not covered: what only shows for a first place or a record, and whatever a tour did not happen to bring into view.
+Such pictures keep the original texture; playing with `export_textures = true` adds them to the dump.
+
+With a pack, the modern shadows read the wrong texels until 5 October (the car's shadow was missing): the shadow mask
+took the texture base with the replacement's bits in its upper half.
 ## Limitations, in order of weight
 
 1. **GPU memory.** The pictures of a pack share the layers of one array texture (an atlas, since 5 October; before,

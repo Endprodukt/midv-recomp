@@ -388,7 +388,7 @@ void main()
 	float xl, xr; vec2 tl, tr;
 	if (!scan(P, T, v_pos.y, false, xl, xr, tl, tr)) discard;
 	if (v_pos.x < xl || v_pos.x >= xr) discard;
-	uint flags = f_misc.x, base = f_misc.z;
+	uint flags = f_misc.x, base = f_misc.z & 0xffffu;   // (the high half belongs to the texture replacement, see GpuQuad::edge)
 	uint mode = flags & 0xc00u;
 	if ((flags & 0x300u) == 0x100u && (mode == 0x800u || mode == 0xc00u))
 	{

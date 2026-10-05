@@ -24,7 +24,7 @@ int main(int argc, char **argv)
 	int frames = 300;
 	std::string wav, makenv, savenv, loadnv;
 	bool autoplay = false; int seq = 0;
-	struct Ev { int at, dur; uint16_t bit; };
+	struct Ev { int at, dur; uint16_t bit; bool in1 = false; };
 	std::vector<Ev> evs;
 	struct Ax { int at; char which; int val; };
 	std::vector<Ax> axes;
@@ -43,7 +43,9 @@ int main(int argc, char **argv)
 				std::string nm = n; uint16_t b = 0;
 				if (nm == "test") b = in0bit::TEST; else if (nm == "coin") b = in0bit::COIN1;
 				else if (nm == "start") b = in0bit::START; else if (nm == "voldn") b = in0bit::VOLDN; else if (nm == "volup") b = in0bit::VOLUP; else if (nm == "service") b = in0bit::SERVICE;
-				evs.push_back({at, dur, b});
+				// (the view buttons and the radio button are on the second input port)
+				const uint16_t b1 = nm == "view1" ? in1bit::VIEW1 : nm == "view2" ? in1bit::VIEW2 : nm == "view3" ? in1bit::VIEW3 : nm == "radio" ? in1bit::RADIO : uint16_t(0);
+				evs.push_back({at, dur, b1 ? b1 : b, b1 != 0});
 			}
 		}
 		else if (!strcmp(argv[i], "--axis") && i + 1 < argc)
@@ -141,7 +143,8 @@ int main(int argc, char **argv)
 		for (auto &a : axes) if (a.at == f) { if (a.which == 'w') m.inputs.wheel = a.val; else if (a.which == 'a') m.inputs.accel = a.val; else m.inputs.brake = a.val; }
 		for (auto &g : gears) if (g.at == f) m.inputs.gear = g.val;
 		m.inputs.in0 = 0xffff;
-		for (auto &e : evs) if (f >= e.at && f < e.at + e.dur) m.inputs.in0 &= ~e.bit;
+		m.inputs.in1 = 0x007f;
+		for (auto &e : evs) if (f >= e.at && f < e.at + e.dur) (e.in1 ? m.inputs.in1 : m.inputs.in0) &= ~e.bit;
 		if (autoplay)
 		{
 			int af = f - 1355;
