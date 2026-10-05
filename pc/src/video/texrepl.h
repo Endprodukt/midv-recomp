@@ -24,14 +24,15 @@
 //             is one region of texels drawn with one palette (variants mode, the default), and the file name depends on
 //             the colours as well. Merged mode makes one file per region in the first palette seen: fewer files, but a
 //             replacement then shows that colouring wherever the texels are drawn.
-//  * replace: a PNG with the same name in the replace folder (any size, in the picture's proportions, e.g. an AI upscale of
-//             the export) is drawn instead of the original texture. pictures.txt (the replace folder's, else the dump
-//             folder's) says where the picture sits in the strip and which palette it was drawn with; before it is used,
-//             the texels there are checked to be the exported ones, and the palette in use to give the exported colours.
-//             The pictures of the pack share the layers of one array texture (an atlas): each at the pack's scale (pixels
-//             per texel: 1, 2, 4 or 8), in a cell of its own.
-//             pack.ctp in the replace folder is such an atlas made beforehand (tools/texpack/mkpack.py), its layers in
-//             BC7: it is used instead of the loose PNGs, takes a quarter of their graphics memory and needs no decoding.
+//  * replace: textures/<game>/replace/pack.ctp (built by tools/texpack/mkpack.py from the dump and the upscaled PNGs)
+//             holds the pictures at the pack's scale (1, 2 or 4 pixels per texel) in an atlas whose layers are laid out like
+//             the strip: a picture sits at its own column and, together with the pictures next to it in the strip, at a
+//             common row offset, so that a polygon reading across two neighbouring pictures finds them next to each other.
+//             A replacement is chosen by the texels alone: before a picture is used, the strip is checked to hold the
+//             texels it was made from. The palette in use does not have to be the exported one: the pack also holds the
+//             colours the pictures were made with (one per texel), and the shader adds the difference between those and the
+//             palette's colours of the moment - the tachometer's gradient and the engines' glow are palette animations, a
+//             fade or another car colour is another palette, and all of them show on the replacement as on the original.
 #pragma once
 
 #include <cstdint>
@@ -50,7 +51,7 @@ public:
 	{
 		std::string dump_dir, repl_dir;
 		bool dump = false, replace = false;
-		int budget_mb = 2048;    // replace: GPU memory for the pack; a pack that needs more is loaded at half its scale
+		int budget_mb = 2048;    // replace: GPU memory for the pack; a pack that needs more is not loaded
 		bool variants = true;    // export: a picture is one region and one palette (see above); false: one file per region
 	};
 
@@ -64,12 +65,19 @@ public:
 	bool exporting() const { return m_c.dump; }
 	// load the replacement folder; returns the number of pictures found
 	int load(std::string &log);
-	int resolution() const { return m_res; }
+	// the atlas: `layers` layers of hd_w x hd_h (BC7 blocks, one byte per pixel) and as many of ref_w x ref_h RGBA8 (the
+	// pictures' exported colours, one texel each, alpha 255 inside a picture)
 	int layers() const { return m_layers; }
-	bool bc7() const { return m_bc7; }   // the layers are BC7 blocks (a pack file), not RGBA8
-	const std::vector<uint8_t> &layer_rgba(int i) const { return m_pages[size_t(i)]; }
-	void release_layers() { m_pages.clear(); m_pages.shrink_to_fit(); }   // once they are on the GPU (up to budget_mb of RAM)
+	int hd_w() const { return m_hd_w; }
+	int hd_h() const { return m_hd_h; }
+	static constexpr int ref_w() { return 256; }
+	static constexpr int ref_h() { return 1024; }
+	const std::vector<uint8_t> &layer_hd(int i) const { return m_hd[size_t(i)]; }
+	const std::vector<uint8_t> &layer_ref(int i) const { return m_ref[size_t(i)]; }
+	void release_layers() { m_hd.clear(); m_hd.shrink_to_fit(); m_ref.clear(); m_ref.shrink_to_fit(); }   // once they are on the GPU
 
+	// with a pack loaded: polygons given a replacement / not, since the counters were last read (headless statistics)
+	uint64_t stat_hit = 0, stat_miss = 0;
 	// For a textured polygon: `dma` = its 16 queue words (flags, palette base, texture coordinates, texture base), `ram` = texture
 	// RAM (4 MB), `pal` = palette (0x00RRGGBB, 32768 entries), `tex_gen` changes whenever texture RAM is written. Fills the
 	// polygon's replacement fields in `g` (GpuQuad: `edge` and the high half of `texbase`, see there) when a replacement
@@ -82,6 +90,7 @@ public:
 	void flush(const uint8_t *ram, const uint32_t *pal) { flush_pending(ram, pal, true); }
 
 	int dumped() const { return int(m_written); }
+	bool m_log_misses = false;   // diagnostic: report every polygon rectangle without a replacement (stderr)
 
 
 private:
@@ -110,6 +119,7 @@ private:
 		uint64_t gen = 0;                 // tex_gen when last recorded
 		uint64_t hash = 0;                // of its texels when last looked at (0: not yet)
 		int age = 0;                      // frames since something was added
+		int waited = 0;                   // frames since it was first added to and not written since
 		bool dirty = false;               // added to since it was written
 		std::string file;                 // name it was last written under,
 		Rect wr{}; uint64_t whash = 0;    // ...with this rectangle and these texels
@@ -132,20 +142,20 @@ private:
 	struct Place                          // where a picture of the pack sits in the strip
 	{
 		Rect r{};
-		uint64_t hash = 0, pal = 0;
-		uint32_t edge = 0, row0 = 0;      // what the polygon carries (GpuQuad::edge, the high half of GpuQuad::texbase)
+		uint64_t hash = 0;                // of its texels
+		uint32_t edge = 0;                // what the polygon carries (GpuQuad::edge): the layer and the row offset of the picture's run
 		uint64_t checked = ~0ull;         // tex_gen for which `ok` was decided (the strip holds the exported texels there)
 		bool ok = false;
-		uint32_t used[8] = {};            // the texel values of the picture (found with `ok`)
 	};
 	std::vector<Place> m_places;
-	struct Found { uint64_t gen = 0; uint32_t edge = 0, row0 = 0; int place = -1; uint64_t pal = 0; };   // what lookup found for a polygon rectangle
-	std::unordered_map<uint64_t, Found> m_cache;                      // (texbase, texture rectangle[, palette base]) -> last answer
-	bool m_variant_places = false;                                    // the pack has palette variants: the palette in use decides
+	std::vector<std::vector<int>> m_bands;   // the places touching each band of 512 strip rows
+	struct Found { uint64_t gen = 0; uint32_t edge = 0; };   // what lookup found for a polygon rectangle
+	std::unordered_map<uint64_t, Found> m_cache;             // (texbase, texture rectangle) -> last answer
+	std::unordered_set<uint64_t> m_missed;                    // (diagnostic) rectangles reported without a replacement
+	static bool overlaps(const Rect &a, const Rect &b) { return a.c0 <= b.c1 && b.c0 <= a.c1 && a.r0 <= b.r1 && b.r0 <= a.r1; }
 
 	Config m_c;
-	int m_res = 0, m_layers = 0;
-	bool m_bc7 = false;
+	int m_hd_w = 0, m_hd_h = 0, m_layers = 0, m_lk = 0;
 	bool load_pack(const std::string &path, std::string &log);
-	std::vector<std::vector<uint8_t>> m_pages;
+	std::vector<std::vector<uint8_t>> m_hd, m_ref;
 };

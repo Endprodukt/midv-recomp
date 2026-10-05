@@ -24,9 +24,8 @@ struct GpuQuad
 	uint32_t flags;          // DMA word 0 (mode bits)
 	uint32_t pixdata;        // DMA word 1 (palette base)
 	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows)
-	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (6 bits), the picture's origin in the layer in
-	                         // units of 16 pixels (8 + 8) and its first strip column (8); the high half of texbase holds its
-	                         // first strip row (14) and the pack's scale as a power of two (2)
+	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (8 bits) and the row offset of the picture's
+	                         // run in the layer + 16384 (15 bits); the top two bits of texbase hold the pack's scale as a power of two
 };
 static_assert(sizeof(GpuQuad) == 80, "GpuQuad layout");
 
@@ -59,10 +58,11 @@ public:
 
 	// state uploads (inclusive first/last indices)
 	virtual void upload_palette(const uint32_t *argb32768, int first, int last) = 0;
-	// optional texture replacement pack: `layers` RGBA8 pages of res x res, selected per polygon by GpuQuad::edge (layer + 1)
-	// (`bc7`: the pages are BC7 blocks, res * res bytes each, instead of RGBA8)
-	virtual bool init_replacements(int res, int layers, bool bc7) = 0;
+	// optional texture replacement pack: `layers` pages of w x h, selected per polygon by GpuQuad::edge (layer + 1)
+	// (the pages are BC7 blocks, w * h bytes each; ref_w x ref_h RGBA8 pages of reference colours go with them)
+	virtual bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h) = 0;
 	virtual void upload_replacement(int layer, const uint8_t *data) = 0;
+	virtual void upload_reference(int layer, const uint8_t *rgba) = 0;
 	virtual void upload_texture_rows(const uint8_t *ram4mb, int first_row, int last_row) = 0;   // 256-byte rows
 	// CPU-drawn pixels (index | 0x8000 marks a valid pixel) composited into a page
 	// where the CPU-drawn layer (HUD text and gauges) is placed on the wide page, as extra pixels from the page's left edge for the

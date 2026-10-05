@@ -338,7 +338,7 @@ void page_video(Launcher &L)
 	     "texels in the first colours seen - fewer files, but a replacement then shows those colours everywhere the texels are drawn.");
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Use replacement textures", &v.replace_textures));
-	help("PNGs with the same names in textures/usa/replace or textures/world/replace (any size, the picture's proportions), together with pictures.txt from the export, "
+	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py) in textures/usa/replace or textures/world/replace, the picture's proportions), together with pictures.txt from the export, "
 	     "are drawn instead of the original textures. Takes effect at the next start of the game. See docs/TEXTURES.md.");
 	if (ImGui::Button("Open texture folder"))
 	{

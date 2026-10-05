@@ -1,14 +1,18 @@
-# mkpack.py <folder of upscaled PNGs with pictures.txt> <out pack.ctp> [--texconv <texconv.exe>] [--scale 1|2|4|8]
+# mkpack.py <textures/<game> folder> [--scale 1|2|4] [--from upscaled|dump] [--texconv <texconv.exe>] [--keep]
 #
-# Builds a texture pack file for the game: the pictures are brought to one scale (pixels per texel), packed into layers
-# exactly as the game's loader packs loose PNGs (TexRepl::load in pc/src/video/texrepl.cpp), and the layers are stored in
-# BC7, the block compression the graphics card reads directly: a quarter of the graphics memory of the loose PNGs, and
-# nothing to decode at the start. BC7 is encoded by Microsoft's texconv (DirectXTex), which uses the GPU.
+# Builds textures/<game>/replace/pack.ctp, the texture pack the game loads, from the export (dump/, with pictures.txt)
+# and the upscaled pictures (upscaled/, same names). The atlas is laid out like the texture strip: every picture sits at its
+# own column, and the pictures that touch each other in the strip (a run) keep their distance in rows, at a common row
+# offset, so that a polygon that reads across two of them finds them next to each other. Runs are stacked into layers of
+# 1024 strip rows (first fit). A picture seen in several palettes is in the pack once (the least faded variant): the game
+# recolours it by the palette in use through the reference colours, which the pack holds as well (one texel each, with
+# alpha 255 inside a picture).
 #
-# File: 'CTP1', version, format (1 = BC7), layer size, layers, log2(scale), places, 0   (8 x uint32, little endian)
-#       per place: c0, r0, w, h (uint16), texel hash, palette hash (uint64), layer (uint16), origin x, y in units of 16
-#       pixels (uint8), 4 bytes of padding
-#       per layer: compressed size (uint32), zlib stream of the BC7 blocks (size * size bytes)
+# File (little endian):
+#   "CTP2", version 2, format 1 (BC7), k (pixels per texel), layers, places, hd_w, hd_h, ref_w, ref_h, 2 x 0   (12 x u32)
+#   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), 4 bytes pad
+#   per layer: u32 size + zlib stream of the BC7 blocks (hd_w * hd_h bytes); u32 size + zlib stream of the reference colours
+#   (ref_w * ref_h * 4 bytes RGBA8)
 import sys, os, struct, zlib, subprocess, tempfile, shutil, time
 import numpy as np
 from PIL import Image
@@ -21,83 +25,157 @@ def opt(name, default):
     return default
 texconv = opt('--texconv', r'D:\Chainner\resources\src\texconv\texconv.exe')
 force = int(opt('--scale', '0'))
-src, out = args[0], args[1]
-UNIT = 16
+source = opt('--from', 'upscaled')
+keep = '--keep' in args
+if keep: args.remove('--keep')
+game = args[0]
+dump, src, out = os.path.join(game, 'dump'), os.path.join(game, source), os.path.join(game, 'replace', 'pack.ctp')
+REF_H = 1024
+GAP = 4   # pictures up to this far apart in the strip belong to one run (the export's rule for one picture)
 
+# ---- the pictures: one per place and texel content, the least faded palette variant
 ents = []
-for l in open(os.path.join(src, 'pictures.txt')):
+for l in open(os.path.join(dump, 'pictures.txt')):
     f = l.split()
     if len(f) < 6 or l.startswith('#'): continue
-    if not os.path.exists(os.path.join(src, f[0])): continue
-    ents.append((f[0], int(f[1]), int(f[2]), int(f[3]), int(f[4]), int(f[5], 16), int(f[6], 16) if len(f) > 6 else 0))
-files = {}
-for e in ents: files.setdefault(e[0], (e[3], e[4]))
-names = sorted(files)
-ratio = 1.0
-sizes = {}
-for n in names:
-    with Image.open(os.path.join(src, n)) as im: sizes[n] = im.size
-    ratio = max(ratio, sizes[n][0] / files[n][0], sizes[n][1] / files[n][1])
-k = 1
-while k < 8 and k < ratio - 0.01: k *= 2
-if force: k = force
-res = 4096 if k >= 4 else 2048
-units = res // UNIT
-# rows of cells, the tallest pictures first (the loader's order)
-order = sorted(names, key=lambda n: (-files[n][1], -files[n][0], n))
-cell = {}
-layer = x = y = rowh = 0
-for n in order:
-    tw, th = files[n]
-    cw, ch = min(units, (tw * k + 8 + UNIT - 1) // UNIT), min(units, (th * k + 8 + UNIT - 1) // UNIT)
-    if x + cw > units: x = 0; y += rowh; rowh = 0
-    if y + ch > units: layer += 1; x = 0; y = 0; rowh = 0
-    cell[n] = (layer, x, y)
-    x += cw; rowh = max(rowh, ch)
-layers = layer + 1
-if layers > 63: sys.exit('the pack needs %d layers at %dx; 63 is the most (use --scale %d)' % (layers, k, k // 2))
-print('%d pictures at %dx: %d layers of %d px' % (len(names), k, layers, res), flush=True)
+    if not os.path.exists(os.path.join(dump, f[0])): continue
+    ents.append((f[0], int(f[1]), int(f[2]), int(f[3]), int(f[4]), int(f[5], 16)))
+groups = {}
+for e in ents: groups.setdefault(e[1:], []).append(e[0])
+pics = []   # (name, c0, r0, w, h, hash)
+for key, names in groups.items():
+    best, bestv = None, -1.0
+    for n in names:
+        a = np.asarray(Image.open(os.path.join(dump, n)).convert('RGBA'))
+        vis = a[:, :, 3] > 0
+        v = float(a[:, :, :3][vis].std()) if vis.any() else 0.0
+        if v > bestv: best, bestv = n, v
+    pics.append((best,) + key)
+pics.sort(key=lambda p: (p[2], p[1]))
+print('%d places, %d pictures (one per texel content)' % (len(ents), len(pics)), flush=True)
 
-tmp = tempfile.mkdtemp(prefix='ctp')
+# ---- the scale
+ratio = 1.0
+for p in pics:
+    path = os.path.join(src, p[0])
+    if os.path.exists(path):
+        with Image.open(path) as im: ratio = max(ratio, im.size[0] / p[3], im.size[1] / p[4])
+k = 1
+while k < 4 and k < ratio - 0.01: k *= 2
+if force: k = force
+HD_W, HD_H = 256 * k, REF_H * k
+
+# ---- runs: pictures that touch in the strip, without overlapping (overlapping ones are other tracks' at the same place)
+def touches(a, b): return a[1] <= b[1] + b[3] - 1 + 1 + GAP and b[1] <= a[1] + a[3] - 1 + 1 + GAP and a[2] <= b[2] + b[4] - 1 + 1 + GAP and b[2] <= a[2] + a[4] - 1 + 1 + GAP
+def overlaps(a, b): return a[1] <= b[1] + b[3] - 1 and b[1] <= a[1] + a[3] - 1 and a[2] <= b[2] + b[4] - 1 and b[2] <= a[2] + a[4] - 1
+parent = list(range(len(pics)))
+members = {i: [i] for i in range(len(pics))}
+def find(i):
+    while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
+    return i
+for i in range(len(pics)):
+    for j in range(i + 1, len(pics)):
+        if pics[j][2] > pics[i][2] + pics[i][4] + GAP: break
+        if not touches(pics[i], pics[j]) or overlaps(pics[i], pics[j]): continue
+        a, b = find(i), find(j)
+        if a == b: continue
+        if any(overlaps(pics[x], pics[y]) for x in members[a] for y in members[b]): continue
+        r0 = min(pics[x][2] for x in members[a] + members[b]); r1 = max(pics[x][2] + pics[x][4] for x in members[a] + members[b])
+        if r1 - r0 + 4 > REF_H: continue
+        parent[b] = a; members[a] += members.pop(b)
+runs = []
+for root, ms in members.items():
+    r0 = min(pics[x][2] for x in ms); r1 = max(pics[x][2] + pics[x][4] for x in ms)
+    runs.append((r0, r1, ms))
+runs.sort(key=lambda r: -(r[1] - r[0]))
+
+# ---- layers: runs stacked by rows, first fit (a run takes its rows across the whole width)
+layers = []   # list of lists of (y0, y1)
+place = {}    # picture index -> (layer, dy)
+for r0, r1, ms in runs:
+    h = r1 - r0
+    done = False
+    for li, used in enumerate(layers):
+        y = 0
+        for (u0, u1) in sorted(used):
+            if y + h <= u0: break
+            y = max(y, (u1 + 4 + 3) & ~3)   # (4 rows between runs: the lookup lets a polygon reach 4 texels past a run)
+        if y + h + 4 <= REF_H:
+            used.append((y, y + h)); done = True
+            for x in ms: place[x] = (li, y - r0)
+            break
+    if not done:
+        layers.append([(0, h)])
+        assert h + 4 <= REF_H
+        for x in ms: place[x] = (len(layers) - 1, -r0)
+if len(layers) > 255: sys.exit('the pack needs %d layers at %dx; 255 is the most (use --scale %d)' % (len(layers), k, k // 2))
+used_rows = sum(u1 - u0 for used in layers for (u0, u1) in used)
+print('%d runs in %d layers of %d x %d at %dx (%.0f %% of the layers used); %d MB of graphics memory' %
+      (len(runs), len(layers), HD_W, HD_H, k, 100.0 * used_rows / (len(layers) * REF_H), len(layers) * (HD_W * HD_H + 256 * REF_H * 4) / 1e6), flush=True)
+
+# ---- compose
 t0 = time.time()
+tmp = tempfile.mkdtemp(prefix='ctp')
 try:
     by_layer = {}
-    for n in names: by_layer.setdefault(cell[n][0], []).append(n)
-    for li in range(layers):
-        a = np.zeros((res, res, 4), np.uint8)
-        for n in by_layer.get(li, []):
-            tw, th = files[n]; w, h = tw * k, th * k
-            im = Image.open(os.path.join(src, n)).convert('RGBA')
-            if im.size != (w, h): im = im.resize((w, h), Image.BILINEAR)
-            p = np.asarray(im)
-            ox, oy = cell[n][1] * UNIT, cell[n][2] * UNIT
-            cw, ch = (w + 8 + UNIT - 1) // UNIT * UNIT, (h + 8 + UNIT - 1) // UNIT * UNIT
-            # the picture, its right and bottom edge pixels repeated over the rest of its cell
-            p = np.pad(p, ((0, ch - h), (0, cw - w), (0, 0)), mode='edge')[:res - oy, :res - ox]
-            a[oy:oy + p.shape[0], ox:ox + p.shape[1]] = p
-        Image.fromarray(a).save(os.path.join(tmp, 'l%02d.png' % li), compress_level=1)
+    for i, (li, dy) in place.items(): by_layer.setdefault(li, []).append((i, dy))
+    refs = []
+    for li in range(len(layers)):
+        hd = np.zeros((HD_H, HD_W, 4), np.uint8)
+        ref = np.zeros((REF_H, 256, 4), np.uint8)
+        cover = np.zeros((HD_H, HD_W), bool)
+        for i, dy in by_layer.get(li, []):
+            name, c0, r0, w, h, _ = pics[i]
+            path = os.path.join(src, name)
+            if not os.path.exists(path): path = os.path.join(dump, name)
+            im = Image.open(path).convert('RGBA')
+            if im.size != (w * k, h * k): im = im.resize((w * k, h * k), Image.BILINEAR)
+            y, x = (r0 + dy) * k, c0 * k
+            hd[y:y + h * k, x:x + w * k] = np.asarray(im)
+            cover[y:y + h * k, x:x + w * k] = True
+            lo = np.asarray(Image.open(os.path.join(dump, name)).convert('RGBA')).copy()
+            lo[:, :, 3] = 255
+            ref[r0 + dy:r0 + dy + h, c0:c0 + w] = lo
+        # the pictures' edge pixels repeated 4 texels into the empty rest of the layer: the filtered read at an edge, and the
+        # gaps a polygon may reach into (see TexRepl::lookup)
+        filled = cover.copy()
+        for _ in range(4 * k):
+            grow = np.zeros_like(filled); src4 = np.zeros_like(hd)
+            for (dy_, dx_) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                sh = np.roll(filled, (dy_, dx_), (0, 1)); sv = np.roll(hd, (dy_, dx_), (0, 1))
+                if dy_ == 1: sh[0] = False
+                if dy_ == -1: sh[-1] = False
+                if dx_ == 1: sh[:, 0] = False
+                if dx_ == -1: sh[:, -1] = False
+                take = sh & ~filled & ~grow
+                src4[take] = sv[take]; grow |= take
+            src4[:, :, 3] = 0
+            hd[grow] = src4[grow]; filled |= grow
+            if not grow.any(): break
+        Image.fromarray(hd).save(os.path.join(tmp, 'l%03d.png' % li), compress_level=1)
+        refs.append(zlib.compress(ref.tobytes(), 6))
     print('layers composed, %.0f s' % (time.time() - t0), flush=True)
     r = subprocess.run([texconv, '-nologo', '-y', '-f', 'BC7_UNORM', '-m', '1', '-srgbi', '-srgbo', '-sepalpha', '-o', tmp] +
-                       [os.path.join(tmp, 'l%02d.png' % li) for li in range(layers)], capture_output=True)
+                       [os.path.join(tmp, 'l%03d.png' % li) for li in range(len(layers))], capture_output=True)
     if r.returncode: sys.exit('texconv failed: ' + (r.stdout + r.stderr).decode(errors='replace')[-800:])
     print('BC7 encoded, %.0f s' % (time.time() - t0), flush=True)
-    places = [e for e in ents if e[0] in cell]
-    lk = k.bit_length() - 1
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'wb') as o:
-        o.write(b'CTP1' + struct.pack('<7I', 1, 1, res, layers, lk, len(places), 0))
-        for (n, c0, r0, w, h, th, ph) in places:
-            li, ux, uy = cell[n]
-            o.write(struct.pack('<4H2QH2B4x', c0, r0, w, h, th, ph, li, ux, uy))
-        for li in range(layers):
-            d = open(os.path.join(tmp, 'l%02d.dds' % li), 'rb').read()
+        o.write(b'CTP2' + struct.pack('<11I', 2, 1, k, len(layers), len(pics), HD_W, HD_H, 256, REF_H, 0, 0))
+        for i, (name, c0, r0, w, h, th) in enumerate(pics):
+            li, dy = place[i]
+            o.write(struct.pack('<4HQHh4x', c0, r0, w, h, th, li, dy))
+        for li in range(len(layers)):
+            d = open(os.path.join(tmp, 'l%03d.dds' % li), 'rb').read()
             assert d[:4] == b'DDS ' and d[84:88] == b'DX10', 'unexpected DDS header'
             fmt = struct.unpack('<I', d[128:132])[0]
             assert fmt in (98, 99), 'not BC7: DXGI format %d' % fmt
-            blocks = d[148:148 + res * res]
-            assert len(blocks) == res * res
+            blocks = d[148:148 + HD_W * HD_H]
+            assert len(blocks) == HD_W * HD_H
             z = zlib.compress(blocks, 6)
             o.write(struct.pack('<I', len(z))); o.write(z)
-    print('%s: %.0f MB (%.0f MB of graphics memory), %.0f s' % (out, os.path.getsize(out) / 1e6, layers * res * res / 1e6, time.time() - t0))
+            o.write(struct.pack('<I', len(refs[li]))); o.write(refs[li])
+    print('%s: %.0f MB, %.0f s' % (out, os.path.getsize(out) / 1e6, time.time() - t0))
 finally:
-    if '--keep' not in sys.argv: shutil.rmtree(tmp, ignore_errors=True)
-    else: print('kept', tmp)
+    if keep: print('kept', tmp)
+    else: shutil.rmtree(tmp, ignore_errors=True)

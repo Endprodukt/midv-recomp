@@ -71,17 +71,38 @@ not move the parts. The seams between a figure's parts are the model's polygon e
 
 ## Replacement
 
-Put PNGs with the same names into `textures/<game>/replace/`, together with `pictures.txt` (or leave the list in
-`textures/<game>/dump/`; both are read). Any size in the picture's proportions works, e.g. an AI upscale by 4. `replace_textures`
-is true by default. A polygon draws the replacement when the strip holds the exported texels at the picture's place and
-the palette in use gives them the exported colours; otherwise the original texture.
+`textures/<game>/replace/pack.ctp` is the pack the game loads. `py -3.10 tools/texpack/mkpack.py textures/<game>` builds
+it from `dump/` (the export, with `pictures.txt`) and `upscaled/` (the upscaled pictures, same names, any size in the
+picture's proportions). Loose PNGs in `replace/` are not read any more (since 5 October, evening).
 
-Checked: the export of a run put straight back as the replacement reproduces the run's pictures (40 pictures at 1x:
-no pixel more than 48/255 off apart from 600 at polygon edges; the rest is the bilinear resampling into the layer).
+What decides whether a polygon gets the replacement, and why (the earlier rules, and what they left out, are in the
+history of this file):
 
-Drawn without the key (the black panel behind the checkpoint's "CHECK" and digits), a see-through texel of the
-replacement shows the palette's colour for texel 0, as in the original. Until 5 October it showed the neighbours' colour
-that the export puts under see-through texels: a dark red box behind "CHECK", green ones behind the digits.
+- **The texels alone.** A picture is used when the strip holds the texels it was made from where it was made. The
+  palette in use is not compared any more. It still shows: the pack also holds the colours every picture was made with,
+  one per texel, and the shader adds the difference between the palette's colours of the moment and those (filtered over
+  the four texels around the point, as the picture itself is). With the exported palette that is exactly zero; the
+  tachometer's gradient (`TACHOMETER_ANIMATE` in HUD.ASM rewrites its palette every frame), the engines' glow on the
+  transmission screen, a fade or another car colour show on the HD picture as on the original. Until 5 October a picture
+  was used only with the palette it was exported with, which is why the tachometer, the engines and every fade showed the
+  original texture.
+- **The atlas is laid out like the strip.** A picture sits at its own column; the pictures that touch each other in the
+  strip (a run) keep their distance in rows, at a common row offset, and runs are stacked into layers of 1024 strip rows.
+  A polygon that reads across two pictures of a run finds them next to each other. A border of up to 4 texels around the
+  run's pictures may stay uncovered (the export's gap between two pictures, rows at a picture's edge that only a few
+  polygons read: the tunnel's sheet); the pack repeats the pictures' edges there.
+- **One picture per texel content.** A picture seen in several palettes is in the pack once (the least faded variant;
+  the recolouring does the rest): World 820 places, 802 files in the export, 622 pictures in the pack.
+
+Measured with the final packs, headless, 7,200 frames per track with the autopilot: all 14 World tracks 100.0 % of the
+textured polygons replaced (Hawaii: 6 rectangles of one object without a picture that covers them); USA's first race
+99.99 % (6 rectangles whose texels match no picture). Checked on the GPU: OpenGL and Vulkan pixel-identical with both
+packs; the 1x round trip (a pack built from the export itself) against no pack: no pixel more than 48/255 off apart
+from polygon edges.
+
+An export that did not rest: the tunnel's sheet (Germany) is read in new rectangles for 1,400 frames and overwritten
+by the next section's textures right after, so it never had the 45 quiet frames the export waits for and was lost. A
+picture that keeps growing or changing is now written after 10 seconds anyway, and again when it has grown.
 
 ## Upscaling: what was tried (5 October)
 
@@ -126,47 +147,31 @@ Such pictures keep the original texture; playing with `export_textures = true` a
 
 With a pack, the modern shadows read the wrong texels until 5 October (the car's shadow was missing): the shadow mask
 took the texture base with the replacement's bits in its upper half.
-## Pack files: BC7 (5 October)
+## Pack files (5 October)
 
-`textures/<game>/replace/pack.ctp` is the atlas made beforehand, with its layers in BC7, the block compression the
-graphics card reads directly. When it is there, it is used and the loose PNGs are not read.
+`pack.ctp` (format "CTP2"): the atlas with its HD layers in BC7 (the block compression the graphics card reads
+directly; Microsoft's texconv from chaiNNer encodes it on the GPU) and the reference colours as RGBA8 layers of 256 x
+1024, zlib around each. World: 622 pictures at 4x in 100 layers of 1024 x 4096, 360 MB on disk, 524 MB of graphics
+memory; USA: 362 pictures in 45 layers, 152 MB, 235 MB. Loading: 0.2 to 0.6 s. The file format is described at the top
+of `tools/texpack/mkpack.py`. `texture_pack_mb` in `cruisn.ini` (2048) is the memory limit; a pack above it is not
+loaded (the log says so).
 
-| | loose PNGs | pack.ctp |
-|---|---|---|
-| World, 808 pictures at 4x: on disk | 1009 MB | 481 MB |
-| World: graphics memory | 3.1 GB | 784 MB |
-| World: loading | 2.5 s | 0.6 s |
-| USA, 423 pictures at 4x: on disk | 353 MB | 176 MB |
-| USA: graphics memory | 1.2 GB | 288 MB |
+`tools/texpack/`: `merge.py` joins the exports of several runs (equal names are equal pictures; a picture another run
+saw more of is left out), `classify.py` / `classfinal.py` sort photographs from drawn art, `upscale.py` (chaiNNer's
+Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha for the transparency), `mkpack.py`.
 
-`py -3.10 tools/texpack/mkpack.py <folder of PNGs with pictures.txt> <pack.ctp>` builds it: the same packing as the
-loader's, BC7 by Microsoft's texconv (the one that comes with chaiNNer; it encodes on the GPU: 2 minutes for World),
-zlib around each layer. The file format is described at the top of the script. Against the PNG pack a game picture
-differs by less than 16/255 in all but 100 to 200 pixels (cut-out edges); a layer decoded again: 41.5 dB.
-The upscaled PNGs are kept in `textures/<game>/upscaled` (not read by the game): after changing one, build the pack again.
-A pack file that needs more than `texture_pack_mb` is not loaded (the log says so); the PNGs, if present, are then used.
+## Limitations
 
-Found on the way: Vulkan copied a layer of the atlas through the staging buffer in one piece, and a 4096 x 4096 RGBA8
-layer is 64 MB against a slot's 32 MB. It is copied in bands now.
-## Limitations, in order of weight
-
-1. **GPU memory.** The pictures of a pack share the layers of one array texture (an atlas, since 5 October; before,
-   every picture took a layer of its own and a 4x pack stopped after 64 pictures). All pictures are brought to the
-   pack's scale - pixels per texel, the finest picture's, as 1, 2, 4 or 8 - and packed in rows into layers of 4096 x 4096
-   (2048 below 4x). `texture_pack_mb` in `cruisn.ini` (2048) limits the memory; a pack that needs more is loaded as a
-   whole at half its scale, and the log says so. Measured: 416 pictures of World (14 million texels) at 4x take 19 layers,
-   1.2 GB, and 1.1 s to decode and pack; three quarters of the layers' area is used. A complete pack of a game at 4x will
-   be larger than 2 GB; loading only the track's pictures would be the next step. Not done.
-2. **Palette fades.** The palette must give the picture's texels exactly the exported colours. While the game fades a
-   palette (the start of a race, the end of the attract mode) the original texture shows and the replacement comes
-   back when the fade is over. A tolerant match (the exported colours of the used entries kept in the list, nearest
-   wins) would remove that; not done.
-3. **Variants are separate files**: a car in five colours is five pictures to upscale.
-4. Pictures that the game draws both as a picture and as a mask (one colour, texel 0 see-through) are exported as
+1. **Pictures the export did not see** keep the original texture: what only shows for a first place or a record, and
+   what the headless tours did not bring into view. Play with `export_textures = true`, then merge the new dump into
+   `dump/` (`merge.py`), upscale the new files into `upscaled/` and build the pack again.
+2. The recolouring adds a per-texel colour difference to the HD picture: a palette that changes a picture's colours
+   strongly (another car colour) keeps the HD detail but gets the new colour in steps of one texel.
+3. Pictures that the game draws both as a picture and as a mask (one colour, texel 0 see-through) are exported as
    pictures; drawn as a mask, the replacement gives the shape and the polygon the colour.
 
 ## Where it lives
 
 `pc/src/video/texrepl.{h,cpp}` (export, index, lookup), the replacement branch of `kQuadFrag` in
-`pc/src/video/shader_src.h` (the layer, the picture's origin in it, its place in the strip and the pack's scale come with the polygon:
+`pc/src/video/shader_src.h` (the layer and the row offset of the picture's run, and the pack's scale, come with the polygon:
 `GpuQuad::edge` and the high half of `GpuQuad::texbase`), `MidVUnit::gpu_add_quad` (the call per polygon).

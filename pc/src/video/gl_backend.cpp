@@ -223,33 +223,50 @@ public:
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, r0, 256, r1 - r0 + 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, argb + r0 * 256);
 	}
 
-	bool init_replacements(int res, int layers, bool bc7) override
+	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h) override
 	{
 		if (m_tex_repl) glDeleteTextures(1, &m_tex_repl);
-		m_tex_repl = 0;
+		if (m_tex_ref) glDeleteTextures(1, &m_tex_ref);
+		m_tex_repl = m_tex_ref = 0;
 		while (glGetError()) {}
 		glGenTextures(1, &m_tex_repl);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
-		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, bc7 ? GL_COMPRESSED_RGBA_BPTC_UNORM : GL_RGBA8, res, res, layers);
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, bc7 ? GL_COMPRESSED_RGBA_BPTC_UNORM : GL_RGBA8, w, h, layers);
 		m_repl_bc7 = bc7;
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
-		m_repl_res = res;
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenTextures(1, &m_tex_ref);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, ref_w, ref_h, layers);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		m_repl_w = w; m_repl_h = h; m_ref_w = ref_w; m_ref_h = ref_h;
 		return glGetError() == 0;
 	}
 
-	void upload_replacement(int layer, const uint8_t *rgba) override
+	void upload_replacement(int layer, const uint8_t *data) override
 	{
-		CallPhase ph("replace", layer, (long long)m_repl_res * m_repl_res * (m_repl_bc7 ? 1 : 4));
+		CallPhase ph("replace", layer, (long long)m_repl_w * m_repl_h * (m_repl_bc7 ? 1 : 4));
 		GpuScope gq(*this, GpuUpload);
-		if (!m_tex_repl || m_repl_res <= 0) return;
+		if (!m_tex_repl || m_repl_w <= 0) return;
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		if (m_repl_bc7) glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_res, m_repl_res, 1, GL_COMPRESSED_RGBA_BPTC_UNORM, m_repl_res * m_repl_res, rgba);
-		else glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_res, m_repl_res, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+		if (m_repl_bc7) glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_w, m_repl_h, 1, GL_COMPRESSED_RGBA_BPTC_UNORM, m_repl_w * m_repl_h, data);
+		else glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_repl_w, m_repl_h, 1, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	}
+
+	void upload_reference(int layer, const uint8_t *rgba) override
+	{
+		CallPhase ph("reference", layer, (long long)m_ref_w * m_ref_h * 4);
+		GpuScope gq(*this, GpuUpload);
+		if (!m_tex_ref || m_ref_w <= 0) return;
+		glActiveTexture(GL_TEXTURE0 + 4);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, m_ref_w, m_ref_h, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 	}
 
 	void upload_texture_rows(const uint8_t *ram, int first, int last) override
@@ -432,6 +449,8 @@ public:
 		glBindTexture(GL_TEXTURE_2D, m_tex_pal);
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		glActiveTexture(GL_TEXTURE0 + 4);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
 		glActiveTexture(GL_TEXTURE0);
 		// the quads' places in the order: as announced (occlude), or the next ones
 		const int p = page & 1;
@@ -824,6 +843,14 @@ private:
 			glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, 1, 1, 1);
 			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			for (GLuint *t : {&m_tex_ref})
+			{
+				glGenTextures(1, t);
+				glBindTexture(GL_TEXTURE_2D_ARRAY, *t);
+				glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, 1, 1, 1);
+				glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+				glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			}
 		}
 
 		glGenVertexArrays(1, &m_vao_empty);
@@ -914,8 +941,8 @@ private:
 	}
 
 	int m_ovl_off[3] = {0, 0, 0};
-	GLuint m_tex_repl = 0;
-	int m_repl_res = 0;
+	GLuint m_tex_repl = 0, m_tex_ref = 0;
+	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0;
 	bool m_repl_bc7 = false;
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
 	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 8); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }

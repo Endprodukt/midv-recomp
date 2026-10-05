@@ -115,6 +115,7 @@ layout(BIND(0)) uniform usampler2D u_tex;    // 256 x 16384, R8UI texture RAM
 layout(BIND(1)) uniform sampler2D u_pal;     // 256 x 128, RGBA8 palette (32768 entries)
 layout(BIND(2)) uniform sampler2DArray u_repl; // replacement pictures, packed into layers (see the replacement branch below)
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
+layout(BIND(4)) uniform sampler2DArray u_ref;  // the colours the replacement pictures were made with, one texel each (alpha 0: no picture)
 
 layout(location = 0) out vec4 o_color;
 // the depth test (is the pixel under a large opaque quad drawn later? see the backends' occlude) comes before the
@@ -222,19 +223,42 @@ void main()
 
 	if (f_misc.w != 0u)
 	{
-		// a replacement picture holds this polygon's texels: f_misc.w = its layer + 1, its origin in the layer (units of 16
-		// pixels) and its first strip column (see GpuQuad::edge); the high half of f_misc.z is its first strip row and the
-		// pack's scale (pixels per texel, as a power of two). The layers are an atlas: many pictures in each.
+		// A replacement picture holds this polygon's texels: f_misc.w = the atlas layer + 1 and the row offset of the
+		// picture's run (see GpuQuad::edge), the top bits of f_misc.z the pack's scale. The layers are laid out like the
+		// strip: atlas texel (x, y) = strip texel (x, row + dy).
+		int layer = int(f_misc.w & 0xffu) - 1;
+		int dy = int((f_misc.w >> 8) & 0x7fffu) - 16384;
 		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
-		float c0 = float((f_misc.w >> 22) & 0xffu), r0 = float((f_misc.z >> 16) & 0x3fffu);
-		vec2 org = vec2(float((f_misc.w >> 6) & 0xffu), float((f_misc.w >> 14) & 0xffu)) * 16.0;
-		vec2 at = org + vec2(uv.x - c0, ry - r0) * float(1u << (f_misc.z >> 30));
-		vec4 rc = texture(u_repl, vec3(at / float(textureSize(u_repl, 0).x), float((f_misc.w & 0x3fu) - 1u)));
+		vec4 rc = texture(u_repl, vec3(uv.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)));
 		if (mode != 0u && rc.a < 0.5) discard;
-		// a texture used as a mask takes the polygon's colour; the replacement gives the shape only
-		// Drawn without the key, texel 0 is seen in the palette's colour for it (the black panel behind the checkpoint's
-		// digits). The exported picture is see-through there - with the neighbours' colour underneath, for the upscaler.
-		o_color = vec4(mode == 0xc00u ? palette(pix + (flags & 0xffu)) : mode == 0u ? mix(palette(pix), rc.rgb, rc.a) : rc.rgb, 1.0);
+		if (mode == 0xc00u) { o_color = vec4(palette(pix + (flags & 0xffu)), 1.0); return; }   // a mask: the shape only, in the polygon's colour
+		// The palette in use may give the texels other colours than the picture was made with (a palette animation such as
+		// the tachometer's gradient, a fade, another car colour): the difference, filtered over the four texels around the
+		// point as the picture itself is, is added. With the exported palette it is exactly zero.
+		vec2 st = uv - 0.5;
+		ivec2 i0 = ivec2(floor(st));
+		vec2 f = st - vec2(i0);
+		vec3 dcur = vec3(0.0), dref = vec3(0.0);
+		float aw = 0.0;
+		for (int k = 0; k < 4; k++)
+		{
+			int dx = k & 1, dyy = k >> 1;
+			float w = (dx == 1 ? f.x : 1.0 - f.x) * (dyy == 1 ? f.y : 1.0 - f.y);
+			int lin = int(base) * 256 + ((i0.y + dyy) & 255) * 256 + i0.x + dx;
+			if (lin < 0 || lin >= 4194304) continue;
+			uint t = texelFetch(u_tex, ivec2(lin & 255, lin >> 8), 0).r;
+			if (mode != 0u && t == 0u) continue;
+			vec4 ref = texelFetch(u_ref, ivec3(lin & 255, clamp((lin >> 8) + dy, 0, 1023), layer), 0);
+			if (ref.a < 0.5) continue;
+			dcur += palette(pix + t) * w;
+			dref += ref.rgb * w;
+			aw += w;
+		}
+		vec3 col = rc.rgb + (aw > 0.0 ? (dcur - dref) / aw : vec3(0.0));
+		// drawn without the key, texel 0 shows the palette's colour for it (the black panel behind the checkpoint's digits);
+		// the picture is see-through there
+		if (mode == 0u) col = mix(palette(pix + texel(base, int(floor(uv.x)), int(floor(uv.y)))), col, rc.a);
+		o_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 		return;
 	}
 

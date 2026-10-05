@@ -967,8 +967,12 @@ void MidVUnit::dma_trigger()
 		m_dma_data_index = 0;
 		return;
 	}
-	if (texrepl.active() && (q.dma[0] & 0x300) == 0x100 && (q.dma[0] & 0xc00) != 0x400)   // texture export without a GPU (headless)
-		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, nullptr);
+	if (texrepl.active() && (q.dma[0] & 0x300) == 0x100 && (q.dma[0] & 0xc00) != 0x400)
+	{   // texture export without a GPU (headless); with a pack loaded there: how many polygons it would replace (stat_hit / stat_miss)
+		GpuQuad g{};
+		g.texbase = q.dma[14];
+		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, texrepl.layers() > 0 ? &g : nullptr);
+	}
 	if (texrepl.exporting() && m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi) export_panorama(q);
 	if (!skip_raster)
 		draw_quad(q);
@@ -1930,8 +1934,12 @@ void MidVUnit::gpu_sync_state()
 	if (m_repl_pending)
 	{
 		m_repl_pending = false;
-		if (m_gpu->init_replacements(texrepl.resolution(), texrepl.layers(), texrepl.bc7()))
-			for (int i = 0; i < texrepl.layers(); i++) m_gpu->upload_replacement(i, texrepl.layer_rgba(i).data());
+		if (m_gpu->init_replacements(texrepl.hd_w(), texrepl.hd_h(), texrepl.layers(), true, TexRepl::ref_w(), TexRepl::ref_h()))
+			for (int i = 0; i < texrepl.layers(); i++)
+			{
+				m_gpu->upload_replacement(i, texrepl.layer_hd(i).data());
+				m_gpu->upload_reference(i, texrepl.layer_ref(i).data());
+			}
 		texrepl.release_layers();
 	}
 	if (m_pal_hi >= 0)

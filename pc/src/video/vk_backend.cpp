@@ -231,7 +231,7 @@ public:
 		vkDeviceWaitIdle(m_dev);
 		destroy_swapchain();
 		destroy_pages();
-		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl}) destroy_img(*i);
+		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref}) destroy_img(*i);
 		for (Buf *b : {&m_instbuf, &m_stage, &m_ubo}) destroy_buf(*b);
 		vkDestroySampler(m_dev, m_samp_nearest, nullptr);
 		vkDestroySampler(m_dev, m_samp_rep, nullptr);
@@ -289,52 +289,52 @@ public:
 		copy_rows_to_image(m_tex_pal, argb + r0 * 256, 256 * 4, 256, r0, r1 - r0 + 1);
 	}
 
-	bool init_replacements(int res, int layers, bool bc7) override
+	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h) override
 	{
 		submit_wait();
 		vkDeviceWaitIdle(m_dev);
-		destroy_img(m_repl);
+		destroy_img(m_repl); destroy_img(m_ref);
 		std::string err;
 		m_repl_bc7 = bc7;
-		if ((bc7 && !m_has_bc) || !make_array_image(m_repl, res, res, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM))
+		if ((bc7 && !m_has_bc) || !make_array_image(m_repl, w, h, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM) ||
+		    !make_array_image(m_ref, ref_w, ref_h, layers, err))
 		{
-			destroy_img(m_repl);
-			make_array_image(m_repl, 1, 1, 1, err); m_repl_res = 0; m_repl_bc7 = false;
+			destroy_img(m_repl); destroy_img(m_ref);
+			make_array_image(m_repl, 1, 1, 1, err); make_array_image(m_ref, 1, 1, 1, err);
+			m_repl_w = m_repl_h = m_ref_w = m_ref_h = 0; m_repl_bc7 = false;
 		}
-		else m_repl_res = res;
+		else { m_repl_w = w; m_repl_h = h; m_ref_w = ref_w; m_ref_h = ref_h; }
 		begin_cb();
+		for (Img *im : {&m_repl, &m_ref})
 		{
 			VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 			b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			b.image = m_repl.img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(m_repl_res ? layers : 1)};
+			b.image = im->img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(m_repl_w ? layers : 1)};
 			vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 		}
 		submit_wait();
 		rewrite_sets();
-		return m_repl_res > 0;
+		return m_repl_w > 0;
 	}
 
-	void upload_replacement(int layer, const uint8_t *data) override
+	// one layer of an array image through the staging buffer, in bands that fit it (a layer of 1024 x 4096 RGBA8 is half a
+	// slot's share of it); `row` = bytes per row of pixels: RGBA8 four per pixel, BC7 sixteen per block of 4 x 4, i.e. one
+	void upload_layer(Img &im, int w, int h, size_t row, int layer, const uint8_t *data)
 	{
-		// bytes per row of pixels: RGBA8 four per pixel; BC7 sixteen per block of 4 x 4, i.e. one per pixel
-		const size_t row = size_t(m_repl_res) * (m_repl_bc7 ? 1 : 4);
-		CallPhase ph("replace", layer, (long long)(row * size_t(m_repl_res)));
-		if (m_repl_res <= 0) return;
 		begin_cb();
 		VkImageSubresourceRange rg{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, uint32_t(layer), 1};
 		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.image = m_repl.img; b.subresourceRange = rg;
+		b.image = im.img; b.subresourceRange = rg;
 		b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-		// in bands that fit the staging buffer (a layer of 4096 x 4096 RGBA8 is twice a slot's share of it)
-		const int band = std::max(4, int(std::min<size_t>(size_t(m_repl_res), (STAGE_BYTES / 2) / row)) & ~3);
-		for (int y = 0; y < m_repl_res; y += band)
+		const int band = std::max(4, int(std::min<size_t>(size_t(h), (STAGE_BYTES / 2) / row)) & ~3);
+		for (int y = 0; y < h; y += band)
 		{
-			const int rows = std::min(band, m_repl_res - y);
+			const int rows = std::min(band, h - y);
 			const size_t bytes = row * size_t(rows);
 			if (m_stage_off + bytes > m_stage_end)
 			{   // (the image stays in the transfer layout across the submit)
@@ -345,13 +345,28 @@ public:
 			c.bufferOffset = m_stage_off;
 			c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(layer), 1};
 			c.imageOffset = {0, y, 0};
-			c.imageExtent = {uint32_t(m_repl_res), uint32_t(rows), 1};
-			vkCmdCopyBufferToImage(m_cb, m_stage.buf, m_repl.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+			c.imageExtent = {uint32_t(w), uint32_t(rows), 1};
+			vkCmdCopyBufferToImage(m_cb, m_stage.buf, im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 			m_stage_off += (bytes + 255) & ~size_t(255);
 		}
 		b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+	}
+
+	void upload_replacement(int layer, const uint8_t *data) override
+	{
+		const size_t row = size_t(m_repl_w) * (m_repl_bc7 ? 1 : 4);
+		CallPhase ph("replace", layer, (long long)(row * size_t(m_repl_h)));
+		if (m_repl_w <= 0) return;
+		upload_layer(m_repl, m_repl_w, m_repl_h, row, layer, data);
+	}
+
+	void upload_reference(int layer, const uint8_t *rgba) override
+	{
+		CallPhase ph("reference", layer, (long long)m_ref_w * m_ref_h * 4);
+		if (m_ref_w <= 0) return;
+		upload_layer(m_ref, m_ref_w, m_ref_h, size_t(m_ref_w) * 4, layer, rgba);
 	}
 
 	void upload_texture_rows(const uint8_t *ram, int first, int last) override
@@ -983,9 +998,10 @@ private:
 		if (!make_image(m_tex_ram, 256, 16384, VK_FORMAT_R8_UINT, u, err)) return false;
 		if (!make_image(m_tex_pal, 256, 128, VK_FORMAT_B8G8R8A8_UNORM, u, err)) return false;
 		if (!make_image(m_tex_ovl, 512, 512, VK_FORMAT_R16_UINT, u, err)) return false;
-		if (!make_array_image(m_repl, 1, 1, 1, err)) return false;   // placeholder until a replacement pack is loaded
+		if (!make_array_image(m_repl, 1, 1, 1, err)) return false;   // placeholders until a replacement pack is loaded
+		if (!make_array_image(m_ref, 1, 1, 1, err)) return false;
 		begin_cb();
-		for (Img *im : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl})
+		for (Img *im : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref})
 			barrier(im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
 		submit_wait();
@@ -1001,8 +1017,7 @@ private:
 		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_nearest), "sampler");
 		si.magFilter = si.minFilter = VK_FILTER_LINEAR;
 		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_linear), "sampler");
-		si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_rep), "sampler");
+		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_rep), "sampler");   // (linear, clamped: the atlas of a texture pack)
 		return true;
 	}
 
@@ -1086,19 +1101,20 @@ private:
 
 	bool create_descriptors(std::string &err)
 	{
-		VkDescriptorSetLayoutBinding b[4]{};
+		VkDescriptorSetLayoutBinding b[5]{};
 		b[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[2] = {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[3] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+		b[4] = {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-		li.bindingCount = 4; li.pBindings = b;
+		li.bindingCount = 5; li.pBindings = b;
 		VKCHECK(vkCreateDescriptorSetLayout(m_dev, &li, nullptr, &m_dsl), "descriptor set layout");
 		VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 		pli.setLayoutCount = 1; pli.pSetLayouts = &m_dsl;
 		VKCHECK(vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_pl), "pipeline layout");
 
-		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 24}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 6}};
+		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 30}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 6}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 		pi.maxSets = 6; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
 		VKCHECK(vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_dpool), "descriptor pool");
@@ -1120,13 +1136,15 @@ private:
 		VkDescriptorImageInfo i1{s1, v1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 		VkDescriptorBufferInfo bi{m_ubo.buf, 0, sizeof(Params)};
 		VkDescriptorImageInfo i2{m_samp_rep, m_repl.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-		VkWriteDescriptorSet w[4]{};
-		for (int i = 0; i < 4; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].descriptorCount = 1; }
+		VkDescriptorImageInfo i3{m_samp_nearest, m_ref.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+		VkWriteDescriptorSet w[5]{};
+		for (int i = 0; i < 5; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].descriptorCount = 1; }
 		w[0].dstBinding = 0; w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[0].pImageInfo = &i0;
 		w[1].dstBinding = 1; w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[1].pImageInfo = &i1;
 		w[2].dstBinding = 3; w[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[2].pBufferInfo = &bi;
 		w[3].dstBinding = 2; w[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[3].pImageInfo = &i2;
-		vkUpdateDescriptorSets(m_dev, 4, w, 0, nullptr);
+		w[4].dstBinding = 4; w[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[4].pImageInfo = &i3;
+		vkUpdateDescriptorSets(m_dev, 5, w, 0, nullptr);
 	}
 
 	void rewrite_sets()
@@ -1404,9 +1422,9 @@ private:
 
 	Buf m_instbuf, m_stage, m_ubo;
 	size_t m_instbuf_off = 0, m_stage_off = 0, m_ubo_off = 0;
-	Img m_tex_ram, m_tex_pal, m_tex_ovl, m_repl;
+	Img m_tex_ram, m_tex_pal, m_tex_ovl, m_repl, m_ref;
 	VkSampler m_samp_rep = VK_NULL_HANDLE;
-	int m_repl_res = 0;
+	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0;
 	bool m_repl_bc7 = false, m_has_bc = false;
 	Img m_page[2], m_depth[2], m_disp;
 	static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;

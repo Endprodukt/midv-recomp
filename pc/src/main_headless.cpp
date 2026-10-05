@@ -86,7 +86,7 @@ int main(int argc, char **argv)
 	if (const char *ex = getenv("EXPORT")) { TexRepl::Config tc; tc.dump = true; tc.dump_dir = ex; tc.variants = getenv("EXPORTVAR") != nullptr; m.texrepl.configure(tc); }
 	if (const char *rp = getenv("REPLACE"))
 	{   // load timing of a replacement pack
-		TexRepl::Config tc; tc.replace = true; tc.repl_dir = rp; if (const char *mb = getenv("REPLACEMB")) tc.budget_mb = atoi(mb); m.texrepl.configure(tc);
+		TexRepl::Config tc; tc.replace = true; tc.repl_dir = rp; m.texrepl.m_log_misses = getenv("REPLMISS") != nullptr; if (const char *mb = getenv("REPLACEMB")) tc.budget_mb = atoi(mb); m.texrepl.configure(tc);
 		std::string log; const auto t0 = std::chrono::steady_clock::now();
 		m.texrepl.load(log);
 		fprintf(stderr, "REPLACE load %.0f ms: %s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), log.c_str());
@@ -603,6 +603,7 @@ int main(int argc, char **argv)
 			}
 		}
 		if (const char *tl = getenv("TELEMLOG")) { Telemetry t; if (m.read_telemetry(t) && f % atoi(tl) == 0) fprintf(stderr, "T %d spd=%.2f skid=%.2f thr=%.2f brk=%.2f turn=%.3f trac=%.2f rpm=%.1f yv=%.3f xm=%.3f zm=%.3f xl=%.3f zl=%.3f d2c=%.1f road=%d onroad=%d bump=%d spin=%d air=%d/%d gear=%d yv0=%.2f dy0=%.2f poly=%d\n", f, t.speed, t.skid, t.throttle, t.brake, t.turn, t.traction, t.rpm, t.y_vel, t.x_mom, t.z_mom, t.x_lean, t.z_lean, t.dist_to_center, (int)t.road_friction, t.onroad, t.bump, t.spin, t.air_front, t.air_rear, t.gear, t.susp_yv[0], t.susp_dy[0], t.road_poly[0]); }
+		if (getenv("REPLACE") && f % 600 == 0 && f) { fprintf(stderr, "REPL f%d replaced %llu of %llu textured polygons%c", f, (unsigned long long)m.texrepl.stat_hit, (unsigned long long)(m.texrepl.stat_hit + m.texrepl.stat_miss), 10); m.texrepl.stat_hit = m.texrepl.stat_miss = 0; }
 		if (f % 60 == 0) fprintf(stderr, "frame %d free=%d mode=%X pc=%06X quads=%llu vis=%dx%d\n", f, m.free_objects(), m.ram_word(0xC8F5) | (m.ram_word(0xE49C) << 16), m.cpu_pc(), (unsigned long long)m.quads_last_frame, m.screen_w(), m.screen_h());
 	}
 	if (const uint64_t *h = m.cpu_hits()) { std::vector<std::pair<uint64_t, int>> v; uint64_t tot = 0; for (int i = 0; i < 2048; i++) { v.push_back({h[i], i}); tot += h[i]; } std::sort(v.rbegin(), v.rend()); fprintf(stderr, "OPS total %llu%c", (unsigned long long)tot, 10); for (int i = 0; i < 2048 && v[i].first > 0; i++) fprintf(stderr, "OP %03X %llu (%.1f%%)%c", v[i].second, (unsigned long long)v[i].first, 100.0 * v[i].first / double(tot), 10); }

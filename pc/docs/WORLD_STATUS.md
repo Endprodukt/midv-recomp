@@ -111,6 +111,11 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Texture packs: everything replaced** (5 October, evening). The replacement is chosen by the texels alone and the
+  palette in use is applied as a per-texel colour difference on the HD picture (tachometer, engines, fades, car colours
+  animate as the original); the atlas is laid out like the strip, with a 4-texel tolerance at the pictures' edges; the
+  export writes a picture that never rests after 10 seconds (the tunnel). Both games exported again from scratch.
+  Headless: all 14 World tracks 100.0 % of the textured polygons replaced, USA 99.99 %. See `TEXTURES.md`.
 - **Option "Full detail at any distance"** (`no_lod` in `[video]`, launcher: Video; off by default; both games;
   5 October). World has three switches by distance, all in the object loop: the cars' cruder models beyond 10000 and
   15000 (2.4: 94..9B), the rigid reading of a far car (4B9), and - what one sees - a cruder polygon list for the road's
