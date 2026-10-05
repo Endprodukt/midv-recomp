@@ -95,6 +95,7 @@ int main(int argc, char **argv)
 	if (const char *oc = getenv("OC")) m.cpu_overclock = atoi(oc);
 	if (getenv("NOGARAGEFIX") || getenv("BLITNS")) m.rom_patches.world_garage_timeout = false;
 	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
+	if (getenv("NOSELHOLD")) m.world_hold_track_textures = false;   // the track's textures written over the selection screens' sheet, as loaded
 	if (getenv("ROUTINES")) m.debug_routines = true;
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;

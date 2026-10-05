@@ -111,6 +111,16 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **"Choose transmission" garbled, second cause** (5 October; Germany, England, France, Italy, at any draw distance and
+  with or without a texture pack). The clock rule of the entry below was only half of it: these four tracks have so many
+  textures that the end of their set lies on the selection screens' sheet (strip rows 14654 to about 14800: the title
+  and the top of both signs), and the game loads the track in the background from the moment the race is picked: 185
+  vblanks later the sheet was overwritten, at the normal clock. Counting the board's drawing time in the menus moves that
+  to 380 to 475 vblanks, still inside the screen's ten seconds; whether the board shows it is not known. While the selection
+  is on (mode 3), a word of the strip that was written since the selection began is no longer overwritten: the second
+  write is held and done when the selection ends, before the track is drawn (`MidVUnit::sel_hold`; `NOSELHOLD=1` in the
+  headless program switches it off). Checked: eleven wheel positions (all races reachable by the wheel) through the full
+  countdown, the garage and the start of the race, at 400 %; Germany in the game with the pack on the GPU.
 - **Texture packs in BC7** (5 October). `replace/pack.ctp`, built by `tools/texpack/mkpack.py`: a quarter of the graphics memory
   (World 3.1 GB -> 784 MB, USA 1.2 GB -> 288 MB), half the disk space, no decoding. Both games are exported whole and
   upscaled 4x (World 808 pictures, USA 423). With a pack the car's shadow was missing (fixed). See `TEXTURES.md`.

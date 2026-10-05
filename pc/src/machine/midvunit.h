@@ -133,6 +133,7 @@ public:
 	int dbg_cpu_div = 1;                   // diagnostics (headless CPUDIV): the main CPU gets one n-th of its instructions
 	int cpu_overclock = 1;                 // 1..4: more main CPU instructions per emulated time (the game's heavy frames finish sooner)
 	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU
+	bool world_hold_track_textures = true; // World: see sel_hold in midvunit.cpp
 	int clock_q4() const { return m_oc_q4; }
 	// 0: the machine as it is. 1: a game frame that would miss the vblank it is due at gets the instructions it still needs
 	// (catch_up); frames that are in time run exactly as with 0. 2: the same before every vblank (the first version, kept for
@@ -350,6 +351,12 @@ private:
 	float m_text_shift = 0;                // ...and this is where its letters go (page pixels added to the game's x)
 	static constexpr int kHudTop = 110, kHudBottom = 290;   // rows of the HUD's top and bottom bands (the middle stays centred)
 	uint64_t m_tex_gen = 1;                 // bumped on every texture RAM write
+	// World's selection screens against the track's textures (sel_hold)
+	bool m_sel_on = false;
+	std::vector<uint8_t> m_sel_written;                       // per texture word: written since the selection began
+	std::vector<std::pair<uint32_t, uint16_t>> m_sel_held;    // (texel offset, word) held back, in the order written
+	bool sel_hold(size_t o, uint32_t data);
+	void sel_release();
 	bool m_repl_pending = false;
 	int m_wide = 0;                        // widescreen: extra page pixels on each side (quads are shifted by this)
 	uint32_t m_cpu_page_writes[2] = {};    // video RAM words the CPU wrote per page since the last vblank (CPU-drawn screens)

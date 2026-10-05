@@ -649,6 +649,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 	{
 		stat_tex_writes++;
 		size_t o = size_t(addr - 0xa00000) * 2;
+		if (m_world && world_hold_track_textures && sel_hold(o, data)) return;
 		if (m_gpu)
 		{
 			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
@@ -971,6 +972,48 @@ void MidVUnit::dma_trigger()
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
+}
+
+// Cruis'n World loads the selection screens' sheet (race tiles, "choose transmission" and its two signs, the garage) into
+// the top of the texture strip when the selection begins, and starts to load the chosen track's textures from the bottom
+// of the strip as soon as the race is picked, in the background. The sets of Germany, England, France and Italy are so
+// large that their end runs into the sheet: 185 vblanks after the pick, title and signs of the transmission screen showed
+// pieces of the track (at any draw distance and clock; with the drawing time of the board counted in the menus as well it
+// happens 200 to 300 vblanks later, still inside that screen's ten seconds - whether the board shows it is not known).
+// While the selection is on (mode 3), a word of the strip that was already written since the selection began is therefore
+// not overwritten: the second write is held back and done when the selection ends (the car leaves for the garage door,
+// mode 4), before anything of the track is drawn. Returns true when the write was held.
+bool MidVUnit::sel_hold(size_t o, uint32_t data)
+{
+	const uint32_t fa = world_flags_addr();
+	const bool sel = fa && m_ram0[fa - 1] == 3;
+	if (sel != m_sel_on)
+	{
+		if (sel) m_sel_written.assign(m_textureram.size() / 2, 0);
+		else sel_release();
+		m_sel_on = sel;
+	}
+	if (!sel) return false;
+	uint8_t &w = m_sel_written[o >> 1];
+	if (w) { m_sel_held.emplace_back(uint32_t(o), uint16_t(data)); return true; }
+	w = 1;
+	return false;
+}
+
+void MidVUnit::sel_release()
+{
+	if (m_sel_held.empty()) return;
+	if (m_gpu && (!m_gq.empty() || !m_gs.empty())) gpu_flush_quads();
+	for (const auto &h : m_sel_held)
+	{
+		m_textureram[h.first] = uint8_t(h.second);
+		m_textureram[h.first + 1] = uint8_t(h.second >> 8);
+		const int row = int(h.first >> 8);
+		m_tex_lo = std::min(m_tex_lo, row);
+		m_tex_hi = std::max(m_tex_hi, row);
+	}
+	m_sel_held.clear();
+	m_tex_gen++;
 }
 
 // The time the board needs to draw.
@@ -1681,6 +1724,8 @@ bool MidVUnit::run_frame()
 			}
 			m_gpu->latch(m_present_page, m_vis_h);
 		}
+		if (m_vpos == m_vis_h && m_sel_on)
+			if (const uint32_t fa = world_flags_addr(); !fa || m_ram0[fa - 1] != 3) { sel_release(); m_sel_on = false; }   // (no texture write may follow the end of the selection)
 		if (m_vpos == m_vis_h && texrepl.active()) texrepl.tick(m_textureram.data(), m_palette_rgb.data());
 		if (m_vpos == m_vis_h && !m_gpu)
 		{
