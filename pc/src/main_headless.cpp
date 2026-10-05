@@ -98,7 +98,7 @@ int main(int argc, char **argv)
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
 	if (m.is_world()) m.steady_cadence = 0;   // (USA's cadence code reads USA addresses)
-	m.fixed_clock = true;   // test runs repeat exactly
+	m.fixed_clock = getenv("REALCLOCK") == nullptr;   // test runs repeat exactly (REALCLOCK=1: the host's time, as in the game)
 	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
 	if (getenv("JIT")) m.cpu_debug().jit_native = atoi(getenv("JIT")) != 2;    // JIT=2: calls of the handlers only
 	static std::vector<uint64_t> dcs_hist;

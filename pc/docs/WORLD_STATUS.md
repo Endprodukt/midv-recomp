@@ -102,6 +102,15 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   "The same for Vulkan".
 - **Systematic pass (4 October, evening)**: baseline of both games measured (PERFORMANCE.md, last chapter); the fast
   boot no longer feeds the GPU (Vulkan boot 1.78 -> 1.37 s); the rest documented, not changed.
+- **"Choose transmission" garbled at a draw distance above 100 %** (title and both signs showed a wall texture; reported
+  several times, never reproduced until the wheel was turned in the race selection). Cause: with a longer draw distance
+  the CPU clock is raised (x3 at 400 %), and for World that applied to the whole run. The game begins to load the chosen
+  track's textures in the background as soon as the race is picked; at three times the clock it got so far during the
+  transmission screen that it wrote over that screen's own sheet (strip rows 14654..). Only with a race other than the
+  ones at the ends of the wheel's travel - which is why every scripted run, with the wheel at rest, was right. The clock
+  is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
+  Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
+  of that session contains the wrong sheet with the same hash the test produced.
 - **Texture export rebuilt**: one file per picture (its own size, its palette), `pictures.txt` says where it sits, and
   the replacement is chosen by place and palette; both games. See docs/TEXTURES.md.
 
@@ -121,12 +130,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 | Stutter when the initials roller comes down and when the next tour stage starts | Found in a `--perf` recording of the user (fullscreen, 8x, 21:9): the polygon pass took 20 to 23 ms there. The graphics card clocks down at our small load, and these scenes shaded several pages of hidden and unseen pixels. The OpenGL backend now shades only what is seen (PERFORMANCE.md, last chapter): initials and logo at most 8 ms in the test run. Still up to 20 ms: the first pictures of the countdown over the new track. To be confirmed by the user. |
 | A dark dot in Hawaii's sky | One texel at game x = 336 in a frame at 8x although the sky clean-up is on; not looked into. |
 | World: wide / 4:3 changes | Wide in mode 4 with the countdown or race flag, in demo races, and at the finish (mode 5, flag 2) as long as the race scene is drawn, as in USA; 4:3 once the tour map is open (the game then draws the map alone; the sign is the backdrop routine, `m_bd_frame`). The HUD stays at the edges through the finish. The result texts slide in from the page edges while the map unfolds and stand in the map afterwards. |
-| Transmission selection: garbled graphics; picture jumped sideways | Seen by the user at 400 % before the scrambler was found; both fit random writes into game state. Not reproduced in scripted runs. To be confirmed by the user with the current build. |
-| Sky clean-up | Applies when a sky is first drawn; switching it off takes effect when the textures are loaded again (next race). Only texels darker than all neighbours are touched: a wrong bright texel would stay. |
-| Endurance at 400 % + 21:9 | All 14 tracks driven by the autopilot for 14,000 frames each: no reset, at least 3,880 free objects during every race, the same finish piece as at 100 % (Mexico and New York: the autopilot ran out of time, at either setting). The loader's 16-entry section ring holds at most 6 entries at 400 % (2 at 100 %). The autopilot is not a player: wrecks, the world tour and link play are untested. |
-| Force feedback | Software comparison only; the feel on the wheel has to be judged by the user. Object and car hit classification unverified beyond "events arrive". |
-| HUD hacks in `MidVUnit::dma_trigger` | Two World-only rules drop / move quads of the gear display by matching raw DMA words. To be replaced once the cause is known (possibly also the scrambler). |
-| Vulkan: 2D scenes 0.4-1 ms slower in the frame timer | At a level of 1-2 ms, after the GPU measures were ported; not the depth test and not the occluders (switched off: the same). Not visible; see PERFORMANCE.md. |
 | Texture packs | One GPU layer per picture (1 GB budget: 256 pictures at 1024 px); during palette fades the original shows. See docs/TEXTURES.md. |
 | World 1.3 | No attract text fix, no wall hit hook (patterns differ). |
 
@@ -150,6 +153,11 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 - GUI: `"Cruis'n World.exe" --autoplay --shot f.png --shot-frames A --shot-seq N --shot-step S` saves the internal picture
   (the whole wide page, without the 4:3 mask of the menus); `--autopilot --track <0..13>` drives a chosen track (2.4)
 - MAME only as a second opinion (`mame -video none -autoboot_script x.lua`); the cabinet is the reference.
+
+- `REALCLOCK=1`: the host's time instead of the fixed one (the game seeds its random numbers from the clock; the game
+  itself always runs this way). `--axis w@<frame>=<0..255>` turns the wheel: needed to pick another race than the default.
+- `EXPORT=<folder>` (+ `EXPORTVAR=1`): the texture export without a GPU, at full speed; the files and `pictures.txt` are
+  the game's.
 
 ## Next
 

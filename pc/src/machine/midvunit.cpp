@@ -369,9 +369,17 @@ void MidVUnit::update_clock()
 		}
 	}
 	// World with a longer draw distance: more road and scenery per picture than the board's CPU can do in its two vblanks
-	// (England at 400 %: the race clock ran a third slower). The same headroom as USA gets, for the whole run: World's
-	// race state is not read here.
-	if (m_world && auto_overclock && dd > 100) q = std::max(q, dd >= 300 ? 12 : 8);
+	// (England at 400 %: the race clock ran a third slower). The same headroom as USA gets - while a race scene is on:
+	// the race, the attract mode's demo and the finish (modes 4, 2 and 5). Not in the selection screens (mode 3): the game
+	// begins to load the chosen track's textures in the background as soon as the race is picked, and at three times the
+	// clock it got so far before the transmission was chosen that it had written over that screen's own sheet (title and
+	// both signs showed a wall of the chosen track; with any race but the two at the ends of the wheel's travel).
+	if (m_world && auto_overclock && dd > 100)
+		if (const uint32_t fa = world_flags_addr())
+		{
+			const uint32_t mode = m_ram0[fa - 1];
+			if (mode == 4 || mode == 2 || mode == 5) q = std::max(q, dd >= 300 ? 12 : 8);
+		}
 	m_oc_q4 = q;
 }
 

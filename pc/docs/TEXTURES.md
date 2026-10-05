@@ -33,7 +33,12 @@ game streams a track's textures in over many frames):
   hash of the palette (0 = the file stands for every palette). The replacement needs this list.
 
 A picture that grows after it was written (more of it came into view) is written again under its new name and the old
-file is removed. Rectangles up to 4 texels apart count as one picture (a font's letters are packed with one empty column
+file is removed. A file whose texels are no longer in the strip stays: the next track has loaded its pictures over that
+place, and both tracks' files are wanted (before 5 October the earlier track's file was deleted there).
+
+See-through texels get the colour of the visible texels next to them, eight texels deep; their alpha stays 0. In the game
+they have whatever colour palette entry 0 holds, and an upscaler that reads them along with the edge leaves a fringe of
+that colour around a cut-out. Rectangles up to 4 texels apart count as one picture (a font's letters are packed with one empty column
 between them). A picture is at most 512 rows (a car's set is taller than one polygon window of 256). Pictures still
 waiting to settle when the game is closed are written at that moment.
 
@@ -43,6 +48,21 @@ replacement then shows that colouring wherever the texels are drawn).
 
 Measured on the first 75 seconds of an autopilot run (attract mode, car choice, race start): Cruis'n World 222 pictures,
 Cruis'n USA 181, about 3.7 million texels each; nothing in the frame time (the PNG encoding runs on its own thread).
+
+## Figures and cars are sheets of parts, and stay that way
+
+A car's file shows its roof, sides, front, rear, a wheel and the interior side by side; a dancer's file shows bodies in
+several poses with arms and lower legs lying next to them. That is not the export cutting pictures apart. These are
+polygon models: the game maps slanted pieces of the sheet onto the limbs (logged for the dancers along Hawaii's road: a
+torso is the quadrilateral (153,9925) (199,9943) (183,10013) (171,10013) of the strip, the hips, thighs and feet are four
+more, and the same legs serve several torsos). There is no assembled picture of such a figure anywhere in the game, and
+none can be made that the replacement could map back: a part is used in several figures, at several angles.
+
+An export that put together what the game draws edge to edge was built and tried on both games (5 October): it found
+nothing but letters of the HUD next to each other. It is not in the code.
+
+For upscaling that means: treat these files like any texture atlas. Upscale the whole sheet, keep its proportions, and do
+not move the parts. The seams between a figure's parts are the model's polygon edges and exist in the original too.
 
 ## Replacement
 

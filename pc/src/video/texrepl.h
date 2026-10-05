@@ -12,7 +12,13 @@
 //             picture for a while and its texels have not changed, it is written as one file of its own size, tex_<hash>.png,
 //             coloured through the palette it was drawn with (texel 0 transparent where the polygons use the texture keyed),
 //             and listed in pictures.txt with its place in the strip. A picture that grows after it was written (more of it
-//             came into view) is written again under its new name and the old file is removed.
+//             came into view) is written again under its new name and the old file is removed. A file whose texels are
+//             no longer in the strip stays: the next track has loaded its own pictures over that place.
+//             Figures (the dancers and flag girls, the crowd) are polygon models like the cars: their sheet holds the
+//             parts - bodies, arms, legs, some shared between figures - and the game maps slanted pieces of it onto
+//             the limbs. There is no assembled picture of such a figure in the game; the sheet is exported as it is.
+//             See-through texels get the colour of the nearest visible ones (their alpha stays 0), so that an upscaler
+//             does not mix the cut-outs' edges with a background colour.
 //             The game draws the same texels with different palettes: a cliff is rock under one and foliage under
 //             another, the road is asphalt or grass, a font is green or white, a car comes in five colours. So a picture
 //             is one region of texels drawn with one palette (variants mode, the default), and the file name depends on
@@ -65,7 +71,7 @@ public:
 
 	// once per frame: writes the pictures nothing was added to for a while. A picture whose texels have changed in the
 	// meantime (the game streams textures in over several frames) waits until they stand still.
-	void tick(const uint8_t *ram, const uint32_t *pal) { if (m_dirty) flush_pending(ram, pal, false); }
+	void tick(const uint8_t *ram, const uint32_t *pal) { m_frame++; if (m_dirty) flush_pending(ram, pal, false); }
 	void flush(const uint8_t *ram, const uint32_t *pal) { flush_pending(ram, pal, true); }
 
 	int dumped() const { return int(m_written); }
@@ -97,12 +103,15 @@ private:
 		uint64_t hash = 0;                // of its texels when last looked at (0: not yet)
 		int age = 0;                      // frames since something was added
 		bool dirty = false;               // added to since it was written
-		std::string file;                 // name it was last written under
+		std::string file;                 // name it was last written under,
+		Rect wr{}; uint64_t whash = 0;    // ...with this rectangle and these texels
+		uint32_t checked = 0;             // the frame in which those texels were last looked for (record)
 	};
+	uint32_t m_frame = 1;
 	std::vector<Picture> m_pics;
 	std::vector<Entry> m_index;           // pictures.txt of the dump folder: earlier sessions and this one
 	bool m_index_loaded = false;
-	void record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen);
+	void record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen, const uint8_t *ram);
 	void flush_pending(const uint8_t *ram, const uint32_t *pal, bool all);
 	void forget_file(const std::string &file);
 	void write_index();

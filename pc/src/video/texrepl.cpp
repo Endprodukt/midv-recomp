@@ -76,6 +76,42 @@ template <class F> void parallel_for(size_t n, F fn)
 }
 
 const char *kIndexName = "pictures.txt";
+
+// The see-through texels of a cut-out take the colour of the visible texels next to them, a few texels deep (their alpha
+// stays 0). In the game they have whatever colour palette entry 0 holds, often a loud one; an upscaler reads them along with
+// the edge and leaves a fringe of that colour around the figure.
+void bleed(std::vector<uint8_t> &rgba, int w, int h)
+{
+	std::vector<uint8_t> known(size_t(w) * h), next;
+	for (size_t i = 0; i < known.size(); i++) known[i] = rgba[i * 4 + 3] != 0;
+	for (int pass = 0; pass < 8; pass++)
+	{
+		next = known;
+		bool any = false;
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				const size_t i = size_t(y) * w + x;
+				if (known[i]) continue;
+				int n = 0, sum[3] = {0, 0, 0};
+				for (int dy = -1; dy <= 1; dy++)
+					for (int dx = -1; dx <= 1; dx++)
+					{
+						const int xx = x + dx, yy = y + dy;
+						if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+						const size_t j = size_t(yy) * w + xx;
+						if (!known[j]) continue;
+						for (int c = 0; c < 3; c++) sum[c] += rgba[j * 4 + c];
+						n++;
+					}
+				if (!n) continue;
+				for (int c = 0; c < 3; c++) rgba[i * 4 + c] = uint8_t(sum[c] / n);
+				next[i] = 1; any = true;
+			}
+		known.swap(next);
+		if (!any) break;
+	}
+}
 }
 
 // Export: PNG encoding (zlib) takes a few milliseconds per picture, too long for the emulation thread (a hitch whenever new
@@ -263,9 +299,19 @@ int TexRepl::load(std::string &log)
 // looked up by the palette in use, so that every colour of a car can have its own file.
 // A picture is at most 512 rows (a car's set of pictures is taller than the 256 rows of one polygon window): a rectangle
 // that would make it taller starts a picture of its own.
-void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen)
+void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen, const uint8_t *ram)
 {
 	const uint64_t key = uint64_t(r.c0) | (uint64_t(r.c1) << 8) | (uint64_t(r.r0) << 16) | (uint64_t(r.r1) << 32);
+	// A picture that was written and whose texels are gone from the strip is another track's (the game has loaded the next
+	// track over it): it is forgotten here - its file stays - and what is drawn at its place now starts a picture of its own.
+	bool gone = false;
+	for (Picture &p : m_pics)
+	{
+		if (p.file.empty() || p.checked == m_frame || p.gen == tex_gen || !touches(p.r, r)) continue;
+		p.checked = m_frame;
+		if (data_hash(ram, p.wr) != p.whash) { p.rects.clear(); p.r = {0, -1, 0, -1}; gone = true; }
+	}
+	if (gone) m_pics.erase(std::remove_if(m_pics.begin(), m_pics.end(), [](const Picture &k) { return k.rects.empty() && k.r.c1 < k.r.c0; }), m_pics.end());
 	std::vector<size_t> around;   // (`near` is a macro of windows.h)
 	for (size_t i = 0; i < m_pics.size(); i++)
 		if ((!m_c.variants || (m_pics[i].pix == pix && m_pics[i].solid == solid)) && touches(m_pics[i].r, r)) around.push_back(i);
@@ -359,6 +405,7 @@ void TexRepl::flush_pending(const uint8_t *ram, const uint32_t *pal, bool all)
 			}
 		p.dirty = false;
 		if (!varied) continue;   // one colour: nothing to upscale
+		if (p.keyed) bleed(rgba, w, hgt);
 		char name[64];
 		std::snprintf(name, sizeof name, "tex_%016llX.png", (unsigned long long)(name_hash ? name_hash : 1));
 		std::error_code ec;
@@ -366,10 +413,12 @@ void TexRepl::flush_pending(const uint8_t *ram, const uint32_t *pal, bool all)
 		if (!m_writer) m_writer = std::make_unique<DumpWriter>();
 		if (p.file != name)
 		{
-			if (!p.file.empty()) forget_file(p.file);   // grown since: the earlier, smaller file goes
-			else m_written++;
+			// grown since: the earlier, smaller file goes - when its texels are still there (otherwise it is another track's)
+			if (!p.file.empty() && data_hash(ram, p.wr) == p.whash) forget_file(p.file);
+			m_written++;
 			p.file = name;
 		}
+		p.wr = p.r; p.whash = h;
 		m_writer->post((fs::path(m_c.dump_dir) / name).string(), w, hgt, std::move(rgba));
 		bool listed = false;
 		for (const Entry &e : m_index) if (e.file == p.file && e.c0 == p.r.c0 && e.r0 == p.r.r0) { listed = true; break; }
@@ -396,7 +445,7 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 	}
 	const Rect r{u0, u1, int(base) + v0, std::min(int(base) + v1, 16383)};
 	if (r.r0 > r.r1) return;
-	if (m_c.dump) record(r, pix, mode == 0xc00 ? int(dma[0] & 0xff) : -1, mode != 0, tex_gen);
+	if (m_c.dump) record(r, pix, mode == 0xc00 ? int(dma[0] & 0xff) : -1, mode != 0, tex_gen, ram);
 	if (!g || m_layers == 0) return;
 
 	// (a palette variant is looked up by the palette in use as well: the key then holds the palette base, and the answer
