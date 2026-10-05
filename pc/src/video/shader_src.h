@@ -231,7 +231,9 @@ void main()
 		vec4 rc = texture(u_repl, vec3((uv.x - c0) / side, (ry - r0) / side, float((f_misc.w & 0xfffu) - 1u)));
 		if (mode != 0u && rc.a < 0.5) discard;
 		// a texture used as a mask takes the polygon's colour; the replacement gives the shape only
-		o_color = vec4(mode == 0xc00u ? palette(pix + (flags & 0xffu)) : rc.rgb, 1.0);
+		// Drawn without the key, texel 0 is seen in the palette's colour for it (the black panel behind the checkpoint's
+		// digits). The exported picture is see-through there - with the neighbours' colour underneath, for the upscaler.
+		o_color = vec4(mode == 0xc00u ? palette(pix + (flags & 0xffu)) : mode == 0u ? mix(palette(pix), rc.rgb, rc.a) : rc.rgb, 1.0);
 		return;
 	}
 

@@ -74,6 +74,26 @@ the palette in use gives them the exported colours; otherwise the original textu
 Checked: the export of a run put straight back as the replacement reproduces the run's pictures (40 pictures at 1x:
 no pixel more than 48/255 off apart from 600 at polygon edges; the rest is the bilinear resampling into the layer).
 
+Drawn without the key (the black panel behind the checkpoint's "CHECK" and digits), a see-through texel of the
+replacement shows the palette's colour for texel 0, as in the original. Until 5 October it showed the neighbours' colour
+that the export puts under see-through texels: a dark red box behind "CHECK", green ones behind the digits.
+
+## Upscaling: what was tried (5 October)
+
+All 17 models of the user's chaiNNer (`D:\Chainner`, portable, own Python with torch) on eight typical sheets, the best
+four as packs in the game (Hawaii, 165 pictures, at 2x so that all fit the memory budget):
+
+- **4xHDcube4**: clean, keeps the picture as it is, round outlines. The safe choice.
+- **4xHDcube4Plus-B**: the same with a little more texture in foliage and stone.
+- **4x-UltraSharpV2**: sharpest, but draws scratches into smooth surfaces (wheel rims, paint). Four times slower.
+- **4x_RealisticRescaler**: redraws (a house front gets other windows, colours shift). Not faithful.
+- Out: the GTAV texture models (mesh pattern in foliage; ONNX runs on the CPU there, 26 s per sheet), AnimeSharp,
+  PixelPerfect, FFHQ (smear), Typescale (noise), the 1x DEPVR models (soften only).
+
+Transparency goes through `4xHDcube-Alpha` apart from the colour: resizing the mask leaves steps of 4 pixels.
+`D:\Chainner\Cruisn Texturen - <model>.chn` does both for a whole folder and keeps the file names (generated; chaiNNer
+says the file was changed outside it, once). A full 4x pack does not fit yet: see limitation 1.
+
 ## Limitations, in order of weight
 
 1. **GPU memory.** Every picture gets a square layer of the pack's finest resolution (the largest picture's larger side,
