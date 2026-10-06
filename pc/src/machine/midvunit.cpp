@@ -2001,7 +2001,7 @@ void MidVUnit::gpu_sync_state()
 	if (m_repl_pending)
 	{
 		m_repl_pending = false;
-		if (m_gpu->init_replacements(texrepl.hd_w(), texrepl.hd_h(), texrepl.layers(), true, TexRepl::ref_w(), TexRepl::ref_h(), texrepl.mips()))
+		if (m_gpu->init_replacements(texrepl.hd_w(), texrepl.hd_h(), texrepl.layers(), true, TexRepl::ref_w(), TexRepl::ref_h(), texture_mipmaps ? texrepl.mips() : 1))
 			for (int i = 0; i < texrepl.layers(); i++)
 			{
 				m_gpu->upload_replacement(i, texrepl.layer_hd(i).data());

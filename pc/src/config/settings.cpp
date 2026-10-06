@@ -236,6 +236,7 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "export_variants", video.export_variants);
 	r.boolean("video", "replace_textures", video.replace_textures);
 	r.integer("video", "texture_pack_mb", video.texture_pack_mb, 64, 4032);
+	r.boolean("video", "texture_mipmaps", video.texture_mipmaps);
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
 	r.boolean("video", "no_lod", video.no_lod);
 	r.boolean("video", "car_depth", video.car_depth);
@@ -363,6 +364,7 @@ bool Settings::save(const std::string &path) const
 	  << "\ninteger_scale = " << b(video.integer_scale) << "\nvsync = " << b(video.vsync) << "\n; one game frame per display refresh: smoothest picture, the game runs at the display's pace (60 Hz: 3.6 % faster than the arcade's 57.9 Hz)\ndisplay_sync = " << b(video.display_sync)
 	  << "\n; aa: 0 off | 1..3 FXAA light/normal/strong (post filter; internal_scale above 1 is supersampling)\naa = " << video.aa << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures)
 	  << "\n; texture_pack_mb: graphics memory for the replacement textures; a pack that needs more is loaded at half its scale\ntexture_pack_mb = " << video.texture_pack_mb
+	  << "\n; texture_mipmaps: replacement textures far away are averaged (smaller levels, 16x anisotropic filter); false = the full level alone, sharper in a still picture, flickering in motion\ntexture_mipmaps = " << b(video.texture_mipmaps)
 	  << "\ntexture_filter = " << b(video.texture_filter) << "\nsmooth_output = " << b(video.smooth_output)
 	  << "\n; the graphics driver may be at most one frame behind the game (false: it queues several, which adds about 35 ms of input lag)\nframe_ahead_limit = " << b(video.frame_ahead_limit)
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)

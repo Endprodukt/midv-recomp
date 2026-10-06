@@ -176,6 +176,11 @@ Cost: a third more graphics memory and file size (World 651 MB / 486 MB on disk,
 With these filters OpenGL and Vulkan no longer give the same picture bit for bit where a pack's texture is shown smaller
 (each driver has its own rounding of the level): of a 4x picture about 500 pixels differ by more than 48/255, all at
 cut-out edges. Without a pack the two are identical as before. A pack file without levels (older) loads as before.
+
+Switch: `texture_mipmaps` in `[video]` (launcher: Video, "Smooth replacement textures in the distance", on by default). Off: only
+the full level is loaded and read point by point where it is drawn smaller - the picture of a pack without levels, bit for
+bit (checked: World, Germany, OpenGL, 8x), and a quarter less graphics memory. It has nothing to do with `no_lod`, which
+is about the games' own models and polygon lists.
 ## Limitations
 
 1. **Pictures the export did not see** keep the original texture: what only shows for a first place or a record, and

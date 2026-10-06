@@ -347,6 +347,11 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Use replacement textures", &v.replace_textures));
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py) in textures/usa/replace or textures/world/replace, the picture's proportions), together with pictures.txt from the export, "
 	     "are drawn instead of the original textures. Takes effect at the next start of the game. See docs/TEXTURES.md.");
+	edited(L, ImGui::Checkbox("Smooth replacement textures in the distance (mipmaps, anisotropic filter)", &v.texture_mipmaps));
+	help("On: where a replacement texture is drawn smaller than it is - far away, or at a flat angle like the road - its texels are averaged "
+	     "(smaller levels of the pack, 16x anisotropic filter): calm in motion. Off: the full texture is read point by point there - grainier "
+	     "and sharper in a still picture, flickering in motion, a quarter less graphics memory. Up close there is no difference. "
+	     "This is not the games' level of detail (models and road), which has its own switch.");
 	if (ImGui::Button("Open texture folder"))
 	{
 		std::string d = exe_relative("textures");

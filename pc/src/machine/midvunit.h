@@ -123,6 +123,8 @@ public:
 	// A car's cut-out parts (wing mirrors) read a rectangle of the sheet that catches the edge of the parts next to them:
 	// dark dots in the air beside the mirror. See MidVUnit::cutout_clip.
 	bool clean_cutouts = false;
+	// A texture pack's smaller levels (mipmaps, with the anisotropic filter). Off: its full level alone, wherever it is drawn.
+	bool texture_mipmaps = true;
 	uint32_t sky_texels_cleaned = 0;
 	bool dbg_sky_log = false; int m_sky_logged = -1;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported

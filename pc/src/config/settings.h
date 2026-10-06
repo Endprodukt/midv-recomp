@@ -32,6 +32,7 @@ struct VideoSettings
 	bool texture_filter = false;              // bilinear texture filtering on the GPU
 	bool export_textures = false;
 	bool export_variants = true;              // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
+	bool texture_mipmaps = true;              // a pack's smaller levels and the anisotropic filter for what is far away (off: the full level alone; flickers in motion)
 	int texture_pack_mb = 2048;               // GPU memory for the replacement textures; a larger pack is loaded at half its scale
 	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists
 	int aa = 0;                               // 0 off, 1..3 FXAA light/normal/strong
