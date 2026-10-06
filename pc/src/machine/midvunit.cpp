@@ -1122,6 +1122,11 @@ void MidVUnit::export_panorama(const VQuad &q)
 	if ((q.dma[0] & 0x300) != 0x100 || !m_bd_step || !m_bd_count || !m_bd_base_addr || m_bd_base_addr >= m_ram0.size()) return;
 	const int base = int(m_ram0[m_bd_base_addr] & 0xffff), k = (int(q.dma[14]) - base) / int(m_bd_step);
 	if (k < 0 || k >= int(m_bd_count) || base + k * int(m_bd_step) != int(q.dma[14])) return;
+	if (dbg_sky_log && base != m_sky_logged)
+	{   // SKYLOG=1 (headless): where a track's sky panorama sits in the strip (tools/texpack/sky_seams.py)
+		m_sky_logged = base;
+		std::fprintf(stderr, "SKY base %d step %u count %u%c", base, m_bd_step, m_bd_count, 10);
+	}
 	VQuad t = q;
 	for (int j = 0; j < int(m_bd_count); j++)
 	{

@@ -112,6 +112,7 @@ int main(int argc, char **argv)
 	if (getenv("JITFLOAT")) m.cpu_debug().jit_float = atoi(getenv("JITFLOAT")) != 0;   // JITFLOAT=0: the floating point routines called, not written out   // JITSTAT=1: how many of the executed instructions are x86 code of their own
 	if (getenv("NOAHEAD")) m.cpu_debug().jit_translate_ahead = false;   // blocks only as the program reaches them
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
+	m.dbg_sky_log = getenv("SKYLOG") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM
 	m.reset();
 	// The C31 return stack is in on-chip RAM, so use the machine memory map.

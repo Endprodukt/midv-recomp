@@ -29,6 +29,10 @@ struct FfbModernConfig
 	float skid = 1.0f;        // tyre rattle at the limit of grip
 	float air = 1.0f;         // the wheel goes light while airborne
 	float understeer = 1.0f;  // the wheel lightens when the tyres slide
+	// Length of the one-off effects, relative to their default (1 = as designed; 2 = twice as long). The effects fade
+	// exponentially; "length" is the time until a tenth is left. The defaults in milliseconds, for the effect's main
+	// event (FfbSettings::ms_*): impact 290, kerb 255, bump 190, collision 190, object 190, landing 330.
+	float len_impact = 1.0f, len_kerb = 1.0f, len_bump = 1.0f, len_collision = 1.0f, len_object = 1.0f, len_landing = 1.0f;
 };
 
 class FfbModern
@@ -64,7 +68,7 @@ private:
 	float m_impact = 0, m_impact_decay = 12;     // directional kick (decays)
 	float m_spin_target = 0, m_spin_force = 0;   // held force during a spin-out
 	float m_spin_dir = 0;
-	float m_thud = 0;                            // short one-sided push when an object is hit
+	float m_thud = 0, m_thud_decay = 16;         // short one-sided push when an object is hit
 	float m_wall_cool = 0, m_car_cool = 0;
 	float m_wreck_force = 0; double m_wreck_ph = 0;   // somersault: the wheel is torn from side to side
 	float m_steer_s = 0;                         // wheel position, smoothed between the frames' samples

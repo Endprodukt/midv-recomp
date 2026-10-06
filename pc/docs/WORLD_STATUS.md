@@ -111,6 +111,19 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Sky seams in a texture pack** (6 October). World's sky is one panorama of six pictures for all 14 tracks (the same
+  texels, a palette per track; strip rows 1221 + j * 256), drawn side by side; in the strip they lie below each other,
+  so the upscaler saw each alone and the seams showed. `tools/texpack/sky_seams.py` upscales every page again with 48
+  texels of its real left and right neighbour: the step across a seam went from 7.0 to 1.6 of 255 (1.5 between two
+  columns inside a picture). Run it after `upscale.py`, before `mkpack.py`.
+- **Force feedback: length of the one-off effects** (6 October; both games). Impact kick, kerb tug, bumps, collisions,
+  roadside objects and landing have a length in milliseconds beside their strength (launcher: Force feedback; ini:
+  `impact_ms` ... `landing_ms` in `[ffb_modern]`): the time until the effect has faded to a tenth. The defaults (290,
+  255, 190, 190, 190, 330) are the lengths the effects had, so nothing changes until a value is changed. Continuous
+  effects (aligning torque, surface, engine, spin) have none.
+- **Launcher**: the fifteen "custom pricing" adjustments are no longer listed for Cruis'n World.
+- Open: two small rectangles (strip rows 14640..14651, palette 3700h) are drawn with texels no exported picture has; not
+  yet identified. `--repl-miss` (game) / `REPLMISS=1` (headless) list such rectangles on stderr.
 - **ROM check** (6 October; both games). Every ROM file that is loaded is compared with the CRC-32 and size of the chosen
   version's (`src/machine/rom_crcs.h`, 100 entries from complete merged MAME sets: program ROMs u10..u13 per version,
   graphics and sound ROMs per game). A set that holds another version's program ROMs, or another game's, is refused

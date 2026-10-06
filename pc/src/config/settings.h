@@ -104,6 +104,8 @@ struct FfbSettings
 	int fx_aligning = 100, fx_centering = 80, fx_menu = 80, fx_impact = 45;
 	int fx_object = 30, fx_standstill = 70;
 	int engine_ms_idle = 130, engine_ms_max = 60;   // period of the engine vibration at idle / at full revs (ms)
+	// how long the one-off effects last: milliseconds until the effect has faded to a tenth (FfbModernConfig: the defaults)
+	int ms_impact = 290, ms_kerb = 255, ms_bump = 190, ms_collision = 190, ms_object = 190, ms_landing = 330;
 	void reset_effects()
 	{
 		const FfbSettings d;
@@ -111,6 +113,7 @@ struct FfbSettings
 		fx_landing = d.fx_landing; fx_engine = d.fx_engine; fx_skid = d.fx_skid; fx_air = d.fx_air; fx_understeer = d.fx_understeer;
 		fx_aligning = d.fx_aligning; fx_centering = d.fx_centering; fx_menu = d.fx_menu; fx_impact = d.fx_impact;
 		fx_object = d.fx_object; fx_standstill = d.fx_standstill; engine_ms_idle = d.engine_ms_idle; engine_ms_max = d.engine_ms_max;
+		ms_impact = d.ms_impact; ms_kerb = d.ms_kerb; ms_bump = d.ms_bump; ms_collision = d.ms_collision; ms_object = d.ms_object; ms_landing = d.ms_landing;
 	}
 };
 

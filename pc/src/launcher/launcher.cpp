@@ -716,20 +716,32 @@ void controls_ffb(Launcher &L)
 				edited(L, ImGui::SliderInt(label, &v, 0, 200, "%d%%"));
 				help(tip);
 			};
+			// an effect that is one event (a hit, a bump): its strength, and to the right of its name how long it lasts
+			auto fxl = [&](const char *label, int &v, int &ms, const char *tip) {
+				ImGui::PushID(label);
+				ImGui::SetNextItemWidth(300);
+				edited(L, ImGui::SliderInt(label, &v, 0, 200, "%d%%"));
+				help(tip);
+				ImGui::SameLine(520);
+				ImGui::SetNextItemWidth(130);
+				edited(L, ImGui::DragInt("##ms", &ms, 2.0f, 30, 1500, "%d ms", ImGuiSliderFlags_AlwaysClamp));
+				help("How long the effect lasts, in milliseconds: the time until it has faded to a tenth. Drag, or double-click to type.");
+				ImGui::PopID();
+			};
 			fx("Self-aligning torque", f.fx_aligning, "The core of the model: the front tyres' force from the game's physics. Resists you in corners, "
 			                                       "gets light when the tyres give up, and throws the wheel into counter-steer in slides, spins and after hits.");
 			fx("Self-centring", f.fx_centering, "A light centring force that grows with speed (the aligning torque already centres the wheel while the car grips).");
 			fx("Menu effects", f.fx_menu, "Strength of the arcade's own force outside a race (selection screens, results). In a race the force comes from the car state only; the attract mode has no force.");
-			fx("Impact kick", f.fx_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
+			fxl("Impact kick", f.fx_impact, f.ms_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
 			                                   "a car spinning right throws the wheel to the left.");
 			fx("Off-road surface", f.fx_offroad, "Grass, dirt and gravel beside the road: a coarse rumble that gets stronger and faster with speed.");
-			fx("Roadside objects", f.fx_object, "Running into signs, posts, lamps, bushes, barrels, barriers, cones and animals: a knock and a push from the side the object stood on.");
+			fxl("Roadside objects", f.fx_object, f.ms_object, "Running into signs, posts, lamps, bushes, barrels, barriers, cones and animals: a knock and a push from the side the object stood on.");
 			fx("Standstill resistance", f.fx_standstill, "Weight of the wheel while the car stands or crawls: a smooth resistance against turning (the wheel's own damper effect) and a soft pull to the centre. Fades out by about 20 mph.");
-			fx("Kerb tug", f.fx_kerb, "A sideways tug when a wheel drops off the edge of the road.");
-			fx("Bumps", f.fx_bump, "Bumps, road seams and rails.");
-			fx("Collisions", f.fx_collision, "Other cars hitting the car from any side (also from behind), walls, trees and poles.");
+			fxl("Kerb tug", f.fx_kerb, f.ms_kerb, "A sideways tug when a wheel drops off the edge of the road.");
+			fxl("Bumps", f.fx_bump, f.ms_bump, "Bumps, road seams and rails.");
+			fxl("Collisions", f.fx_collision, f.ms_collision, "Other cars hitting the car from any side (also from behind), walls, trees and poles.");
 			fx("Spin-out", f.fx_spin, "The wheel is thrown to one side while the car spins out, and torn from side to side while it somersaults.");
-			fx("Landing", f.fx_landing, "A thump when the car touches down after a jump.");
+			fxl("Landing", f.fx_landing, f.ms_landing, "A thump when the car touches down after a jump.");
 			fx("Engine", f.fx_engine, "Vibration that follows the engine revs.");
 			ImGui::SetNextItemWidth(300);
 			edited(L, ImGui::SliderInt("Engine pulse at idle", &f.engine_ms_idle, 4, 200, "%d ms"));
@@ -740,7 +752,7 @@ void controls_ffb(Launcher &L)
 			fx("Tyre rattle", f.fx_skid, "Vibration while the tyres slide.");
 			fx("Air time lightness", f.fx_air, "The wheel goes light while the car is airborne.");
 			fx("Understeer lightness", f.fx_understeer, "The wheel lightens when the tyres lose grip.");
-			if (ImGui::Button("Reset effect strengths"))
+			if (ImGui::Button("Reset effect strengths and lengths"))
 			{
 				f.reset_effects(); L.dirty = true;
 			}
@@ -811,21 +823,6 @@ const std::vector<cmos::AdjInfo> &world_adjustments()
 		{46, "Max credits", "", A::Credits, 10, 50, 1, 30},
 		{39, "Steering sensitivity", "", A::Number, 0, 5, 1, 3},
 		{47, "Minimum players for free race", "Off, 2, 3 or 4 players.", A::MultiRace, 1, 4, 1, 1},
-		{10, "Left chute units", "Custom pricing: units awarded by the left coin chute.", A::Number, 1, 9, 1, 1},
-		{11, "Right chute units", "Custom pricing: units awarded by the right coin chute.", A::Number, 1, 9, 1, 1},
-		{12, "Center chute units", "Custom pricing: units awarded by the center coin chute.", A::Number, 1, 9, 1, 1},
-		{13, "Fourth chute units", "Custom pricing: units awarded by the fourth coin chute.", A::Number, 1, 9, 1, 1},
-		{14, "Units per credit", "Custom pricing: units needed for one credit.", A::Number, 1, 9, 1, 1},
-		{15, "Units for bonus", "Custom pricing: bonus units threshold; zero disables it.", A::Number, 0, 9, 1, 0},
-		{16, "Minimum units", "Custom pricing: minimum units accepted.", A::Number, 0, 9, 1, 0},
-		{17, "Credits to start", "Custom pricing: credits needed to begin a race.", A::Number, 1, 9, 1, 3},
-		{18, "Credits to continue", "Custom pricing: credits needed to continue.", A::Number, 1, 9, 1, 3},
-		{19, "Show fractional credits", "Custom pricing: show partially earned credits.", A::OnOff, 0, 1, 1, 1},
-		{20, "Left chute counter", "Custom pricing: left coin counter multiplier.", A::Number, 1, 9, 1, 1},
-		{21, "Right chute counter", "Custom pricing: right coin counter multiplier.", A::Number, 1, 9, 1, 1},
-		{22, "Center chute counter", "Custom pricing: center coin counter multiplier.", A::Number, 1, 9, 1, 1},
-		{23, "Fourth chute counter", "Custom pricing: fourth coin counter multiplier.", A::Number, 1, 9, 1, 4},
-		{24, "Use custom pricing", "Selects the custom price table instead of standard pricing.", A::OnOffInverse, 0, 1, 1, 1},
 	};
 	return t;
 }
@@ -892,7 +889,6 @@ void page_game(Launcher &L)
 	for (const cmos::AdjInfo &a : adjustments)
 	{
 		if (L.settings_world && L.s.version_world == "world-1.3" && a.index == 47) continue;
-		if (L.settings_world && a.index == 10) ImGui::SeparatorText("Custom pricing");
 		ImGui::PushID(a.index);
 		int v = int(L.settings_world ? cmos::get_world(L.nv, a.index) : cmos::get(L.nv, a.index));
 		v = std::clamp(v, a.min, a.max);

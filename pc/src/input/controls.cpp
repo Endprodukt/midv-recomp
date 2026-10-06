@@ -597,6 +597,11 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		cfg.engine_ms_idle = float(c.engine_ms_idle); cfg.engine_ms_max = float(c.engine_ms_max); cfg.kerb = p(c.fx_kerb); cfg.bump = p(c.fx_bump);
 		cfg.collision = p(c.fx_collision); cfg.spin = p(c.fx_spin); cfg.landing = p(c.fx_landing); cfg.engine = p(c.fx_engine);
 		cfg.skid = p(c.fx_skid); cfg.air = p(c.fx_air); cfg.understeer = p(c.fx_understeer);
+		// (lengths relative to the designed ones, which are FfbSettings' defaults)
+		static const FfbSettings kDef;
+		auto len = [](int ms, int def) { return float(std::clamp(ms, 30, 1500)) / float(def); };
+		cfg.len_impact = len(c.ms_impact, kDef.ms_impact); cfg.len_kerb = len(c.ms_kerb, kDef.ms_kerb); cfg.len_bump = len(c.ms_bump, kDef.ms_bump);
+		cfg.len_collision = len(c.ms_collision, kDef.ms_collision); cfg.len_object = len(c.ms_object, kDef.ms_object); cfg.len_landing = len(c.ms_landing, kDef.ms_landing);
 		std::lock_guard<std::mutex> lk(m_fx->mtx);
 		m_fx->invert = c.invert ? -1.0f : 1.0f;
 		m_fx->synth.configure(cfg);

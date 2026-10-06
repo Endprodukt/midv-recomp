@@ -496,6 +496,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			tc.dump_dir = exe_relative(tdir + "dump");
 			tc.repl_dir = exe_relative(tdir + "replace");
 			m.texrepl.configure(tc);
+			m.texrepl.m_log_misses = a.find("--repl-miss") != std::string::npos;   // (diagnostic: stderr)
 			std::string tlog;
 			m.texrepl.load(tlog);
 			if (!tlog.empty()) OutputDebugStringA(("textures: " + tlog).c_str());

@@ -111,7 +111,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		{
 			float amp = std::min(0.9f, (std::fabs(dslip) - 0.04f) * 3.0f) * (0.4f + 0.6f * v) * m_c.impact;
 			m_impact = (dslip > 0 ? -1.0f : 1.0f) * amp;   // slip grew to the right -> wheel jerked left
-			m_impact_decay = 8.0f;
+			m_impact_decay = 8.0f / m_c.len_impact;
 		}
 
 		// leaving the road: a tug towards the side the wheel dropped off
@@ -120,7 +120,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 			// dist_to_center is positive to the left of the road centre in the game's convention (like its angles)
 			float side = t.dist_to_center >= 0 ? -1.0f : 1.0f;
 			m_kick = side * m_c.kerb * (0.10f + 0.22f * v);
-			m_kick_decay = 9.0f;
+			m_kick_decay = 9.0f / m_c.len_kerb;
 		}
 
 		// another car touches the car (the game's car collision routine, from any side). The closing speed sets the strength:
@@ -131,25 +131,25 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		{
 			const float inten = std::clamp(t.car_hit_speed / 60.0f, 0.0f, 1.0f);
 			const float amp = m_c.collision * (0.35f + 0.50f * inten);
-			add_jolt(amp * 0.8f, 13.0f, 9.0f);
-			if (t.car_hit_long < -0.4f) add_jolt(amp * 0.7f, 7.0f, 6.0f);
+			add_jolt(amp * 0.8f, 13.0f, 9.0f / m_c.len_collision);
+			if (t.car_hit_long < -0.4f) add_jolt(amp * 0.7f, 7.0f, 6.0f / m_c.len_collision);
 			if (!t.spin && std::fabs(t.car_hit_rot) > 0.0005f)
 			{
 				m_impact = (t.car_hit_rot > 0 ? 1.0f : -1.0f) * amp * (0.25f + 0.55f * std::min(1.0f, t.car_hit_lat * 1.5f));
-				m_impact_decay = 8.0f;
+				m_impact_decay = 8.0f / m_c.len_collision;
 			}
 			m_car_cool = 0.12f;
 		}
 
 		// bump reported by the game (rails, and the "big collision" flag of a car hit, which is felt above already)
-		if (t.bump > p.bump && !hit_car) add_jolt(m_c.bump * (0.08f + 0.04f * std::min(t.bump, 10)) * (0.3f + 0.7f * v), 28.0f, 9.0f);
+		if (t.bump > p.bump && !hit_car) add_jolt(m_c.bump * (0.08f + 0.04f * std::min(t.bump, 10)) * (0.3f + 0.7f * v), 28.0f, 9.0f / m_c.len_bump);
 
 		// vertical suspension speed spikes (potholes, road seams, jumps)
 		float worst = 0;
 		for (int i = 1; i < 5; i++) worst = std::max(worst, std::fabs(t.susp_yv[i] - p.susp_yv[i]) * per2);
 		if (worst > 6.0f && t.air_front == 0 && t.air_rear == 0 && m_bump_cool <= 0 && !t.wreck)
 		{
-			add_jolt(m_c.bump * std::min(0.35f, worst / 80.0f) * (0.3f + 0.7f * v), 34.0f, 12.0f);
+			add_jolt(m_c.bump * std::min(0.35f, worst / 80.0f) * (0.3f + 0.7f * v), 34.0f, 12.0f / m_c.len_bump);
 			m_bump_cool = 0.15f;
 		}
 
@@ -162,39 +162,39 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		const bool hit_animal = t.hits_animal != p.hits_animal, hit_hard = t.hits_hard != p.hits_hard;
 		if (hit_animal)   // a cow or a deer: heavier than a sign
 		{
-			m_thud += side * m_c.object * (0.50f + 0.30f * v);
-			add_jolt(m_c.object * (0.40f + 0.25f * v), 11.0f, 12.0f);
+			m_thud += side * m_c.object * (0.50f + 0.30f * v); m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * (0.40f + 0.25f * v), 11.0f, 12.0f / m_c.len_object);
 		}
 		if (hit_hard)     // a tree or a pole stops the car: a hard knock (the loss of speed itself is not added on top)
 		{
-			m_thud += side * m_c.collision * (0.45f + 0.35f * v);
-			add_jolt(m_c.collision * (0.35f + 0.30f * v), 12.0f, 11.0f);
+			m_thud += side * m_c.collision * (0.45f + 0.35f * v); m_thud_decay = 16.0f / m_c.len_collision;
+			add_jolt(m_c.collision * (0.35f + 0.30f * v), 12.0f, 11.0f / m_c.len_collision);
 		}
 		if (hit_obj)      // signs, posts, lamps, barrels, barriers, cones
 		{
-			m_thud += side * m_c.object * (0.40f + 0.30f * v);
-			add_jolt(m_c.object * (0.30f + 0.22f * v), 14.0f, 15.0f);
+			m_thud += side * m_c.object * (0.40f + 0.30f * v); m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * (0.30f + 0.22f * v), 14.0f, 15.0f / m_c.len_object);
 		}
 		if (hit_bush)     // sage brush, flying parts
 		{
-			m_thud += side * m_c.object * (0.14f + 0.12f * v);
-			add_jolt(m_c.object * (0.16f + 0.14f * v), 18.0f, 16.0f);
+			m_thud += side * m_c.object * (0.14f + 0.12f * v); m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * (0.16f + 0.14f * v), 18.0f, 16.0f / m_c.len_object);
 		}
 		if (hit_wall)
 		{
-			m_thud += side * m_c.collision * (0.35f + 0.3f * v);
-			add_jolt(m_c.collision * (0.25f + 0.2f * v), 12.0f, 14.0f);
+			m_thud += side * m_c.collision * (0.35f + 0.3f * v); m_thud_decay = 16.0f / m_c.len_collision;
+			add_jolt(m_c.collision * (0.25f + 0.2f * v), 12.0f, 14.0f / m_c.len_collision);
 			m_wall_cool = 0.3f;
 		}
 
 		// collision: a big loss of speed in one frame (one knock, not a rattle). Skipped when one of the hits above explains it.
 		float dv = p.speed - t.speed;
 		if (dv * per2 > 5.0f && (t.bump > 0 || t.spin || dv * per2 > 10.0f) && !hit_obj && !hit_wall && !hit_bush && !hit_animal && !hit_hard && !hit_car)
-			add_jolt(m_c.collision * std::min(0.6f, 0.2f + dv / 50.0f), 14.0f, 14.0f);
+			add_jolt(m_c.collision * std::min(0.6f, 0.2f + dv / 50.0f), 14.0f, 14.0f / m_c.len_collision);
 
 		// the somersault starts with a slam and ends with the car crashing back onto its wheels
-		if (t.wreck && !p.wreck) { add_jolt(m_c.collision * 0.8f, 12.0f, 8.0f); m_wreck_ph = 0; }
-		if (!t.wreck && p.wreck) add_jolt(m_c.landing * 0.9f, 16.0f, 6.0f);
+		if (t.wreck && !p.wreck) { add_jolt(m_c.collision * 0.8f, 12.0f, 8.0f / m_c.len_collision); m_wreck_ph = 0; }
+		if (!t.wreck && p.wreck) add_jolt(m_c.landing * 0.9f, 16.0f, 6.0f / m_c.len_landing);
 
 		// spin-out start: a slam in the direction the wheel is about to be held
 		if (t.spin && !p.spin && m_spin_dir != 0)
@@ -205,7 +205,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 
 		// touching down
 		bool was_air = p.air_front || p.air_rear, now_air = t.air_front || t.air_rear;
-		if (was_air && !now_air) add_jolt(m_c.landing * (0.35f + 0.5f * v), 20.0f, 7.0f);
+		if (was_air && !now_air) add_jolt(m_c.landing * (0.35f + 0.5f * v), 20.0f, 7.0f / m_c.len_landing);
 	}
 	m_prev = t;
 	m_prev_slip = m_slip;
@@ -260,7 +260,7 @@ float FfbModern::step(double dt)
 		out += m_c.master * m_spin_force;
 
 		// object hits: a push of ~60 ms
-		m_thud *= std::exp(-16.0f * fdt);
+		m_thud *= std::exp(-m_thud_decay * fdt);
 		if (std::fabs(m_thud) < 0.002f) m_thud = 0;
 		out += m_c.master * std::clamp(m_thud, -0.7f, 0.7f);
 

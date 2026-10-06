@@ -118,6 +118,7 @@ public:
 	// replaced by a neighbour when a sky is first drawn. See MidVUnit::sky_cleanup.
 	bool clean_sky = false;
 	uint32_t sky_texels_cleaned = 0;
+	bool dbg_sky_log = false; int m_sky_logged = -1;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
 	int dbg_px = -1, dbg_py = -1;
 	bool dbg_rects_all = false;            // (RECTALL): every quad, not only the wide textured ones

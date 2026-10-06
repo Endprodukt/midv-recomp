@@ -295,6 +295,12 @@ bool Settings::load(const std::string &path)
 	r.integer("ffb_modern", "collision", ffb.fx_collision, 0, 200);
 	r.integer("ffb_modern", "spin", ffb.fx_spin, 0, 200);
 	r.integer("ffb_modern", "landing", ffb.fx_landing, 0, 200);
+	r.integer("ffb_modern", "impact_ms", ffb.ms_impact, 30, 1500);
+	r.integer("ffb_modern", "kerb_ms", ffb.ms_kerb, 30, 1500);
+	r.integer("ffb_modern", "bump_ms", ffb.ms_bump, 30, 1500);
+	r.integer("ffb_modern", "collision_ms", ffb.ms_collision, 30, 1500);
+	r.integer("ffb_modern", "object_ms", ffb.ms_object, 30, 1500);
+	r.integer("ffb_modern", "landing_ms", ffb.ms_landing, 30, 1500);
 	r.integer("ffb_modern", "engine", ffb.fx_engine, 0, 200);
 	r.integer("ffb_modern", "skid", ffb.fx_skid, 0, 200);
 	r.integer("ffb_modern", "air", ffb.fx_air, 0, 200);
@@ -400,6 +406,8 @@ bool Settings::save(const std::string &path) const
 	  << "\nmode = " << to_string(ffb.mode) << "\n\n"
 	  << "[ffb_modern]\n; strength of each effect in percent of its default, 0 = off\naligning = " << ffb.fx_aligning << "\ncentering = " << ffb.fx_centering << "\nmenu = " << ffb.fx_menu << "\nimpact = " << ffb.fx_impact << "\noffroad = " << ffb.fx_offroad << "\nobject = " << ffb.fx_object << "\nstandstill = " << ffb.fx_standstill
 	  << "\n; engine vibration: milliseconds per pulse at idle and at full revs (larger = coarser)\nengine_ms_idle = " << ffb.engine_ms_idle << "\nengine_ms_max = " << ffb.engine_ms_max
+	  << "\n; length of the one-off effects: milliseconds until the effect has faded to a tenth\nimpact_ms = " << ffb.ms_impact << "\nkerb_ms = " << ffb.ms_kerb << "\nbump_ms = " << ffb.ms_bump
+	  << "\ncollision_ms = " << ffb.ms_collision << "\nobject_ms = " << ffb.ms_object << "\nlanding_ms = " << ffb.ms_landing
 	  << "\nkerb = " << ffb.fx_kerb << "\nbump = " << ffb.fx_bump << "\ncollision = " << ffb.fx_collision << "\nspin = " << ffb.fx_spin
 	  << "\nlanding = " << ffb.fx_landing << "\nengine = " << ffb.fx_engine << "\nskid = " << ffb.fx_skid << "\nair = " << ffb.fx_air
 	  << "\nundersteer = " << ffb.fx_understeer << "\n\n";
