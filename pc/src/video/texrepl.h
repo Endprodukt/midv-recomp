@@ -70,6 +70,7 @@ public:
 	int layers() const { return m_layers; }
 	int hd_w() const { return m_hd_w; }
 	int hd_h() const { return m_hd_h; }
+	int mips() const { return m_mips; }   // levels of every HD layer (each half the one before), one after the other in layer_hd
 	static constexpr int ref_w() { return 256; }
 	static constexpr int ref_h() { return 1024; }
 	const std::vector<uint8_t> &layer_hd(int i) const { return m_hd[size_t(i)]; }
@@ -155,7 +156,7 @@ private:
 	static bool overlaps(const Rect &a, const Rect &b) { return a.c0 <= b.c1 && b.c0 <= a.c1 && a.r0 <= b.r1 && b.r0 <= a.r1; }
 
 	Config m_c;
-	int m_hd_w = 0, m_hd_h = 0, m_layers = 0, m_lk = 0;
+	int m_hd_w = 0, m_hd_h = 0, m_layers = 0, m_lk = 0, m_mips = 1;
 	bool load_pack(const std::string &path, std::string &log);
 	std::vector<std::vector<uint8_t>> m_hd, m_ref;
 };

@@ -238,7 +238,9 @@ void main()
 		int layer = int(f_misc.w & 0xffu) - 1;
 		int dy = int((f_misc.w >> 8) & 0x7fffu) - 16384;
 		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
-		vec4 rc = texture(u_repl, vec3(uv.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)));
+		// (the smaller levels and the anisotropic filter go by how fast the coordinates change from pixel to pixel: taken from
+		// uv itself, which has no jump where the row wraps round)
+		vec4 rc = textureGrad(u_repl, vec3(uv.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)), dFdx(uv) / vec2(256.0, 1024.0), dFdy(uv) / vec2(256.0, 1024.0));
 		if (mode != 0u && rc.a < 0.5) discard;
 		if (mode == 0xc00u) { o_color = vec4(palette(pix + (flags & 0xffu)), 1.0); return; }   // a mask: the shape only, in the polygon's colour
 		// The palette in use may give the texels other colours than the picture was made with (a palette animation such as

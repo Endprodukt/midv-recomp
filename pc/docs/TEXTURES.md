@@ -164,6 +164,18 @@ Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha f
 cut-out: dirt of the original artwork (around the Venom's wing mirror), black dots in the air at a high resolution.
 In drawn pictures they stay: in a font two texels are a colon.
 
+## Smaller levels and the anisotropic filter (6 October)
+
+A pack at 2x or 4x holds every layer in smaller levels as well (mipmaps: 4x, 2x, 1x, 1/2, 1/4 of the original texel;
+`texconv -m`, with `-keepcoverage 0.5` so that cut-outs do not thin out), and the game samples it with the trilinear
+and the 16x anisotropic filter: a texture seen from far away or at a flat angle (the road towards the horizon) is
+averaged instead of picked pixel by pixel, which flickered in motion. The level is taken from the slope of the texture
+coordinates themselves (`textureGrad`). Where a texture is shown at its own resolution or larger nothing changes.
+The pictures' edges are repeated 8 texels into the atlas' empty parts (and with their alpha) for the smallest level.
+Cost: a third more graphics memory and file size (World 651 MB / 486 MB on disk, USA 291 MB / 201 MB).
+With these filters OpenGL and Vulkan no longer give the same picture bit for bit where a pack's texture is shown smaller
+(each driver has its own rounding of the level): of a 4x picture about 500 pixels differ by more than 48/255, all at
+cut-out edges. Without a pack the two are identical as before. A pack file without levels (older) loads as before.
 ## Limitations
 
 1. **Pictures the export did not see** keep the original texture: what only shows for a first place or a record, and

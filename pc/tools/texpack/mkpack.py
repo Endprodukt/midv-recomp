@@ -9,9 +9,9 @@
 # alpha 255 inside a picture).
 #
 # File (little endian):
-#   "CTP2", version 2, format 1 (BC7), k (pixels per texel), layers, places, hd_w, hd_h, ref_w, ref_h, 2 x 0   (12 x u32)
+#   "CTP2", version 2, format 1 (BC7), k (pixels per texel), layers, places, hd_w, hd_h, ref_w, ref_h, levels (0 = 1), 0   (12 x u32)
 #   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), 4 bytes pad
-#   per layer: u32 size + zlib stream of the BC7 blocks (hd_w * hd_h bytes); u32 size + zlib stream of the reference colours
+#   per layer: u32 size + zlib stream of the BC7 blocks (hd_w * hd_h bytes, then every smaller level); u32 size + zlib stream of the reference colours
 #   (ref_w * ref_h * 4 bytes RGBA8)
 import sys, os, struct, zlib, subprocess, tempfile, shutil, time
 import numpy as np
@@ -68,6 +68,9 @@ k = 1
 while k < 4 and k < ratio - 0.01: k *= 2
 if force: k = force
 HD_W, HD_H = 256 * k, REF_H * k
+# smaller levels of every layer (mipmaps), down to a quarter of the original texel: a texture seen from far away is
+# averaged instead of picked pixel by pixel (shimmer). None for a pack at the original resolution.
+MIPS = 1 if k == 1 else k.bit_length() + 2
 
 # ---- runs: pictures that touch in the strip, without overlapping (overlapping ones are other tracks' at the same place)
 def touches(a, b): return a[1] <= b[1] + b[3] - 1 + 1 + GAP and b[1] <= a[1] + a[3] - 1 + 1 + GAP and a[2] <= b[2] + b[4] - 1 + 1 + GAP and b[2] <= a[2] + a[4] - 1 + 1 + GAP
@@ -156,32 +159,22 @@ try:
             cover[y:y + h * k, x:x + w * k] = True
             lo[:, :, 3] = 255
             ref[r0 + dy:r0 + dy + h, c0:c0 + w] = lo
-        # the pictures' edge pixels repeated 4 texels into the empty rest of the layer: the filtered read at an edge, and the
-        # gaps a polygon may reach into (see TexRepl::lookup)
-        filled = cover.copy()
-        for _ in range(4 * k):
-            grow = np.zeros_like(filled); src4 = np.zeros_like(hd)
-            for (dy_, dx_) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                sh = np.roll(filled, (dy_, dx_), (0, 1)); sv = np.roll(hd, (dy_, dx_), (0, 1))
-                if dy_ == 1: sh[0] = False
-                if dy_ == -1: sh[-1] = False
-                if dx_ == 1: sh[:, 0] = False
-                if dx_ == -1: sh[:, -1] = False
-                take = sh & ~filled & ~grow
-                src4[take] = sv[take]; grow |= take
-            src4[:, :, 3] = 0
-            hd[grow] = src4[grow]; filled |= grow
-            if not grow.any(): break
+        # the pictures' edge pixels repeated 8 texels into the empty rest of the layer: the filtered read at an edge, the
+        # gaps a polygon may reach into (see TexRepl::lookup), and the smaller levels (a pixel of the smallest is 4 texels)
+        if cover.any() and not cover.all():
+            dist, (iy, ix) = ndimage.distance_transform_edt(~cover, return_indices=True)
+            fill = (~cover) & (dist <= 8 * k)
+            hd[fill] = hd[iy[fill], ix[fill]]
         Image.fromarray(hd).save(os.path.join(tmp, 'l%03d.png' % li), compress_level=1)
         refs.append(zlib.compress(ref.tobytes(), 6))
     print('layers composed, %.0f s' % (time.time() - t0), flush=True)
-    r = subprocess.run([texconv, '-nologo', '-y', '-f', 'BC7_UNORM', '-m', '1', '-srgbi', '-srgbo', '-sepalpha', '-o', tmp] +
+    r = subprocess.run([texconv, '-nologo', '-y', '-f', 'BC7_UNORM', '-m', str(MIPS), '-srgbi', '-srgbo', '-sepalpha', '-keepcoverage', '0.5', '-o', tmp] +
                        [os.path.join(tmp, 'l%03d.png' % li) for li in range(len(layers))], capture_output=True)
     if r.returncode: sys.exit('texconv failed: ' + (r.stdout + r.stderr).decode(errors='replace')[-800:])
     print('BC7 encoded, %.0f s' % (time.time() - t0), flush=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'wb') as o:
-        o.write(b'CTP2' + struct.pack('<11I', 2, 1, k, len(layers), len(pics), HD_W, HD_H, 256, REF_H, 0, 0))
+        o.write(b'CTP2' + struct.pack('<11I', 2, 1, k, len(layers), len(pics), HD_W, HD_H, 256, REF_H, MIPS, 0))
         for i, (name, c0, r0, w, h, th) in enumerate(pics):
             li, dy = place[i]
             o.write(struct.pack('<4HQHh4x', c0, r0, w, h, th, li, dy))
@@ -190,8 +183,9 @@ try:
             assert d[:4] == b'DDS ' and d[84:88] == b'DX10', 'unexpected DDS header'
             fmt = struct.unpack('<I', d[128:132])[0]
             assert fmt in (98, 99), 'not BC7: DXGI format %d' % fmt
-            blocks = d[148:148 + HD_W * HD_H]
-            assert len(blocks) == HD_W * HD_H
+            total = sum((HD_W >> l) * (HD_H >> l) for l in range(MIPS))   # BC7: a byte per pixel, the levels one after the other
+            blocks = d[148:148 + total]
+            assert len(blocks) == total and len(d) == 148 + total, 'unexpected DDS size %d' % len(d)
             z = zlib.compress(blocks, 6)
             o.write(struct.pack('<I', len(z))); o.write(z)
             o.write(struct.pack('<I', len(refs[li]))); o.write(refs[li])

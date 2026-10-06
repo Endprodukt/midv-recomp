@@ -197,7 +197,11 @@ bool TexRepl::load_pack(const std::string &path, std::string &log)
 		log += "pack.ctp: bad header\n";
 		return false;
 	}
-	const size_t need = size_t(layers) * (size_t(hd_w) * hd_h + size_t(ref_w()) * ref_h() * 4);
+	const uint32_t mips = std::max(1u, u32(40));
+	if (mips > 8 || ((hd_w >> (mips - 1)) & 3) || ((hd_h >> (mips - 1)) & 3)) { log += "pack.ctp: bad header\n"; return false; }
+	size_t hd_bytes = 0;   // BC7: a byte per pixel, every level
+	for (uint32_t l = 0; l < mips; l++) hd_bytes += size_t(hd_w >> l) * (hd_h >> l);
+	const size_t need = size_t(layers) * (hd_bytes + size_t(ref_w()) * ref_h() * 4);
 	if (need > (size_t(m_c.budget_mb) << 20))
 	{
 		log += "pack.ctp needs " + std::to_string(need >> 20) + " MB of graphics memory; texture_pack_mb is " + std::to_string(m_c.budget_mb) + "\n";
@@ -225,7 +229,7 @@ bool TexRepl::load_pack(const std::string &path, std::string &log)
 	std::atomic<bool> ok{true};
 	parallel_for(size_t(layers) * 2, [&](size_t i) {
 		std::vector<uint8_t> &dst = (i & 1) ? m_ref[i >> 1] : m_hd[i >> 1];
-		dst.resize((i & 1) ? size_t(ref_w()) * ref_h() * 4 : size_t(hd_w) * hd_h);
+		dst.resize((i & 1) ? size_t(ref_w()) * ref_h() * 4 : hd_bytes);
 		mz_ulong n = mz_ulong(dst.size());
 		if (mz_uncompress(dst.data(), &n, file.data() + parts[i].first, mz_ulong(parts[i].second)) != MZ_OK || n != dst.size()) ok = false;
 	});
@@ -234,17 +238,17 @@ bool TexRepl::load_pack(const std::string &path, std::string &log)
 	m_bands.assign(32, {});
 	for (size_t i = 0; i < m_places.size(); i++)
 		for (int b = m_places[i].r.r0 >> 9; b <= m_places[i].r.r1 >> 9; b++) m_bands[size_t(b)].push_back(int(i));
-	m_hd_w = int(hd_w); m_hd_h = int(hd_h); m_layers = int(layers);
+	m_hd_w = int(hd_w); m_hd_h = int(hd_h); m_layers = int(layers); m_mips = int(mips);
 	m_lk = k == 4 ? 2 : k == 2 ? 1 : 0;
 	log += "loaded pack.ctp: " + std::to_string(m_places.size()) + " pictures at " + std::to_string(k) + "x in " + std::to_string(layers) +
-	       " layers of " + std::to_string(hd_w) + " x " + std::to_string(hd_h) + " (" + std::to_string(need >> 20) + " MB)\n";
+	       " layers of " + std::to_string(hd_w) + " x " + std::to_string(hd_h) + ", " + std::to_string(mips) + " levels (" + std::to_string(need >> 20) + " MB)\n";
 	return true;
 }
 
 int TexRepl::load(std::string &log)
 {
 	m_places.clear(); m_bands.clear(); m_hd.clear(); m_ref.clear(); m_cache.clear();
-	m_hd_w = m_hd_h = m_layers = m_lk = 0;
+	m_hd_w = m_hd_h = m_layers = m_lk = 0; m_mips = 1;
 	if (!m_c.replace || m_c.repl_dir.empty()) return 0;
 	std::error_code ec;
 	if (!fs::is_directory(m_c.repl_dir, ec)) { log += "replacement folder not found: " + m_c.repl_dir + "\n"; return 0; }

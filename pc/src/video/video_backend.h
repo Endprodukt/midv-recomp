@@ -61,8 +61,9 @@ public:
 	// state uploads (inclusive first/last indices)
 	virtual void upload_palette(const uint32_t *argb32768, int first, int last) = 0;
 	// optional texture replacement pack: `layers` pages of w x h, selected per polygon by GpuQuad::edge (layer + 1)
-	// (the pages are BC7 blocks, w * h bytes each; ref_w x ref_h RGBA8 pages of reference colours go with them)
-	virtual bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h) = 0;
+	// (the pages are BC7 blocks, w * h bytes each, followed by `mips` - 1 smaller levels, each half the one before;
+	// ref_w x ref_h RGBA8 pages of reference colours go with them)
+	virtual bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips) = 0;
 	virtual void upload_replacement(int layer, const uint8_t *data) = 0;
 	virtual void upload_reference(int layer, const uint8_t *rgba) = 0;
 	virtual void upload_texture_rows(const uint8_t *ram4mb, int first_row, int last_row) = 0;   // 256-byte rows

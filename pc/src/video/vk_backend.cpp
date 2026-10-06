@@ -183,6 +183,8 @@ public:
 		VkPhysicalDeviceFeatures have{}, want{};
 		vkGetPhysicalDeviceFeatures(m_pd, &have);
 		want.textureCompressionBC = have.textureCompressionBC;
+		want.samplerAnisotropy = have.samplerAnisotropy;   // (texture packs)
+		m_has_aniso = have.samplerAnisotropy != 0;
 		want.depthClamp = have.depthClamp;   // (draw_depth: a quad's depth plane may leave 0..1 outside its outline)
 		m_has_clamp = have.depthClamp != 0;
 		m_has_bc = have.textureCompressionBC != 0;
@@ -292,19 +294,20 @@ public:
 		copy_rows_to_image(m_tex_pal, argb + r0 * 256, 256 * 4, 256, r0, r1 - r0 + 1);
 	}
 
-	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h) override
+	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips) override
 	{
+		m_repl_mips = std::max(1, mips);
 		submit_wait();
 		vkDeviceWaitIdle(m_dev);
 		destroy_img(m_repl); destroy_img(m_ref);
 		std::string err;
 		m_repl_bc7 = bc7;
-		if ((bc7 && !m_has_bc) || !make_array_image(m_repl, w, h, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM) ||
+		if ((bc7 && !m_has_bc) || !make_array_image(m_repl, w, h, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM, m_repl_mips) ||
 		    !make_array_image(m_ref, ref_w, ref_h, layers, err))
 		{
 			destroy_img(m_repl); destroy_img(m_ref);
 			make_array_image(m_repl, 1, 1, 1, err); make_array_image(m_ref, 1, 1, 1, err);
-			m_repl_w = m_repl_h = m_ref_w = m_ref_h = 0; m_repl_bc7 = false;
+			m_repl_w = m_repl_h = m_ref_w = m_ref_h = 0; m_repl_bc7 = false; m_repl_mips = 1;
 		}
 		else { m_repl_w = w; m_repl_h = h; m_ref_w = ref_w; m_ref_h = ref_h; }
 		begin_cb();
@@ -314,7 +317,7 @@ public:
 			b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			b.image = im->img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(m_repl_w ? layers : 1)};
+			b.image = im->img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(im == &m_repl ? m_repl_mips : 1), 0, uint32_t(m_repl_w ? layers : 1)};
 			vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 		}
 		submit_wait();
@@ -324,10 +327,10 @@ public:
 
 	// one layer of an array image through the staging buffer, in bands that fit it (a layer of 1024 x 4096 RGBA8 is half a
 	// slot's share of it); `row` = bytes per row of pixels: RGBA8 four per pixel, BC7 sixteen per block of 4 x 4, i.e. one
-	void upload_layer(Img &im, int w, int h, size_t row, int layer, const uint8_t *data)
+	void upload_layer(Img &im, int w, int h, size_t row, int layer, const uint8_t *data, int level = 0)
 	{
 		begin_cb();
-		VkImageSubresourceRange rg{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, uint32_t(layer), 1};
+		VkImageSubresourceRange rg{VK_IMAGE_ASPECT_COLOR_BIT, uint32_t(level), 1, uint32_t(layer), 1};
 		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		b.image = im.img; b.subresourceRange = rg;
@@ -346,7 +349,7 @@ public:
 			std::memcpy(m_stage.map + m_stage_off, data + row * size_t(y), bytes);
 			VkBufferImageCopy c{};
 			c.bufferOffset = m_stage_off;
-			c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(layer), 1};
+			c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, uint32_t(level), uint32_t(layer), 1};
 			c.imageOffset = {0, y, 0};
 			c.imageExtent = {uint32_t(w), uint32_t(rows), 1};
 			vkCmdCopyBufferToImage(m_cb, m_stage.buf, im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
@@ -362,7 +365,12 @@ public:
 		const size_t row = size_t(m_repl_w) * (m_repl_bc7 ? 1 : 4);
 		CallPhase ph("replace", layer, (long long)(row * size_t(m_repl_h)));
 		if (m_repl_w <= 0) return;
-		upload_layer(m_repl, m_repl_w, m_repl_h, row, layer, data);
+		for (int l = 0; l < m_repl_mips; l++)
+		{
+			const int w = m_repl_w >> l, h = m_repl_h >> l;
+			upload_layer(m_repl, w, h, size_t(w) * (m_repl_bc7 ? 1 : 4), layer, data, l);
+			data += size_t(w) * h * (m_repl_bc7 ? 1 : 4);
+		}
 	}
 
 	void upload_reference(int layer, const uint8_t *rgba) override
@@ -1020,11 +1028,11 @@ private:
 		       make_buffer(m_ubo, UBO_BYTES * 2, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true, err);
 	}
 
-	bool make_array_image(Img &im, int w, int h, int layers, std::string &err, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
+	bool make_array_image(Img &im, int w, int h, int layers, std::string &err, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM, int mips = 1)
 	{
 		VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		ii.imageType = VK_IMAGE_TYPE_2D; ii.format = format; ii.extent = {uint32_t(w), uint32_t(h), 1};
-		ii.mipLevels = 1; ii.arrayLayers = uint32_t(layers); ii.samples = VK_SAMPLE_COUNT_1_BIT;
+		ii.mipLevels = uint32_t(mips); ii.arrayLayers = uint32_t(layers); ii.samples = VK_SAMPLE_COUNT_1_BIT;
 		ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		VKCHECK(vkCreateImage(m_dev, &ii, nullptr, &im.img), "vkCreateImage(array)");
 		VkMemoryRequirements mr;
@@ -1036,7 +1044,7 @@ private:
 		vkBindImageMemory(m_dev, im.img, im.mem, 0);
 		VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
 		vi.image = im.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; vi.format = ii.format;
-		vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(layers)};
+		vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(mips), 0, uint32_t(layers)};
 		VKCHECK(vkCreateImageView(m_dev, &vi, nullptr, &im.view), "vkCreateImageView(array)");
 		return true;
 	}
@@ -1066,7 +1074,10 @@ private:
 		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_nearest), "sampler");
 		si.magFilter = si.minFilter = VK_FILTER_LINEAR;
 		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_linear), "sampler");
-		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_rep), "sampler");   // (linear, clamped: the atlas of a texture pack)
+		// (linear, clamped, with the smaller levels and the anisotropic filter: the atlas of a texture pack)
+		si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; si.maxLod = VK_LOD_CLAMP_NONE;
+		si.anisotropyEnable = m_has_aniso ? VK_TRUE : VK_FALSE; si.maxAnisotropy = 16.0f;
+		VKCHECK(vkCreateSampler(m_dev, &si, nullptr, &m_samp_rep), "sampler");
 		return true;
 	}
 
@@ -1477,7 +1488,8 @@ private:
 	size_t m_instbuf_off = 0, m_stage_off = 0, m_ubo_off = 0;
 	Img m_tex_ram, m_tex_pal, m_tex_ovl, m_repl, m_ref;
 	VkSampler m_samp_rep = VK_NULL_HANDLE;
-	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0;
+	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0, m_repl_mips = 1;
+	bool m_has_aniso = false;
 	bool m_repl_bc7 = false, m_has_bc = false;
 	Img m_page[2], m_depth[2], m_disp;
 	static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
