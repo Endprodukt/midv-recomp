@@ -1,5 +1,6 @@
 // Midway V-Unit (Cruis'n USA) machine -- see midvunit.h
 #include "midvunit.h"
+#include "rom_crcs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,30 @@ struct ZipFile
 		return mz_zip_reader_extract_to_mem(&z, idx, out.data(), out.size(), 0) != 0;
 	}
 };
+
+// A loaded ROM against rom_crcs.h: `version` is the program version for u10..u13, "usa" / "world" for the shared ROMs.
+// Returns false and fills `err` when it is not that ROM; `found` is the version the file belongs to, if any.
+bool rom_matches(const std::string &version, int unit, const std::vector<uint8_t> &data, std::string &err)
+{
+	const uint32_t crc = uint32_t(mz_crc32(MZ_CRC32_INIT, data.data(), data.size()));
+	const char *other = nullptr;
+	bool known = false;
+	for (const RomCrc &r : kRomCrcs)
+	{
+		if (r.unit != unit) continue;
+		if (version == r.version) { known = true; if (r.crc == crc && r.size == data.size()) return true; }
+		else if (r.crc == crc && r.size == data.size()) other = r.version;
+	}
+	if (!known) return true;   // (no entry for this version: nothing to check against)
+	char b[16];
+	std::snprintf(b, sizeof b, "%08X", crc);
+	const bool program = unit >= 10 && unit <= 13;
+	err = "ROM u" + std::to_string(unit) + " is not the one of " + (program ? "version " + version : "this game") + " (CRC " + b + ")";
+	if (other) err += std::string(": it is the ROM of ") + (std::string(other) == "usa" ? "Cruis'n USA" : std::string(other) == "world" ? "Cruis'n World" : std::string("version ") + other)
+	                  + ". Choose that version in the launcher, or load the set that holds " + version + ".";
+	else err += ": the file is damaged or not from a known set.";
+	return false;
+}
 
 const std::map<std::string, std::string> &version_dirs()
 {
@@ -196,6 +221,12 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 		if (idx < 0)
 		{
 			err = "missing ROM u" + std::to_string(unit) + " in '" + d + "'";
+			// a program ROM of another version at the zip's root (a split parent set loaded with a clone's version chosen)?
+			std::vector<uint8_t> other;
+			std::string what;
+			const int root = unit >= 10 && unit <= 13 ? source.find("", suffix) : -1;
+			if (root >= 0 && source.extract(root, other) && !rom_matches(version, unit, other, what))
+				err = "this ROM set does not hold version " + version + ": " + what;
 			return false;
 		}
 		std::vector<uint8_t> data;
@@ -204,6 +235,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			err = "extract failed for u" + std::to_string(unit);
 			return false;
 		}
+		if (!rom_matches(unit >= 10 && unit <= 13 ? version : m_world ? "world" : "usa", unit, data, err)) return false;
 		// ROM_LOAD32_BYTE: file byte i goes to byte 'lane' of 32-bit word (byteoff/4 + i)
 		uint8_t *rom8 = reinterpret_cast<uint8_t *>(m_rom.data());
 		for (size_t i = 0; i < data.size(); i++)
@@ -243,6 +275,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			err = "extract failed for sound ROM";
 			return false;
 		}
+		if (!rom_matches(m_world ? "world" : "usa", 2 + i, data, err)) return false;
 		for (size_t k = 0; k < data.size(); k++)
 			sound_rom[size_t(i) * 0x200000 + k * 2] = data[k];
 	}
@@ -953,7 +986,21 @@ void MidVUnit::dma_trigger()
 			        q.dma[0], q.dma[1], q.dma[14], q.dma[10], q.dma[11], q.dma[12], q.dma[13],
 			        int16_t(q.dma[2]), int16_t(q.dma[3]), int16_t(q.dma[4]), int16_t(q.dma[5]), int16_t(q.dma[6]), int16_t(q.dma[7]), int16_t(q.dma[8]), int16_t(q.dma[9]), 10);
 	}
-	if (m_world && clean_sky) sky_cleanup(q);
+	if (m_world && clean_sky)
+	{
+		sky_cleanup(q);
+		// All pictures of the sky panorama at once, not each when it first comes into view: an exported picture can span
+		// two of them, and a texture pack knows it with both cleaned or with neither (see export_panorama).
+		if (m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi && (q.dma[0] & 0x300) == 0x100 && m_bd_step && m_bd_count && m_bd_base_addr && m_bd_base_addr < m_ram0.size())
+		{
+			const int base = int(m_ram0[m_bd_base_addr] & 0xffff), k = (int(q.dma[14]) - base) / int(m_bd_step);
+			if (k >= 0 && k < int(m_bd_count) && base + k * int(m_bd_step) == int(q.dma[14]))
+			{
+				VQuad t = q;
+				for (int j = 0; j < int(m_bd_count); j++) { t.dma[14] = uint16_t(base + j * int(m_bd_step)); if (j != k) sky_cleanup(t); }
+			}
+		}
+	}
 	if (quad_stats) poly_stat(q);
 	q.page = (m_page_control & 4) ? 1 : 0;
 	if (m_gpu)
@@ -1067,6 +1114,9 @@ void MidVUnit::blit_account(const VQuad &q)
 // A track that never turns the car all the way round would leave some of them out of a texture export, and in widescreen
 // the margins show exactly those: with a texture pack, parts of the sky stayed in the original resolution. The export
 // therefore records every picture of the panorama whenever one of them is drawn.
+// The sky clean-up (sky_cleanup) changes a picture's texels when a race view first shows it, and a pack's picture is chosen
+// by its texels: a pack made from an export without the clean-up lost the sky as soon as the race began (HD in the garage,
+// the original after it). The export is therefore run both ways, and the pack holds both states of every sky.
 void MidVUnit::export_panorama(const VQuad &q)
 {
 	if ((q.dma[0] & 0x300) != 0x100 || !m_bd_step || !m_bd_count || !m_bd_base_addr || m_bd_base_addr >= m_ram0.size()) return;

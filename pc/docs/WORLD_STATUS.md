@@ -111,6 +111,18 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **ROM check** (6 October; both games). Every ROM file that is loaded is compared with the CRC-32 and size of the chosen
+  version's (`src/machine/rom_crcs.h`, 100 entries from complete merged MAME sets: program ROMs u10..u13 per version,
+  graphics and sound ROMs per game). A set that holds another version's program ROMs, or another game's, is refused
+  with a message that names the version it is ("this ROM set does not hold version world-2.4: ... it is the ROM of
+  version world-2.5"). Checked: all 14 versions from the merged sets load; a split parent, a split clone, a clone zip
+  with another version's ROMs under its names, World's set as USA.
+- **Sky back to the original after the garage, with a texture pack** (6 October). The sky clean-up (`clean_sky`, on by
+  default) changes a sky picture's texels when a race view first shows it; a pack's picture is chosen by its texels, and
+  the pack was made from an export without the clean-up. The export is now also run with it (`CLEANSKY=1`), the pack
+  holds both states (15 more pictures), and the clean-up does all pictures of the panorama at once (an exported picture
+  can span two of them; cleaned one by one, the mixed state matched neither). Headless with the clean-up on: all 14
+  tracks 100 %; on the GPU: England in 21:9.
 - **Texture packs: everything replaced** (5 October, evening). The replacement is chosen by the texels alone and the
   palette in use is applied as a per-texel colour difference on the HD picture (tachometer, engines, fades, car colours
   animate as the original); the atlas is laid out like the strip, with a 4-texel tolerance at the pictures' edges; the
