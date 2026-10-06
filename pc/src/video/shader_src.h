@@ -32,6 +32,7 @@ layout(location = 1) in vec4 a_p23;
 layout(location = 2) in vec4 a_t01;
 layout(location = 3) in vec4 a_t23;
 layout(location = 4) in uvec4 a_misc;
+layout(location = 5) in vec4 a_zp;
 
 layout(location = 0) out vec2 v_pos;
 layout(location = 1) flat out vec4 f_p01;
@@ -70,8 +71,10 @@ void main()
 	// pb = depth: (first quad's place in the drawing order, step, offset, 1 for the occluder pass). In the occluder pass
 	// (IVideoBackend::occlude) the large opaque quads are drawn into the depth buffer alone, cut down to what they cover
 	// for certain - the outline pulled in instead of pushed out - with their place in the order (a_misc.w) as depth.
-	bool occl = u_par.pb.w > 0.5;
+	// pb.w = 2 (IVideoBackend::draw_depth): the depth is the quad's own, a plane over the page (a_zp, see GpuQuad::zp).
+	bool occl = u_par.pb.w > 0.5 && u_par.pb.w < 1.5;
 	gl_Position.z = (occl ? float(a_misc.w) : u_par.pb.x + float(IID)) * u_par.pb.y + u_par.pb.z;
+	if (u_par.pb.w > 1.5) gl_Position.z = (a_zp.x * (pos.x - P[0].x) + a_zp.y * (pos.y - P[0].y) + a_zp.z) * u_par.pb.y + u_par.pb.z;
 	vec2 E[4];
 	float area = 0.0;
 	for (int i = 0; i < 4; i++)
@@ -120,7 +123,10 @@ layout(BIND(4)) uniform sampler2DArray u_ref;  // the colours the replacement pi
 layout(location = 0) out vec4 o_color;
 // the depth test (is the pixel under a large opaque quad drawn later? see the backends' occlude) comes before the
 // shader, so that a hidden pixel costs nothing; the shader writes no depth, and what it discards changes nothing there
+// (not for draw_depth, LATE_DEPTH: there the quads write their depth, and a see-through texel must not)
+#ifndef LATE_DEPTH
 layout(early_fragment_tests) in;
+#endif
 
 // evaluate the two boundary edges of the quad at height y; returns false if fewer than 2 cross.
 // clampsel: choose edges using y clamped into the vertical extent, but evaluate at the real y

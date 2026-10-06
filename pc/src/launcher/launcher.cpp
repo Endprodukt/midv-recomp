@@ -311,6 +311,10 @@ void page_video(Launcher &L)
 	ImGui::SeparatorText("Widescreen");
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Real widescreen (show more of the world at the sides)", &v.widescreen_hack));
+	edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
+	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
+	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "
+	     "hide each other by the depth the game itself computes. Both games; not with the software renderer.");
 	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
 	help("The games draw far things more crudely and switch as they come near. Cruis'n World: the road and the scenery along it get "
 	     "simpler polygons beyond a distance (the far road is a plain dark surface), the cars cruder models. Cruis'n USA: the cars only "

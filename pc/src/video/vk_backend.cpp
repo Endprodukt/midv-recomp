@@ -183,6 +183,8 @@ public:
 		VkPhysicalDeviceFeatures have{}, want{};
 		vkGetPhysicalDeviceFeatures(m_pd, &have);
 		want.textureCompressionBC = have.textureCompressionBC;
+		want.depthClamp = have.depthClamp;   // (draw_depth: a quad's depth plane may leave 0..1 outside its outline)
+		m_has_clamp = have.depthClamp != 0;
 		m_has_bc = have.textureCompressionBC != 0;
 		dci.pEnabledFeatures = &want;
 		dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = dext;
@@ -238,6 +240,7 @@ public:
 		vkDestroySampler(m_dev, m_samp_linear, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_quad, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_occ, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_quad_late, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_present, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_ovl, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_smask, nullptr);
@@ -529,6 +532,52 @@ public:
 		if (m_occ_left[p] >= count) { base = m_occ_base[p]; m_occ_base[p] += unsigned(count); m_occ_left[p] -= count; }
 		else { m_occ_left[p] = 0; base = depth_take(p, count); }
 		quad_pass(page, q, count, base, false);
+	}
+
+	void draw_depth(int page, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("depth quads", page, (long long)count * (long long)sizeof(GpuQuad));
+		if (count <= 0) return;
+		const size_t stride = sizeof(GpuQuad);
+		if (size_t(count) * stride > INST_BYTES / 2) { draw(page, q, count); return; }   // (no object has that many quads)
+		begin_cb();
+		// (see the OpenGL backend: the depth buffer is emptied in the object's rectangle, used for its own depth, emptied again)
+		const bool crop = m_page_cropped[page & 1];
+		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
+		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
+		const VkRect2D sc{{cx, 0}, {uint32_t(page_w() - 2 * cx), uint32_t(ch)}};
+		float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+		for (int i = 0; i < count; i++)
+			for (int k = 0; k < 4; k++)
+			{
+				minx = std::min(minx, q[i].p[k * 2]); maxx = std::max(maxx, q[i].p[k * 2]);
+				miny = std::min(miny, q[i].p[k * 2 + 1]); maxy = std::max(maxy, q[i].p[k * 2 + 1]);
+			}
+		const int x0 = std::max(cx, int(std::floor(minx - 2)) * m_opt.scale), x1 = std::min(page_w() - cx, int(std::ceil(maxx + 2)) * m_opt.scale);
+		const int y0 = std::max(0, int(std::floor(miny - 2)) * m_opt.scale), y1 = std::min(ch, int(std::ceil(maxy + 2)) * m_opt.scale);
+		if (x1 <= x0 || y1 <= y0) return;
+		for (;;)
+		{
+			if ((m_inst_end - m_instbuf_off) / stride < size_t(count)) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
+			Params p{{m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0}, {0, 1.0f, 0, 2.0f}, {0, 0, 0, 0}};
+			uint32_t dyn = write_params(p);   // (may hand the frame over and start a new one: before the instance data is placed)
+			if (m_instbuf_off + size_t(count) * stride > m_inst_end) continue;
+			std::memcpy(m_instbuf.map + m_instbuf_off, q, size_t(count) * stride);
+			begin_page_pass(page, &sc);
+			VkClearAttachment ca{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
+			ca.clearValue.depthStencil = {0.0f, 0};
+			VkClearRect r{{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}}, 0, 1};
+			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_quad_late);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
+			VkDeviceSize off = m_instbuf_off;
+			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
+			vkCmdDraw(m_cb, 4, uint32_t(count), 0, 0);
+			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
+			vkCmdEndRenderPass(m_cb);
+			m_instbuf_off += size_t(count) * stride;
+			break;
+		}
 	}
 
 	void draw_shadows(int page, const GpuQuad *q, int count) override
@@ -1180,11 +1229,12 @@ private:
 		st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
 
 		VkVertexInputBindingDescription bind{0, sizeof(GpuQuad), VK_VERTEX_INPUT_RATE_INSTANCE};
-		VkVertexInputAttributeDescription at[5]{};
+		VkVertexInputAttributeDescription at[6]{};
 		for (uint32_t i = 0; i < 4; i++) at[i] = {i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
 		at[4] = {4, 0, VK_FORMAT_R32G32B32A32_UINT, 64};
+		at[5] = {5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 80};
 		VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-		if (instanced) { vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 5; vi.pVertexAttributeDescriptions = at; }
+		if (instanced) { vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 6; vi.pVertexAttributeDescriptions = at; }
 
 		VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
 		ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -1192,13 +1242,14 @@ private:
 		vp.viewportCount = 1; vp.scissorCount = 1;
 		VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
 		rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
+		rs.depthClampEnable = depth == 3 && m_has_clamp ? VK_TRUE : VK_FALSE;
 		VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
 		ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 		VkPipelineColorBlendAttachmentState cba{};
 		cba.colorWriteMask = depth == 2 ? 0 : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
 		VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
 		dss.depthTestEnable = depth != 0 ? VK_TRUE : VK_FALSE;
-		dss.depthWriteEnable = depth == 2 ? VK_TRUE : VK_FALSE;
+		dss.depthWriteEnable = depth >= 2 ? VK_TRUE : VK_FALSE;   // (2: the occluders; 3: draw_depth, the quads' own depth)
 		dss.depthCompareOp = depth == 2 ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_GREATER_OR_EQUAL;
 		if (blend)
 		{
@@ -1234,14 +1285,16 @@ private:
 		VkShaderModule sc = make_module(spv_shadow_comp_frag, sizeof(spv_shadow_comp_frag));
 		VkShaderModule sb = make_module(spv_shadow_blur_frag, sizeof(spv_shadow_blur_frag));
 		VkShaderModule oc = make_module(spv_occluder_frag, sizeof(spv_occluder_frag));
+		VkShaderModule ql = make_module(spv_quad_frag_late, sizeof(spv_quad_frag_late));
 		bool ok = make_pipeline(m_pipe_quad, m_rp_page, qv, qf, true, err, false, 1) &&
+		          make_pipeline(m_pipe_quad_late, m_rp_page, qv, ql, true, err, false, 3) &&
 		          make_pipeline(m_pipe_occ, m_rp_page, qv, oc, true, err, false, 2) &&
 		          make_pipeline(m_pipe_smask, m_rp_mask, qv, sm, true, err) &&
 		          make_pipeline(m_pipe_scomp, m_rp_page, rv, sc, false, err, true) &&
 		          make_pipeline(m_pipe_sblur, m_rp_mask, rv, sb, false, err) &&
 		          make_pipeline(m_pipe_ovl, m_rp_page, rv, of, false, err) &&
 		          make_pipeline(m_pipe_present, m_rp_swap, rv, pf, false, err);
-		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb, oc}) vkDestroyShaderModule(m_dev, m, nullptr);
+		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb, oc, ql}) vkDestroyShaderModule(m_dev, m, nullptr);
 		return ok;
 	}
 
@@ -1441,6 +1494,8 @@ private:
 	VkFramebuffer m_mask_fb = VK_NULL_HANDLE, m_mask2_fb = VK_NULL_HANDLE;
 	Img m_mask, m_mask2;
 	VkDescriptorSet m_set_shadow = VK_NULL_HANDLE, m_set_shadow2 = VK_NULL_HANDLE;
+	bool m_has_clamp = false;
+	VkPipeline m_pipe_quad_late = VK_NULL_HANDLE;
 	VkPipeline m_pipe_quad = VK_NULL_HANDLE, m_pipe_occ = VK_NULL_HANDLE, m_pipe_present = VK_NULL_HANDLE, m_pipe_ovl = VK_NULL_HANDLE;
 
 	VkSwapchainKHR m_sc = VK_NULL_HANDLE;

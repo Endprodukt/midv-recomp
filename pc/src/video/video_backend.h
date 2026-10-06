@@ -26,8 +26,10 @@ struct GpuQuad
 	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows)
 	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (8 bits) and the row offset of the picture's
 	                         // run in the layer + 16384 (15 bits); the top two bits of texbase hold the pack's scale as a power of two
+	float zp[4];             // draw_depth only: the quad's depth as a plane over the page, a * (x - x0) + b * (y - y0) + c
+	                         // (0..1, larger = nearer); 0 otherwise
 };
-static_assert(sizeof(GpuQuad) == 80, "GpuQuad layout");
+static_assert(sizeof(GpuQuad) == 96, "GpuQuad layout");
 
 struct VideoOptions
 {
@@ -72,6 +74,10 @@ public:
 	virtual void upload_overlay(int page, const uint16_t *layer512, int first_row, int last_row) = 0;
 
 	virtual void draw(int page, const GpuQuad *quads, int count) = 0;
+	// The quads of ONE object (a car) whose parts are to hide each other by their depth (GpuQuad::zp) instead of by the
+	// order they come in; among quads of equal depth the later one wins. Against everything else on the page they are
+	// painted like any other quads, at this place in the order.
+	virtual void draw_depth(int page, const GpuQuad *quads, int count) = 0;
 	// announces the quads of the draw calls that follow (in this order, in one or several calls, shadow passes in between):
 	// a backend can use it to find what the later ones hide before the earlier ones are painted
 	virtual void occlude(int page, const GpuQuad *quads, int count) { (void)page; (void)quads; (void)count; }

@@ -115,19 +115,20 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   dithered (a checkerboard of black) like the shadows; with `shadows = modern` they now go through the shadow pass and
   darken evenly, with the shadows' strength and softness. `original` keeps the checkerboard, `off` too (they are not
   shadows). OpenGL and Vulkan pixel-identical.
-- **OPEN: a near wheel drawn over the body** (World, reported 6 October with pictures; the user's videos of the cabinet
-  do not show it; other cars too). Examined on one frame (Venom, Germany, the car rolled on the kerb, seen from behind
-  and the right): every polygon the game's back-face test throws away is thrown away by its own arithmetic (the test's
-  value recomputed in double precision agrees in sign for all 1,986 polygons of the frame; the JIT and the interpreter
-  give the same 3,412 polygons and the same picture), and the body is complete without the wheels. The wheel shows
-  because the car is ONE polygon list in a fixed order - the far wheels' dark silhouettes first, then the body, the near
-  wheels last (keyed textures) - and in this pose the near rear wheel's screen area reaches 2 to 8 pixels (of 512) into
-  the sill; drawn last, it covers it. At 8x with HD textures that is a wide band. Not established: whether the cabinet
-  reaches the same pose (the roll of the body against the wheels is the game's physics, computed on the emulated CPU).
-  A remedy that does not depend on that: order the polygons of one object by the game's own depth (the projected
-  point list holds z per vertex; the drawing hardware never gets it), keeping the painter's order between objects.
-  Needs: z read at submission (MidVUnit::dma_trigger, from the CPU's registers and the point list), a wider GpuQuad,
-  depth writes for those polygons without early fragment tests, both backends. Not started.
+- **Option "Sort car parts by depth"** (`car_depth` in `[video]`, launcher: Video; off by default; both games; GPU
+  backends only; 6 October). The games paint a car as one polygon list in a fixed order - far wheels, body, near wheels -
+  so a wheel shows over the body when the car rolls on a kerb or spins. That is the cabinet's behaviour (the user's photo
+  of a cabinet shows it; the back-face test and the polygon list were checked: nothing is missing), a few pixels wide
+  there and a wide band at 8x. With the option the parts of one car hide each other by the depth the game computes
+  itself: when a polygon arrives, the object loop's registers still point at its four entries in the projected point
+  list (x, y, z each); if those are the polygon's corners and the object's class is a car (100h / 200h), their z is its
+  depth (`MidVUnit::car_quad_z`). Such polygons are drawn per car with a depth test of their own
+  (`IVideoBackend::draw_depth`: the page's depth buffer is emptied in the car's rectangle, used, emptied again; a
+  fragment shader without early tests, so that see-through texels write no depth). Keyed polygons are taken 30 units
+  nearer: the number plate lies 9 units inside the bumper and relied on being painted later. Between objects the
+  painter's order stays. Not covered: polygons that pass the game's near clipper (a car right at the camera).
+  Checked: World (Venom, Germany, 40 pictures off / on at 8x with the pack), USA's first race, OpenGL and Vulkan
+  pixel-identical with the option on and off.
 - **Cruis'n USA's sky** (6 October). The same kind of panorama as World's (INFIN.ASM: six pictures sky1..sky6, strip rows
   854 + j * 256, twelve drawn side by side). Two things:
   - *Grey smear in the widescreen margin* (with or without a texture pack): where the row of points wraps round, the game

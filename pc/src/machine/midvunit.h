@@ -117,6 +117,9 @@ public:
 	// Cruis'n World: single wrong texels in the sky pictures (they are in the ROM: dark blue dots in the clouds, Hawaii) are
 	// replaced by a neighbour when a sky is first drawn. See MidVUnit::sky_cleanup.
 	bool clean_sky = false;
+	// The parts of a car hide each other by their depth, not by the fixed order the game sends them in (which lets a
+	// near wheel show over the body when the car rolls or turns: on the cabinet as well). See MidVUnit::car_quad_z.
+	bool car_depth = false;
 	uint32_t sky_texels_cleaned = 0;
 	bool dbg_sky_log = false; int m_sky_logged = -1;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
@@ -338,8 +341,10 @@ private:
 	IVideoBackend *m_gpu = nullptr;
 	std::vector<GpuQuad> m_gq;
 	std::vector<GpuQuad> m_gs;             // shadow quads (modern shadow mode), same page as m_gq_page
-	struct GSeg { bool shadow; int first, count; };
-	std::vector<GSeg> m_gseg;              // the order the two were sent in: runs of m_gq and of m_gs
+	std::vector<GpuQuad> m_gz;             // quads of cars whose parts hide each other by depth (car_depth); zp = the vertices' z until flushed
+	struct GSeg { int kind; int first, count; uint32_t obj; };   // kind: 0 m_gq, 1 m_gs, 2 m_gz (obj: the car)
+	std::vector<GSeg> m_gseg;              // the order they were sent in: runs of m_gq, of m_gs and of m_gz
+	bool car_quad_z(const VQuad &q, float z[4], uint32_t &obj);
 	float m_hud_spread = 0;
 	std::unordered_map<uint32_t, uint8_t> m_pc2d;   // writer PC -> is the 2D (rdma) routine
 	bool writer_is_2d();

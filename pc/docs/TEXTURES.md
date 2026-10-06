@@ -160,6 +160,10 @@ loaded (the log says so).
 saw more of is left out), `classify.py` / `classfinal.py` sort photographs from drawn art, `upscale.py` (chaiNNer's
 Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha for the transparency), `mkpack.py`.
 
+`mkpack.py` also leaves out, in photographs (`classes.txt`), groups of one or two solid texels that stand free beside a
+cut-out: dirt of the original artwork (around the Venom's wing mirror), black dots in the air at a high resolution.
+In drawn pictures they stay: in a font two texels are a colon.
+
 ## Limitations
 
 1. **Pictures the export did not see** keep the original texture: what only shows for a first place or a record, and

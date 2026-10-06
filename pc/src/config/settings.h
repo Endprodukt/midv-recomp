@@ -41,6 +41,7 @@ struct VideoSettings
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
 
 	// reserved for the widescreen / rendering stage (stored now, applied when implemented)
+	bool car_depth = false;                   // the parts of a car hide each other by depth, not by the game's drawing order (MidVUnit::car_depth)
 	bool no_lod = false;                      // the full model at any distance (World: far road, scenery and cars; USA: far cars), see rom_patches.cpp
 	bool widescreen_hack = true;              // with a 16:9 / 21:9 aspect: show more of the world at the sides instead of stretching
 	HudPlacement hud = HudPlacement::Edges;

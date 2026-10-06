@@ -32,6 +32,7 @@ using GLchar_ = char;
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_DEPTH_COMPONENT24 0x81A6
+#define GL_DEPTH_CLAMP 0x864F
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_TEXTURE0 0x84C0
 #define GL_RGBA8 0x8058
@@ -340,7 +341,7 @@ public:
 	unsigned m_occ_base[2] = {0, 0};
 	int m_occ_left[2] = {0, 0};            // announced quads (occlude) not drawn yet
 	static constexpr float kOccluderArea = 4096.0f;   // bounding box, in arcade pixels: smaller quads are not worth a draw of their own
-	GLuint m_depth_tex[2] = {0, 0}, m_prog_occ = 0;
+	GLuint m_depth_tex[2] = {0, 0}, m_prog_occ = 0, m_prog_quad_late = 0;
 	unsigned m_depth_next[2] = {1, 1};
 	std::vector<GpuQuad> m_occ;
 
@@ -470,6 +471,57 @@ public:
 			done += n;
 		}
 		glDepthMask(GL_TRUE);
+		quad_end();
+	}
+
+	void draw_depth(int page, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("depth quads", page, (long long)count * (long long)sizeof(GpuQuad));
+		GpuScope gq(*this, GpuPolygons);
+		if (count <= 0) return;
+		const V4 pa = quad_begin(page);
+		// The page's depth buffer holds places in the drawing order (occlude). For the object's own depth it is emptied
+		// in the object's rectangle, used, and emptied again: what was known there about later quads is lost, which costs
+		// some shading and changes no pixel (the order of painting is what decides).
+		float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+		for (int i = 0; i < count; i++)
+			for (int k = 0; k < 4; k++)
+			{
+				minx = std::min(minx, q[i].p[k * 2]); maxx = std::max(maxx, q[i].p[k * 2]);
+				miny = std::min(miny, q[i].p[k * 2 + 1]); maxy = std::max(maxy, q[i].p[k * 2 + 1]);
+			}
+		const bool crop = m_page_cropped[page & 1];
+		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
+		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
+		const int x0 = std::max(cx, int(std::floor(minx - 2)) * m_opt.scale), x1 = std::min(page_w() - cx, int(std::ceil(maxx + 2)) * m_opt.scale);
+		const int y0 = std::max(0, int(std::floor(miny - 2)) * m_opt.scale), y1 = std::min(ch, int(std::ceil(maxy + 2)) * m_opt.scale);
+		if (x1 <= x0 || y1 <= y0) { quad_end(); return; }
+		glScissor(x0, y0, x1 - x0, y1 - y0);
+		glClearDepth(0.0);
+		glDepthMask(GL_TRUE);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_ram);
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_pal);
+		glActiveTexture(GL_TEXTURE0 + 2);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		glActiveTexture(GL_TEXTURE0 + 4);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
+		glActiveTexture(GL_TEXTURE0);
+		glUseProgram(m_prog_quad_late);
+		glDepthFunc(GL_GEQUAL);
+		glEnable(GL_DEPTH_CLAMP);
+		set_params(pa, {0, 2.0f, -1.0f, 2.0f});
+		for (int done = 0; done < count;)
+		{
+			int n = std::min(count - done, MAX_BATCH);
+			glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), q + done, GL_DYNAMIC_DRAW);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
+			done += n;
+		}
+		glDisable(GL_DEPTH_CLAMP);
+		glClear(GL_DEPTH_BUFFER_BIT);
 		quad_end();
 	}
 
@@ -812,12 +864,14 @@ private:
 	{
 		m_prog_quad = link(shader_src::kQuadVert, shader_src::kQuadFrag, err);
 		m_prog_occ = link(shader_src::kQuadVert, shader_src::kOccluderFrag, err);
+		const std::string late = std::string("#define LATE_DEPTH\n") + shader_src::kQuadFrag;
+		m_prog_quad_late = link(shader_src::kQuadVert, late.c_str(), err);
 		m_prog_present = link(shader_src::kRectVert, shader_src::kPresentFrag, err);
 		m_prog_ovl = link(shader_src::kRectVert, shader_src::kOverlayFrag, err);
 		m_prog_smask = link(shader_src::kQuadVert, shader_src::kShadowMaskFrag, err);
 		m_prog_scomp = link(shader_src::kRectVert, shader_src::kShadowCompFrag, err);
 		m_prog_sblur = link(shader_src::kRectVert, shader_src::kShadowBlurFrag, err);
-		return m_prog_quad && m_prog_occ && m_prog_present && m_prog_ovl && m_prog_smask && m_prog_scomp && m_prog_sblur;
+		return m_prog_quad && m_prog_quad_late && m_prog_occ && m_prog_present && m_prog_ovl && m_prog_smask && m_prog_scomp && m_prog_sblur;
 	}
 
 	void new_tex(GLuint &t, GLenum fmt, int w, int h)
@@ -869,6 +923,9 @@ private:
 		glEnableVertexAttribArray(4);
 		glVertexAttribIPointer(4, 4, GL_UNSIGNED_INT, sizeof(GpuQuad), reinterpret_cast<const void *>(64));
 		glVertexAttribDivisor(4, 1);
+		glEnableVertexAttribArray(5);
+		glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, sizeof(GpuQuad), reinterpret_cast<const void *>(80));
+		glVertexAttribDivisor(5, 1);
 		glBindVertexArray(0);
 
 		glBindBuffer(GL_UNIFORM_BUFFER, m_ubo);

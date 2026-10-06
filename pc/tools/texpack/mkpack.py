@@ -16,6 +16,7 @@
 import sys, os, struct, zlib, subprocess, tempfile, shutil, time
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 Image.MAX_IMAGE_PIXELS = None
 
 args = sys.argv[1:]
@@ -31,6 +32,9 @@ if keep: args.remove('--keep')
 game = args[0]
 dump, src, out = os.path.join(game, 'dump'), os.path.join(game, source), os.path.join(game, 'replace', 'pack.ctp')
 REF_H = 1024
+classes = {}
+if os.path.exists(os.path.join(game, 'classes.txt')):
+    classes = dict(l.split()[:2] for l in open(os.path.join(game, 'classes.txt')) if len(l.split()) >= 2)
 GAP = 4   # pictures up to this far apart in the strip belong to one run (the export's rule for one picture)
 
 # ---- the pictures: one per place and texel content, the least faded palette variant
@@ -131,9 +135,25 @@ try:
             im = Image.open(path).convert('RGBA')
             if im.size != (w * k, h * k): im = im.resize((w * k, h * k), Image.BILINEAR)
             y, x = (r0 + dy) * k, c0 * k
-            hd[y:y + h * k, x:x + w * k] = np.asarray(im)
-            cover[y:y + h * k, x:x + w * k] = True
             lo = np.asarray(Image.open(os.path.join(dump, name)).convert('RGBA')).copy()
+            # The upscaled transparency may be solid only where the original is, or right next to it (one texel): the
+            # alpha model leaves single solid specks out in the see-through part, which showed as black dots in the air
+            # beside a cut-out (a wing mirror).
+            near = lo[:, :, 3] > 0
+            # ...and stray texels of the original itself - single solid texels standing free beside a cut-out, dirt of the
+            # artwork (around the Venom's wing mirror) - are left out: groups of one or two texels with nothing around them.
+            # Only in photographs (classes.txt): in a font two texels are a colon.
+            lab, n = ndimage.label(near, structure=np.ones((3, 3))) if classes.get(name) == 'photo' else (None, 0)
+            if n > 1:
+                size = np.bincount(lab.ravel())
+                small = np.isin(lab, [i for i in range(1, n + 1) if size[i] <= 2])
+                if small.any() and (near & ~small).any(): near = near & ~small
+            grown = near.copy()
+            grown[1:, :] |= near[:-1, :]; grown[:-1, :] |= near[1:, :]; grown[:, 1:] |= near[:, :-1]; grown[:, :-1] |= near[:, 1:]
+            p = np.asarray(im).copy()
+            p[:, :, 3] = np.where(np.repeat(np.repeat(grown, k, axis=0), k, axis=1), p[:, :, 3], 0)
+            hd[y:y + h * k, x:x + w * k] = p
+            cover[y:y + h * k, x:x + w * k] = True
             lo[:, :, 3] = 255
             ref[r0 + dy:r0 + dy + h, c0:c0 + w] = lo
         # the pictures' edge pixels repeated 4 texels into the empty rest of the layer: the filtered read at an edge, and the

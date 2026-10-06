@@ -669,7 +669,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		if (m_gpu)
 		{
 			m_cpu_page_writes[(addr - 0x900000) >> 18]++;
-			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
+			if (!m_gseg.empty()) gpu_flush_quads();
 			uint32_t off = addr - 0x900000;
 			int pg = (off >> 18) & 1, row = (off >> 9) & 511;
 			m_cpu_layer[off] = uint16_t((data & 0x7fff) | 0x8000);
@@ -685,7 +685,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		if (m_world && world_hold_track_textures && sel_hold(o, data)) return;
 		if (m_gpu)
 		{
-			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
+			if (!m_gseg.empty()) gpu_flush_quads();
 			int row = int(o >> 8);
 			m_tex_lo = std::min(m_tex_lo, row);
 			m_tex_hi = std::max(m_tex_hi, row);
@@ -710,7 +710,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		stat_pal_writes++;
 		if (m_gpu)
 		{
-			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
+			if (!m_gseg.empty()) gpu_flush_quads();
 			m_pal_lo = std::min(m_pal_lo, int(addr - 0x9e0000));
 			m_pal_hi = std::max(m_pal_hi, int(addr - 0x9e0000));
 		}
@@ -1067,7 +1067,7 @@ bool MidVUnit::sel_hold(size_t o, uint32_t data)
 void MidVUnit::sel_release()
 {
 	if (m_sel_held.empty()) return;
-	if (m_gpu && (!m_gq.empty() || !m_gs.empty())) gpu_flush_quads();
+	if (m_gpu && (!m_gseg.empty())) gpu_flush_quads();
 	for (const auto &h : m_sel_held)
 	{
 		m_textureram[h.first] = uint8_t(h.second);
@@ -1289,7 +1289,7 @@ void MidVUnit::sky_cleanup(const VQuad &q)
 		sky_texels_cleaned += n;
 		if (m_gpu)
 		{
-			if (!m_gq.empty() || !m_gs.empty()) gpu_flush_quads();
+			if (!m_gseg.empty()) gpu_flush_quads();
 			m_tex_lo = std::min(m_tex_lo, int(page >> 8));
 			m_tex_hi = std::max(m_tex_hi, int((page + 0xffff) >> 8));
 		}
@@ -1949,6 +1949,7 @@ void MidVUnit::attach_video_backend(IVideoBackend *gpu)
 	m_gpu = gpu;
 	m_gq.clear();
 	m_gs.clear();
+	m_gz.clear();
 	m_gseg.clear();
 	m_gq.reserve(4096);
 	if (!gpu)
@@ -2061,12 +2062,89 @@ void MidVUnit::gpu_flush_quads()
 	for (const GSeg &s : m_gseg)
 	{
 		perf_draws++;
-		if (s.shadow) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
-		else m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count);
+		if (s.kind == 1) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
+		else if (s.kind == 0) m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count);
+		else
+		{
+			// One car. Its depth runs from the nearest point (1) to the farthest (above 0): zmin / z, which is what a
+			// flat polygon has linearly across the screen. Per quad the plane through its corners' values (least squares:
+			// the corners of a quad need not lie in one plane), with the first corner as origin. Quads in the same
+			// plane - a number plate on the bumper - are decided by the order they came in: each lies a hair nearer than
+			// the one before.
+			GpuQuad *g = m_gz.data() + s.first;
+			// A cut-out texture laid on the body - the number plate in its recess (measured on World's Venom: 9 units behind
+			// the bumper's surface, of a car 1,000 long) - is modelled a little inside what it lies on and relied on being
+			// painted later. Polygons with a keyed texture are therefore taken 30 units nearer: enough for such labels, and
+			// far less than what separates a wheel from the body that should hide it (180 to 300).
+			float zmin = 1e30f;
+			for (int i = 0; i < s.count; i++)
+				for (int k = 0; k < 4; k++)
+				{
+					if ((g[i].flags & 0xb00) == 0x900) g[i].zp[k] = std::max(g[i].zp[k] - 30.0f, 1.0f);
+					zmin = std::min(zmin, g[i].zp[k]);
+				}
+			for (int i = 0; i < s.count; i++)
+			{
+				double w[4], mx = 0, my = 0, mw = 0;
+				for (int k = 0; k < 4; k++) { w[k] = 0.05 + 0.9 * double(zmin) / double(g[i].zp[k]); mx += g[i].p[k * 2]; my += g[i].p[k * 2 + 1]; mw += w[k]; }
+				mx /= 4; my /= 4; mw /= 4;
+				double sxx = 0, sxy = 0, syy = 0, sxw = 0, syw = 0;
+				for (int k = 0; k < 4; k++)
+				{
+					const double dx = g[i].p[k * 2] - mx, dy = g[i].p[k * 2 + 1] - my;
+					sxx += dx * dx; sxy += dx * dy; syy += dy * dy; sxw += dx * (w[k] - mw); syw += dy * (w[k] - mw);
+				}
+				const double det = sxx * syy - sxy * sxy;
+				double a = 0, b = 0;
+				if (det > 1e-3 * (sxx + syy) * (sxx + syy) && det > 0.05) { a = (sxw * syy - syw * sxy) / det; b = (syw * sxx - sxw * sxy) / det; }
+				const double c = mw - a * (mx - g[i].p[0]) - b * (my - g[i].p[1]) + double(i) * 2e-6;
+				g[i].zp[0] = float(a); g[i].zp[1] = float(b); g[i].zp[2] = float(c); g[i].zp[3] = 1.0f;
+			}
+			m_gpu->draw_depth(m_gq_page, g, s.count);
+		}
 	}
 	m_gq.clear();
 	m_gs.clear();
+	m_gz.clear();
 	m_gseg.clear();
+}
+
+// car_depth. The games draw a car as one list of polygons in a fixed order - far wheels, body, near wheels - without
+// any depth: when the car rolls on a kerb or turns in a spin, a wheel that the body should hide is painted over it (seen
+// on the cabinet too, there a few pixels wide; at 8x with upscaled textures a wide band). The depth exists in the game,
+// though: the object loop (PLTPOLY in DIRQ.ASM, the same code in World) projects the object's points into a list of
+// x, y, z per point and plots each polygon from four indices into it, held in AR4, AR5, AR2 and AR3 (times 3) with IR0 at
+// the list, AR0 at the object. When a polygon arrives, those are read: if the four points found there are the polygon's
+// corners and the object is a car (class of its id: the player 100h, the others 200h), their z is the polygon's depth.
+// Anything else - other objects, the near-clipped polygons (they come from a list of their own), the 2D pictures - fails
+// that check and is painted in order as before.
+bool MidVUnit::car_quad_z(const VQuad &q, float z[4], uint32_t &obj)
+{
+	if ((q.dma[0] & 0x2000) != 0) return false;   // (the car's shadow: dithered, on the ground)
+	obj = m_cpu->reg(8);
+	const uint32_t id = ram_peek(obj + 0xF);
+	if (id == 0xDEADBEEFu || ((id & 0xF00u) != 0x100u && (id & 0xF00u) != 0x200u)) return false;
+	const uint32_t list = m_cpu->reg(17);
+	const uint32_t idx[4] = {m_cpu->reg(12), m_cpu->reg(13), m_cpu->reg(10), m_cpu->reg(11)};
+	float px[4], py[4], pz[4];
+	for (int k = 0; k < 4; k++)
+	{
+		if (idx[k] > 3 * 1024) return false;
+		const uint32_t wx = ram_peek(list + idx[k]), wy = ram_peek(list + idx[k] + 1), wz = ram_peek(list + idx[k] + 2);
+		if (wx == 0xDEADBEEFu || wy == 0xDEADBEEFu || wz == 0xDEADBEEFu) return false;
+		px[k] = float(c3x_to_double(wx)); py[k] = float(c3x_to_double(wy)); pz[k] = float(c3x_to_double(wz));
+		if (!(pz[k] > 1.0f) || !(pz[k] < 1e7f)) return false;
+	}
+	for (int v = 0; v < 4; v++)
+	{
+		const float x = float(int16_t(q.dma[2 + v * 2])), y = float(int16_t(q.dma[3 + v * 2]));
+		int best = -1;
+		for (int k = 0; k < 4 && best < 0; k++)
+			if (std::fabs(std::floor(px[k]) - x) <= 1.0f && std::fabs(std::floor(py[k]) - y) <= 1.0f) best = k;
+		if (best < 0) return false;
+		z[v] = pz[best];
+	}
+	return true;
 }
 
 void MidVUnit::gpu_add_quad(const VQuad &q)
@@ -2151,11 +2229,13 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	g.edge = 0;
 	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
-	std::vector<GpuQuad> &dst = modern ? m_gs : m_gq;
-	if (m_gseg.empty() || m_gseg.back().shadow != modern) m_gseg.push_back({modern, int(dst.size()), 0});
+	uint32_t obj = 0;
+	const int kind = modern ? 1 : (car_depth && car_quad_z(q, g.zp, obj)) ? 2 : 0;
+	std::vector<GpuQuad> &dst = kind == 1 ? m_gs : kind == 2 ? m_gz : m_gq;
+	if (m_gseg.empty() || m_gseg.back().kind != kind || (kind == 2 && m_gseg.back().obj != obj)) m_gseg.push_back({kind, int(dst.size()), 0, obj});
 	m_gseg.back().count++;
 	dst.push_back(g);
-	if (m_gq.size() + m_gs.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
+	if (m_gq.size() + m_gs.size() + m_gz.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
 		gpu_flush_quads();
 }
 
