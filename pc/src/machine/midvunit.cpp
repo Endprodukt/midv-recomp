@@ -2118,6 +2118,85 @@ void MidVUnit::gpu_flush_quads()
 // corners and the object is a car (class of its id: the player 100h, the others 200h), their z is the polygon's depth.
 // Anything else - other objects, the near-clipped polygons (they come from a list of their own), the 2D pictures - fails
 // that check and is painted in order as before.
+// clean_cutouts. The parts of a car lie close together on its texture sheet, and a polygon with a keyed texture reads a
+// rectangle of it: where the part does not fill its rectangle to the edge, texels of the neighbouring parts show - the
+// Venom's wing mirrors have a few dark texels standing in the air on their outer side (at the arcade's resolution a pixel
+// or two; with or without a texture pack). For such a polygon of a car the texels of its rectangle are grouped (texels
+// that share a side): a group of less than a twelfth of the largest is a neighbour's edge or a stray texel, and the
+// polygon is drawn only inside the box around all the others (what lies inside that box stays). lo / hi: the box's first and last column and row (8 bits each) within the
+// polygon's texture window, for the high halves of GpuQuad::flags and GpuQuad::pixdata.
+bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
+{
+	if ((d[0] & 0x2f00) != 0x0900) return false;   // textured, keyed (texel 0 see-through), not dithered
+	const uint32_t id = ram_peek(m_cpu->reg(8) + 0xF);
+	if (id == 0xDEADBEEFu || ((id & 0xF00u) != 0x100u && (id & 0xF00u) != 0x200u)) return false;   // a car's (see car_quad_z)
+	int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+	for (int i = 0; i < 4; i++)
+	{
+		const int u = d[10 + i] & 0xff, v = d[10 + i] >> 8;
+		u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
+	}
+	const int w = u1 - u0 + 1, h = v1 - v0 + 1;
+	if (w < 4 || h < 4 || w > 96 || h > 96 || d[14] >= 0x4000) return false;
+	Cutout &c = m_cutouts[(uint64_t(d[14]) << 32) | uint64_t(u0) | (uint64_t(u1) << 8) | (uint64_t(v0) << 16) | (uint64_t(v1) << 24)];
+	if (c.gen != m_tex_gen)
+	{
+		c = Cutout{m_tex_gen, 0, 0, false};
+		// the groups of solid texels in the rectangle
+		std::vector<int> lab(size_t(w) * h, 0), stack;
+		struct Grp { int n = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1; bool edge = false; };
+		std::vector<Grp> grp(1);
+		auto solid = [&](int x, int y) {
+			const size_t lin = size_t(d[14]) * 256 + size_t((v0 + y) & 255) * 256 + size_t(u0 + x);
+			return lin < m_textureram.size() && m_textureram[lin] != 0;
+		};
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				if (lab[size_t(y) * w + x] || !solid(x, y)) continue;
+				const int id2 = int(grp.size());
+				grp.push_back(Grp{});
+				stack.assign(1, y * w + x);
+				lab[size_t(y) * w + x] = id2;
+				while (!stack.empty())
+				{
+					const int p = stack.back(); stack.pop_back();
+					const int px = p % w, py = p / w;
+					Grp &g = grp[size_t(id2)];
+					g.n++; g.x0 = std::min(g.x0, px); g.x1 = std::max(g.x1, px); g.y0 = std::min(g.y0, py); g.y1 = std::max(g.y1, py);
+					if (px == 0 || py == 0 || px == w - 1 || py == h - 1) g.edge = true;
+					for (int dy = -1; dy <= 1; dy++)
+						for (int dx = -1; dx <= 1; dx++)
+						{
+							const int nx = px + dx, ny = py + dy;
+							if ((dx != 0 && dy != 0) || nx < 0 || ny < 0 || nx >= w || ny >= h || lab[size_t(ny) * w + nx] || !solid(nx, ny)) continue;
+							lab[size_t(ny) * w + nx] = id2;
+							stack.push_back(ny * w + nx);
+						}
+				}
+			}
+		int largest = 0;
+		for (const Grp &g : grp) largest = std::max(largest, g.n);
+		int x0 = 999, x1 = -1, y0 = 999, y1 = -1, dropped = 0;
+		for (size_t i = 1; i < grp.size(); i++)
+		{
+			const Grp &g = grp[i];
+			if (g.n * 12 <= largest) { dropped++; continue; }   // a neighbour's edge, or stray texels beside the part
+			x0 = std::min(x0, g.x0); x1 = std::max(x1, g.x1); y0 = std::min(y0, g.y0); y1 = std::max(y1, g.y1);
+		}
+		// (only when what is left stands clear of what was dropped: the box must not cut the part itself)
+		if (dropped && x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1))
+		{
+			c.clip = true;
+			c.lo = uint32_t(u0 + x0) | (uint32_t(v0 + y0) << 8);
+			c.hi = uint32_t(u0 + x1) | (uint32_t(v0 + y1) << 8);
+			if (c.hi == 0) c.clip = false;
+		}
+	}
+	lo = c.lo; hi = c.hi;
+	return c.clip;
+}
+
 bool MidVUnit::car_quad_z(const VQuad &q, float z[4], uint32_t &obj)
 {
 	if ((q.dma[0] & 0x2000) != 0) return false;   // (the car's shadow: dithered, on the ground)
@@ -2229,6 +2308,8 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	g.edge = 0;
 	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
+	uint32_t clo = 0, chi = 0;
+	if (clean_cutouts && !modern && cutout_clip(d, clo, chi)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
 	uint32_t obj = 0;
 	const int kind = modern ? 1 : (car_depth && car_quad_z(q, g.zp, obj)) ? 2 : 0;
 	std::vector<GpuQuad> &dst = kind == 1 ? m_gs : kind == 2 ? m_gz : m_gq;

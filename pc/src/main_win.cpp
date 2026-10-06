@@ -413,6 +413,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.rom_patches.wide_margin = S.video.renderer == Renderer::Cpu ? 0 : wide_margin_for(runtime_video());
 	m.rom_patches.no_lod = S.video.no_lod;
 	m.car_depth = S.video.car_depth || a.find("--car-depth") != std::string::npos;
+	m.clean_cutouts = S.video.clean_cutouts && a.find("--no-clean-cutouts") == std::string::npos;
 	if (a.find("--no-lod") != std::string::npos) m.rom_patches.no_lod = true;
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);

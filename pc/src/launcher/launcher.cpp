@@ -311,6 +311,9 @@ void page_video(Launcher &L)
 	ImGui::SeparatorText("Widescreen");
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Real widescreen (show more of the world at the sides)", &v.widescreen_hack));
+	edited(L, ImGui::Checkbox("Clean edges of car parts (wing mirrors)", &v.clean_cutouts));
+	help("A car's cut-out parts read a rectangle of the texture sheet that catches the edge of the parts next to them: a few dark dots "
+	     "in the air beside a wing mirror, on the cabinet as well. On: those texels are not drawn. Not with the software renderer.");
 	edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
 	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
 	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "

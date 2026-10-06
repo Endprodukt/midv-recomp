@@ -120,6 +120,9 @@ public:
 	// The parts of a car hide each other by their depth, not by the fixed order the game sends them in (which lets a
 	// near wheel show over the body when the car rolls or turns: on the cabinet as well). See MidVUnit::car_quad_z.
 	bool car_depth = false;
+	// A car's cut-out parts (wing mirrors) read a rectangle of the sheet that catches the edge of the parts next to them:
+	// dark dots in the air beside the mirror. See MidVUnit::cutout_clip.
+	bool clean_cutouts = false;
 	uint32_t sky_texels_cleaned = 0;
 	bool dbg_sky_log = false; int m_sky_logged = -1;
 	// diagnostics (headless PIXWHY): every textured pixel the CPU rasterizer writes at this place is reported
@@ -345,6 +348,9 @@ private:
 	struct GSeg { int kind; int first, count; uint32_t obj; };   // kind: 0 m_gq, 1 m_gs, 2 m_gz (obj: the car)
 	std::vector<GSeg> m_gseg;              // the order they were sent in: runs of m_gq, of m_gs and of m_gz
 	bool car_quad_z(const VQuad &q, float z[4], uint32_t &obj);
+	bool cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi);
+	struct Cutout { uint64_t gen = 0; uint32_t lo = 0, hi = 0; bool clip = false; };
+	std::unordered_map<uint64_t, Cutout> m_cutouts;   // (texture base, rectangle) -> the window found
 	float m_hud_spread = 0;
 	std::unordered_map<uint32_t, uint8_t> m_pc2d;   // writer PC -> is the 2D (rdma) routine
 	bool writer_is_2d();

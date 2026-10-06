@@ -239,6 +239,7 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
 	r.boolean("video", "no_lod", video.no_lod);
 	r.boolean("video", "car_depth", video.car_depth);
+	r.boolean("video", "clean_cutouts", video.clean_cutouts);
 	r.choice("video", "hud", video.hud, kHud);
 	r.integer("video", "draw_distance", video.draw_distance, 25, 400);
 	r.choice("video", "shadows", video.shadows, kShadow);
@@ -369,6 +370,7 @@ bool Settings::save(const std::string &path) const
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
 	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
+	  << "\n; clean_cutouts: cars' cut-out parts (wing mirrors) without the stray texels of the parts next to them on the texture sheet\nclean_cutouts = " << b(video.clean_cutouts)
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)
 	  << "\nshadow_strength = " << video.shadow_strength << "\nshadow_softness = " << video.shadow_softness << "\n\n";

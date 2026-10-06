@@ -171,7 +171,9 @@ uint texel(uint base, int col, int row)
 void main()
 {
 	if (min(min(v_edge.x, v_edge.y), min(v_edge.z, v_edge.w)) < 0.0) discard;   // outside the outline (see the vertex shader)
-	uint flags = f_misc.x, pix = f_misc.y, base = f_misc.z & 0xffffu;
+	// (the high halves of the two words: a window of texels outside which the quad is not drawn, see MidVUnit::cutout_clip)
+	uint flags = f_misc.x & 0xffffu, pix = f_misc.y & 0xffffu, base = f_misc.z & 0xffffu;
+	uint cl = f_misc.x >> 16, ch = f_misc.y >> 16;
 	vec2 P[4] = vec2[4](f_p01.xy, f_p01.zw, f_p23.xy, f_p23.zw);
 	vec2 T[4] = vec2[4](f_t01.xy, f_t01.zw, f_t23.xy, f_t23.zw);
 
@@ -212,6 +214,7 @@ void main()
 		if (vp.x < xl || vp.x >= xr) discard;
 	}
 	vec2 uv = mix(tl, tr, clamp((vp.x - xl) / max(xr - xl, 1e-6), 0.0, 1.0));
+	if (ch != 0u && (uv.x < float(cl & 0xffu) || uv.y < float(cl >> 8) || uv.x >= float((ch & 0xffu) + 1u) || uv.y >= float((ch >> 8) + 1u))) discard;
 
 	if ((flags & 0x2000u) != 0u)
 	{

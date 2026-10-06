@@ -115,6 +115,14 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   dithered (a checkerboard of black) like the shadows; with `shadows = modern` they now go through the shadow pass and
   darken evenly, with the shadows' strength and softness. `original` keeps the checkerboard, `off` too (they are not
   shadows). OpenGL and Vulkan pixel-identical.
+- **Dark dots in the air beside a car's wing mirror** (reported 6 October; with and without a texture pack, on the
+  cabinet's picture too). The mirror's polygon reads a rectangle of the car's sheet that catches the edge of the parts
+  next to it. `clean_cutouts` (`[video]`, launcher: Video, on by default; GPU backends): for a keyed polygon of a car
+  the solid texels of its rectangle are grouped, groups of less than a twelfth of the largest are taken as not its
+  own, and the polygon is drawn only inside the box around the others (`MidVUnit::cutout_clip`; the box travels in the
+  high halves of `GpuQuad::flags` and `pixdata`). Removes the dots that stand clear of the mirror (19 pixels of a 4x
+  picture of the Venom). OPEN: dots right at the mirror's outline lie inside that box and stay; they would need a mask
+  per texel. USA's first race: no pixel changed. Off: the picture as before, pixel for pixel.
 - **Option "Sort car parts by depth"** (`car_depth` in `[video]`, launcher: Video; off by default; both games; GPU
   backends only; 6 October). The games paint a car as one polygon list in a fixed order - far wheels, body, near wheels -
   so a wheel shows over the body when the car rolls on a kerb or spins. That is the cabinet's behaviour (the user's photo
