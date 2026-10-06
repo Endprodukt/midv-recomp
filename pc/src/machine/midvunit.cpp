@@ -1003,6 +1003,17 @@ void MidVUnit::dma_trigger()
 	}
 	if (quad_stats) poly_stat(q);
 	q.page = (m_page_control & 4) ? 1 : 0;
+	// Cruis'n USA draws its sky (INFINITY in INFIN.ASM) as twelve pictures of 256 pixels side by side. Where the row of
+	// points it is made from wraps round, one of them comes out with its left edge at the row's far end and its right edge
+	// at the start: a picture stretched backwards over five others, 1,280 pixels wide. On the cabinet all of it lies beyond
+	// the right edge of the screen (the next picture repairs the part inside); in the widescreen margin it was a grey smear
+	// over the sky. With a margin such a sky picture is not drawn: what it covers has been drawn by the pictures before it.
+	if (m_gpu && m_wide && !m_world && (q.dma[0] & 0x2f00) == 0x0100 && (q.dma[10] & 0xff) == 0 && q.dma[11] == 0 && q.dma[12] == 0x00ff && (q.dma[13] & 0xff) == 0xff)
+	{
+		int x0 = 32767, x1 = -32768;
+		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); }
+		if (x1 - x0 > 400) { m_dma_data_index = 0; return; }
+	}
 	if (m_gpu)
 	{
 		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;

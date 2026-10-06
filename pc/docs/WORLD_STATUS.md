@@ -111,6 +111,14 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **Cruis'n USA's sky** (6 October). The same kind of panorama as World's (INFIN.ASM: six pictures sky1..sky6, strip rows
+  854 + j * 256, twelve drawn side by side). Two things:
+  - *Grey smear in the widescreen margin* (with or without a texture pack): where the row of points wraps round, the game
+    draws one sky picture backwards, from x = 1564 to x = 284, stretched over five others. On the cabinet that lies
+    beyond the right edge; in the margin it covered the sky. With a margin such a picture (a sky picture more than 400
+    pixels wide) is not drawn (`MidVUnit::dma_trigger`, USA and widescreen only). Checked: 24 pictures of the first race
+    in 21:9.
+  - *Seams in the pack*: `sky_seams.py --base 854`; step across a seam 3.1 -> 1.4 of 255 (1.1 inside a picture).
 - **Sky seams in a texture pack** (6 October). World's sky is one panorama of six pictures for all 14 tracks (the same
   texels, a palette per track; strip rows 1221 + j * 256), drawn side by side; in the strip they lie below each other,
   so the upscaler saw each alone and the seams showed. `tools/texpack/sky_seams.py` upscales every page again with 48

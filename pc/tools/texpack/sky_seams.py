@@ -1,4 +1,5 @@
-# sky_seams.py <textures/world folder> [--model <file>]     (run with chaiNNer's Python)
+# sky_seams.py <textures/<game> folder> [--base <first strip row>] [--model <file>]     (run with chaiNNer's Python)
+# World: base 1221 (the default). Cruis'n USA has the same kind of sky (INFIN.ASM: six pictures, 1536 texels round): --base 854.
 #
 # Cruis'n World's sky is a panorama of six pictures of 256 x 256 that the game draws side by side: the right edge of one
 # continues in the left edge of the next, and the sixth in the first. In the texture strip they lie below each other (rows
@@ -19,6 +20,7 @@ CTX, K = 48, 4
 args = sys.argv[1:]
 model_path = r'D:\Chainner\4x_RealisticRescaler_100000_G.pth'
 if '--model' in args: i = args.index('--model'); model_path = args[i + 1]; del args[i:i + 2]
+if '--base' in args: i = args.index('--base'); BASE = int(args[i + 1]); del args[i:i + 2]   # Cruis'n USA: 854 (sky1..sky6 of INFIN.ASM)
 game = args[0]
 dump, up = os.path.join(game, 'dump'), os.path.join(game, 'upscaled')
 
