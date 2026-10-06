@@ -115,16 +115,19 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   dithered (a checkerboard of black) like the shadows; with `shadows = modern` they now go through the shadow pass and
   darken evenly, with the shadows' strength and softness. `original` keeps the checkerboard, `off` too (they are not
   shadows). OpenGL and Vulkan pixel-identical.
-- **OPEN: car parts showing through each other / wheels cut off** (World, reported by the user 6 October with pictures;
-  the user's videos of the real cabinet do not show it). Not resolved. What is established: it is independent of the
-  texture pack, of the GPU backends and of the occluder pass - this program's software renderer, at the arcade's
-  resolution, draws the same pictures (Venom, Germany, 96 frames). That is NOT evidence that the cabinet does it: the
-  software renderer is this program's own model of the drawing hardware, and the game code that decides which polygons
-  are sent runs on this program's CPU emulation. The game draws a car as one list of polygons in a fixed order (wheels
-  first, then the body) and leaves out back-facing ones; a frame looked at polygon by polygon (112 for the player's car,
-  6 of them twisted or concave slivers) showed no polygon filled wrongly. Not yet examined: whether polygons the cabinet
-  draws are left out here (the back-face test and the clipper run on the emulated CPU), and how the drawing hardware
-  treats what this program's model does not know. Needs a reference picture from the cabinet in a comparable pose.
+- **OPEN: a near wheel drawn over the body** (World, reported 6 October with pictures; the user's videos of the cabinet
+  do not show it; other cars too). Examined on one frame (Venom, Germany, the car rolled on the kerb, seen from behind
+  and the right): every polygon the game's back-face test throws away is thrown away by its own arithmetic (the test's
+  value recomputed in double precision agrees in sign for all 1,986 polygons of the frame; the JIT and the interpreter
+  give the same 3,412 polygons and the same picture), and the body is complete without the wheels. The wheel shows
+  because the car is ONE polygon list in a fixed order - the far wheels' dark silhouettes first, then the body, the near
+  wheels last (keyed textures) - and in this pose the near rear wheel's screen area reaches 2 to 8 pixels (of 512) into
+  the sill; drawn last, it covers it. At 8x with HD textures that is a wide band. Not established: whether the cabinet
+  reaches the same pose (the roll of the body against the wheels is the game's physics, computed on the emulated CPU).
+  A remedy that does not depend on that: order the polygons of one object by the game's own depth (the projected
+  point list holds z per vertex; the drawing hardware never gets it), keeping the painter's order between objects.
+  Needs: z read at submission (MidVUnit::dma_trigger, from the CPU's registers and the point list), a wider GpuQuad,
+  depth writes for those polygons without early fragment tests, both backends. Not started.
 - **Cruis'n USA's sky** (6 October). The same kind of panorama as World's (INFIN.ASM: six pictures sky1..sky6, strip rows
   854 + j * 256, twelve drawn side by side). Two things:
   - *Grey smear in the widescreen margin* (with or without a texture pack): where the row of points wraps round, the game
