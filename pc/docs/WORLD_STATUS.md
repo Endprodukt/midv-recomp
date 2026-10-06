@@ -111,6 +111,14 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   is now raised only while a race scene is on (modes 4, 2, 5), not in the selection screens (`MidVUnit::update_clock`).
   Checked: seven wheel positions at 400 %, all with the right sheet (before: four of seven wrong); the user's own export
   of that session contains the wrong sheet with the same hash the test produced.
+- **HUD panels with modern shadows** (6 October; both games). The boxes behind the elapsed time and the course map are
+  dithered (a checkerboard of black) like the shadows; with `shadows = modern` they now go through the shadow pass and
+  darken evenly, with the shadows' strength and softness. `original` keeps the checkerboard, `off` too (they are not
+  shadows). OpenGL and Vulkan pixel-identical.
+- **Car parts showing through each other** (reported for World; not a fault of the port): the game has no depth buffer
+  and draws a car's parts in a fixed order per view; with the car tilted or turned, a wheel is drawn over the body or cut
+  off by it. The unmodified software renderer shows the same pictures (Venom, Germany, 96 frames compared by eye). A
+  remedy would need the parts' depth, which the game does not send to the drawing hardware. Not done.
 - **Cruis'n USA's sky** (6 October). The same kind of panorama as World's (INFIN.ASM: six pictures sky1..sky6, strip rows
   854 + j * 256, twelve drawn side by side). Two things:
   - *Grey smear in the widescreen margin* (with or without a texture pack): where the row of points wraps round, the game

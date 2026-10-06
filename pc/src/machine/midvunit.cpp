@@ -2076,7 +2076,11 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	const bool is_shadow = (q.dma[0] & 0x2000) != 0 && !is2d;   // dithered boxes of the 2D routine are HUD panels, not shadows
 	if (is_shadow && m_shadow_mode == 2)
 		return;
-	const bool modern = is_shadow && m_shadow_mode == 1;
+	// The dithered boxes of the 2D routine are the HUD's panels (behind the elapsed time, the course map): a checkerboard of
+	// the box's colour, like the shadows. With modern shadows they go the same way and darken what is behind them evenly;
+	// with the shadows switched off they stay (they are not shadows).
+	const bool panel = (q.dma[0] & 0x2000) != 0 && is2d && (q.dma[0] & 0x300) != 0x100;
+	const bool modern = (is_shadow || panel) && m_shadow_mode == 1;
 	if (!m_gseg.empty() && q.page != m_gq_page)
 		gpu_flush_quads();
 	m_gq_page = q.page;
