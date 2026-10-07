@@ -998,6 +998,7 @@ void MidVUnit::dma_trigger()
 			{
 				VQuad t = q;
 				for (int j = 0; j < int(m_bd_count); j++) { t.dma[14] = uint16_t(base + j * int(m_bd_step)); if (j != k) sky_cleanup(t); }
+				if (!texrepl.active() && m_gpu && m_bd_step == 256 && world_shown()) sky_join(base, q.dma[1]);   // (a pack has its own, levelled pictures: tools/texpack/sky_blend.py)
 			}
 		}
 	}
@@ -1292,6 +1293,86 @@ void MidVUnit::world_backdrop(VQuad q)
 // that are clearly darker than every one of their eight neighbours; each takes the index of its left neighbour. Stars
 // (brighter than their surroundings) and everything with a similar neighbour stay. Race views only: menu pictures are
 // dithered photographs, full of single dark texels that belong there.
+// The sky panorama does not fit together in the artwork: at two of its six joints a cloud simply ends (two photographs
+// side by side). On the cabinet a joint crosses the picture now and then; in the wide picture one is nearly always in
+// view, a vertical line through the clouds. With the sky clean-up on (and no texture pack: a pack is chosen by the texels,
+// and its pictures are levelled by tools/texpack/sky_blend.py) the joints are levelled in the texels: per joint and row
+// the difference between the two edges (the mean of four columns each, smoothed along the joint) is taken out of both
+// sides, half each, fading to nothing 48 texels in; every texel takes the colour of the sky's palette that is nearest.
+// Done again when the textures change (another track), not while the palette is faded.
+void MidVUnit::sky_join(int base, uint32_t pix)
+{
+	constexpr int W = 48, N = 6;
+	if (m_join_gen == m_tex_gen || m_bd_count != N) return;
+	const size_t first = size_t(base) * 256;
+	if (first + size_t(N) * 0x10000 > m_textureram.size()) return;
+	uint8_t *t = m_textureram.data() + first;
+	auto band_sum = [&]() {
+		uint64_t s = pix;
+		for (int j = 0; j < N; j++)
+			for (int y = 0; y < 256; y++)
+				for (int x = 0; x < 2 * W; x++) s = s * 31 + t[size_t(j) * 0x10000 + size_t(y) * 256 + size_t(x < W ? x : 256 - 2 * W + x)];
+		return s;
+	};
+	if (band_sum() == m_join_sum) { m_join_gen = m_tex_gen; return; }
+	// the palette's colours that the sky uses
+	bool used[256] = {};
+	for (size_t k = 0; k < size_t(N) * 0x10000; k++) used[t[k]] = true;
+	int rgb[256][3], top = 0;
+	for (int i = 0; i < 256; i++)
+	{
+		const uint32_t c = m_palette_rgb[(pix + uint32_t(i)) & 0x7fffu];
+		rgb[i][0] = int((c >> 16) & 0xff); rgb[i][1] = int((c >> 8) & 0xff); rgb[i][2] = int(c & 0xff);
+		if (used[i]) top = std::max(top, std::max(rgb[i][0], std::max(rgb[i][1], rgb[i][2])));
+	}
+	if (top < 200) return;   // faded: later
+	std::vector<uint8_t> src(t, t + size_t(N) * 0x10000);
+	for (int j = 0; j < N; j++)
+	{
+		const uint8_t *L = &src[size_t(j) * 0x10000], *R = &src[size_t((j + 1) % N) * 0x10000];
+		uint8_t *lo = t + size_t(j) * 0x10000, *ro = t + size_t((j + 1) % N) * 0x10000;
+		std::vector<float> d(256 * 3);
+		for (int y = 0; y < 256; y++)
+			for (int c = 0; c < 3; c++)
+			{
+				float a = 0, b = 0;
+				for (int x = 0; x < 4; x++) { a += float(rgb[L[y * 256 + 252 + x]][c]); b += float(rgb[R[y * 256 + x]][c]); }
+				d[size_t(y) * 3 + c] = (b - a) * 0.25f;
+			}
+		for (int y = 0; y < 256; y++)
+		{
+			float s[3] = {0, 0, 0}; int n = 0;
+			for (int yy = std::max(0, y - 2); yy <= std::min(255, y + 2); yy++, n++) for (int c = 0; c < 3; c++) s[c] += d[size_t(yy) * 3 + c];
+			for (int x = 0; x < W; x++)
+			{
+				const float w = 0.5f * (1.0f - (float(x) + 0.5f) / float(W));
+				for (int side = 0; side < 2; side++)
+				{
+					const int col = side == 0 ? 255 - x : x;
+					const uint8_t old = (side == 0 ? L : R)[y * 256 + col];
+					float want[3];
+					for (int c = 0; c < 3; c++) want[c] = float(rgb[old][c]) + (side == 0 ? 1.0f : -1.0f) * s[c] / float(n) * w;
+					int best = old; float bestd = 1e9f;
+					for (int i = 0; i < 256; i++)
+					{
+						if (!used[i]) continue;
+						const float e0 = float(rgb[i][0]) - want[0], e1 = float(rgb[i][1]) - want[1], e2 = float(rgb[i][2]) - want[2];
+						const float e = e0 * e0 + e1 * e1 + e2 * e2;
+						if (e < bestd) { bestd = e; best = i; }
+					}
+					(side == 0 ? lo : ro)[y * 256 + col] = uint8_t(best);
+				}
+			}
+		}
+	}
+	if (!m_gseg.empty()) gpu_flush_quads();
+	m_tex_lo = std::min(m_tex_lo, base);
+	m_tex_hi = std::max(m_tex_hi, base + N * 256 - 1);
+	m_tex_gen++;
+	m_join_gen = m_tex_gen;
+	m_join_sum = band_sum();
+}
+
 void MidVUnit::sky_cleanup(const VQuad &q)
 {
 	const uint16_t *d = q.dma;

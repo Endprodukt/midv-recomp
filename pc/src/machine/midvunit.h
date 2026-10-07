@@ -332,6 +332,8 @@ private:
 	std::vector<SortNode> m_sort_nodes;       // scratch of the object sort hook (World)
 	uint32_t m_world_active_cell = 0;         // World: the word that points to the first object of the active list
 	bool m_sort_wait = false;                 // the list is sorted and the main loop only waits for the page swap
+	void sky_join(int base, uint32_t pix);    // the sky panorama's pictures made to meet at their joints (no texture pack)
+	uint64_t m_join_gen = ~0ull, m_join_sum = 0;
 	std::map<uint32_t, uint64_t> m_sky_sum;   // texture page (first texel) -> checksum of the page after it was cleaned
 	uint32_t m_campos_ptr_addr = 0, m_dgroups_ptr_addr = 0;   // CAMERAPOSI / DGROUPSI (pointers in the code's constant area)
 	bool m_finish_loaded = false;          // the section with this leg's finish line is active (see the section activation hook)

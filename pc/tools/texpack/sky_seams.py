@@ -9,6 +9,14 @@
 # its left and to its right - and writes the result into the picture's file in upscaled/. (All 14 tracks use the same sky
 # texels with their own palettes; the pictures exist twice, with and without the game's sky clean-up. The neighbour is the
 # candidate whose edge column continues this page's best.)
+#
+# The joints themselves (7 October). The panorama does not fit together in the artwork: at two of World's six joints a
+# cloud simply ends (two photographs side by side), a vertical line through the sky that is nearly always in view in a
+# wide picture. Before upscaling, the pages are therefore levelled (--no-level: not): per joint and row the difference
+# between the two edges (mean of four columns each, smoothed along the joint) is taken out of both sides, half each,
+# fading to nothing LEVEL texels in. The upscaler then sees pictures that meet. Only upscaled/ changes; the export, and
+# with it the pack's reference colours, stay the game's. (The game does the same to its texels when no pack is loaded:
+# MidVUnit::sky_join.)
 import sys, os, glob
 import numpy as np, torch, cv2
 from spandrel import ModelLoader
@@ -17,10 +25,13 @@ spandrel_extra_arches.install()
 
 BASE, STEP, COUNT = 1221, 256, 6      # SKYLOG=1 in the headless program prints them (the same for every track of 2.4)
 CTX, K = 48, 4
+LEVEL = 48
 args = sys.argv[1:]
 model_path = r'D:\Chainner\4x_RealisticRescaler_100000_G.pth'
 if '--model' in args: i = args.index('--model'); model_path = args[i + 1]; del args[i:i + 2]
 if '--base' in args: i = args.index('--base'); BASE = int(args[i + 1]); del args[i:i + 2]   # Cruis'n USA: 854 (sky1..sky6 of INFIN.ASM)
+level = '--no-level' not in args
+if not level: args.remove('--no-level')
 game = args[0]
 dump, up = os.path.join(game, 'dump'), os.path.join(game, 'upscaled')
 
@@ -43,7 +54,7 @@ def rows_of(n, r0, h, page):
     a, b = max(r0, p0), min(r0 + h, p0 + STEP)
     return (a - p0, b - a, a - r0) if b > a else None
 
-def neighbour(n, r0, h, page, side):
+def neighbour(n, r0, h, page, side, use=None):
     """the columns beside the page: from the picture whose edge continues this one's best"""
     mine = rows_of(n, r0, h, page)
     q = (page + side) % COUNT
@@ -57,9 +68,32 @@ def neighbour(n, r0, h, page, side):
         if (idx[-1] - idx[0]) < mine[1] - 4: continue
         part = lo[m][idx, :, :3]
         d = float(np.abs(part[:, 0 if side > 0 else -1].astype(np.float32) - edge).mean())
-        if d < bestd: best, bestd = part, d
+        if d < bestd: best, bestd, src = part, d, (m, idx)
     if best is None: return None, bestd
+    if use is not None: best = use[src[0]][src[1], :, :3]   # (chosen by the game's texels, taken from the levelled pages)
     return (best[:, :CTX] if side > 0 else best[:, -CTX:]), bestd
+
+# the levelled pages (float, BGR)
+lv = {n: lo[n][:, :, :3].astype(np.float32) for n in lo}
+steps = []
+if level:
+    ramp = 0.5 * (1.0 - (np.arange(LEVEL) + 0.5) / LEVEL)   # at the joint a half, nothing LEVEL texels in
+    for n, r0, h in pics:
+        for page in range(COUNT):
+            mine = rows_of(n, r0, h, page)
+            if not mine or mine[1] < 32: continue
+            for side in (-1, 1):
+                nb, dd = neighbour(n, r0, h, page, side)
+                if nb is None or dd > 24: continue
+                core = lo[n][mine[2]:mine[2] + mine[1], :, :3].astype(np.float32)
+                me = (core[:, -4:] if side > 0 else core[:, :4]).mean(axis=1)
+                ot = (nb[:, :4] if side > 0 else nb[:, -4:]).astype(np.float32).mean(axis=1)
+                d = cv2.blur(ot - me, (1, 5), borderType=cv2.BORDER_REPLICATE)
+                steps.append(float(np.abs(d).mean()))
+                cols = slice(256 - LEVEL, 256) if side > 0 else slice(0, LEVEL)
+                lv[n][mine[2]:mine[2] + mine[1], cols] += d[:, None, :] * (ramp[::-1] if side > 0 else ramp)[None, :, None]
+    for n in lv: lv[n] = np.clip(lv[n], 0, 255)
+    print('joints levelled over %d texels: mean step %.1f, largest %.1f of 255' % (LEVEL, sum(steps) / max(1, len(steps)), max(steps) if steps else 0))
 
 model = ModelLoader().load_from_file(model_path).cuda().eval()
 done = skipped = 0
@@ -71,11 +105,11 @@ for n, r0, h in pics:
     for page in range(COUNT):
         mine = rows_of(n, r0, h, page)
         if not mine or mine[1] < 32: continue
-        left, dl = neighbour(n, r0, h, page, -1)
-        right, dr = neighbour(n, r0, h, page, +1)
+        left, dl = neighbour(n, r0, h, page, -1, lv)
+        right, dr = neighbour(n, r0, h, page, +1, lv)
         if left is None or right is None or max(dl, dr) > 24: continue   # (no picture continues this one: not a sky of a panorama)
         worst = max(worst, dl, dr)
-        core = lo[n][mine[2]:mine[2] + mine[1], :, :3]
+        core = lv[n][mine[2]:mine[2] + mine[1]]
         strip = np.concatenate([left, core, right], axis=1)[:, :, ::-1].astype(np.float32) / 255
         t = torch.from_numpy(np.ascontiguousarray(strip.transpose(2, 0, 1))).unsqueeze(0).cuda()
         t = torch.nn.functional.pad(t, (0, 0, 16, 16), mode='reflect')

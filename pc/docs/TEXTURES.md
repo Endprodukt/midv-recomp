@@ -164,6 +164,15 @@ Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha f
 cut-out: dirt of the original artwork (around the Venom's wing mirror), black dots in the air at a high resolution.
 In drawn pictures they stay: in a font two texels are a colon.
 
+## The sky's joints (7 October)
+
+World's sky panorama does not fit together in the artwork: at two of its six joints a cloud simply ends, a vertical line
+through the sky that a wide picture nearly always shows. `sky_seams.py` now levels the pages before it upscales them
+(per joint and row the difference between the two edges, half from each side, fading out over 48 texels; `--no-level`
+for the old behaviour), so the pack's sky meets; only `upscaled/` changes, the export and the reference colours stay
+the game's. Without a pack the game levels the texels itself (`MidVUnit::sky_join`, with `clean_sky`). Cruis'n USA's
+sky pack was not redone.
+
 ## Pictures the export never saw with the key (7 October)
 
 The export writes a picture's alpha from the polygons that drew it: texel 0 see-through once any of them used the key.
