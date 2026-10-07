@@ -160,6 +160,11 @@ public:
 	// resolution the pixels of the rectangles (what the GPU shades) and of the polygons (what survives the cut), computed with
 	// the fragment shader's own rules (scanline spans, half a pixel of dilation above 1x), clipped to the page.
 	bool quad_stats = false;
+	// WIDELOG (headless): one line per picture from that frame on - mode, flags, the backdrop, world_shown, the quads of the
+	// 2D routine and those that cover the whole 4:3 picture (the wide / 4:3 rule after the finish)
+	uint64_t wide_log_from = ~0ull;
+	int car_log_frames = 0;                // CARZLOG: pictures still to log the cars' polygons of (car_depth, see gpu_flush_quads)
+	struct WideCount { int quads = 0, d3 = 0, d2 = 0, bd = 0, full_flat = 0, full_tex = 0, d2_full = 0, d2_big = 0; } m_wc;
 	static constexpr int kStatScales = 7;
 	static constexpr int kStatScale[kStatScales] = {1, 2, 3, 4, 5, 6, 8};
 	enum { ShapeRect, ShapeTriangle, ShapeConvex, ShapeConcave, ShapeBowtie, ShapeDegenerate, kShapes };

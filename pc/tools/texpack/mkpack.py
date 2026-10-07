@@ -10,7 +10,8 @@
 #
 # File (little endian):
 #   "CTP2", version 2, format 1 (BC7), k (pixels per texel), layers, places, hd_w, hd_h, ref_w, ref_h, levels (0 = 1), 0   (12 x u32)
-#   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), 4 bytes pad
+#   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), flags (u8:
+#   bit 0 = the export had no see-through texel; drawn with the key, texel 0 of the original decides, not the alpha), 3 bytes pad
 #   per layer: u32 size + zlib stream of the BC7 blocks (hd_w * hd_h bytes, then every smaller level); u32 size + zlib stream of the reference colours
 #   (ref_w * ref_h * 4 bytes RGBA8)
 import sys, os, struct, zlib, subprocess, tempfile, shutil, time
@@ -127,6 +128,7 @@ try:
     by_layer = {}
     for i, (li, dy) in place.items(): by_layer.setdefault(li, []).append((i, dy))
     refs = []
+    opaque = {}   # picture index -> the export has no see-through pixel (it was only ever seen drawn without the key)
     for li in range(len(layers)):
         hd = np.zeros((HD_H, HD_W, 4), np.uint8)
         ref = np.zeros((REF_H, 256, 4), np.uint8)
@@ -139,6 +141,7 @@ try:
             if im.size != (w * k, h * k): im = im.resize((w * k, h * k), Image.BILINEAR)
             y, x = (r0 + dy) * k, c0 * k
             lo = np.asarray(Image.open(os.path.join(dump, name)).convert('RGBA')).copy()
+            opaque[i] = not (lo[:, :, 3] == 0).any()
             # The upscaled transparency may be solid only where the original is, or right next to it (one texel): the
             # alpha model leaves single solid specks out in the see-through part, which showed as black dots in the air
             # beside a cut-out (a wing mirror).
@@ -177,7 +180,7 @@ try:
         o.write(b'CTP2' + struct.pack('<11I', 2, 1, k, len(layers), len(pics), HD_W, HD_H, 256, REF_H, MIPS, 0))
         for i, (name, c0, r0, w, h, th) in enumerate(pics):
             li, dy = place[i]
-            o.write(struct.pack('<4HQHh4x', c0, r0, w, h, th, li, dy))
+            o.write(struct.pack('<4HQHhB3x', c0, r0, w, h, th, li, dy, 1 if opaque.get(i) else 0))
         for li in range(len(layers)):
             d = open(os.path.join(tmp, 'l%03d.dds' % li), 'rb').read()
             assert d[:4] == b'DDS ' and d[84:88] == b'DX10', 'unexpected DDS header'

@@ -173,7 +173,9 @@ std::vector<TexRepl::Entry> TexRepl::read_index(const std::string &dir)
 
 // The pack file (tools/texpack/mkpack.py), little endian:
 //   "CTP2", version 2, format 1 (BC7), k (pixels per texel), layers, places, hd_w, hd_h, ref_w, ref_h, 2 reserved  (12 x u32)
-//   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), 4 bytes pad
+//   per place: c0, r0, w, h (u16), hash of the texels (u64), layer (u16), dy (i16: atlas row = strip row + dy), flags (u8, bit 0:
+//   the export had no see-through texel - a picture the export only ever saw drawn without the key, World's trophy girl when
+//   no export run came first; drawn with the key, texel 0 of the original decides instead of the alpha), 3 bytes pad
 //   per layer: zlib stream of the BC7 blocks (hd_w * hd_h bytes) and zlib stream of the reference colours (ref_w * ref_h * 4)
 bool TexRepl::load_pack(const std::string &path, std::string &log)
 {
@@ -215,7 +217,7 @@ bool TexRepl::load_pack(const std::string &path, std::string &log)
 		const uint32_t layer = u16(o + 16);
 		const int dy = int(int16_t(u16(o + 18)));
 		if (w < 1 || h < 1 || c0 + w > 256 || r0 + h > 16384 || layer >= layers || r0 + dy < 0 || r0 + h + dy > ref_h()) continue;
-		places.push_back({{c0, c0 + w - 1, r0, r0 + h - 1}, u64(o + 8), (layer + 1) | (uint32_t(dy + 16384) << 8), ~0ull, false});
+		places.push_back({{c0, c0 + w - 1, r0, r0 + h - 1}, u64(o + 8), (layer + 1) | (uint32_t(dy + 16384) << 8), ~0ull, false, (u16(o + 20) & 1) != 0});
 	}
 	std::vector<std::pair<size_t, size_t>> parts;   // (offset, size) of each stream: HD and reference of every layer
 	size_t o = 48 + size_t(nplaces) * 24;
@@ -446,13 +448,15 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 			// uncovered: the export's gap between two pictures of a run, or rows at a picture's edge that only a few
 			// polygons read (the tunnel's sheet); the pack repeats the pictures' edges over such gaps.
 			long covered = 0;
+			bool opaque = false;
 			for (int b2 = 0; b2 < nc; b2++)
 			{
 				Place &q = m_places[size_t(cand[b2])];
 				if (q.edge != p.edge || !ready(q)) continue;
+				opaque = opaque || q.opaque;
 				covered += long(std::min(q.r.c1, r.c1) - std::max(q.r.c0, r.c0) + 1) * long(std::min(q.r.r1, r.r1) - std::max(q.r.r0, r.r0) + 1);
 			}
-			if (area - covered <= 4L * long((r.c1 - r.c0 + 1) + (r.r1 - r.r0 + 1))) f.edge = p.edge;
+			if (area - covered <= 4L * long((r.c1 - r.c0 + 1) + (r.r1 - r.r0 + 1))) f.edge = p.edge | (opaque ? 0x80000000u : 0u);   // (bit 31: see Place::opaque)
 		}
 		// REPLMISS=1 (headless): every rectangle without a replacement once, with the reason
 		if (!f.edge && m_log_misses)

@@ -27,6 +27,8 @@ tools.
 - Modern shadows also for the HUD's dithered panels
 - Clean sky pictures (World), clean edges of car parts (wing mirrors), car parts sorted by depth - corrections of
   faults the cabinet has as well, each with its own switch
+- Texture packs: a picture the export only saw without the key (World's trophy girl) no longer brings a black block
+  with it; packs built before 7 October need a rebuild with `mkpack.py`
 - Widescreen for World: sky and sea over the whole width, garage and tour map in 4:3
 - Cruis'n USA: no smeared sky picture in the widescreen margins
 - The Video page of the launcher is sorted into groups

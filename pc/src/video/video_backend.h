@@ -24,7 +24,7 @@ struct GpuQuad
 	uint32_t flags;          // DMA word 0 (mode bits)
 	uint32_t pixdata;        // DMA word 1 (palette base)
 	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows)
-	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (8 bits) and the row offset of the picture's
+	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (8 bits), bit 31: key by the original texels (an opaque export), and the row offset of the picture's
 	                         // run in the layer + 16384 (15 bits); the top two bits of texbase hold the pack's scale as a power of two
 	float zp[4];             // draw_depth only: the quad's depth as a plane over the page, a * (x - x0) + b * (y - y0) + c
 	                         // (0..1, larger = nearer); 0 otherwise

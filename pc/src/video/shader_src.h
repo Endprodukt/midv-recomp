@@ -237,11 +237,15 @@ void main()
 		// strip: atlas texel (x, y) = strip texel (x, row + dy).
 		int layer = int(f_misc.w & 0xffu) - 1;
 		int dy = int((f_misc.w >> 8) & 0x7fffu) - 16384;
+		// (bit 31: the export of this picture had no see-through texel - the export only ever saw it drawn without the key, as
+		// World's trophy girl when no export run came first - so its alpha says nothing: drawn with the key, texel 0 of the
+		// original decides. Its outline is then the original's, texel by texel; a keyed export gives the smooth one.)
+		bool key_by_texel = (f_misc.w & 0x80000000u) != 0u;
 		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
 		// (the smaller levels and the anisotropic filter go by how fast the coordinates change from pixel to pixel: taken from
 		// uv itself, which has no jump where the row wraps round)
 		vec4 rc = textureGrad(u_repl, vec3(uv.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)), dFdx(uv) / vec2(256.0, 1024.0), dFdy(uv) / vec2(256.0, 1024.0));
-		if (mode != 0u && rc.a < 0.5) discard;
+		if (mode != 0u && (key_by_texel ? texel(base, int(floor(uv.x)), int(floor(uv.y))) == 0u : rc.a < 0.5)) discard;
 		if (mode == 0xc00u) { o_color = vec4(palette(pix + (flags & 0xffu)), 1.0); return; }   // a mask: the shape only, in the polygon's colour
 		// The palette in use may give the texels other colours than the picture was made with (a palette animation such as
 		// the tachometer's gradient, a fade, another car colour): the difference, filtered over the four texels around the

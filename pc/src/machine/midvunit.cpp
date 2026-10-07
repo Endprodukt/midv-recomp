@@ -1002,6 +1002,18 @@ void MidVUnit::dma_trigger()
 		}
 	}
 	if (quad_stats) poly_stat(q);
+	if (m_frame_count >= wide_log_from)
+	{
+		const bool bd = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
+		if (bd) m_bd_frame = m_frame_count;
+		int x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
+		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]), y = int16_t(q.dma[3 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+		const bool full = x0 <= 0 && x1 >= 511 && y0 <= 0 && y1 >= 399, big = x1 - x0 >= 400 && y1 - y0 >= 300;
+		const bool d2 = writer_is_2d(), tex = (q.dma[0] & 0x300) == 0x100;
+		m_wc.quads++; if (bd) m_wc.bd++;
+		if (full) (tex ? m_wc.full_tex : m_wc.full_flat)++;
+		if (d2) { m_wc.d2++; if (full) m_wc.d2_full++; if (big) m_wc.d2_big++; } else m_wc.d3++;
+	}
 	q.page = (m_page_control & 4) ? 1 : 0;
 	// Cruis'n USA draws its sky (INFINITY in INFIN.ASM) as twelve pictures of 256 pixels side by side. Where the row of
 	// points it is made from wraps round, one of them comes out with its left edge at the row's far end and its right edge
@@ -1756,6 +1768,15 @@ bool MidVUnit::run_frame()
 		watchdog_resets++;
 		reset();
 	}
+	if (car_log_frames > 0) car_log_frames--;
+	if (m_frame_count > wide_log_from)
+	{
+		const uint32_t fa = m_world ? world_flags_addr() : 0;
+		fprintf(stderr, "WIDE f%llu mode %X flags %X bd_age %lld shown %d quads %d 3d %d 2d %d bd %d full_flat %d full_tex %d 2d_full %d 2d_big %d%c", (unsigned long long)(m_frame_count - 1),
+		        fa ? m_ram0[fa - 1] : (m_ram0[0xC8F5] & 0xf), fa ? m_ram0[fa] : (m_ram0[0xC8F5] >> 4), (long long)(m_frame_count - m_bd_frame), int(world_shown()),
+		        m_wc.quads, m_wc.d3, m_wc.d2, m_wc.bd, m_wc.full_flat, m_wc.full_tex, m_wc.d2_full, m_wc.d2_big, 10);
+		m_wc = WideCount{};
+	}
 	quads_last_frame = 0;
 	m_frame_cpu0 = perf_cpu_ms - perf_feed_ms;
 	update_clock();
@@ -2075,12 +2096,22 @@ void MidVUnit::gpu_flush_quads()
 			// A cut-out texture laid on the body - the number plate in its recess (measured on World's Venom: 9 units behind
 			// the bumper's surface, of a car 1,000 long) - is modelled a little inside what it lies on and relied on being
 			// painted later. Polygons with a keyed texture are therefore taken 30 units nearer: enough for such labels, and
-			// far less than what separates a wheel from the body that should hide it (180 to 300).
+			// far less than what separates a wheel from the body that should hide it (180 to 300). A label that is not keyed
+			// gets no such shift - the plate of World's blue coupé is an opaque picture a few units inside the rear face,
+			// painted eighteen polygons after it, and was lost. So the order itself is worth a little depth: every polygon
+			// lies one unit nearer than the one before it (the last of a car of ninety polygons ninety units nearer than the
+			// first), still less than a wheel's distance from the body.
+			// (car_log_frames, set by --shot with CARZLOG: every polygon of every car in the next pictures, its corners' depth before the shift)
+			if (car_log_frames > 0)
+				for (int i = 0; i < s.count; i++)
+					fprintf(stderr, "CARZ obj %06X q%d flags %04X pal %04X tex %04X uv %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f z %.1f %.1f %.1f %.1f xy %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f%c", s.obj, i,
+					        g[i].flags & 0xffffu, g[i].pixdata & 0xffffu, g[i].texbase & 0x3fffu, g[i].t[0] - 0.5f, g[i].t[1] - 0.5f, g[i].t[2] - 0.5f, g[i].t[3] - 0.5f, g[i].t[4] - 0.5f, g[i].t[5] - 0.5f, g[i].t[6] - 0.5f, g[i].t[7] - 0.5f,
+					        g[i].zp[0], g[i].zp[1], g[i].zp[2], g[i].zp[3], g[i].p[0], g[i].p[1], g[i].p[2], g[i].p[3], g[i].p[4], g[i].p[5], g[i].p[6], g[i].p[7], 10);
 			float zmin = 1e30f;
 			for (int i = 0; i < s.count; i++)
 				for (int k = 0; k < 4; k++)
 				{
-					if ((g[i].flags & 0xb00) == 0x900) g[i].zp[k] = std::max(g[i].zp[k] - 30.0f, 1.0f);
+					g[i].zp[k] = std::max(g[i].zp[k] - float(i) - ((g[i].flags & 0xb00) == 0x900 ? 30.0f : 0.0f), 1.0f);
 					zmin = std::min(zmin, g[i].zp[k]);
 				}
 			for (int i = 0; i < s.count; i++)

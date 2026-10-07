@@ -164,6 +164,20 @@ Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha f
 cut-out: dirt of the original artwork (around the Venom's wing mirror), black dots in the air at a high resolution.
 In drawn pictures they stay: in a font two texels are a colon.
 
+## Pictures the export never saw with the key (7 October)
+
+The export writes a picture's alpha from the polygons that drew it: texel 0 see-through once any of them used the key.
+A picture the export only ever saw drawn without the key is written opaque - World's trophy girl of the first place:
+no export run came first, her frames were exported from where else the game shows them. Drawn with the key in the game
+(at the finish, over the race scene) such a picture came with its black surround: a black block around the girl in the
+frames whose picture was opaque. `mkpack.py` now flags every picture whose export has no see-through pixel (bit 0 of
+the place's flags byte, before the pad), and the game keys a flagged picture by the original's texels instead of the
+alpha: texel 0 is see-through, the outline is the original's, texel by texel (a keyed export gives the smooth HD
+outline; re-exporting such pictures with the key - a first place in the game with the export on - and rebuilding is
+the way to that). A pack built before the flag draws the block until it is rebuilt (`mkpack.py` alone, no new export
+or upscale). World: 264 of 627 pictures carry the flag, USA 137 of 362 - mostly pictures that are never drawn keyed
+(skies, sheets); the flag only matters when one is.
+
 ## Smaller levels and the anisotropic filter (6 October)
 
 A pack at 2x or 4x holds every layer in smaller levels as well (mipmaps: 4x, 2x, 1x, 1/2, 1/4 of the original texel;

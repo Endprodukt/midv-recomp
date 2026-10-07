@@ -135,6 +135,16 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   fragment shader without early tests, so that see-through texels write no depth). Keyed polygons are taken 30 units
   nearer: the number plate lies 9 units inside the bumper and relied on being painted later. Between objects the
   painter's order stays. Not covered: polygons that pass the game's near clipper (a car right at the camera).
+  7 October: the user's "number plates missing" - the blue coupé's plate (an opaque picture a few units inside the
+  rear face, painted eighteen polygons after it) got no shift and was lost; the Venom's and the Humvee's were fine.
+  Now every polygon also lies one unit nearer than the one before it (the drawing order itself as a little depth; a car
+  of ninety polygons spans ninety units, still less than a wheel's distance from the body). Checked: the three cars
+  with and without the option, USA's first race.
+- **A black block around the trophy girl at the first place** (reported 7 October; World, with a texture pack). The
+  export never saw her frames drawn with the key (no export run came first), so their pictures were written opaque, and
+  drawn with the key over the race scene the black surround came with them - in the frames whose picture was opaque,
+  the others were fine. The pack now flags such pictures and the game keys them by the original's texels (TEXTURES.md,
+  "Pictures the export never saw with the key"); both packs rebuilt. Found with the place forced to 1 (see Tools).
   Checked: World (Venom, Germany, 40 pictures off / on at 8x with the pack), USA's first race, OpenGL and Vulkan
   pixel-identical with the option on and off.
 - **Cruis'n USA's sky** (6 October). The same kind of panorama as World's (INFIN.ASM: six pictures sky1..sky6, strip rows
@@ -224,6 +234,7 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 | World: wide / 4:3 changes | Wide in mode 4 with the countdown or race flag, in demo races, and at the finish (mode 5, flag 2) as long as the race scene is drawn, as in USA; 4:3 once the tour map is open (the game then draws the map alone; the sign is the backdrop routine, `m_bd_frame`). The HUD stays at the edges through the finish. The result texts slide in from the page edges while the map unfolds and stand in the map afterwards. |
 | Texture packs | One file per game (`pack.ctp`, BC7, with mipmaps since 6 October; sampled trilinear with the 16x anisotropic filter). Graphics memory at 4x: World 651 MB, USA 291 MB. Open: a few rectangles no exported picture covers (World 2, USA 6, Hawaii 6); dots right at the outline of a wing mirror; OpenGL and Vulkan differ slightly where a pack's texture is shown smaller. See docs/TEXTURES.md. |
 | World 1.3 | No attract text fix, no wall hit hook (patterns differ). |
+| "The place number flickers black after the initials" (reported 7 October) | Not reproduced. Looked at, frame by frame at 2x with the user's settings and the place forced to 1: the result map before the initials (the "1st" slides in and stands), the map after them, the roller; `WIDELOG` shows no wide / 4:3 change in those phases (mode 5 flags 2 -> 2002 -> 2000, mode 7, mode 5 flags 0, mode 3). Needs: which screen, 8x fullscreen or windowed, with or without the pack. |
 
 ## Tools (headless, World 2.4 unless noted)
 
@@ -243,7 +254,16 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 - with `SPWATCH=1`: `MEMWATCH=<hex>[,<frame>]` (+ `MEMWATCH_DUMP=<n>`) who writes a word, `STEPLOG=<lo>,<hi>,<frame>`
   single steps, `VECWATCH_N=<n>` changes of the interrupt vectors
 - GUI: `"Cruis'n World.exe" --autoplay --shot f.png --shot-frames A --shot-seq N --shot-step S` saves the internal picture
-  (the whole wide page, without the 4:3 mask of the menus); `--autopilot --track <0..13>` drives a chosen track (2.4)
+  (the whole wide page, without the 4:3 mask of the menus - the margins there are stale, the player sees black bars);
+  `--autopilot --track <0..13>` drives a chosen track (2.4); `--press name@frame+dur` (coin, start, test, view1..3,
+  radio; the headless grammar, frames of the autoplay) and `--menu-wheel <0..255>` choose the car (view1 / view2 held
+  from 480 for 900 frames = the other sets, view3 presses from 600 = the colour); `--poke EBC0=1,D03A=1,1F006=1
+  --poke-from 3000` forces the first place (World 2.4: the words that hold the player's place, 1-based; found with
+  WORDFIND) - the trophy girl, the tour going on without a continue. `WIDELOG=<frame>` (environment; headless too) a
+  line per picture: mode, flags, backdrop age, `world_shown`, the quads of the 2D routine and those covering the whole
+  4:3 picture. `CARZLOG=1` with `--shot` and `--car-depth`: every polygon of every car in the next three pictures with
+  flags, texture window and the corners' depth. Headless: `WORDFIND=f1:v1,f2:v2,...` (hex values) the RAM words that
+  hold those values after those frames - to find a game variable from what the HUD shows.
 - MAME only as a second opinion (`mame -video none -autoboot_script x.lua`); the cabinet is the reference.
 
 - `REALCLOCK=1`: the host's time instead of the fixed one (the game seeds its random numbers from the clock; the game

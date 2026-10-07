@@ -96,6 +96,7 @@ int main(int argc, char **argv)
 	if (getenv("NOGARAGEFIX") || getenv("BLITNS")) m.rom_patches.world_garage_timeout = false;
 	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
 	if (getenv("NOLOD")) m.rom_patches.no_lod = true;   // the full model at any distance
+	if (const char *wl = getenv("WIDELOG")) m.wide_log_from = strtoull(wl, nullptr, 10);   // WIDELOG=<frame>: a line per picture from then on (mode, flags, backdrop, 2D quads)
 	if (getenv("NOSELHOLD")) m.world_hold_track_textures = false;   // the track's textures written over the selection screens' sheet, as loaded
 	if (getenv("ROUTINES")) m.debug_routines = true;
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
@@ -318,6 +319,22 @@ int main(int argc, char **argv)
 		}
 		else
 			m.run_frame();
+		if (const char *wf = getenv("WORDFIND"))
+		{   // WORDFIND=f1:v1,f2:v2,... (values in hex): the RAM words that hold v1 after frame f1, v2 after f2 ... - to find a game variable
+			static std::vector<std::pair<int, uint32_t>> want; static std::vector<uint32_t> cand; static bool first = true, parsed = false;
+			if (!parsed) { parsed = true; for (const char *p = wf; *p;) { int fr = 0; unsigned v = 0; if (sscanf(p, "%d:%x", &fr, &v) == 2) want.push_back({fr, v}); p = strchr(p, 44); if (!p) break; p++; } }
+			for (auto &w : want)
+				if (w.first == f)
+				{
+					std::vector<uint32_t> keep;
+					if (first) { for (uint32_t a = 0; a < 0x80000; a++) if (m.ram_peek(a) == w.second) keep.push_back(a); first = false; }
+					else for (uint32_t a : cand) if (m.ram_peek(a) == w.second) keep.push_back(a);
+					cand.swap(keep);
+					fprintf(stderr, "WORDFIND f%d value %X: %zu words", f, w.second, cand.size());
+					for (size_t i = 0; i < cand.size() && i < 40; i++) fprintf(stderr, " %X", cand[i]);
+					fprintf(stderr, "%c", 10);
+				}
+		}
 		if (const char *se = getenv("SHOTEVERY"))
 		{   // SHOTEVERY=n SHOTFROM=f SHOTDIR=dir: a picture every n frames (survey of a whole drive)
 			const int every = atoi(se), from = getenv("SHOTFROM") ? atoi(getenv("SHOTFROM")) : 0;

@@ -415,6 +415,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.car_depth = S.video.car_depth || a.find("--car-depth") != std::string::npos;
 	m.clean_cutouts = S.video.clean_cutouts && a.find("--no-clean-cutouts") == std::string::npos;
 	m.texture_mipmaps = S.video.texture_mipmaps;
+	if (const char *wl = std::getenv("WIDELOG")) m.wide_log_from = std::strtoull(wl, nullptr, 10);   // (testing: a line per picture from that frame on, see MidVUnit::wide_log_from)
 	if (a.find("--no-lod") != std::string::npos) m.rom_patches.no_lod = true;
 	m.set_wide_margin(m.rom_patches.wide_margin);
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
@@ -900,6 +901,21 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (hit(60) || hit(80) || hit(100)) m.inputs.in0 &= ~in0bit::COIN1;
 				if (hit(140) || hit(320) || hit(500) || hit(680) || hit(860) || hit(1040)) m.inputs.in0 &= ~in0bit::START;
 				if (af > 1300) m.inputs.accel = 255;
+				// --press name@frame+dur, any number of them (the headless tool's grammar; coin, start, test, view1..3, radio): testing
+				struct Press { int at, dur; uint16_t bit; bool in1; };
+				static const std::vector<Press> presses = [&] {
+					std::vector<Press> v;
+					for (size_t p = a.find("--press "); p != std::string::npos; p = a.find("--press ", p + 8))
+					{
+						char n[32]; int at = 0, dur = 0;
+						if (std::sscanf(a.c_str() + p + 8, "%31[a-z0-9]@%d+%d", n, &at, &dur) != 3) continue;
+						const std::string nm = n;
+						const uint16_t b1 = nm == "view1" ? in1bit::VIEW1 : nm == "view2" ? in1bit::VIEW2 : nm == "view3" ? in1bit::VIEW3 : nm == "radio" ? in1bit::RADIO : uint16_t(0);
+						const uint16_t b0 = nm == "coin" ? in0bit::COIN1 : nm == "start" ? in0bit::START : nm == "test" ? in0bit::TEST : uint16_t(0);
+						if (b1 || b0) v.push_back({at, dur, b1 ? b1 : b0, b1 != 0});
+					}
+					return v; }();
+				for (const Press &p : presses) if (af >= p.at && af < p.at + p.dur) (p.in1 ? m.inputs.in1 : m.inputs.in0) &= ~p.bit;
 				// --menu-wheel n: wheel position (0..255) held in the selection screens, to test the other choices
 				// (a list "a,b,c" steps through the positions, 60 frames each, and leaves the car selection to its timer)
 				static const std::vector<int> menu_wheel = [&] {
@@ -1055,6 +1071,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					path = shot.substr(0, shot.rfind('.')) + suf;
 				}
 				if (FILE *fp = std::fopen(path.c_str(), "wb")) { std::fwrite(png, 1, len, fp); std::fclose(fp); }
+				if (std::getenv("CARZLOG")) { m.car_log_frames = 3; std::fprintf(stderr, "SHOT %s at frame %llu%c", path.c_str(), (unsigned long long)m.frames(), 10); }
 				mz_free(png);
 			}
 			if ((shot_count - shot_frames) / shot_step + 1 >= shot_seq) g_quit = true;

@@ -147,6 +147,7 @@ private:
 		uint32_t edge = 0;                // what the polygon carries (GpuQuad::edge): the layer and the row offset of the picture's run
 		uint64_t checked = ~0ull;         // tex_gen for which `ok` was decided (the strip holds the exported texels there)
 		bool ok = false;
+		bool opaque = false;              // the export had no see-through texel: drawn with the key, texel 0 of the original decides
 	};
 	std::vector<Place> m_places;
 	std::vector<std::vector<int>> m_bands;   // the places touching each band of 512 strip rows
