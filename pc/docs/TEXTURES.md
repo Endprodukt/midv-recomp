@@ -164,6 +164,27 @@ Python: RealisticRescaler for photographs, HDcube4 for drawn art, HDcube-Alpha f
 cut-out: dirt of the original artwork (around the Venom's wing mirror), black dots in the air at a high resolution.
 In drawn pictures they stay: in a font two texels are a colon.
 
+## Photographs with UltraSharpV2, seamless surfaces (8 October)
+
+The photographic pictures were too soft (RealisticRescaler smooths surfaces to plastic). Compared on eight pictures:
+the nine installed 4x models and four newer ones (4xNomos2_hq_dat2, 4xNomos2_hq_mosr, 4xBHI_dat2_real,
+4xRealWebPhoto_v4_dat2; CC-BY-4.0, github.com/Phhofm/models). The Nomos2 models are the sharpest but take the palette
+noise for detail (speckles in faces and on asphalt), the other two are softer than UltraSharpV2. Chosen by the user:
+**4x-UltraSharpV2 for the class photo** (World 717 pictures, USA 322); drawn art and fonts stay with HDcube4. Steps
+before the upscale were tried and left out: a bilateral filter changes nothing visible, 1x_DEPVR invents structure,
+1x_DEPVR_Artifact smooths. (The originals are 8 bit palette pictures, not compressed: the noise is the reduction to
+256 colours.) Pictures: `build/upscale-vergleich/modelle_neu_*.png`, `vorstufe_*.png`.
+
+A road's surface is a rectangle inside a larger exported picture that every piece of road repeats; upscaled as part of
+the picture its upper edge no longer continued its lower one (a line across the road at every piece). `tiles.py find`
+takes the polygon rectangles of a headless run through the whole game (`RECTFILE=<file>`: rectangle and times drawn),
+keeps those drawn 4,096 times or more whose last row / column continues in the first, and writes `tiles.txt`;
+`tiles.py upscale` upscales each of them continued round and blends a band of 10 texels at the joining edges into the
+picture (World 3,216 edges in 297 pictures, USA 447 in 84). Germany's road: step at the joint 7.4 -> 2.6 of 255.
+
+Order for a rebuild: `upscale.py` (photo: ultrasharpv2, drawn: hdcube4.) -> `sky_seams.py --model <UltraSharpV2>`
+(USA: `--base 854`) -> `tiles.py find` / `upscale --model` -> `mkpack.py`. Packs: World 456 MB, USA 190 MB.
+
 ## The sky's joints (7 October)
 
 World's sky panorama does not fit together in the artwork: at two of its six joints a cloud simply ends, a vertical line

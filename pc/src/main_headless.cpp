@@ -95,6 +95,7 @@ int main(int argc, char **argv)
 	if (const char *oc = getenv("OC")) m.cpu_overclock = atoi(oc);
 	if (getenv("NOGARAGEFIX") || getenv("BLITNS")) m.rom_patches.world_garage_timeout = false;
 	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
+	if (const char *rf = getenv("RECTFILE")) m.texrepl.rect_log = fopen(rf, "w");   // RECTFILE=<file> (with EXPORT or REPLACE): every polygon's texture rectangle once
 	if (getenv("NOLOD")) m.rom_patches.no_lod = true;   // the full model at any distance
 	if (const char *wl = getenv("WIDELOG")) m.wide_log_from = strtoull(wl, nullptr, 10);   // WIDELOG=<frame>: a line per picture from then on (mode, flags, backdrop, 2D quads)
 	if (getenv("NOSELHOLD")) m.world_hold_track_textures = false;   // the track's textures written over the selection screens' sheet, as loaded

@@ -70,6 +70,8 @@ public:
 	int layers() const { return m_layers; }
 	int hd_w() const { return m_hd_w; }
 	int hd_h() const { return m_hd_h; }
+	std::FILE *rect_log = nullptr;        // RECTFILE: every polygon rectangle once (see lookup)
+	std::unordered_map<uint64_t, uint32_t> m_rects_seen;
 	int mips() const { return m_mips; }   // levels of every HD layer (each half the one before), one after the other in layer_hd
 	static constexpr int ref_w() { return 256; }
 	static constexpr int ref_h() { return 1024; }

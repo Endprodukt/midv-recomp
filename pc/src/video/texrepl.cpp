@@ -419,6 +419,14 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 	}
 	const Rect r{u0, u1, int(base) + v0, std::min(int(base) + v1, 16383)};
 	if (r.r0 > r.r1) return;
+	// (RECTFILE=<file>, headless: the polygon rectangles - first column, first row, width, height - with how often each was
+	// drawn, a line at the 1st, 256th, 4,096th and 65,536th time. tools/texpack/tiles.py finds a road's surface from it:
+	// a rectangle drawn thousands of times that continues in itself.)
+	if (rect_log)
+	{
+		const uint32_t n = ++m_rects_seen[(uint64_t(r.r0) << 32) | (uint64_t(r.r1 - r.r0) << 16) | (uint64_t(r.c0) << 8) | uint64_t(r.c1)];
+		if (n == 1 || n == 256 || n == 4096 || n == 65536) std::fprintf(rect_log, "%d %d %d %d %u\n", r.c0, r.r0, r.c1 - r.c0 + 1, r.r1 - r.r0 + 1, n);
+	}
 	if (m_c.dump) record(r, pix, mode == 0xc00 ? int(dma[0] & 0xff) : -1, mode != 0, tex_gen, ram);
 	if (!g || m_layers == 0) return;
 
