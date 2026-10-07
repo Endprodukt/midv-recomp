@@ -242,8 +242,31 @@ void page_video(Launcher &L)
 	v.window_h = std::clamp(v.window_h, 240, 16384);
 	ImGui::EndDisabled();
 
-	ImGui::SeparatorText("Image");
+	edited(L, ImGui::Checkbox("Integer scaling", &v.integer_scale));
+	edited(L, ImGui::Checkbox("Smooth scaling to the window", &v.smooth_output));
+	edited(L, ImGui::Checkbox("Hide the mouse pointer over the game", &v.hide_mouse));
+
+	ImGui::SeparatorText("Aspect ratio and widescreen");
 	bool gpu = Renderer(r) != Renderer::Cpu;
+	static const char *const aspects[] = {"4:3 (original)", "16:9", "21:9", "Stretch to window"};
+	int a = int(v.aspect);
+	if (combo(L, "Aspect ratio", a, aspects)) v.aspect = AspectMode(a);
+	help("Shape of the picture in the window. 16:9 and 21:9 stretch the 4:3 image unless real widescreen below is on.");
+	ImGui::BeginDisabled(!gpu);
+	edited(L, ImGui::Checkbox("Real widescreen (show more of the world at the sides)", &v.widescreen_hack));
+	ImGui::EndDisabled();
+	help("With the aspect ratio set to 16:9 or 21:9 the 3D view is widened instead of stretched: the game's culling is extended and the "
+	     "image gets extra room left and right (about +86 px at 16:9, 192 px at 21:9 on the arcade's 512). "
+	     "Takes effect at the next start of the game. Needs the OpenGL or Vulkan renderer.");
+	ImGui::BeginDisabled(!gpu);
+	static const char *const huds[] = {"Centre (4:3)", "Screen edges", "25% towards the edges", "50% towards the edges", "75% towards the edges"};
+	int h = int(v.hud);
+	if (combo(L, "HUD placement", h, huds)) v.hud = HudPlacement(h);
+	ImGui::EndDisabled();
+	help("Where the race HUD sits on a wide picture: in the 4:3 centre, or spread towards the left and right edge (left items left, "
+	     "right items right, time and rank stay centred). Only has an effect with real widescreen. Takes effect at the next start.");
+
+	ImGui::SeparatorText("Image quality");
 	ImGui::BeginDisabled(!gpu);
 	int sc = v.internal_scale;
 	ImGui::SetNextItemWidth(300);
@@ -253,11 +276,6 @@ void page_video(Launcher &L)
 	help("Multiple of the arcade's 512x400. Geometry is rendered smoothly at this size; textures stay point-sampled unless filtering is on.");
 	edited(L, ImGui::Checkbox("Texture filtering (bilinear)", &v.texture_filter));
 	ImGui::EndDisabled();
-	static const char *const aspects[] = {"4:3 (original)", "16:9", "21:9", "Stretch to window"};
-	int a = int(v.aspect);
-	if (combo(L, "Aspect ratio", a, aspects)) v.aspect = AspectMode(a);
-	help("Shape of the picture in the window. 16:9 and 21:9 currently stretch the 4:3 image; real widescreen (wider field of view) "
-	     "follows with the rendering update, see below.");
 	static const char *const aas[] = {"Off", "FXAA light", "FXAA normal", "FXAA strong"};
 	int aa = v.aa;
 	ImGui::BeginDisabled(!gpu);
@@ -265,12 +283,8 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 	help("Post-process smoothing of jagged edges. The internal resolution above is true supersampling and works together with it. "
 	     "F3 cycles the mode in game.");
-	edited(L, ImGui::Checkbox("Smooth scaling to the window", &v.smooth_output));
-	edited(L, ImGui::Checkbox("Hide the mouse pointer over the game", &v.hide_mouse));
-	edited(L, ImGui::Checkbox("Clean sky pictures (Cruis'n World)", &v.clean_sky));
-	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
-	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
-	edited(L, ImGui::Checkbox("Integer scaling", &v.integer_scale));
+
+	ImGui::SeparatorText("Frame pacing");
 	edited(L, ImGui::Checkbox("Display sync (smoothest)", &v.display_sync));
 	help("The arcade board draws 57.9 pictures per second, which fits no PC display: with VSync a picture is shown twice about twice a second, "
 	     "without VSync the picture tears. Display sync computes exactly one game frame per display refresh instead, so every picture is "
@@ -282,6 +296,24 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Low input lag (driver at most one frame behind)", &v.frame_ahead_limit));
 	help("The graphics driver otherwise queues several frames: the picture then follows the wheel about 35 ms later, and at high internal "
 	     "resolutions single pictures are shown a refresh early or late.");
+
+	ImGui::SeparatorText("Detail in the distance");
+	{
+		static const int steps[] = {25, 50, 75, 100, 150, 200, 300, 400};
+		static const char *const names[] = {"25% (fastest, objects vanish early)", "50%", "75%", "100% (original)", "150%", "200%", "300%", "400% (maximum)"};
+		int cur = 3;
+		for (int i = 0; i < 8; i++) if (steps[i] == v.draw_distance) cur = i;
+		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
+		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
+		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");
+	}
+	ImGui::BeginDisabled(!gpu);
+	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
+	help("The games draw far things more crudely and switch as they come near. Cruis'n World: the road and the scenery along it get "
+	     "simpler polygons beyond a distance (the far road is a plain dark surface), the cars cruder models. Cruis'n USA: the cars only "
+	     "(already off there from a draw distance of 200 % on). On: always the full version. About half as many polygons again in "
+	     "Cruis'n World. Takes effect at the next start of the game.");
+	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Shadows");
 	ImGui::BeginDisabled(!gpu);
@@ -298,19 +330,11 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 	if (!gpu) ImGui::TextDisabled("Modern shadows need the OpenGL or Vulkan renderer.");
 
-	ImGui::SeparatorText("Draw distance");
-	{
-		static const int steps[] = {25, 50, 75, 100, 150, 200, 300, 400};
-		static const char *const names[] = {"25% (fastest, objects vanish early)", "50%", "75%", "100% (original)", "150%", "200%", "300%", "400% (maximum)"};
-		int cur = 3;
-		for (int i = 0; i < 8; i++) if (steps[i] == v.draw_distance) cur = i;
-		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
-		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
-		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");	}
-
-	ImGui::SeparatorText("Widescreen");
+	ImGui::SeparatorText("Corrections to the original picture");
+	edited(L, ImGui::Checkbox("Clean sky pictures (Cruis'n World)", &v.clean_sky));
+	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
+	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
 	ImGui::BeginDisabled(!gpu);
-	edited(L, ImGui::Checkbox("Real widescreen (show more of the world at the sides)", &v.widescreen_hack));
 	edited(L, ImGui::Checkbox("Clean edges of car parts (wing mirrors)", &v.clean_cutouts));
 	help("A car's cut-out parts read a rectangle of the texture sheet that catches the edge of the parts next to them: a few dark dots "
 	     "in the air beside a wing mirror, on the cabinet as well. On: those texels are not drawn. Not with the software renderer.");
@@ -318,21 +342,7 @@ void page_video(Launcher &L)
 	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
 	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "
 	     "hide each other by the depth the game itself computes. Both games; not with the software renderer.");
-	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
-	help("The games draw far things more crudely and switch as they come near. Cruis'n World: the road and the scenery along it get "
-	     "simpler polygons beyond a distance (the far road is a plain dark surface), the cars cruder models. Cruis'n USA: the cars only "
-	     "(already off there from a draw distance of 200 % on). On: always the full version. About half as many polygons again in "
-	     "Cruis'n World. Takes effect at the next start of the game.");
 	ImGui::EndDisabled();
-	help("With the aspect ratio set to 16:9 or 21:9 the 3D view is widened instead of stretched: the game's culling is extended and the "
-	     "image gets extra room left and right (about +86 px at 16:9, 192 px at 21:9 on the arcade's 512). "
-	     "Takes effect at the next start of the game. Needs the OpenGL or Vulkan renderer.");	ImGui::BeginDisabled(!gpu);
-	static const char *const huds[] = {"Centre (4:3)", "Screen edges", "25% towards the edges", "50% towards the edges", "75% towards the edges"};
-	int h = int(v.hud);
-	if (combo(L, "HUD placement", h, huds)) v.hud = HudPlacement(h);
-	ImGui::EndDisabled();
-	help("Where the race HUD sits on a wide picture: in the 4:3 centre, or spread towards the left and right edge (left items left, "
-	     "right items right, time and rank stay centred). Only has an effect with real widescreen. Takes effect at the next start.");
 
 	ImGui::SeparatorText("Textures");
 	edited(L, ImGui::Checkbox("Export textures while playing", &v.export_textures));
@@ -1116,17 +1126,19 @@ void page_about(Launcher &)
 		ImGui::TextWrapped("%s", text);
 		ImGui::Unindent();
 	};
-	ImGui::TextWrapped("Cruis'n USA for Windows");
+	ImGui::TextWrapped("Cruis'n USA and Cruis'n World for Windows");
 	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/cruisin-usa-pc");
 	ImGui::Spacing();
-	ImGui::TextWrapped("The original game program runs unchanged on an emulation of the arcade board (Midway V-Unit: TMS320C31 "
+	ImGui::TextWrapped("The original game programs run on an emulation of the arcade board (Midway V-Unit: TMS320C31 "
 	                   "CPU, DCS sound board), with a GPU renderer, widescreen, force feedback and this launcher around it. The game's ROMs "
-	                   "are not included: you need your own crusnusa.zip.");
+	                   "are not included: you need your own crusnusa.zip and crusnwld.zip.");
 
 	head("The game");
 	line("Cruis'n USA (1994)", "Created by Eugene Jarvis and the team at TV Games, Inc., built and published by Midway Manufacturing Company "
 	                           "under licence from Nintendo. All rights to the game, its name, artwork and ROMs belong to their owners. "
 	                           "This is a fan project and is not affiliated with or endorsed by them.");
+	line("Cruis'n World (1996)", "Created by Eugene Jarvis and his team at Midway Games under licence from Nintendo. The same applies: "
+	                             "all rights belong to their owners.");
 	line("Game source code", "\"COPYRIGHT (C) 1994 BY TV GAMES, INC.\" - the original TMS320C31 assembly source, preserved at "
 	                         "github.com/historicalsource/cruisin-usa. It was the reference for every fix, the widescreen and draw "
 	                         "distance changes and the force feedback; this repository is a fork of it.");
