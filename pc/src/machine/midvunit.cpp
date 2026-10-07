@@ -2657,7 +2657,7 @@ void MidVUnit::setup_world_feedback_hooks()
 	m_hit_next = 0;
 	const auto &c = m_ram0;
 	uint32_t carhit_pc = ~0u, player_addr = 0, object_pc = ~0u, wall_pc = ~0u, objinit_pc = ~0u, free_count_addr = 0;
-	uint32_t loader_pc = ~0u, section_ptr_addr = 0, reject_pc = ~0u;
+	uint32_t loader_pc = ~0u, section_ptr_addr = 0, reject_pc = ~0u, clipl_pc[2] = {~0u, ~0u};
 	uint32_t wait_vbl_pc = ~0u, wait_vbl_addr = 0, wait_swap_pc = ~0u, wait_swap_addr = 0;
 	m_world_active_cell = 0;
 	m_sort_wait = false;
@@ -2771,6 +2771,18 @@ void MidVUnit::setup_world_feedback_hooks()
 		if (rom_patches.wide_margin > 0 && reject_pc == ~0u && c[i] == 0x05840004u && c[i + 1] == 0x0741C300u &&
 		    c[i + 2] == 0x0A040001u && c[i + 3] == 0x24C301C6u && c[i + 4] == 0x20820304u)
 			reject_pc = i + 3;
+		// Widescreen: the polygon clipper (CLIP: every polygon wider or taller than 2,047 pixels - ground and hills near the
+		// camera - is cut into pieces) drops a polygon, and every piece, whose four corners are all left of x = 0:
+		//   AND3 *+AR0(IR0),*AR0,R0 / AND *+AR0(4),R0 / AND *+AR0(6),R0 / BLTD out     (twice: the polygon, then each piece)
+		// The right edge is a constant that rom_patches moves by the margin; the left edge is the sign bit. In the left
+		// margin the ground and the hills therefore ended with a straight edge wherever such a polygon was cut (China at the
+		// wall, Germany, Italy, Japan). At the branch a hook takes the negative flag back unless all four corners are left of
+		// the margin as well.
+		if (rom_patches.wide_margin > 0 && c[i] == 0x21E040C0u && c[i + 1] == 0x02C00004u && c[i + 2] == 0x02C00006u && (c[i + 3] & 0xffff0000u) == 0x6A270000u)
+		{
+			if (clipl_pc[0] == ~0u) clipl_pc[0] = i + 3;
+			else if (clipl_pc[1] == ~0u) clipl_pc[1] = i + 3;
+		}
 		// World OBJ_INIT links 1,100 records of 0x1c words. At this point AR0
 		// is the final record; the following STI R0,*AR0 terminates the list.
 		if (rom_patches.draw_distance_pct > 100 && objinit_pc == ~0u && i + 0x65 < c.size() &&
@@ -2795,11 +2807,14 @@ void MidVUnit::setup_world_feedback_hooks()
 	m_cpu->hook_pc[3] = objinit_pc;
 	m_cpu->hook_pc[4] = loader_pc;
 	m_cpu->hook_pc[5] = reject_pc;
+	m_cpu->hook_pc[9] = clipl_pc[0];
+	m_cpu->hook_pc[10] = clipl_pc[1];
 	m_cpu->hook_pc[6] = wait_vbl_pc;
 	m_cpu->hook_pc[7] = wait_swap_pc;
 	m_cpu->hook_pc[8] = idle ? sort_pc : ~0u;
 	m_cpu->refresh_hooks();
-	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc,
+	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
+	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc, clipl0, clipl1,
 	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr]() -> bool {
 		const uint32_t pc = m_cpu->pc();
 		if (pc == sort_pc)
@@ -2841,6 +2856,18 @@ void MidVUnit::setup_world_feedback_hooks()
 		{
 			const bool waiting = pc == wait_vbl_pc ? int32_t(m_ram0[wait_vbl_addr]) < 1 : m_ram0[wait_swap_addr] != 0;
 			if (waiting) { m_cpu->skip_rest_of_slice(); return true; }
+			return false;
+		}
+		if (pc == clipl0 || pc == clipl1)
+		{
+			const uint32_t st = m_cpu->reg(21);
+			if (st & 8u)   // all four x negative
+			{
+				const uint32_t a = m_cpu->reg(8);
+				const int32_t m = -int32_t(rom_patches.wide_margin);
+				if (int32_t(ram_peek(a)) >= m || int32_t(ram_peek(a + 2)) >= m || int32_t(ram_peek(a + 4)) >= m || int32_t(ram_peek(a + 6)) >= m)
+					m_cpu->set_reg(21, st & ~8u);
+			}
 			return false;
 		}
 		if (pc == reject_pc)
