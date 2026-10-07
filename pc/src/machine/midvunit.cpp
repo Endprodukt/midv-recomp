@@ -1210,20 +1210,56 @@ void MidVUnit::world_backdrop(VQuad q)
 	// Below the row: on tracks without a sea (Japan) the sky ends at y = 166 and nothing but the landscape covers the
 	// rest. In the arcade's picture the landscape is always there; in the margins it is not everywhere, and what is not
 	// drawn keeps an old picture (smears at the horizon). Every tile of an upright row gets a strip below it down to the
-	// picture's bottom edge with the tile's last texel row, drawn here, behind everything that follows.
+	// picture's bottom edge, drawn here, behind everything that follows: in the colour of the tile's last texel row. (Not
+	// that row itself stretched downwards, as it was at first: its texels differ from column to column, which gave a
+	// band of vertical stripes wherever the landscape ends in the margin - 7 October.) A plain box per tile.
 	auto below = [&](const VQuad &t) {
 		int top = 32767, bottom = -32768;
 		for (int i = 0; i < 4; i++) { const int y = int16_t(t.dma[3 + i * 2]); top = std::min(top, y); bottom = std::max(bottom, y); }
 		if (bottom >= 399 || bottom - top < 100) return;
 		int vlast = 0;
 		for (int i = 0; i < 4; i++) { const int y = int16_t(t.dma[3 + i * 2]); if (y != top && y != bottom) return; if (y == bottom) vlast = t.dma[10 + i] >> 8; }
-		VQuad s = t;
+		int xl = 0, xr = 0, ul = -1, ur = -1;
 		for (int i = 0; i < 4; i++)
+			if (int16_t(t.dma[3 + i * 2]) == bottom)
+			{
+				const int x = int16_t(t.dma[2 + i * 2]), u = t.dma[10 + i] & 0xff;
+				if (ul < 0 || u < ul) { ul = u; xl = x; }
+				if (ur < 0 || u > ur) { ur = u; xr = x; }
+			}
+		if (ur - ul < 128) return;
+		// one colour for the whole row of tiles, whatever part of the panorama is in view: the palette colour nearest to the
+		// mean of that texel row over all of the panorama's pictures
+		const uint32_t pix = t.dma[1];
+		int pics[16], np = 0;
+		if (panorama) for (int j = 0; j < int(m_bd_count) && np < 16; j++) pics[np++] = base + j * int(m_bd_step);
+		else pics[np++] = t.dma[14];
+		long sum[3] = {0, 0, 0}, n = 0;
+		for (int j = 0; j < np; j++)
 		{
-			const int y = int16_t(t.dma[3 + i * 2]);
-			s.dma[3 + i * 2] = uint16_t(int16_t(y == top ? bottom : 400));
-			s.dma[10 + i] = uint16_t((t.dma[10 + i] & 0xff) | (vlast << 8));
+			const size_t row = size_t(pics[j]) * 256 + size_t(vlast & 255) * 256;
+			if (row + 256 > m_textureram.size()) return;
+			for (int u = 0; u < 256; u++)
+			{
+				const uint32_t c = m_palette_rgb[(pix + m_textureram[row + size_t(u)]) & 0x7fffu];
+				sum[0] += long(c & 0xff); sum[1] += long((c >> 8) & 0xff); sum[2] += long((c >> 16) & 0xff); n++;
+			}
 		}
+		int best = 0; long bestd = 1L << 30;
+		for (int j = 0; j < np; j++)
+		{
+			const size_t row = size_t(pics[j]) * 256 + size_t(vlast & 255) * 256;
+			for (int u = 0; u < 256; u++)
+			{
+				const uint32_t c = m_palette_rgb[(pix + m_textureram[row + size_t(u)]) & 0x7fffu];
+				const long d = std::labs(long(c & 0xff) * n - sum[0]) + std::labs(long((c >> 8) & 0xff) * n - sum[1]) + std::labs(long((c >> 16) & 0xff) * n - sum[2]);
+				if (d < bestd) { bestd = d; best = m_textureram[row + size_t(u)]; }
+			}
+		}
+		VQuad s = t;
+		s.dma[0] = uint16_t((t.dma[0] & 0xf000) | uint16_t(best));   // a plain box in that colour
+		const int bx[4] = {xl, xr, xr, xl}, by[4] = {bottom, bottom, 400, 400};
+		for (int i = 0; i < 4; i++) { s.dma[2 + i * 2] = uint16_t(int16_t(bx[i])); s.dma[3 + i * 2] = uint16_t(int16_t(by[i])); }
 		gpu_add_quad(s);
 	};
 	below(a); below(b); below(c);
@@ -2728,7 +2764,25 @@ void MidVUnit::setup_world_feedback_hooks()
 		}
 		if (pc == reject_pc)
 		{
-			m_cpu->set_reg_float(4, m_cpu->reg_float(4) + double(rom_patches.wide_margin));
+			// (testing. WMREJ=<px>: another margin for this test alone. With car_log_frames (CARZLOG and --shot): every object
+			// that reaches the test - id, flags, where its sphere lies on the screen, and whether the test keeps it)
+			static const char *const wr = std::getenv("WMREJ");
+			// (608 pixels more than the picture's margin: the spheres of some large ground pieces are smaller than the pieces,
+			// which on the cabinet shows as a corner of ground missing at the picture's edge now and then, and in the wide
+			// picture as a wedge of horizon colour in the lower corners - Japan, Italy. 3 % more polygons in Japan.)
+			const double margin = wr ? std::atof(wr) : double(rom_patches.wide_margin) + 608.0;
+			if (car_log_frames > 0)
+			{
+				const uint32_t o = m_cpu->reg(8), ar6 = m_cpu->reg(14);
+				const double r = m_cpu->reg_float(4), inv = m_cpu->reg_float(1);
+				const double x = c3x_to_double(ram_peek(ar6)), y = c3x_to_double(ram_peek(ar6 - 1)), z = c3x_to_double(ram_peek(ar6 + 1));
+				const double hw = c3x_to_double(ram_peek(ar6 + 3)), hh = c3x_to_double(ram_peek(ar6 + 2));
+				const double sx = x * inv, sy = y * inv, rr = r + margin;
+				const bool keep = sx + rr + hw >= 0 && sx - rr <= hw && sy + rr + hh >= 0 && sy - rr + hh <= 512;
+				std::fprintf(stderr, "OBJ f%llu %06X id %04X flags %08X z %.0f screen x %.0f y %.0f radius %.0f : %s%c", (unsigned long long)m_frame_count, o, ram_peek(o + 0xF) & 0xffffu, m_cpu->reg(6),
+				             z, sx + hw, sy + hh, r, keep ? "kept" : "dropped", 10);
+			}
+			m_cpu->set_reg_float(4, m_cpu->reg_float(4) + margin);
 			return false;
 		}
 		if (pc == loader_pc)
