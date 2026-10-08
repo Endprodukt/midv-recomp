@@ -2440,8 +2440,19 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 			const float cx = (minx + maxx) * 0.5f, cy = (miny + maxy) * 0.5f;
 			const bool band = cy < float(kHudTop) || cy >= float(kHudBottom);
 			const bool map = cx > 420 && cy < 215 && maxx - minx < 90;
-			if (band && cx < 171) shift = float(m_wide) * (1.0f - m_hud_spread);
-			else if ((band || map) && cx > 341) shift = float(m_wide) * (1.0f + m_hud_spread);
+			// Cruis'n World writes its texts glyph by glyph through this routine (no string hook as in USA), also the stunt
+			// bonus line in the bottom band ("JUMBO FLIP BONUS 1 SEC", arcade x 123 to 390): placed by thirds it was torn into
+			// three pieces. There the corners are only as wide as the HUD itself (speed and clock end at x = 114, rank and
+			// rev counter begin at 422), and a glyph that continues the row of the one before it goes where that one went.
+			const float lo = m_world ? 118.0f : 171.0f, hi = m_world ? 400.0f : 341.0f;
+			if (band && cx < lo) shift = float(m_wide) * (1.0f - m_hud_spread);
+			else if ((band && cx > hi) || (map && cx > 341)) shift = float(m_wide) * (1.0f + m_hud_spread);
+			if (m_world && band && maxx - minx < 40)
+			{
+				if (m_run_frame == m_frame_count && std::fabs(miny - m_run_y0) <= 3.0f && std::fabs(maxy - m_run_y1) <= 3.0f && minx >= m_run_x0 - 4.0f && minx <= m_run_x1 + 14.0f)
+					shift = m_run_shift;
+				m_run_frame = m_frame_count; m_run_y0 = miny; m_run_y1 = maxy; m_run_x0 = minx; m_run_x1 = maxx; m_run_shift = shift;
+			}
 		}
 		for (int i = 0; i < 4; i++)
 		{
