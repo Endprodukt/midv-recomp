@@ -182,7 +182,13 @@ keeps those drawn 4,096 times or more whose last row / column continues in the f
 `tiles.py upscale` upscales each of them continued round and blends a band of 10 texels at the joining edges into the
 picture (World 3,216 edges in 297 pictures, USA 447 in 84). Germany's road: step at the joint 7.4 -> 2.6 of 255.
 
-Order for a rebuild: `upscale.py` (photo: ultrasharpv2, drawn: hdcube4.) -> `sky_seams.py --model <UltraSharpV2>`
+**Withdrawn the same day:** in the game the pass drew thin lines across the road (USA, reported by the user): the road's
+polygons read many overlapping rectangles of the same sheet, and every blended edge band lies in the middle of another
+polygon's rectangle. The affected pictures were upscaled again plainly and the packs rebuilt without `tiles.py`; the
+tool and `tiles.txt` stay for a narrower rule (only rectangles whose joint is measurably bad in the HD picture, and
+none that another rectangle crosses). The seam the user saw on a road is therefore OPEN; which track is not known.
+
+Order for a rebuild (without the `tiles.py` step): `upscale.py` (photo: ultrasharpv2, drawn: hdcube4.) -> `sky_seams.py --model <UltraSharpV2>`
 (USA: `--base 854`) -> `tiles.py find` / `upscale --model` -> `mkpack.py`. Packs: World 456 MB, USA 190 MB.
 
 ## The sky's joints (7 October)
