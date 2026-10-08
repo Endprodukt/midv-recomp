@@ -1259,6 +1259,10 @@ void MidVUnit::world_backdrop(VQuad q)
 		}
 		VQuad s = t;
 		s.dma[0] = uint16_t((t.dma[0] & 0xf000) | uint16_t(best));   // a plain box in that colour
+		// ...or, once it is known, in the colour of the ground beside the road (8 October): what is missing in the margins
+		// below the horizon is ground - the track's terrain is a strip along the road, and the wide picture sees past its
+		// side - and a band of sky haze there cut the sky off above the fields with a straight line.
+		if (m_gnd_valid) { s.dma[0] = uint16_t((t.dma[0] & 0xf000) | m_gnd.idx); s.dma[1] = m_gnd.pix; }
 		const int bx[4] = {xl, xr, xr, xl}, by[4] = {bottom, bottom, 400, 400};
 		for (int i = 0; i < 4; i++) { s.dma[2 + i * 2] = uint16_t(int16_t(bx[i])); s.dma[3 + i * 2] = uint16_t(int16_t(by[i])); }
 		gpu_add_quad(s);
@@ -1886,6 +1890,19 @@ bool MidVUnit::run_frame()
 		reset();
 	}
 	if (car_log_frames > 0) car_log_frames--;
+	if (m_world && m_wide)
+	{
+		// the ground colour for the next picture: taken over when there is none yet or the textures changed (another
+		// track), or when a different one has been the largest for half a second (not at every other field of grass)
+		if (m_gnd_now.area > 3000)
+		{
+			const int d = std::abs(m_gnd_now.rgb[0] - m_gnd.rgb[0]) + std::abs(m_gnd_now.rgb[1] - m_gnd.rgb[1]) + std::abs(m_gnd_now.rgb[2] - m_gnd.rgb[2]);
+			m_gnd_other = d > 60 ? m_gnd_other + 1 : 0;
+			if (!m_gnd_valid || m_gnd_other > 30) { m_gnd = m_gnd_now; m_gnd_valid = true; m_gnd_other = 0; }
+		}
+		m_gnd_now = Ground{};
+		if (!in_race()) m_gnd_valid = false;
+	}
 	if (m_frame_count > wide_log_from)
 	{
 		const uint32_t fa = m_world ? world_flags_addr() : 0;
@@ -2469,6 +2486,39 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
 	uint32_t clo = 0, chi = 0;
 	if (clean_cutouts && !modern && cutout_clip(d, clo, chi)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
+	if (m_world && m_wide && !is2d && (d[0] & 0x2f00) == 0x0100 && d[14] < 0x4000)
+	{
+		// (a ground polygon: opaque, textured, below the horizon, beside the road)
+		float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+		for (int i = 0; i < 4; i++)
+		{
+			x0 = std::min(x0, vx[i]); x1 = std::max(x1, vx[i]); y0 = std::min(y0, vy[i]); y1 = std::max(y1, vy[i]);
+			u0 = std::min(u0, d[10 + i] & 0xff); u1 = std::max(u1, d[10 + i] & 0xff); v0 = std::min(v0, d[10 + i] >> 8); v1 = std::max(v1, d[10 + i] >> 8);
+		}
+		const float cx = (x0 + x1) * 0.5f;
+		const long area = long(std::min(x1, 700.0f) - std::max(x0, -190.0f)) * long(std::min(y1, 400.0f) - std::max(y0, 0.0f));
+		if (y0 >= 215.0f && (cx < 150.0f || cx > 362.0f) && area > m_gnd_now.area)
+		{
+			int idx[9], rgb[9][3], mean[3] = {0, 0, 0};
+			for (int k = 0; k < 9; k++)
+			{
+				const int u = u0 + (u1 - u0) * (1 + 2 * (k % 3)) / 6, v = v0 + (v1 - v0) * (1 + 2 * (k / 3)) / 6;
+				const size_t lin = (size_t(d[14]) * 256 + size_t(v & 255) * 256 + size_t(u)) & 0x3fffff;
+				idx[k] = lin < m_textureram.size() ? m_textureram[lin] : 0;
+				const uint32_t c = m_palette_rgb[(d[1] + idx[k]) & 0x7fffu];
+				rgb[k][0] = int((c >> 16) & 0xff); rgb[k][1] = int((c >> 8) & 0xff); rgb[k][2] = int(c & 0xff);
+				for (int j = 0; j < 3; j++) mean[j] += rgb[k][j];
+			}
+			int best = 0, bestd = 1 << 30;
+			for (int k = 0; k < 9; k++)
+			{
+				const int e = std::abs(rgb[k][0] * 9 - mean[0]) + std::abs(rgb[k][1] * 9 - mean[1]) + std::abs(rgb[k][2] * 9 - mean[2]);
+				if (e < bestd) { bestd = e; best = k; }
+			}
+			m_gnd_now.area = area; m_gnd_now.pix = d[1]; m_gnd_now.idx = uint16_t(idx[best]);
+			for (int j = 0; j < 3; j++) m_gnd_now.rgb[j] = rgb[best][j];
+		}
+	}
 	uint32_t obj = 0;
 	const int kind = modern ? 1 : (car_depth && car_quad_z(q, g.zp, obj)) ? 2 : 0;
 	std::vector<GpuQuad> &dst = kind == 1 ? m_gs : kind == 2 ? m_gz : m_gq;
