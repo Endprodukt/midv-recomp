@@ -241,10 +241,18 @@ void main()
 		// World's trophy girl when no export run came first - so its alpha says nothing: drawn with the key, texel 0 of the
 		// original decides. Its outline is then the original's, texel by texel; a keyed export gives the smooth one.)
 		bool key_by_texel = (f_misc.w & 0x80000000u) != 0u;
-		float ry = float(base) + mod(uv.y, 256.0);   // the strip row
+		// The polygon reads its own rectangle of the sheet and nothing else (the original picks single texels). A filtered
+		// read is wider than a texel: with the smaller levels and the anisotropic filter, at a flat angle many texels along
+		// the road, and at the rectangle's edge that took in whatever lies beside it on the sheet - light stripes across
+		// the road at every polygon. The point read is therefore kept half its own footprint inside the rectangle.
+		vec2 tmin = min(min(T[0], T[1]), min(T[2], T[3])) - 0.5, tmax = max(max(T[0], T[1]), max(T[2], T[3])) + 0.5;
+		vec2 hf = max(0.5 * (abs(dFdx(uv)) + abs(dFdy(uv))), vec2(0.125));
+		vec2 lo = tmin + hf, hi = tmax - hf, mid = 0.5 * (tmin + tmax);
+		vec2 uc = vec2(lo.x < hi.x ? clamp(uv.x, lo.x, hi.x) : mid.x, lo.y < hi.y ? clamp(uv.y, lo.y, hi.y) : mid.y);
+		float ry = float(base) + mod(uc.y, 256.0);   // the strip row
 		// (the smaller levels and the anisotropic filter go by how fast the coordinates change from pixel to pixel: taken from
 		// uv itself, which has no jump where the row wraps round)
-		vec4 rc = textureGrad(u_repl, vec3(uv.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)), dFdx(uv) / vec2(256.0, 1024.0), dFdy(uv) / vec2(256.0, 1024.0));
+		vec4 rc = textureGrad(u_repl, vec3(uc.x / 256.0, (ry + float(dy)) / 1024.0, float(layer)), dFdx(uv) / vec2(256.0, 1024.0), dFdy(uv) / vec2(256.0, 1024.0));
 		if (mode != 0u && (key_by_texel ? texel(base, int(floor(uv.x)), int(floor(uv.y))) == 0u : rc.a < 0.5)) discard;
 		if (mode == 0xc00u) { o_color = vec4(palette(pix + (flags & 0xffu)), 1.0); return; }   // a mask: the shape only, in the polygon's colour
 		// The palette in use may give the texels other colours than the picture was made with (a palette animation such as
