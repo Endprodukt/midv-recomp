@@ -1266,6 +1266,35 @@ void MidVUnit::world_backdrop(VQuad q)
 		const int bx[4] = {xl, xr, xr, xl}, by[4] = {bottom, bottom, 400, 400};
 		for (int i = 0; i < 4; i++) { s.dma[2 + i * 2] = uint16_t(int16_t(bx[i])); s.dma[3 + i * 2] = uint16_t(int16_t(by[i])); }
 		gpu_add_quad(s);
+		// ...and over that colour the ground's own texture, where it is large enough to show one: rows of pictures of it
+		// that grow towards the viewer (each row 1.5 times the one above, as ground does in perspective), every second one
+		// mirrored so that they join. It stands still - it is a backdrop, like the sky - but it is the same grass or
+		// field as beside it instead of one colour.
+		if (m_gnd_valid && m_gnd.u1 - m_gnd.u0 >= 24 && m_gnd.v1 - m_gnd.v0 >= 24)
+		{
+			m_gnd_fill = true;
+			VQuad g = t;
+			g.dma[0] = 0x0100; g.dma[1] = m_gnd.pix; g.dma[14] = m_gnd.tex;
+			float y = float(bottom), h = 5.0f;
+			for (int row = 0; y < 400.0f && row < 16; row++, y += h, h *= 1.5f)
+			{
+				const int w = std::max(8, int(h * 3.0f)), y0 = int(y), y1 = std::min(400, int(y + h) + 1);
+				const int va = (row & 1) ? m_gnd.v1 : m_gnd.v0, vb = (row & 1) ? m_gnd.v0 : m_gnd.v1;
+				for (int col = int(std::floor(float(xl) / float(w))); col * w < xr; col++)
+				{
+					const int x0 = col * w, x1 = x0 + w;
+					const int ua = (col & 1) ? m_gnd.u1 : m_gnd.u0, ub = (col & 1) ? m_gnd.u0 : m_gnd.u1;
+					const int qx[4] = {x0, x1, x1, x0}, qy[4] = {y0, y0, y1, y1}, qu[4] = {ua, ub, ub, ua}, qv[4] = {va, va, vb, vb};
+					for (int i = 0; i < 4; i++)
+					{
+						g.dma[2 + i * 2] = uint16_t(int16_t(qx[i])); g.dma[3 + i * 2] = uint16_t(int16_t(qy[i]));
+						g.dma[10 + i] = uint16_t(qu[i] | (qv[i] << 8));
+					}
+					gpu_add_quad(g);
+				}
+			}
+			m_gnd_fill = false;
+		}
 	};
 	below(a); below(b); below(c);
 	for (int side = -1; side <= 1; side += 2)
@@ -2486,7 +2515,7 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
 	uint32_t clo = 0, chi = 0;
 	if (clean_cutouts && !modern && cutout_clip(d, clo, chi)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
-	if (m_world && m_wide && !is2d && (d[0] & 0x2f00) == 0x0100 && d[14] < 0x4000)
+	if (m_world && m_wide && !is2d && !m_gnd_fill && (d[0] & 0x2f00) == 0x0100 && d[14] < 0x4000)
 	{
 		// (a ground polygon: opaque, textured, below the horizon, beside the road)
 		float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
@@ -2497,7 +2526,7 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		}
 		const float cx = (x0 + x1) * 0.5f;
 		const long area = long(std::min(x1, 700.0f) - std::max(x0, -190.0f)) * long(std::min(y1, 400.0f) - std::max(y0, 0.0f));
-		if (y0 >= 215.0f && (cx < 150.0f || cx > 362.0f) && area > m_gnd_now.area)
+		if (y0 >= 215.0f && (cx < 150.0f || cx > 362.0f) && area > m_gnd_now.area / 6)
 		{
 			int idx[9], rgb[9][3], mean[3] = {0, 0, 0};
 			for (int k = 0; k < 9; k++)
@@ -2515,8 +2544,16 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 				const int e = std::abs(rgb[k][0] * 9 - mean[0]) + std::abs(rgb[k][1] * 9 - mean[1]) + std::abs(rgb[k][2] * 9 - mean[2]);
 				if (e < bestd) { bestd = e; best = k; }
 			}
-			m_gnd_now.area = area; m_gnd_now.pix = d[1]; m_gnd_now.idx = uint16_t(idx[best]);
-			for (int j = 0; j < 3; j++) m_gnd_now.rgb[j] = rgb[best][j];
+			// (the road is beside the middle too in a bend: a grey polygon counts a sixth of a coloured one - grass, sand and
+			// fields have a colour, asphalt has none)
+			const int sat = std::max(rgb[best][0], std::max(rgb[best][1], rgb[best][2])) - std::min(rgb[best][0], std::min(rgb[best][1], rgb[best][2]));
+			const long score = sat < 28 ? area / 6 : area;
+			if (score > m_gnd_now.area)
+			{
+				m_gnd_now.area = score; m_gnd_now.pix = d[1]; m_gnd_now.idx = uint16_t(idx[best]);
+				m_gnd_now.tex = d[14]; m_gnd_now.u0 = u0; m_gnd_now.u1 = u1; m_gnd_now.v0 = v0; m_gnd_now.v1 = v1;
+				for (int j = 0; j < 3; j++) m_gnd_now.rgb[j] = rgb[best][j];
+			}
 		}
 	}
 	uint32_t obj = 0;
