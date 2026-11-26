@@ -2,6 +2,7 @@
 #include "cmos.h"
 #include "default_nvram.h"
 #include "default_world_nvram.h"
+#include "default_offroad_nvram.h"
 #include "../config/settings.h"
 
 #include <filesystem>
@@ -11,6 +12,27 @@ bool prepare_version_nvram(const Settings &settings, const std::string &version,
 {
 	const bool world = version.rfind("world-", 0) == 0;
 	std::vector<uint32_t> nv;
+	if (version.rfind("offroad-", 0) == 0)
+	{
+		// Off Road Challenge: World's format (cells of four words, the sum in cell 53). A file that is missing or does not
+		// add up is replaced by the template; the calibration is fixed as in the other games.
+		bool changed = false;
+		if (!cmos::load_file(path, nv) || !cmos::world_checksum_ok(nv))
+		{
+			nv.assign(cmos::WORDS, 0xffffffffu);
+			fill_offroad_default_nvram(nv);
+			changed = true;
+		}
+		for (const auto &c : kOffroadCalibration)
+			if (cmos::get_world(nv, c[0]) != uint32_t(c[1])) { cmos::set_world(nv, c[0], uint32_t(c[1])); changed = true; }
+		for (const auto &[index, value] : settings.adjustments_offroad)
+			if (cmos::get_world(nv, index) != uint32_t(value)) { cmos::set_world(nv, index, uint32_t(value)); changed = true; }
+		if (!cmos::world_checksum_ok(nv)) { cmos::fix_world_checksum(nv); changed = true; }
+		if (!changed && std::filesystem::exists(path)) return true;
+		std::error_code ec;
+		std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+		return !ec && cmos::save_file(path, nv);
+	}
 	bool loaded = cmos::load_file(path, nv) && (world || cmos::checksum_ok(nv));
 	if (!loaded)
 	{

@@ -1,29 +1,49 @@
-# Cruis'n USA and Cruis'n World for Windows
+# MidV Recomp
 
-Midway's arcade racers of 1994 and 1996 as standalone Windows programs. It is an emulator made for these two games: the
-original arcade programs run on an emulation of their board (Midway V-Unit), with a GPU renderer, real widescreen,
-force feedback, texture packs and an options menu built around them. No MAME installation needed.
+Cruis'n USA, Cruis'n World and Off Road Challenge - Midway's V-Unit arcade racers of 1994, 1996 and 1997 - as standalone
+Windows programs. The games' original programs are recompiled:
+the code of both of the board's processors, written as C++ from the ROMs and compiled, comes with the package, and that
+code is what runs - with a GPU renderer, real widescreen, force feedback, texture packs and an options menu built
+around it. You bring the ROM sets; no MAME installation needed.
 
-**What this is, and what it is not.** The game's own program runs on an emulation of its TMS320C31 processor and its
-DCS sound board (the CPU cores come from MAME). The main processor's program is translated to x86 code: the whole program
-when it is loaded, the rest block by block as it runs (dynamic recompilation). About 96 % of the instructions a race
-executes run as translated code; floating point arithmetic and hardware access call a runtime library, and the
-interpreter remains as the reference that the translation is checked against, bit for bit. The sound processor is
-interpreted. So this is not a source port and not a decompilation, and not a static
-recompilation in the strict sense either: it is emulation.
+**What this is, and what it is not.** The arcade board (Midway V-Unit) has two processors: a TMS320C31 that runs the
+game and an ADSP-2105 on the DCS sound board. Neither is interpreted: their programs are translated to x86-64 code
+from the ROMs you bring - the game program as a whole when it is loaded (about 33,000 blocks in 30 ms), the sound
+program and what cannot be found ahead when it is first reached. Every instruction a game executes runs as translated
+code (counted: 100 % of both programs, both games). The translated code calls a runtime library for the
+processors' own arithmetic (the TMS320's floating point format; the ADSP's ALU, multiplier and shifter), which is
+computed bit-exactly with integers, and for access to the board's hardware. The instruction semantics come from
+MAME's CPU cores; their interpreters remain in the source as the reference, and a test tool runs both and compares
+memory and sound output bit for bit. The game programs themselves do not use them.
+The rest of the board - video hardware, inputs, the sound converter - is not a program that could be translated; it
+is re-implemented as native code (after MAME's driver) that the translated program reaches through the same registers.
+The package contains the games' programs in recompiled form (the `modules` folder), not the ROMs: graphics, sound and
+data come from the ROM sets you bring, and a recompiled block is only used where your ROM holds the same code. It is a
+recompilation of the original programs, not a source port and not a decompilation: the game's logic is
+still the original, instruction for instruction, including its timing (the original machine's slowdowns are an option).
 Native are the parts around the game: the renderer that draws the board's polygons on the GPU, input, force
 feedback, sound output and the menus. Changes to the game itself (widescreen, draw distance, fixes) are small
-patches of the original program in memory.
+patches of the original program, made before it is translated.
+
+**Recompiled, and ready when it starts.** Both processors' programs are written as C++ from the ROMs (one function
+per block, about 34,000 for the game and 2,800 for the sound program of a version) and compiled when the package is
+built, the way the Namco System 22 recompilations work. The package brings them as one module per version (`modules`:
+Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5, Off Road Challenge 1.63), and a game loads its module when it starts - no waiting. In a race none of
+the blocks the game runs is translated on your machine any more; the translator described above remains for what a
+module does not cover. The result is bit for bit the same as the interpreters. See
+[pc/tools/recomp/README.md](pc/tools/recomp/README.md).
 
 > **Work in progress.** Both games are playable from coin to credits, but expect rough edges - Cruis'n World is new
 > in version 0.2 and has been tested far less than Cruis'n USA. Please [report them](#help-wanted).
 
 ## Quick start
 
-1. Download `Cruis'n Windows.zip` from [Releases](https://github.com/Endprodukt/cruisin-usa-pc/releases) and unpack it anywhere.
-2. Get your own `crusnusa.zip` and / or `crusnwld.zip` (the MAME ROM sets). **They are not included.** The set must be
-   complete for the revision chosen in the launcher; the program checks it and says what is missing.
-3. Run `Cruis'n Launcher.exe`, point it to the zip when asked, press **PLAY USA** or **PLAY WORLD**. The `Cruis'n USA.exe` and `Cruis'n World.exe` executables start their games directly.
+1. Download `Cruis'n Windows.zip` from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
+2. Get your own `crusnusa.zip`, `crusnwld.zip` and / or `offroadc.zip` (the MAME ROM sets; Off Road Challenge, Midway's
+   third game on this board, is new: [pc/docs/OFFROAD_STATUS.md](pc/docs/OFFROAD_STATUS.md)). **They are not included.** Merged,
+   non-merged and split sets work (a split clone's zip needs the parent's zip beside it). The program runs Cruis'n USA
+   4.5 and Cruis'n World 2.4 or 2.5 (chosen in the launcher); it checks the set and says what is missing.
+3. Run `MidV Recomp Launcher.exe`, point it to the zip when asked, press **PLAY USA**, **PLAY WORLD** or **PLAY OFF ROAD**. The `Cruis'n USA.exe` and `Cruis'n World.exe` executables start their games directly.
 4. Setup controls and enjoy!
 
 Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, pedals, shifters and pads are bound under
@@ -34,7 +54,7 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 **Works**
 
 - Cruis'n USA: all 14 tracks and the complete "Cruise the USA" tour, with sound; high scores and operator settings are saved
-- Cruis'n World (all seven revisions boot; 2.4 is the tested one): all tracks and the complete world tour to the ending
+- Cruis'n World 2.4 and 2.5 (2.4 is the more tested one): all tracks and the complete world tour to the ending
 - OpenGL and Vulkan renderer at up to 8x the arcade resolution, in 4:3, 16:9 and 21:9
 - Keyboard, Xbox pads with rumble, DirectInput wheels, pedals and shifters, several devices at once
 - Force feedback on wheels
@@ -69,8 +89,10 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 
 **Game**
 
-- Steady cadence: the emulated CPU gets the time a picture needs, so the arcade's slowdowns in busy scenes are gone
-  (can be turned off in `cruisn.ini` for the original machine, slowdowns included)
+- Native schedule: no emulated clock while the game runs. After each vblank the translated program runs until it waits
+  for the next one (its own wait loops, found by the original source's names in USA and by pattern in World),
+  and gets the vblanks a picture asks for, so the arcade's slowdowns in busy scenes are gone (`steady_cadence = false`
+  in `cruisn.ini` for the original machine, slowdowns included)
 - Rubber banding of the opponents adjustable from none to 150 %
 - Operator adjustments (difficulty, start time, free play, MPH / KPH ...) and DIP switches edited in the menu, no
   service menu needed
@@ -94,8 +116,9 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 
 **Under the hood**
 
-- Emulation of the board: TMS320C31 (MAME's core, translated to x86 code) and DCS sound (ADSP-2105, MAME's core), V-Unit video after
-  MAME's driver, all built into the one program; WASAPI audio
+- Both processors' programs (TMS320C31, ADSP-2105 of the DCS sound board) translated to x86 code when the ROMs are
+  loaded, block linked to block; instruction semantics and the reference interpreters from MAME's cores; V-Unit video
+  after MAME's driver, all built into the one program; WASAPI audio
 - Changes to the game are small patches in the RAM copy of the program, located by instruction pattern with the
   original source as the reference; the ROM files stay untouched
 - Built-in profiling; the measurements behind the timing decisions are in [pc/docs/PERFORMANCE.md](pc/docs/PERFORMANCE.md)
@@ -103,7 +126,7 @@ Needs Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5. Wheels, peda
 ## Help wanted
 
 This program has been tested on very few machines, so every other setup is news. Please open an
-[issue](https://github.com/Endprodukt/cruisin-usa-pc/issues) for
+[issue](https://github.com/Endprodukt/midv-recomp/issues) for
 
 - crashes, hangs, graphics or sound faults (track, place and a screenshot help a lot)
 - wheels, pedals, shifters and pads: what works, what does not, how the force feedback feels

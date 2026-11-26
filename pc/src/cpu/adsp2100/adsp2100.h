@@ -4,6 +4,9 @@
 #pragma once
 
 #include "../../compat/emu_compat.h"
+#include <vector>
+#include <string>
+#include "adsp_recomp_registry.h"
 
 #ifndef LSB_FIRST
 #define LSB_FIRST 1
@@ -24,6 +27,7 @@ const int ADSP2105_TIMER = 5;
 
 class adsp21xx_device
 {
+	template <unsigned> friend struct adsp_recomp_part;   // (the recompiled blocks: the routines and the registers)
 public:
 	enum
 	{
@@ -74,9 +78,27 @@ public:
 	bool skip_wait_loops = true;
 	uint64_t wait_skipped = 0;     // instructions that were counted only
 
-	std::function<void(int port, uint32_t data)> on_sport_tx;
-	std::function<uint32_t(int port)>            on_sport_rx;
-	std::function<void(int state)>               on_timer_enable;
+	// The program as translated x86 code (adsp2100_jit.hxx); false: the interpreter, the reference
+	bool jit_enabled = true;
+	uint64_t jit_compiled = 0;      // blocks translated
+	uint64_t jit_interpreted = 0;   // instructions the interpreter still executed while the translation is on
+	// The recompiled sound program (adsp_recomp_registry.h): used instead of translating a block where it has one; false:
+	// everything translated as before. recomp_used: blocks taken from it.
+	bool recomp_enabled = true;
+	uint64_t recomp_used = 0;
+	uint64_t recomp_parts = 0;      // ...and runs of a recompiled block's instructions taken (one-step blocks, the rest of a block)
+	uint64_t jit_translated = 0;    // blocks the translator made itself while a recompiled program is there
+	// the recompiler's side (the headless tool): every block made is kept; recomp_write() writes them as C++, <path>_<k>.cpp
+	bool recomp_collect = false;
+	bool recomp_write(const char *path, const char *name, int parts) const;
+	static std::string recomp_layout_text();
+	static uint32_t recomp_layout();   // (the layout of this object, for a set made for it: see the registry)
+	struct RecompKey { uint32_t pc, count, loopmask; uint32_t words[32]; bool operator<(const RecompKey &o) const; };   // (32: kJitMax)
+	CRUISN_VECTOR(RecompKey) m_recomp_kept;
+
+	CRUISN_FUNCTION(void(int port, uint32_t data)) on_sport_tx;
+	CRUISN_FUNCTION(uint32_t(int port))            on_sport_rx;
+	CRUISN_FUNCTION(void(int state))               on_timer_enable;
 
 protected:
 	// helpers
@@ -138,6 +160,55 @@ protected:
 	inline int32_t read_reg1(int regnum);
 	inline int32_t read_reg2(int regnum);
 	inline int32_t read_reg3(int regnum);
+
+	// the interpreter's step and its parts
+	inline void interpret_one();
+	CRUISN_FORCEINLINE void exec_op(uint32_t op);
+	void jump_taken(uint32_t op);
+
+	// translated code
+	static constexpr int kJitMax = 32;                    // instructions per block at most
+	static constexpr uint32_t kJitNone = 0xffffffffu;
+	struct JitBlock
+	{
+		void (*code)(adsp21xx_device *) = nullptr;
+		const uint32_t *source = nullptr;                 // where the block's opcodes are in program RAM
+		uint16_t pc = 0, count = 0;
+		uint16_t generic = 0;                             // instructions of the block done by the core's routine for the whole instruction
+		uint32_t loopmask = 0;                            // bit k: the address pc + k is the end of a DO UNTIL loop (tested there)
+		void (*rpart)(adsp21xx_device *, int, int) = nullptr;   // a run of a recompiled block's instructions instead of `code`: rfrom .. rto (recomp_find_part)
+		uint8_t rfrom = 0, rto = 0;
+		uint32_t words[kJitMax] = {};                     // ...and what they were when the block was made
+	};
+	CRUISN_VECTOR(JitBlock) m_jit_blocks;
+	CRUISN_VECTOR(uint32_t) m_jit_index[2];                 // address -> block (0 not translated yet): [0] blocks, [1] one-step blocks
+	CRUISN_VECTOR(uint8_t) m_jit_loopend;                   // addresses a DO UNTIL instruction names as its loop's end
+	uint8_t *m_jit_mem = nullptr;
+	size_t m_jit_used = 0;
+	void jit_flush();
+	uint32_t jit_compile(uint32_t pc, bool single);
+	void run_translated();
+	void (*recomp_find(const JitBlock &blk))(adsp21xx_device *);
+	const AdspRecompBlock *recomp_find_part(const JitBlock &blk, int &from, int &to);
+	void recomp_keep();
+	void j_loop_end();
+	int j_cond14();
+	void j_generic(uint32_t op);
+	void j_jump_taken(uint32_t op);
+	void j_push_pc();
+	void j_ret(uint32_t rti);
+	void j_do_until(uint32_t v);
+	uint32_t j_dread(uint32_t addr, int pend);
+	void j_dwrite(uint32_t addr, uint32_t data, int pend);
+	uint32_t j_dr1(uint32_t op, int pend);
+	uint32_t j_dr2(uint32_t op, int pend);
+	uint32_t j_pr2(uint32_t op, int pend);
+	void j_dw1(uint32_t op, int32_t val, int pend);
+	void j_dw2(uint32_t op, int32_t val, int pend);
+	void j_pw2(uint32_t op, int32_t val, int pend);
+	int32_t j_rd3(int reg, int pend);
+	void j_wr3(int reg, int32_t val, int pend);
+	uint32_t m_jit_break = 0;                             // set by reset(): the block that is running leaves
 
 	// interrupts
 	bool generate_irq(int which, int indx);

@@ -8,6 +8,7 @@
 #include "machine/autosetup.h"
 #include "machine/cmos.h"
 #include <algorithm>
+#include "machine/recomp_module.h"
 #include <chrono>
 #include <thread>
 #include <cmath>
@@ -20,6 +21,12 @@
 
 int main(int argc, char **argv)
 {
+	// RECOMP_DLL=<module>: the program recompiled on a first start (tools/recomp), loaded before the machine is made
+	if (const char *rd = getenv("RECOMP_DLL"))
+	{
+		std::string err;
+		if (!recomp_load_module(rd, err)) { fprintf(stderr, "recompiled module: %s%c", err.c_str(), 10); return 3; }
+	}
 	std::string rom = "D:/Mame/roms/crusnusa.zip", shot = "shot.png", ver = "4.5";
 	int frames = 300;
 	std::string wav, makenv, savenv, loadnv;
@@ -68,13 +75,37 @@ int main(int argc, char **argv)
 	}
 	MidVUnit m;
 	std::string err;
+	// A crash in translated code: which block of the game it was in (the guest address), before the program ends.
+	static MidVUnit *crash_machine = nullptr;
+	crash_machine = &m;
+	SetUnhandledExceptionFilter([](EXCEPTION_POINTERS *e) -> LONG {
+		const void *at = e->ExceptionRecord->ExceptionAddress;
+		const uint32_t block = crash_machine->cpu_debug().jit_guest_pc(at);
+		fprintf(stderr, "CRASH code %08lX at host %p, translated block of guest pc %06X, last guest pc %06X, access %p%c", e->ExceptionRecord->ExceptionCode, at, block,
+		        crash_machine->cpu_debug().pc(), reinterpret_cast<void *>(e->ExceptionRecord->NumberParameters > 1 ? e->ExceptionRecord->ExceptionInformation[1] : 0), 10);
+		// (the host function, and the return addresses on the stack that lie in the program: who called it)
+		HANDLE pr = GetCurrentProcess();
+		SymInitialize(pr, nullptr, TRUE);
+		auto name = [&](DWORD64 a) {
+			char buf[sizeof(SYMBOL_INFO) + 256] = {}; SYMBOL_INFO *si = reinterpret_cast<SYMBOL_INFO *>(buf); si->SizeOfStruct = sizeof(SYMBOL_INFO); si->MaxNameLen = 255;
+			DWORD64 d = 0;
+			if (SymFromAddr(pr, a, &d, si)) fprintf(stderr, "  %s+%llX%c", si->Name, (unsigned long long)d, 10);
+		};
+		name(reinterpret_cast<DWORD64>(at));
+		const DWORD64 *sp = reinterpret_cast<const DWORD64 *>(e->ContextRecord->Rsp);
+		const DWORD64 base = reinterpret_cast<DWORD64>(GetModuleHandleA(nullptr));
+		for (int i = 0, n = 0; i < 400 && n < 8; i++) if (sp[i] > base && sp[i] < base + 0x4000000) { name(sp[i]); n++; }
+		fflush(stderr);
+		return EXCEPTION_EXECUTE_HANDLER;
+	});
 	if (!m.load_roms(rom, ver, err)) { fprintf(stderr, "ROM error: %s\n", err.c_str()); return 1; }
 	if (m.is_world()) m.inputs.dsw = 0xf9ec;
+	if (m.is_offroad()) m.inputs.dsw = 0xfffd;   // (MAME's defaults: no link, USA coinage, the gear switch normally open)
 	std::vector<int16_t> pcm; double rate = 0; int blocks = 0;
 	m.on_audio = [&](const int16_t *b, int n, double r) { pcm.insert(pcm.end(), b, b + n); if (rate == 0) rate = r; blocks++; };
 	if (const char *sc = getenv("STEADY")) { m.steady_cadence = atoi(sc); m.rom_patches.cruise_leg_rate = atoi(sc) != 0; }   // (0 = the machine as it is)
 	if (const char *lr = getenv("LEGRATE")) m.rom_patches.cruise_leg_rate = atoi(lr) != 0;
-	// (STEADY: 0 machine, 1 due frames only (default), 2 before every vblank)
+	// (STEADY: 0 machine, 1 due frames only (default), 2 before every vblank, 3 the native schedule)
 	m.quad_stats = getenv("QUADSTAT") != nullptr || getenv("POLYLOG") != nullptr;   // polygon statistics; POLYLOG=<csv>: one line per game picture
 	if (const char *pl = getenv("POLYLOG")) m.poly_log = fopen(pl, "w");
 	m.steady_budget_ms = getenv("STEADY_MS") ? atof(getenv("STEADY_MS")) : 0.0;   // headless runs are not paced: no host time limit
@@ -103,16 +134,30 @@ int main(int argc, char **argv)
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
-	if (m.is_world()) m.steady_cadence = 0;   // (USA's cadence code reads USA addresses)
+	if (m.is_world() && m.steady_cadence != 3) m.steady_cadence = 0;
+	if (m.is_offroad()) m.steady_cadence = 0;   // (Off Road Challenge: its waits are not known, the machine runs as it is)   // (USA's steady cadence reads USA addresses; the native schedule knows both games)
 	m.fixed_clock = getenv("REALCLOCK") == nullptr;   // test runs repeat exactly (REALCLOCK=1: the host's time, as in the game)
 	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
 	if (getenv("JIT")) m.cpu_debug().jit_native = atoi(getenv("JIT")) != 2;    // JIT=2: calls of the handlers only
 	static std::vector<uint64_t> dcs_hist;
 	if (getenv("DCSPROF") && m.dcs()) { dcs_hist.assign(0x4000, 0); m.dcs()->cpu_debug().pc_hist = dcs_hist.data(); m.dcs_thread = 0; }   // DCSPROF=1: where the sound CPU's instructions go
 	if (getenv("DCSNOSKIP") && m.dcs()) m.dcs()->cpu_debug().skip_wait_loops = false;   // every pass of the sound CPU's wait loops is executed
+	if (getenv("DCSJIT") && m.dcs()) m.dcs()->cpu_debug().jit_enabled = atoi(getenv("DCSJIT")) != 0;   // DCSJIT=0: the sound CPU interpreted (the reference)
 	if (getenv("JITSTAT")) m.cpu_debug().jit_stats = true;
 	if (getenv("JITFLOAT")) m.cpu_debug().jit_float = atoi(getenv("JITFLOAT")) != 0;   // JITFLOAT=0: the floating point routines called, not written out   // JITSTAT=1: how many of the executed instructions are x86 code of their own
+	if (getenv("LINKSTAT")) m.cpu_debug().jit_linkstat = true;
+	if (getenv("NOLINK")) m.cpu_debug().jit_link = false;   // every block returns to the run loop
 	if (getenv("NOAHEAD")) m.cpu_debug().jit_translate_ahead = false;   // blocks only as the program reaches them
+	if (getenv("RECOMP")) m.cpu_debug().recomp_enabled = atoi(getenv("RECOMP")) != 0;
+	if (getenv("RECOMP") && m.dcs()) m.dcs()->cpu_debug().recomp_enabled = atoi(getenv("RECOMP")) != 0;
+	static std::vector<uint32_t> recomp_missed;
+	if (getenv("RECOMPMISS")) m.cpu_debug().recomp_missed = &recomp_missed;   // RECOMPMISS=1: which blocks were translated because the recompiled program had none   // RECOMP=0: the recompiled program not used (everything translated)
+	// RECOMP_OUT=<path>: the recompiler (tools/recomp). The run translates as usual and keeps every block it makes; at the end
+	// they are written as C++ to <path>_0.cpp .. <path>_<RECOMP_PARTS - 1>.cpp, named RECOMP_NAME (default: the version).
+	if (getenv("RECOMP_OUT")) { m.cpu_debug().jit_enabled = true; m.cpu_debug().recomp_collect = true; m.cpu_debug().recomp_enabled = false; }
+	if (getenv("RECOMP_OUT")) m.cpu_debug().jit_link = false;   // (every block through the run loop, which notes that it ran: what is code for certain)
+	// (the sound program too: <path>_dcs_<k>.cpp, RECOMP_DCS_PARTS files)
+	if (getenv("RECOMP_OUT") && m.dcs()) { m.dcs()->cpu_debug().jit_enabled = true; m.dcs()->cpu_debug().recomp_collect = true; m.dcs()->cpu_debug().recomp_enabled = false; }
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
 	m.dbg_sky_log = getenv("SKYLOG") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM
@@ -142,7 +187,12 @@ int main(int argc, char **argv)
 	if (!makenv.empty()) { run_auto_setup(m); m.save_nvram(makenv); fprintf(stderr, "saved %s\n", makenv.c_str()); return 0; }
 	const auto wall0 = std::chrono::steady_clock::now();
 	SampleProfiler prof;
-	if (getenv("PROFILE")) prof.start();
+	if (getenv("PROFILE"))
+	{
+		// translated code by the address of its block (tools: sym45.txt gives the routine)
+		prof.name_unknown = [&m](DWORD64 a) { const uint32_t pc = m.cpu_debug().jit_guest_pc(reinterpret_cast<const void *>(a)); char t[32]; std::snprintf(t, sizeof t, pc == ~0u ? "?" : "JIT %05X", pc); return std::string(t); };
+		prof.start();
+	}
 	for (int f = 0; f < frames; f++)
 	{
 		for (auto &a : axes) if (a.at == f) { if (a.which == 'w') m.inputs.wheel = a.val; else if (a.which == 'a') m.inputs.accel = a.val; else m.inputs.brake = a.val; }
@@ -184,7 +234,7 @@ int main(int argc, char **argv)
 				m.inputs.wheel = uint8_t(std::clamp(128.0f + u, 16.0f, 240.0f));
 				const int thr = getenv("AP_THROTTLE") ? atoi(getenv("AP_THROTTLE")) : 255;
 				m.inputs.accel = uint8_t(std::fabs(d) > 700.0f ? std::min(120, thr) : thr);
-				if (!m.is_world() && m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown (a USA address)
+				if (!m.is_world() && !m.is_offroad() && m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown (a USA address)
 				if (getenv("AP_LOG") && ++pilot_frames % atoi(getenv("AP_LOG")) == 0)
 					fprintf(stderr, "AP f%d spd=%.0f dist=%.0f wheel=%d onroad=%X mode=%X race=%u%c", f, t.speed, d, m.inputs.wheel, t.onroad, m.ram_word(0xC8F5), m.ram_word(0xE664), 10);
 			}
@@ -649,12 +699,53 @@ int main(int argc, char **argv)
 	if (m.poly_log) fclose(m.poly_log);
 	if (getenv("PROFILE")) prof.stop_and_report(getenv("PROFILE_TOP") ? atoi(getenv("PROFILE_TOP")) : 40);
 	if (getenv("CPUTIME")) fprintf(stderr, "CPUTIME main cpu %.1f ms, dsp %.1f ms over %d frames (%.3f ms/frame)%c", m.perf_cpu_ms, m.perf_dcs_ms, frames, m.perf_cpu_ms / frames, 10);
+	if (getenv("CPUTIME") && m.dcs()) fprintf(stderr, "DCS translated: %d, blocks made %llu, instructions interpreted %llu%c", int(m.dcs()->cpu_debug().jit_enabled), (unsigned long long)m.dcs()->cpu_debug().jit_compiled, (unsigned long long)m.dcs()->cpu_debug().jit_interpreted, 10);
+	if (getenv("CPUTIME")) fprintf(stderr, "blocks entered from the run loop: %llu, one-step %llu%c", (unsigned long long)m.cpu_debug().jit_blocks_run, (unsigned long long)m.cpu_debug().jit_single_run, 10);
+	if (getenv("LINKSTAT")) { const uint64_t *w = m.cpu_debug().jit_linkwhy; fprintf(stderr, "run loop entries: repeat mode %llu, compared block %llu, not published %llu, page written %llu, one-step %llu, other %llu, hook page %llu%c", (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3], (unsigned long long)w[4], (unsigned long long)w[5], (unsigned long long)w[6], 10); }
+	if (getenv("CPUTIME") && m.cpu_debug().jit_stats)
+	{
+		const uint64_t *ji = m.cpu_debug().jit_interp;
+		if (m.sync_frames) fprintf(stderr, "native schedule: %llu vblanks, %llu of them without reaching a wait%c", (unsigned long long)m.sync_frames, (unsigned long long)m.sync_unheld, 10);
+		fprintf(stderr, "interpreted: outside %llu, nothing %llu, no room %llu, changed %llu, trace %llu, delay slots %llu%c", (unsigned long long)ji[0], (unsigned long long)ji[1], (unsigned long long)ji[2], (unsigned long long)ji[3], (unsigned long long)ji[4], (unsigned long long)ji[5], 10);
+	}
 	if (getenv("CPUTIME") && m.cpu_debug().jit_enabled)
 		fprintf(stderr, "JIT ahead: %u blocks in %.1f ms%c", m.cpu_debug().jit_ahead, m.cpu_debug().jit_ahead_ms, 10);
 	if (getenv("CPUTIME") && m.cpu_debug().jit_stats && m.cpu_debug().jit_insts_run)
 		fprintf(stderr, "JIT instructions run in blocks: %llu, by a handler call %llu (%.1f %%), written out %.1f %%%c", (unsigned long long)m.cpu_debug().jit_insts_run, (unsigned long long)m.cpu_debug().jit_calls_run,
 		        100.0 * double(m.cpu_debug().jit_calls_run) / double(m.cpu_debug().jit_insts_run), 100.0 - 100.0 * double(m.cpu_debug().jit_calls_run) / double(m.cpu_debug().jit_insts_run), 10);
 		fprintf(stderr, "JIT %llu blocks compiled while running, %llu blocks run%c", (unsigned long long)m.cpu_debug().jit_compiled, (unsigned long long)m.cpu_debug().jit_blocks_run, 10);
+		{ const uint64_t *l = m.cpu_debug().jit_late; fprintf(stderr, "  of them in the program RAM %llu, outside it %llu, one-step %llu; compiled again for a repeat block %llu%c", (unsigned long long)l[0], (unsigned long long)l[1], (unsigned long long)l[2], (unsigned long long)l[3], 10); }
+	if (getenv("CPUTIME") && m.cpu_debug().jit_enabled)
+		fprintf(stderr, "JIT blocks from the recompiled program: %llu, runs of their instructions %llu%s%c", (unsigned long long)(m.cpu_debug().recomp_used + m.cpu_debug().recomp_used_total),
+		        (unsigned long long)m.cpu_debug().recomp_parts, c3x_recomp_sets() ? "" : " (none in this program)", 10);
+	if (getenv("CPUTIME") && m.cpu_debug().jit_stats && c3x_recomp_sets())
+		fprintf(stderr, "JIT blocks entered that the translator made at run time: %llu of %llu (%llu instructions of %llu)%c", (unsigned long long)m.cpu_debug().jit_translated_run,
+		        (unsigned long long)m.cpu_debug().jit_blocks_run, (unsigned long long)m.cpu_debug().jit_translated_insts, (unsigned long long)m.cpu_debug().jit_insts_run, 10);
+	if (getenv("CPUTIME") && m.dcs())
+		fprintf(stderr, "DCS blocks from the recompiled program: %llu, runs of their instructions %llu, made by the translator %llu%c", (unsigned long long)m.dcs()->cpu_debug().recomp_used,
+		        (unsigned long long)m.dcs()->cpu_debug().recomp_parts, (unsigned long long)m.dcs()->cpu_debug().jit_translated, 10);
+	static std::vector<std::vector<uint32_t>> recomp_images;
+	if (getenv("RECOMP_OUT")) { m.cpu_debug().recomp_variable = m.patch_sites(); recomp_images = m.patch_images(); m.cpu_debug().recomp_images = &recomp_images; }
+	if (recomp_missed.size())
+	{
+		// (bit 30: an entry of the run loop into a translated block - the ones that matter; the others were only made)
+		std::vector<uint32_t> ran;
+		for (uint32_t a : recomp_missed) if (a & 0x40000000u) ran.push_back(a & 0xffffff);
+		recomp_missed.erase(std::remove_if(recomp_missed.begin(), recomp_missed.end(), [](uint32_t a) { return (a & 0x40000000u) != 0; }), recomp_missed.end());
+		std::sort(recomp_missed.begin(), recomp_missed.end());
+		fprintf(stderr, "recompiled program: no block for %zu translations:", recomp_missed.size());
+		for (size_t i = 0; i < recomp_missed.size() && i < 400; i++) fprintf(stderr, " %X%s", recomp_missed[i] & 0xffffff, recomp_missed[i] >> 31 ? "s" : "");
+		fprintf(stderr, "%c", 10);
+		std::sort(ran.begin(), ran.end());
+		fprintf(stderr, "of them entered by the run loop (JITSTAT=1), with the number of entries:");
+		for (size_t i = 0; i < ran.size();) { size_t j = i; while (j < ran.size() && ran[j] == ran[i]) j++; fprintf(stderr, " %X:%zu", ran[i], j - i); i = j; }
+		fprintf(stderr, "%c", 10);
+	}
+	if (const char *ro = getenv("RECOMP_OUT"))
+	{
+		if (!m.cpu_debug().recomp_write(ro, getenv("RECOMP_NAME") ? getenv("RECOMP_NAME") : ver.c_str(), getenv("RECOMP_PARTS") ? atoi(getenv("RECOMP_PARTS")) : 8)) { fprintf(stderr, "recompiler: nothing written to %s%c", ro, 10); return 3; }
+		if (m.dcs() && !m.dcs()->cpu_debug().recomp_write((std::string(ro) + "_dcs").c_str(), getenv("RECOMP_NAME") ? getenv("RECOMP_NAME") : ver.c_str(), getenv("RECOMP_DCS_PARTS") ? atoi(getenv("RECOMP_DCS_PARTS")) : 2)) { fprintf(stderr, "recompiler: no sound program written to %s_dcs%c", ro, 10); return 3; }
+	}
 	if (!dcs_hist.empty() && m.dcs())
 	{
 		uint64_t tot = 0; std::vector<std::pair<uint64_t, int>> v;

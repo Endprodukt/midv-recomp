@@ -42,20 +42,53 @@ void paint(HWND wnd, HDC dc)
 	}
 	if (!g_pic.caption.empty())
 	{
-		const int size = std::max(18, int(cr.bottom) / 28);
-		HFONT font = CreateFontA(-size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-		                         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+		int size = std::max(18, int(cr.bottom) / 28);
+		auto make_font = [&]() {
+			return CreateFontA(-size, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+		};
+		HFONT font = make_font();
 		HGDIOBJ old = SelectObject(dc, font);
+		// the caption's lines (a line feed parts them: the first start's recompilation says what it does in a second line)
+		std::vector<std::string> lines;
+		for (size_t at = 0;;)
+		{
+			const size_t end = g_pic.caption.find('\n', at);
+			lines.push_back(g_pic.caption.substr(at, end == std::string::npos ? std::string::npos : end - at));
+			if (end == std::string::npos) break;
+			at = end + 1;
+		}
+		// a line wider than the window: all of them smaller, so that all of it shows
+		int widest = 0;
+		for (const std::string &line : lines)
+		{
+			SIZE extent{};
+			if (GetTextExtentPoint32A(dc, line.c_str(), int(line.size()), &extent)) widest = std::max(widest, int(extent.cx));
+		}
+		const int room = int(cr.right) * 90 / 100;
+		if (widest > room && room > 0)
+		{
+			size = std::max(10, size * room / widest);
+			SelectObject(dc, old);
+			DeleteObject(font);
+			font = make_font();
+			SelectObject(dc, font);
+		}
 		SetBkMode(dc, TRANSPARENT);
-		RECT r = cr;
-		r.bottom -= size;
-		r.top = r.bottom - size * 2;
-		RECT shadow = r;
-		OffsetRect(&shadow, std::max(1, size / 12), std::max(1, size / 12));
-		SetTextColor(dc, RGB(0, 0, 0));
-		DrawTextA(dc, g_pic.caption.c_str(), -1, &shadow, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SetTextColor(dc, RGB(255, 255, 255));
-		DrawTextA(dc, g_pic.caption.c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+		// the last line where the one line always was, the others above it
+		const int pitch = size * 3 / 2;
+		for (size_t i = 0; i < lines.size(); i++)
+		{
+			RECT r = cr;
+			r.bottom -= size + int(lines.size() - 1 - i) * pitch;
+			r.top = r.bottom - size * 2;
+			RECT shadow = r;
+			OffsetRect(&shadow, std::max(1, size / 12), std::max(1, size / 12));
+			SetTextColor(dc, RGB(0, 0, 0));
+			DrawTextA(dc, lines[i].c_str(), -1, &shadow, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			SetTextColor(dc, RGB(255, 255, 255));
+			DrawTextA(dc, lines[i].c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+		}
 		SelectObject(dc, old);
 		DeleteObject(font);
 	}
@@ -122,6 +155,13 @@ void Splash::show(HWND game, const char *caption, bool world)
 	if (!m_wnd) return;
 	ShowWindow(m_wnd, SW_SHOWNOACTIVATE);
 	UpdateWindow(m_wnd);
+}
+
+void Splash::set_caption(const char *caption)
+{
+	if (g_pic.caption == (caption ? caption : "")) return;
+	g_pic.caption = caption ? caption : "";
+	if (m_wnd) { InvalidateRect(m_wnd, nullptr, FALSE); UpdateWindow(m_wnd); }
 }
 
 void Splash::hide()

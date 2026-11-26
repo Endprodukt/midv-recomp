@@ -1,0 +1,697 @@
+// The recompiler of the TMS320C3x program: C++ made from the game's own code, compiled into the program.
+//
+// The headless tool runs the game from the user's ROMs (tools/recomp/recompile.cmake does this while the program is
+// built); every block the translator makes on the way - the whole program found ahead (jit_precompile) and whatever the
+// run reaches besides - is kept, and recomp_write() writes each as a C++ function. The build compiles those files into
+// the game programs; at run time a block of the recompiled program is used wherever the translator would make a block of
+// the same length from the same words (recomp_find), and the translator remains for everything else: code the game
+// loads or changes later, blocks cut by a repeat block, the reset of a different ROM.
+//
+// A block's function does what the translator's block does, instruction for instruction (tms320c3x_jit.cpp, the loop in
+// jit_compile): the cycle count and the program counter brought up to date before an instruction that can see them, the
+// handler of each instruction called by its name with the opcode as a constant, the checks after an instruction that may
+// end the time slice, take an interrupt or start a repeat block, the delayed branch decided before its three instructions
+// and taken after them. The run loop runs a recompiled block like any other (the time slice has room for all of it, no
+// hook inside it, memory still holds its words) and goes on to the next one itself.
+#include "tms320c3x.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+
+namespace {
+const char *const kOpNames[2048] = {
+#include "c3x_opnames.inc"
+};
+
+C3xRecompSet *&set_head() { static C3xRecompSet *head = nullptr; return head; }
+
+// the recompiled blocks by address (built on first use from all registered sets)
+// (made again after a set is registered: a module loaded at run time adds its sets)
+bool g_index_stale = true;
+const std::unordered_multimap<uint32_t, const C3xRecompBlock *> &recomp_index()
+{
+	static std::unordered_multimap<uint32_t, const C3xRecompBlock *> index;
+	if (g_index_stale)
+	{
+		g_index_stale = false;
+		index.clear();
+		for (const C3xRecompSet *s = set_head(); s; s = s->next)
+			for (size_t i = 0; i < s->count; i++) index.emplace(s->blocks[i].pc, &s->blocks[i]);
+	}
+	return index;
+}
+
+// the name of a set as part of a C++ name: the characters that cannot be in one become '_'
+// every address a run of a recompiled block's instructions can begin at -> the block and the instruction's place in it
+bool g_parts_stale = true;
+const std::unordered_multimap<uint32_t, std::pair<const C3xRecompBlock *, int>> &recomp_parts_index()
+{
+	static std::unordered_multimap<uint32_t, std::pair<const C3xRecompBlock *, int>> index;
+	if (g_parts_stale)
+	{
+		g_parts_stale = false;
+		index.clear();
+		for (const C3xRecompSet *s = set_head(); s; s = s->next)
+			for (size_t i = 0; i < s->count; i++)
+			{
+				const C3xRecompBlock &b = s->blocks[i];
+				if (!b.part) continue;
+				const int entries = b.delay >= 0 ? b.delay + 1 : int(b.count);
+				for (int k = 0; k < entries; k++) index.emplace(b.pc + uint32_t(k), std::make_pair(&b, k));
+			}
+	}
+	return index;
+}
+
+std::string ident(const char *name)
+{
+	std::string r;
+	for (const char *p = name; *p; p++) r += (std::isalnum(uint8_t(*p)) ? *p : '_');
+	return r;
+}
+uint32_t hash32(const std::string &s)
+{
+	uint32_t h = 2166136261u;
+	for (char ch : s) { h ^= uint8_t(ch); h *= 16777619u; }
+	return h;
+}
+}
+
+void c3x_recomp_register(C3xRecompSet *set) { set->next = set_head(); set_head() = set; g_index_stale = g_parts_stale = true; }
+const C3xRecompSet *c3x_recomp_sets() { return set_head(); }
+
+bool tms320c3x_device::RecompKey::operator<(const RecompKey &o) const
+{
+	if (pc != o.pc) return pc < o.pc;
+	if (count != o.count) return count < o.count;
+	return std::memcmp(words, o.words, count * sizeof(uint32_t)) < 0;
+}
+
+const C3xRecompBlock *tms320c3x_device::recomp_find(const JitBlock &blk, int n)
+{
+	if (!set_head()) return nullptr;
+	const auto range = recomp_index().equal_range(blk.pc);
+	for (auto it = range.first; it != range.second; ++it)
+	{
+		const C3xRecompBlock *b = it->second;
+		if (b->count != uint32_t(n)) continue;
+		if (!b->mask) { if (std::memcmp(b->words, blk.words, size_t(n) * sizeof(uint32_t)) == 0) return b; continue; }
+		bool same = true;
+		for (int i = 0; i < n && same; i++) same = ((b->words[i] ^ blk.words[i]) & b->mask[i]) == 0;
+		if (same) return b;
+	}
+	return nullptr;
+}
+
+// A run of a recompiled block's instructions for the block formed at blk.pc (n instructions; single: the one-step
+// block): the block that has this address in it, with the same words from there on - as many as both have. The run ends
+// where the formed block ends (a hook, a repeat block's end, the one step) or where the recompiled block does; not
+// inside a delayed branch's four instructions.
+const C3xRecompBlock *tms320c3x_device::recomp_find_part(const JitBlock &blk, int n, bool single, int &from, int &to)
+{
+	if (!set_head() || blk.cross) return nullptr;
+	const auto range = recomp_parts_index().equal_range(blk.pc);
+	for (auto it = range.first; it != range.second; ++it)
+	{
+		const C3xRecompBlock *b = it->second.first;
+		const int k = it->second.second, rest = int(b->count) - k;
+		const int m = std::min(n, rest);
+		const int end = k + m;
+		if (b->delay >= 0 && end > b->delay && end != int(b->count)) continue;   // (it would end among the four)
+		if (single && b->delay == k && m != 4) continue;                         // (the delayed branch's step is the four)
+		bool same = true;
+		for (int i = 0; i < m && same; i++) same = ((b->words[k + i] ^ blk.words[i]) & (b->mask ? b->mask[k + i] : ~0u)) == 0;
+		if (!same) continue;
+		from = k; to = end;
+		return b;
+	}
+	return nullptr;
+}
+
+void tms320c3x_device::recomp_keep()
+{
+	for (size_t i = 1; i < m_jit_blocks.size(); i++)
+	{
+		const JitBlock &b = m_jit_blocks[i];
+		if (b.count == 0) continue;
+		RecompKey k{};
+		k.pc = b.pc; k.count = b.count;
+		std::memcpy(k.words, b.words, sizeof(k.words));
+		m_recomp_kept.push_back(k);
+	}
+}
+
+// One block as a C++ function: what jit_compile emits for it on its general path (the handlers called), written as C++.
+struct RecompHere { size_t index; uint32_t count; uint32_t rep_span; std::string name; };   // a block of the same file
+static void emit_block(std::string &o, const tms320c3x_device::RecompKey &k, const char *fname,
+                       const std::multimap<uint32_t, RecompHere> &here, const uint8_t *var, int (*cls_of)(uint32_t),
+                       bool (*is_delayed)(uint32_t), bool (*is_brc)(uint32_t), bool (*is_brd)(uint32_t), bool (*by_reg)(uint32_t), bool (*counts)(uint32_t))
+{
+	enum { kPure, kMemory, kSpecial, kFlow };
+	char line[256];
+	const int n = int(k.count);
+	// the delayed branch: a block ends with it and its three when the forming took them together (see jit_form)
+	int delay = -1;
+	bool delay_special = false;
+	if (n >= 4 && is_delayed(k.words[n - 4]))
+	{
+		bool ok = true;
+		for (int i = 1; i <= 3; i++) if (cls_of(k.words[n - 4 + i]) == kFlow) ok = false;
+		if (ok)
+		{
+			delay = n - 4;
+			for (int i = 1; i <= 3; i++) if (cls_of(k.words[n - 4 + i]) == kSpecial) delay_special = true;
+		}
+	}
+	std::snprintf(line, sizeof(line), "static void *%s(tms320c3x_device *core)\n{\n", fname); o += line;
+	o += "\tD *const c = reinterpret_cast<D *>(core);\n\tint &ic = c->m_icount; uint32_t &pc = c->m_pc; (void)ic; (void)pc;\n";
+	int pending = 0;
+	bool pc_stored = false;
+	for (int i = 0; i < n; i++)
+	{
+		const uint32_t op = k.words[i], next = k.pc + uint32_t(i) + 1;
+		const int cls = cls_of(op);
+		pending++;
+		std::snprintf(line, sizeof(line), "\t// %06X: %08X %s\n", k.pc + uint32_t(i), op, kOpNames[op >> 21]); o += line;
+		if (i == delay)
+		{
+			if (counts(op))
+			{
+				std::snprintf(line, sizeof(line), "\tuint32_t &ar = c->m_r[%u].i32[0]; const uint32_t left = (ar - 1) & 0xffffff; ar = (ar & 0xff000000u) | left;\n", 8 + ((op >> 22) & 7)); o += line;
+			}
+			if (!is_brd(op))
+			{
+				std::snprintf(line, sizeof(line), "\tconst bool take = ((condition_table[c->m_r[21].i32[0] & 0x7f] >> %u) & 1)%s;\n", (op >> 16) & 31, counts(op) ? " && !(left & 0x800000)" : ""); o += line;
+			}
+			if (by_reg(op)) { std::snprintf(line, sizeof(line), "\tconst uint32_t target = c->m_r[%u].i32[0];\n", op & 31); o += line; }
+			if (delay_special) o += "\tc->m_delayed = true;\n";
+			pc_stored = false;
+			continue;
+		}
+		pc_stored = cls != kPure;
+		if (cls != kPure)
+		{
+			std::snprintf(line, sizeof(line), "\tic -= %d; pc = 0x%06X;\n", pending, next); o += line;
+			pending = 0;
+		}
+		if (is_brc(op))
+		{
+			std::snprintf(line, sizeof(line), "\tif ((condition_table[c->m_r[21].i32[0] & 0x7f] >> %u) & 1) { pc = 0x%06X; ic -= 3; }\n",
+			              (op >> 16) & 31, (next + uint32_t(int32_t(int16_t(op)))) & 0xffffffffu); o += line;
+		}
+		else if (var && var[i]) { std::snprintf(line, sizeof(line), "\tc->%s(0x%04X0000u | (c->RMEM(0x%06X) & 0xffffu));   // (a word the settings' patches change)\n", kOpNames[op >> 21], op >> 16, k.pc + uint32_t(i)); o += line; }
+		else { std::snprintf(line, sizeof(line), "\tc->%s(0x%08Xu);\n", kOpNames[op >> 21], op); o += line; }
+		if (cls == kPure || i + 1 == n || (delay >= 0 && i > delay)) continue;
+		if (cls == kSpecial) { std::snprintf(line, sizeof(line), "\tif (pc != 0x%06X || (c->m_r[21].i32[0] & 0x100)) return nullptr;\n", next); o += line; }
+		o += "\tif (ic <= 0) return nullptr;\n";
+	}
+	if (pending) { std::snprintf(line, sizeof(line), "\tic -= %d;\n", pending); o += line; }
+	if (delay >= 0)
+	{
+		const uint32_t op = k.words[delay], after = k.pc + uint32_t(n);
+		if (is_brd(op)) { std::snprintf(line, sizeof(line), "\tpc = 0x%06X;\n", op & 0xffffff); o += line; }
+		else if (by_reg(op)) { std::snprintf(line, sizeof(line), "\tpc = take ? target : 0x%06Xu;\n", after); o += line; }
+		else { std::snprintf(line, sizeof(line), "\tpc = take ? 0x%08Xu : 0x%06Xu;\n", after - 1 + uint32_t(int32_t(int16_t(op))), after); o += line; }
+		if (delay_special) o += "\tc->m_delayed = false; if (c->m_irq_pending) { c->m_irq_pending = false; c->check_irqs(); }   // (jit_delay_end)\n";
+	}
+	else if (!pc_stored) { std::snprintf(line, sizeof(line), "\tpc = 0x%06X;\n", k.pc + uint32_t(n)); o += line; }
+	// Going on: where the block can end up without a register deciding it (the next word, a branch's or call's target),
+	// the block of this file there is run next if the run loop would run it (go(): time for all of it, no repeat block
+	// that ends inside it, no hook, it is the block the translator's table holds there and memory is unchanged since it
+	// was last compared).
+	std::vector<uint32_t> to;
+	{
+		const uint32_t last = delay >= 0 ? k.words[delay] : k.words[n - 1], end = k.pc + uint32_t(n);
+		const uint32_t rel = uint32_t(int32_t(int16_t(last)));
+		for (uint32_t t : {end, end + rel, last & 0xffffffu, end - 1 + rel, end - 3 + rel})
+			if (std::find(to.begin(), to.end(), t & 0xffffff) == to.end()) to.push_back(t & 0xffffff);
+	}
+	std::string chain;
+	for (uint32_t t : to)
+	{
+		const auto r = here.equal_range(t);
+		if (r.first == r.second) continue;
+		std::snprintf(line, sizeof(line), "\tcase 0x%06X:\n", t); chain += line;
+		for (auto it = r.first; it != r.second; ++it)
+		{
+			std::snprintf(line, sizeof(line), "\t\tif (go(c, 0x%06X, %u, %u, %zu)) return reinterpret_cast<void *>(&%s);\n", t, it->second.count, it->second.rep_span, it->second.index, it->second.name.c_str());
+			chain += line;
+		}
+		chain += "\t\tbreak;\n";
+	}
+	if (!chain.empty())
+	{
+		// in repeat mode first the run loop's step between two instructions (and the translator's at a block's end): after
+		// the repeat block's last instruction the counter is decremented and the block begins again, or the mode ends
+		o += "\tif (c->m_r[21].i32[0] & 0x100)\n\t{\n\t\tif (ic <= 0) return nullptr;\n"
+		     "\t\tif (pc == c->m_r[26].i32[0] + 1)\n\t\t{\n"
+		     "\t\t\tif (int32_t(--c->m_r[27].i32[0]) >= 0) pc = c->m_r[25].i32[0];\n"
+		     "\t\t\telse { c->m_r[21].i32[0] &= ~0x100u; if (c->m_delayed) { c->m_delayed = false; if (c->m_irq_pending) { c->m_irq_pending = false; c->check_irqs(); } } }   // (jit_repeat_end)\n"
+		     "\t\t}\n\t}\n";
+		o += "\tswitch (pc)\n\t{\n" + chain + "\t}\n";
+	}
+	o += "\treturn nullptr;\n}\n";
+}
+
+// A block's second function: any run of its instructions, from one of them (`from`) up to another (`to`, not included).
+// It is what the run loop asks for where no whole block fits - the single instruction at the end of a time slice, the
+// rest of a block the last slice ended in, a block cut short by a repeat block's end (recomp_find_part) - so that these
+// are not translated while the game runs either. Rarely run and made to be small: the handlers are called (op_call), not
+// built in, and the instructions are counted as they go (`pending` is a variable). An instruction does what it does in
+// emit_block; the delayed branch and its three are entered at the branch only and never cut.
+static void emit_part(std::string &o, const tms320c3x_device::RecompKey &k, const char *fname, const uint8_t *var, int (*cls_of)(uint32_t),
+                      bool (*is_delayed)(uint32_t), bool (*is_brc)(uint32_t), bool (*is_brd)(uint32_t), bool (*by_reg)(uint32_t), bool (*counts)(uint32_t))
+{
+	enum { kPure, kMemory, kSpecial, kFlow };
+	char line[512];
+	auto put = [&](const char *fmt, auto... a) { std::snprintf(line, sizeof(line), fmt, a...); o += line; };
+	const int n = int(k.count);
+	int delay = -1;
+	bool delay_special = false;
+	if (n >= 4 && is_delayed(k.words[n - 4]))
+	{
+		bool ok = true;
+		for (int i = 1; i <= 3; i++) if (cls_of(k.words[n - 4 + i]) == kFlow) ok = false;
+		if (ok)
+		{
+			delay = n - 4;
+			for (int i = 1; i <= 3; i++) if (cls_of(k.words[n - 4 + i]) == kSpecial) delay_special = true;
+		}
+	}
+	const int entries = delay >= 0 ? delay + 1 : n;   // the instructions a run can begin at
+	put("static void %s_p(tms320c3x_device *core, int from, int to)\n{\n", fname);
+	o += "\tD *const c = reinterpret_cast<D *>(core);\n\tint &ic = c->m_icount; uint32_t &pc = c->m_pc;\n\tint pending = 0; bool take = false; uint32_t target = 0, left = 0;\n"
+	     "\t(void)to; (void)take; (void)target; (void)left;\n\tswitch (from)\n\t{\n";
+	for (int i = 0; i < entries; i++) put("\tcase %d: goto L%d;\n", i, i);
+	o += "\tdefault: return;\n\t}\n";
+	for (int i = 0; i < n; i++)
+	{
+		const uint32_t op = k.words[i], next = k.pc + uint32_t(i) + 1;
+		const int cls = cls_of(op);
+		const bool last = i + 1 == n, slots = delay >= 0 && i > delay;
+		if (i < entries) put("L%d:\n", i);
+		put("\t// %06X: %08X %s\n\tpending++;\n", k.pc + uint32_t(i), op, kOpNames[op >> 21]);
+		if (i == delay)
+		{
+			if (counts(op))
+			{
+				const unsigned ar = 8 + ((op >> 22) & 7);
+				put("\tleft = (c->m_r[%u].i32[0] - 1) & 0xffffff; c->m_r[%u].i32[0] = (c->m_r[%u].i32[0] & 0xff000000u) | left;\n", ar, ar, ar);
+			}
+			if (!is_brd(op)) put("\ttake = ((condition_table[c->m_r[21].i32[0] & 0x7f] >> %u) & 1)%s;\n", (op >> 16) & 31, counts(op) ? " && !(left & 0x800000)" : "");
+			if (by_reg(op)) put("\ttarget = c->m_r[%u].i32[0];\n", op & 31);
+			if (delay_special) o += "\tc->m_delayed = true;\n";
+			continue;
+		}
+		if (cls != kPure) put("\tic -= pending; pending = 0; pc = 0x%06X;\n", next);
+		if (is_brc(op)) put("\tif ((condition_table[c->m_r[21].i32[0] & 0x7f] >> %u) & 1) { pc = 0x%06X; ic -= 3; }\n", (op >> 16) & 31, next + uint32_t(int32_t(int16_t(op))));
+		else if (var && var[i]) put("\top_call(c, %u, 0x%04X0000u | (c->RMEM(0x%06X) & 0xffffu));\n", op >> 21, op >> 16, k.pc + uint32_t(i));
+		else put("\top_call(c, %u, 0x%08Xu);\n", op >> 21, op);
+		if (slots) continue;
+		// the run's end after this instruction: what a block's end does
+		if (cls == kPure) put("\tif (to == %d) { ic -= pending; pc = 0x%06X; return; }\n", i + 1, next);
+		else if (!last) put("\tif (to == %d) return;\n", i + 1);
+		if (last) { if (cls != kPure) o += "\treturn;\n"; continue; }
+		if (cls == kPure) continue;
+		if (cls == kSpecial) put("\tif (pc != 0x%06X || (c->m_r[21].i32[0] & 0x100)) return;\n", next);
+		o += "\tif (ic <= 0) return;\n";
+	}
+	if (delay >= 0)
+	{
+		const uint32_t op = k.words[delay], after = k.pc + uint32_t(n);
+		o += "\tic -= pending;\n";
+		if (is_brd(op)) put("\tpc = 0x%06X;\n", op & 0xffffff);
+		else if (by_reg(op)) put("\tpc = take ? target : 0x%06Xu;\n", after);
+		else put("\tpc = take ? 0x%08Xu : 0x%06Xu;\n", after - 1 + uint32_t(int32_t(int16_t(op))), after);
+		if (delay_special) o += "\tc->m_delayed = false; if (c->m_irq_pending) { c->m_irq_pending = false; c->check_irqs(); }   // (jit_delay_end)\n";
+	}
+	else if (cls_of(k.words[n - 1]) == kPure) o += "\t;\n";   // (the last instruction returned above: a label needs a statement after it)
+	o += "}\n";
+}
+
+// The places of the members the blocks use, as the checks a generated file makes when it is compiled; and a number made
+// of them and the object's size, which a set carries: a module made by another build of the program is not loaded
+// (recomp_module.cpp).
+std::string tms320c3x_device::recomp_layout_text()
+{
+	char buf[256];
+	std::string layout;
+#define RC_AT(m) std::snprintf(buf, sizeof(buf), "\tstatic_assert(offsetof(D, " #m ") == %zu, \"the core's layout: " #m "\");\n", offsetof(tms320c3x_device, m)); layout += buf;
+	RC_AT(m_pc) RC_AT(m_r) RC_AT(m_icount) RC_AT(m_delayed) RC_AT(m_irq_pending) RC_AT(m_is_lopower) RC_AT(m_bus) RC_AT(hook_filter)
+	RC_AT(m_jit_ipage) RC_AT(m_jit_pagegen) RC_AT(m_jit_codepage) RC_AT(on_xf0) RC_AT(on_xf1) RC_AT(on_hook) RC_AT(m_jit_blocks) RC_AT(m_jit_wpage)
+#undef RC_AT
+	return layout;
+}
+
+uint32_t tms320c3x_device::recomp_layout()
+{
+	return hash32(recomp_layout_text() + std::to_string(sizeof(tms320c3x_device)));
+}
+
+bool tms320c3x_device::recomp_write(const char *path, const char *name, int parts) const
+{
+	using D = tms320c3x_device;
+	// every block kept, and those made since the last flush; one of each (address, length, words)
+	std::vector<RecompKey> keys = m_recomp_kept;
+	for (size_t i = 1; i < m_jit_blocks.size(); i++)
+	{
+		const JitBlock &b = m_jit_blocks[i];
+		if (b.count == 0) continue;
+		RecompKey k{};
+		k.pc = b.pc; k.count = b.count;
+		std::memcpy(k.words, b.words, sizeof(k.words));
+		keys.push_back(k);
+	}
+	// The blocks as other settings patch them (recomp_images, [0] the program of this run). A patch that changes only the
+	// low 16 bits of a word needs nothing: a block reads them from memory. Where one replaces an instruction, the blocks
+	// are made for that program too, in two ways:
+	//   * the whole patched program is put through the translator's own search and forming (jit_precompile on a core of
+	//     its own, with this run's hooks and labels), which finds every block a branch, a call or a label leads to - also
+	//     where the patch moves a block's end or adds code;
+	//   * a block the run reached another way (a jump through a table, the rest of a block) is made again with the
+	//     patched words, when it stays the same block: the branches where they were.
+	if (recomp_images && recomp_images->size() > 1)
+	{
+		const std::vector<uint32_t> &base = (*recomp_images)[0];
+		const size_t have = keys.size();
+		{
+			std::set<RecompKey> seen(keys.begin(), keys.end());
+			auto bus = std::make_unique<bus_t>();
+			auto probe = std::make_unique<tms320c3x_device>(bus.get());
+			std::copy(std::begin(hook_pc), std::end(hook_pc), std::begin(probe->hook_pc));
+			probe->refresh_hooks();
+			probe->jit_leaders = jit_leaders;
+			probe->jit_enabled = true;
+			probe->recomp_enabled = false;
+			for (size_t v = 1; v < recomp_images->size(); v++)
+			{
+				std::vector<uint32_t> &img = (*recomp_images)[v];
+				for (size_t page = 0; page * PAGE_WORDS < img.size(); page++) bus->rpage[page] = bus->wpage[page] = img.data() + page * PAGE_WORDS;
+				if (probe->m_jit_mem) probe->jit_flush();
+				probe->jit_precompile();
+				for (size_t i = 1; i < probe->m_jit_blocks.size(); i++)
+				{
+					const JitBlock &b = probe->m_jit_blocks[i];
+					if (b.count == 0) continue;
+					RecompKey k{};
+					k.pc = b.pc; k.count = b.count;
+					std::memcpy(k.words, b.words, sizeof(k.words));
+					if (seen.insert(k).second) keys.push_back(k);   // (most blocks are the same in every one of them)
+				}
+			}
+		}
+		for (size_t i = 0; i < have; i++)
+		{
+			const RecompKey key = keys[i];
+			if (size_t(key.pc) + key.count > base.size() || std::memcmp(key.words, &base[key.pc], key.count * sizeof(uint32_t)) != 0) continue;
+			for (size_t v = 1; v < recomp_images->size(); v++)
+			{
+				const std::vector<uint32_t> &img = (*recomp_images)[v];
+				RecompKey var = key;
+				bool differs = false, same_block = true;
+				for (uint32_t w = 0; w < key.count; w++)
+				{
+					var.words[w] = img[key.pc + w];
+					if ((var.words[w] ^ key.words[w]) >> 16) differs = true;
+					const bool flow = jit_class(key.words[w]) == kFlow;
+					if (flow != (jit_class(var.words[w]) == kFlow)) same_block = false;
+					if (flow && s_tms320c3x_ops[var.words[w] >> 21] != s_tms320c3x_ops[key.words[w] >> 21]) same_block = false;
+				}
+				if (differs && same_block) keys.push_back(var);
+			}
+		}
+	}
+	std::sort(keys.begin(), keys.end());
+	keys.erase(std::unique(keys.begin(), keys.end(), [](const RecompKey &a, const RecompKey &b) { return !(a < b) && !(b < a); }), keys.end());
+	if (keys.empty() || parts < 1) return false;
+
+	// Data taken for code. The search ahead (jit_precompile) looks at every word of the program RAM: a word that reads as
+	// a branch gives blocks, also in the tables and texts that fill three quarters of it. They never run, and they were
+	// three quarters of a module. Only the blocks of places that are shown to be code are written:
+	//   * what ran in this run (m_recomp_ran), the interrupt vectors, the hooks and the labels of the original source;
+	//   * what those lead to: the word after a block and the targets of its last instruction, and so on from there;
+	//   * and everything else in the same stretch of 256 words as one of these - the routines beside them, which are
+	//     reached through tables and pointers (the search ahead finds their beginnings: each follows a return);
+	//   * and what lies between two such stretches less than 4096 words apart: a routine reached through a pointer only,
+	//     which the recompiler's run did not get to (Cruis'n World 2.5 runs one at 0x3600 later in its attract mode).
+	//     The data that was taken for code is one piece of 80,000 words and more behind the program, not a gap in it.
+	// A block left out that runs after all is translated when it is reached, as before.
+	if (!m_recomp_ran.empty())
+	{
+		constexpr uint32_t kStretch = 256;
+		std::vector<uint8_t> is_code(kJitSpan, 0), code_stretch(kJitSpan / kStretch, 0);
+		std::multimap<uint32_t, size_t> at;
+		for (size_t i = 0; i < keys.size(); i++) at.emplace(keys[i].pc, i);
+		std::vector<uint8_t> reached(keys.size(), 0);
+		std::vector<size_t> work;
+		auto reach_address = [&](uint32_t a) {
+			const auto r = at.equal_range(a & 0xffffff);
+			for (auto it = r.first; it != r.second; ++it) if (!reached[it->second]) { reached[it->second] = 1; work.push_back(it->second); }
+		};
+		for (size_t i = 0; i < keys.size(); i++)
+		{
+			if (keys[i].pc >= kJitSpan) continue;
+			bool ran = false;
+			for (uint32_t w = 0; w < keys[i].count && keys[i].pc + w < kJitSpan; w++) ran |= m_recomp_ran[keys[i].pc + w] != 0;
+			if (ran && !reached[i]) { reached[i] = 1; work.push_back(i); }
+		}
+		if (const uint32_t *vectors = m_bus->rpage[0]) for (uint32_t a = 0; a < 0x40; a++) reach_address(vectors[a]);
+		for (uint32_t h : hook_pc) if (h != ~0u) reach_address(h);
+		for (uint32_t a : jit_leaders) reach_address(a);
+		while (!work.empty())
+		{
+			const RecompKey &k = keys[work.back()];
+			work.pop_back();
+			// where the block goes on: its branch's or call's target, and the word after it unless it leaves for good
+			const uint32_t end = k.pc + k.count;
+			bool delayed = false;
+			if (k.count >= 4)
+			{
+				const auto h = s_tms320c3x_ops[k.words[k.count - 4] >> 21];
+				delayed = (h == &D::brcd_imm || h == &D::brd_imm || h == &D::dbcd_imm || h == &D::brcd_reg || h == &D::dbcd_reg) &&
+					jit_class(k.words[k.count - 3]) != kFlow && jit_class(k.words[k.count - 2]) != kFlow && jit_class(k.words[k.count - 1]) != kFlow;
+			}
+			const uint32_t op = delayed ? k.words[k.count - 4] : k.words[k.count - 1];
+			bool falls_through = true;
+			if (jit_class(op) == kFlow)
+			{
+				const auto h = s_tms320c3x_ops[op >> 21];
+				const uint32_t rel = uint32_t(int32_t(int16_t(op))), cond = (op >> 16) & 31;
+				if (h == &D::br_imm || h == &D::brd_imm) { reach_address(op & 0xffffff); falls_through = false; }
+				else if (h == &D::call_imm) reach_address(op & 0xffffff);
+				else if (h == &D::brc_imm || h == &D::dbc_imm || h == &D::callc_imm) { reach_address(end + rel); falls_through = h != &D::brc_imm || cond != 0; }
+				else if (h == &D::brcd_imm || h == &D::dbcd_imm) { reach_address(end - 1 + rel); falls_through = h != &D::brcd_imm || cond != 0; }
+				else if (h == &D::retsc_reg || h == &D::retic_reg || h == &D::brc_reg || h == &D::brcd_reg) falls_through = cond != 0;   // (the unconditional return, the jump through a register)
+			}
+			if (falls_through) reach_address(end);
+		}
+		for (size_t i = 0; i < keys.size(); i++)
+			if (reached[i] && keys[i].pc < kJitSpan)
+				for (uint32_t w = 0; w < keys[i].count && keys[i].pc + w < kJitSpan; w++) code_stretch[(keys[i].pc + w) / kStretch] = 1;
+		constexpr size_t kGap = 4096 / kStretch;
+		for (size_t a = 0, last = ~size_t(0); a < code_stretch.size(); a++)
+		{
+			if (!code_stretch[a]) continue;
+			if (last != ~size_t(0) && a - last - 1 < kGap) for (size_t g = last + 1; g < a; g++) code_stretch[g] = 2;
+			last = a;
+		}
+		const size_t before = keys.size();
+		keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const RecompKey &k) {
+			if (k.pc >= kJitSpan) return false;
+			for (uint32_t w = 0; w < k.count && k.pc + w < kJitSpan; w++) if (code_stretch[(k.pc + w) / kStretch]) return false;
+			return true;
+		}), keys.end());
+		std::fprintf(stderr, "recompiler: %zu of %zu blocks lie where the program has code; the others (data the search took for code) are left out\n", keys.size(), before);
+		std::fprintf(stderr, "recompiler: code at");
+		for (size_t a = 0; a < code_stretch.size();)
+		{
+			if (!code_stretch[a]) { a++; continue; }
+			size_t b = a, filled = 0;
+			while (b < code_stretch.size() && code_stretch[b]) filled += code_stretch[b++] == 2;
+			std::fprintf(stderr, " %zX-%zX (%zu of %zu stretches kept without a sign of code)", a * kStretch, b * kStretch - 1, filled, b - a);
+			a = b;
+		}
+		std::fprintf(stderr, "\n");
+		if (keys.empty()) return false;
+	}
+
+	static auto cls_of = [](uint32_t op) { return D::jit_class(op); };
+	static auto is_delayed = [](uint32_t op) {
+		const auto h = s_tms320c3x_ops[op >> 21];
+		return h == &D::brcd_imm || h == &D::brd_imm || h == &D::dbcd_imm || h == &D::brcd_reg || h == &D::dbcd_reg;
+	};
+	static auto is_brc = [](uint32_t op) { return s_tms320c3x_ops[op >> 21] == &D::brc_imm; };
+	static auto is_brd = [](uint32_t op) { return s_tms320c3x_ops[op >> 21] == &D::brd_imm; };
+	static auto by_reg = [](uint32_t op) { const auto h = s_tms320c3x_ops[op >> 21]; return h == &D::brcd_reg || h == &D::dbcd_reg; };
+	static auto counts = [](uint32_t op) { const auto h = s_tms320c3x_ops[op >> 21]; return h == &D::dbcd_imm || h == &D::dbcd_reg; };
+
+	const std::string id = ident(name);
+	// The copy of the core must lay the object out as this program does (emu_compat.h, CRUISN_RC_COPY): the size of a
+	// std::function here, and the places of the members the blocks use, checked when the file is compiled.
+	char buf[256];
+	std::snprintf(buf, sizeof(buf), "#define CRUISN_RC_COPY\n#define CRUISN_RC_FUNCTION_SIZE %zu\n#define CRUISN_RC_FUNCTION_ALIGN %zu\n",
+	              sizeof(on_xf0), alignof(decltype(on_xf0)));
+	const std::string defines = buf;
+	const std::string layout = recomp_layout_text();
+	// The files hold about the same number of instructions each (not of blocks: the blocks of the upper addresses are
+	// long), so that compiling them side by side takes as long as one of them.
+	std::vector<size_t> bound(size_t(parts) + 1, keys.size());
+	{
+		uint64_t total = 0, sum = 0;
+		for (const RecompKey &k : keys) total += k.count;
+		bound[0] = 0;
+		size_t next = 1;
+		for (size_t i = 0; i < keys.size(); i++)
+		{
+			sum += keys[i].count;
+			while (next < size_t(parts) && sum * uint64_t(parts) >= total * uint64_t(next)) bound[next++] = i + 1;
+		}
+	}
+	for (int part = 0; part < parts; part++)
+	{
+		const size_t lo = bound[size_t(part)], hi = bound[size_t(part) + 1];
+		const unsigned tag = hash32(id + "/" + std::to_string(part)) & 0x7fffffffu;
+		std::string o;
+		o.reserve((hi - lo) * 2048);
+		char line[4096];
+		std::snprintf(line, sizeof(line),
+			"// The program of %s, recompiled from the ROMs by the headless tool (tools/recomp): part %d of %d, %zu blocks.\n"
+			"// Generated while the program was built; not to be edited, not to be handed out (it is the game's code).\n"
+			"//\n"
+			"// The core is included here a second time under a name of this file's own (c3x_core_%08X): a copy of the\n"
+			"// interpreter whose handlers the compiler puts into the blocks, with the opcode a constant. Its layout is the core's,\n"
+			"// which the blocks are given.\n"
+			"%s"
+			"#include \"cpu/tms320c3x/c3x_recomp_registry.h\"\n"
+			"#define tms320c3x_device c3x_core_%08X\n"
+			"#define C3X_RC_COPY\n"
+			"#include \"cpu/tms320c3x/tms320c3x.cpp\"\n"
+			"#undef C3X_RC_COPY\n"
+			"#undef tms320c3x_device\n\n"
+			"static uint32_t kState%08X[2 * %zu];   // each block's index and page count (C3xRecompBlock::state)\n\n"
+			"template <> struct c3x_recomp_part<0x%08Xu>\n{\n\tusing D = c3x_core_%08X;\n\tstatic_assert(sizeof(D) == %zu, \"the core's layout\");\n",
+			name, part + 1, parts, hi - lo, tag, defines.c_str(), tag, tag, hi - lo, tag, tag, sizeof(tms320c3x_device));
+		o += line;
+		o += layout;
+		// the functions' names (two blocks of the same address and length with different words: the second one gets the
+		// index too); the blocks that can be gone on to: those that lie in one page (the others are compared word by word
+		// at every entry, which the run loop does)
+		std::vector<std::string> names;
+		std::multimap<uint32_t, RecompHere> here;
+		for (size_t i = lo; i < hi; i++)
+		{
+			char fname[64];
+			std::snprintf(fname, sizeof(fname), "b%06X_%u", keys[i].pc, keys[i].count);
+			if (i > lo && keys[i - 1].pc == keys[i].pc && keys[i - 1].count == keys[i].count) std::snprintf(fname, sizeof(fname), "b%06X_%u_%zu", keys[i].pc, keys[i].count, i);
+			names.push_back(fname);
+			// (rep_span as jit_form has it: the delayed branch's place, or the last instruction's)
+			uint32_t rep_span = keys[i].count - 1;
+			{
+				const uint32_t n = keys[i].count;
+				if (n >= 4 && is_delayed(keys[i].words[n - 4]) && cls_of(keys[i].words[n - 3]) != kFlow && cls_of(keys[i].words[n - 2]) != kFlow && cls_of(keys[i].words[n - 1]) != kFlow) rep_span = n - 4;
+			}
+			if (keys[i].pc < kJitSpan && (keys[i].pc >> PAGE_SHIFT) == ((keys[i].pc + keys[i].count - 1) >> PAGE_SHIFT)) here.emplace(keys[i].pc, RecompHere{i - lo, keys[i].count, rep_span, fname});
+		}
+		std::snprintf(line, sizeof(line),
+			"\t// may the next step be the block at `at` (n instructions, this file's block li)? What the translator's linked entry\n"
+			"\t// tests (jit_compile): time for all of it, no repeat block that ends inside it, no hook, it is the block the table\n"
+			"\t// holds there and memory is unchanged since it was last compared\n"
+			"\tstatic CRUISN_FORCEINLINE bool go(D *c, uint32_t at, int n, uint32_t rep_span, size_t li)\n\t{\n"
+			"\t\tif (c->m_icount < n || c->m_is_lopower || c->hook_filter[at & D::kHookMask]) return false;\n"
+			"\t\tif ((c->m_r[21].i32[0] & 0x100) && uint32_t(c->m_r[26].i32[0] - at) < rep_span) return false;\n"
+			"\t\tconst uint32_t *t = c->m_jit_ipage[0][at >> D::PAGE_SHIFT];\n"
+			"\t\tconst uint32_t *st = kState%08X + 2 * li;\n"
+			"\t\treturn t && st[0] && t[at & (D::PAGE_WORDS - 1)] == st[0] && st[1] && st[1] == c->m_jit_pagegen[at >> D::PAGE_SHIFT];\n\t}\n",
+			tag);
+		o += line;
+		std::vector<std::vector<uint8_t>> var(hi - lo);
+		for (size_t i = lo; i < hi; i++)
+		{
+			bool any = false;
+			std::vector<uint8_t> v(keys[i].count, 0);
+			for (uint32_t w = 0; w < keys[i].count; w++)
+			{
+				const uint32_t a = keys[i].pc + w;
+				// (a word the patches change in its low 16 bits only: another word they put there has the same upper half)
+				const uint32_t x = keys[i].words[w];
+				bool low_only = false;
+				for (auto it = std::lower_bound(recomp_variable.begin(), recomp_variable.end(), std::make_pair(a, 0u)); it != recomp_variable.end() && it->first == a; ++it)
+					if (it->second != x && (it->second >> 16) == (x >> 16)) low_only = true;
+				if (low_only && cls_of(x) != kFlow) { v[w] = 1; any = true; }
+			}
+			if (any) var[i - lo] = std::move(v);
+		}
+		o += "\t// a handler called, not built in (the blocks' second functions)\n"
+		     "\tstatic CRUISN_NOINLINE void op_call(D *c, unsigned which, uint32_t op) { (c->*D::s_tms320c3x_ops[which])(op); }\n";
+		// (a second function for the blocks that lie in one page)
+		std::vector<uint8_t> has_part(hi - lo, 0);
+		std::vector<int> delay_of(hi - lo, -1);
+		for (size_t i = lo; i < hi; i++)
+		{
+			const uint8_t *v = var[i - lo].empty() ? nullptr : var[i - lo].data();
+			emit_block(o, keys[i], names[i - lo].c_str(), here, v, cls_of, is_delayed, is_brc, is_brd, by_reg, counts);
+			const uint32_t n = keys[i].count;
+			if (n >= 4 && is_delayed(keys[i].words[n - 4]) && cls_of(keys[i].words[n - 3]) != kFlow && cls_of(keys[i].words[n - 2]) != kFlow && cls_of(keys[i].words[n - 1]) != kFlow) delay_of[i - lo] = int(n) - 4;
+			if ((keys[i].pc >> PAGE_SHIFT) != ((keys[i].pc + n - 1) >> PAGE_SHIFT)) continue;
+			has_part[i - lo] = 1;
+			emit_part(o, keys[i], names[i - lo].c_str(), v, cls_of, is_delayed, is_brc, is_brd, by_reg, counts);
+		}
+		o += "};\n\nnamespace {\nusing P = c3x_recomp_part<";
+		std::snprintf(line, sizeof(line), "0x%08Xu>;\nconst uint32_t kWords[] = {\n", tag); o += line;
+		for (size_t i = lo; i < hi; i++)
+		{
+			o += "\t";
+			for (uint32_t w = 0; w < keys[i].count; w++) { std::snprintf(line, sizeof(line), "0x%08Xu,", keys[i].words[w]); o += line; }
+			o += "\n";
+		}
+		o += "};\nconst uint32_t kMasks[] = {\n";
+		std::vector<size_t> mask_at(hi - lo, ~size_t(0));
+		size_t masks = 0;
+		for (size_t i = lo; i < hi; i++)
+		{
+			if (var[i - lo].empty()) continue;
+			mask_at[i - lo] = masks;
+			o += "\t";
+			for (uint32_t w = 0; w < keys[i].count; w++) { o += var[i - lo][w] ? "0xFFFF0000u," : "0xFFFFFFFFu,"; masks++; }
+			o += "\n";
+		}
+		if (!masks) o += "\t0\n";
+		o += "};\nconst C3xRecompBlock kBlocks[] = {\n";
+		size_t at = 0;
+		for (size_t i = lo; i < hi; i++)
+		{
+			char mask[48] = "nullptr";
+			if (mask_at[i - lo] != ~size_t(0)) std::snprintf(mask, sizeof(mask), "kMasks + %zu", mask_at[i - lo]);
+			char part[80] = "nullptr";
+			if (has_part[i - lo]) std::snprintf(part, sizeof(part), "&P::%s_p", names[i - lo].c_str());
+			std::snprintf(line, sizeof(line), "\t{0x%06Xu, %u, kWords + %zu, &P::%s, kState%08X + %zu, %s, %s, %d},\n", keys[i].pc, keys[i].count, at, names[i - lo].c_str(), tag, 2 * (i - lo), mask, part, delay_of[i - lo]); o += line;
+			at += keys[i].count;
+		}
+		std::snprintf(line, sizeof(line), "};\nC3xRecompSet kSet = {\"%s\", kBlocks, %zu, nullptr, 0x%08Xu};\n[[maybe_unused]] const int kRegistered = (c3x_recomp_register(&kSet), 0);\n}\n", name, hi - lo, recomp_layout());
+		o += line;
+		// the file is only written when it changes (the build compiles again what is new)
+		const std::string file = std::string(path) + "_" + std::to_string(part) + ".cpp";
+		std::string old;
+		if (FILE *f = std::fopen(file.c_str(), "rb"))
+		{
+			char buf[65536]; size_t got;
+			while ((got = std::fread(buf, 1, sizeof(buf), f)) > 0) old.append(buf, got);
+			std::fclose(f);
+		}
+		if (old == o) continue;
+		FILE *f = std::fopen(file.c_str(), "wb");
+		if (!f) return false;
+		std::fwrite(o.data(), 1, o.size(), f);
+		std::fclose(f);
+	}
+	std::fprintf(stderr, "recompiled %zu blocks of %s into %d files %s_*.cpp\n", keys.size(), name, parts, path);
+	return true;
+}

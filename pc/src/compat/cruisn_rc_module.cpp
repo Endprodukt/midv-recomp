@@ -1,0 +1,30 @@
+// The runtime of a recompiled module (tools/recomp): the program's code made from the user's ROMs on its first start,
+// compiled by the shipped compiler into a DLL together with this file. The generated files register their blocks here
+// when the DLL is loaded; the program then asks for them (cruisn_recomp_module) and hands over its table of calls back
+// into it (cruisn_rc_host.h). Nothing of the program is linked into the DLL: the blocks reach the program's objects
+// through the pointers they are given.
+#include "cruisn_rc_host.h"
+#include "../cpu/tms320c3x/c3x_recomp_registry.h"
+#include "../cpu/adsp2100/adsp_recomp_registry.h"
+
+const CruisnRcHost *cruisn_rc_host = nullptr;
+
+namespace {
+C3xRecompSet *g_c3x = nullptr;
+AdspRecompSet *g_adsp = nullptr;
+}
+
+void c3x_recomp_register(C3xRecompSet *set) { set->next = g_c3x; g_c3x = set; }
+const C3xRecompSet *c3x_recomp_sets() { return g_c3x; }
+void adsp_recomp_register(AdspRecompSet *set) { set->next = g_adsp; g_adsp = set; }
+const AdspRecompSet *adsp_recomp_sets() { return g_adsp; }
+
+// abi: the program's CRUISN_RC_MODULE_ABI; a module made for another one is not used
+extern "C" __declspec(dllexport) int cruisn_recomp_module(unsigned abi, const CruisnRcHost *host, C3xRecompSet **c3x, AdspRecompSet **adsp)
+{
+	if (abi != CRUISN_RC_MODULE_ABI) return 0;
+	cruisn_rc_host = host;
+	*c3x = g_c3x;
+	*adsp = g_adsp;
+	return 1;
+}

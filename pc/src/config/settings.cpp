@@ -5,7 +5,8 @@
 
 std::string default_nvram_for_version(const std::string &version)
 {
-	std::string name = version.rfind("world-", 0) == 0 ? "cruisn_world_" + version.substr(6) : "cruisn_usa_" + version;
+	std::string name = version.rfind("world-", 0) == 0 ? "cruisn_world_" + version.substr(6) :
+	                   version.rfind("offroad-", 0) == 0 ? "offroad_" + version.substr(8) : "cruisn_usa_" + version;
 	std::replace(name.begin(), name.end(), '.', '_');
 	return "nvram/" + name + ".nv";
 }
@@ -193,7 +194,9 @@ bool Settings::load(const std::string &path)
 	r.str("game", "rom_world", rom_world);
 	r.str("game", "version_usa", version_usa);
 	r.str("game", "version_world", version_world);
-	if (version.rfind("world-", 0) == 0)
+	r.str("game", "rom_offroad", rom_offroad);
+	if (version.rfind("offroad-", 0) == 0) {}
+	else if (version.rfind("world-", 0) == 0)
 	{
 		if (!r.get("game", "rom_world")) rom_world = rom;
 		if (!r.get("game", "version_world")) version_world = version;
@@ -203,6 +206,12 @@ bool Settings::load(const std::string &path)
 		if (!r.get("game", "rom_usa")) rom_usa = rom;
 		if (!r.get("game", "version_usa")) version_usa = version;
 	}
+	// The versions the program offers (the launcher's Home page): Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5. A
+	// configuration that names another revision gets the default.
+	if (version_usa != "4.5") version_usa = "4.5";
+	if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
+	version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
+	if (version.rfind("world-", 0) == 0) version = version_world; else if (version.rfind("offroad-", 0) == 0) version = version_offroad; else version = version_usa;
 	r.str("game", "nvram", nvram);
 	r.boolean("game", "show_launcher", show_launcher);
 	r.boolean("game", "fast_boot", fast_boot);
@@ -212,7 +221,6 @@ bool Settings::load(const std::string &path)
 	r.integer("game", "rubberband_world", rubberband_world, 0, 300);
 	r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 	r.boolean("game", "steady_cadence", steady_cadence);
-	r.boolean("game", "cpu_jit", cpu_jit);
 	r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 
 	r.choice("video", "renderer", video.renderer, kRenderer);
@@ -317,7 +325,16 @@ bool Settings::load(const std::string &path)
 	r.integer("dip", "switches", d, 0, 0xffff);
 	if (d == 0xf9fe) d = 0xf9bf;   // the former default (motion on, link slave): never chosen by hand, follow the new default
 	dsw = uint16_t(d);
-	int du = dsw_usa, dw = dsw_world;
+	int du = dsw_usa, dw = dsw_world, dor = dsw_offroad;
+	r.integer("dip", "switches_offroad", dor, 0, 0xffff);
+	dsw_offroad = uint16_t(dor);
+	adjustments_offroad.clear();
+	for (int i = 1; i < 48; ++i)
+	{
+		const std::string key = "adj_" + std::to_string(i);
+		int n = 0;
+		if (r.get("adjustments_offroad", key)) { r.integer("adjustments_offroad", key.c_str(), n, -1000000, 1000000); adjustments_offroad[i] = n; }
+	}
 	if (!r.get("dip", "switches_usa")) du = d;
 	r.integer("dip", "switches_usa", du, 0, 0xffff);
 	r.integer("dip", "switches_world", dw, 0, 0xffff);
@@ -346,14 +363,13 @@ bool Settings::save(const std::string &path) const
 {
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
-	o << "; Cruis'n USA PC -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\nrom = " << rom << "\nversion = " << version << "\nrom_usa = " << rom_usa << "\nrom_world = " << rom_world
+	o << "; MidV Recomp -- written by the launcher. Every key is optional; defaults apply.\n\n";
+	o << "[game]\nrom = " << rom << "\nversion = " << version << "\nrom_usa = " << rom_usa << "\nrom_world = " << rom_world << "\nrom_offroad = " << rom_offroad
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world
-	  << "\n; sound DSP emulated on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
-	  << "\n; a game picture every second refresh without exception: the emulated CPU gets the instructions a frame still needs before\n; its vblank, and the legs of Cruise the USA after the first run at the race's frame rate instead of two thirds of it\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
-	  << "\n; the emulated CPU's instructions compiled to x86 code blocks instead of interpreted one by one (the same results, about\n; a fifth less CPU time in a race); false = the interpreter, the reference\ncpu_jit = " << b(cpu_jit)
+	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
+	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"
@@ -423,14 +439,17 @@ bool Settings::save(const std::string &path) const
 
 	char dsw_hex[16];
 	std::snprintf(dsw_hex, sizeof(dsw_hex), "0x%04X", dsw);
-	char usa_hex[16], world_hex[16];
+	char usa_hex[16], world_hex[16], offroad_hex[16];
+	std::snprintf(offroad_hex, sizeof(offroad_hex), "0x%04X", dsw_offroad);
 	std::snprintf(usa_hex, sizeof(usa_hex), "0x%04X", dsw_usa);
 	std::snprintf(world_hex, sizeof(world_hex), "0x%04X", dsw_world);
-	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\n";
+	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\nswitches_offroad = " << offroad_hex << "\n";
 	o << "\n[adjustments_usa]\n";
 	for (const auto &[index, value] : adjustments_usa) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_world]\nschema = 2\n";
 	for (const auto &[index, value] : adjustments_world) o << "adj_" << index << " = " << value << "\n";
+	o << "\n[adjustments_offroad]\n";
+	for (const auto &[index, value] : adjustments_offroad) o << "adj_" << index << " = " << value << "\n";
 
 	// atomic replace: write a temp file, keep a .bak of the previous one
 	std::string tmp = path + ".tmp", bak = path + ".bak";

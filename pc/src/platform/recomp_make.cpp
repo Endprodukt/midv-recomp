@@ -1,0 +1,229 @@
+#include "recomp_make.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <windows.h>
+
+namespace {
+
+bool exists(const std::string &p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+std::string read_file(const std::string &p)
+{
+	std::string s;
+	if (FILE *f = std::fopen(p.c_str(), "rb"))
+	{
+		char buf[4096]; size_t n;
+		while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) s.append(buf, n);
+		std::fclose(f);
+	}
+	return s;
+}
+
+void remove_tree(const std::string &dir)
+{
+	WIN32_FIND_DATAA fd;
+	HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+	if (h != INVALID_HANDLE_VALUE)
+	{
+		do
+		{
+			const std::string n = fd.cFileName;
+			if (n == "." || n == "..") continue;
+			const std::string p = dir + "\\" + n;
+			if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
+			else DeleteFileA(p.c_str());
+		} while (FindNextFileA(h, &fd));
+		FindClose(h);
+	}
+	RemoveDirectoryA(dir.c_str());
+}
+
+// the files of a folder whose names begin with `prefix` and end with `suffix`, sorted
+std::vector<std::string> files_of(const std::string &dir, const std::string &prefix, const std::string &suffix)
+{
+	std::vector<std::string> out;
+	WIN32_FIND_DATAA fd;
+	HANDLE h = FindFirstFileA((dir + "\\" + prefix + "*" + suffix).c_str(), &fd);
+	if (h == INVALID_HANDLE_VALUE) return out;
+	do out.push_back(dir + "\\" + fd.cFileName); while (FindNextFileA(h, &fd));
+	FindClose(h);
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+// the program's environment with `extra` (NAME=value) added or replacing what is there, as CreateProcess wants it
+std::string environment(const std::vector<std::string> &extra)
+{
+	std::vector<std::string> vars;
+	if (char *env = GetEnvironmentStringsA())
+	{
+		for (const char *p = env; *p; p += std::strlen(p) + 1) vars.push_back(p);
+		FreeEnvironmentStringsA(env);
+	}
+	for (const std::string &e : extra)
+	{
+		const std::string name = e.substr(0, e.find('=') + 1);
+		vars.erase(std::remove_if(vars.begin(), vars.end(), [&](const std::string &v) { return _strnicmp(v.c_str(), name.c_str(), name.size()) == 0; }), vars.end());
+		vars.push_back(e);
+	}
+	std::string block;
+	for (const std::string &v : vars) { block += v; block += '\0'; }
+	block += '\0';
+	return block;
+}
+
+// The processes started here (the recompiler, the compiler and whatever it starts itself) are in one job: they end when
+// the attempt is given up (end_all) and when this program ends, however it ends.
+HANDLE job()
+{
+	static HANDLE h = [] {
+		HANDLE j = CreateJobObjectA(nullptr, nullptr);
+		if (j)
+		{
+			JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+			info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+			SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, sizeof(info));
+		}
+		return j;
+	}();
+	return h;
+}
+void end_all()
+{
+	if (job()) TerminateJobObject(job(), 1);
+	Sleep(200);   // (their files are free a moment later)
+}
+
+// starts a hidden process whose output goes to `log_path`; nullptr when it cannot be started
+HANDLE start(const std::string &cmd, const std::string &cwd, const std::string &env, const std::string &log_path)
+{
+	SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+	HANDLE out = CreateFileA(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	STARTUPINFOA si{};
+	si.cb = sizeof(si);
+	si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+	si.wShowWindow = SW_HIDE;
+	si.hStdOutput = si.hStdError = out;
+	si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+	PROCESS_INFORMATION pi{};
+	std::string c = cmd;
+	const BOOL ok = CreateProcessA(nullptr, c.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED,
+	                               const_cast<char *>(env.c_str()), cwd.c_str(), &si, &pi);
+	if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+	if (!ok) return nullptr;
+	if (job()) AssignProcessToJobObject(job(), pi.hProcess);
+	ResumeThread(pi.hThread);
+	CloseHandle(pi.hThread);
+	return pi.hProcess;
+}
+
+// waits for the process, calling ui.idle; false when it failed or the wait was given up (then everything is ended)
+bool wait_for(HANDLE h, const RecompBuildStep &ui)
+{
+	bool given_up = false;
+	while (WaitForSingleObject(h, 50) == WAIT_TIMEOUT)
+		if (!given_up && ui.idle && !ui.idle()) { given_up = true; end_all(); }
+	DWORD code = 1;
+	GetExitCodeProcess(h, &code);
+	CloseHandle(h);
+	return code == 0 && !given_up;
+}
+
+std::string quote(const std::string &s) { return "\"" + s + "\""; }
+
+}
+
+RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, const std::string &version, int steady,
+                       const std::string &dll, const std::string &work, const std::string &cache, const RecompBuildStep &ui, std::string &log)
+{
+	remove_tree(work);
+	CreateDirectoryA(work.c_str(), nullptr);
+	// (the window was closed while it was being made: no failure)
+	auto given_up = [&]() {
+		if (!ui.idle || ui.idle()) return false;
+		end_all();
+		remove_tree(work);
+		log = "given up";
+		return true;
+	};
+	auto fail = [&](const std::string &why) { log = why + " (see " + work + ")"; return RecompMade::Failed; };
+	SYSTEM_INFO si{};
+	GetSystemInfo(&si);
+	const size_t cores = std::max<DWORD>(1, si.dwNumberOfProcessors);
+
+	// 1. the game run from the ROMs; every block of both programs written as C++, in as many files as can be compiled
+	//    side by side
+	if (ui.say) ui.say("Recompiling the game from your ROMs\nreading the program");
+	{
+		const std::vector<std::string> extra = {"DEFAULT_NV=1", "NORASTER=1", "AUTOPILOT=1", "STEADY=" + std::to_string(steady),
+		                                        "RECOMP_OUT=" + work + "\\p", "RECOMP_NAME=" + version,
+		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
+		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + " --frames 4000 --autoplay", work, environment(extra), work + "\\recompile.log");
+		if (!h) return fail("the recompiler could not be started");
+		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");
+	}
+
+	// 2. the C++ compiled, side by side (the compiler's own libraries are made once, into `cache`)
+	std::vector<std::string> files = files_of(work, "p_", ".cpp");
+	if (files.empty()) return fail("the recompiler wrote nothing");
+	files.push_back(tools.src + "\\compat\\cruisn_rc_module.cpp");
+	const std::string env = environment({"ZIG_GLOBAL_CACHE_DIR=" + cache, "ZIG_LOCAL_CACHE_DIR=" + work + "\\zig-local"});
+	const std::string flags = " c++ -c -O2 -target x86_64-windows-gnu -std=c++20 -Wno-invalid-offsetof -fno-sanitize=all -I " + quote(tools.src);
+	const size_t lanes = cores > 2 ? cores - 1 : 1;
+	std::vector<std::string> objects;
+	size_t next = 0, done = 0;
+	std::vector<HANDLE> running;
+	std::vector<size_t> running_index;
+	while (done < files.size())
+	{
+		while (next < files.size() && running.size() < lanes)
+		{
+			const std::string obj = work + "\\o_" + std::to_string(next) + ".o";
+			objects.push_back(obj);
+			HANDLE h = start(quote(tools.zig) + flags + " -o " + quote(obj) + " " + quote(files[next]), work, env, work + "\\cc_" + std::to_string(next) + ".log");
+			if (!h) { end_all(); return fail("the compiler could not be started"); }
+			running.push_back(h); running_index.push_back(next); next++;
+		}
+		if (ui.say)
+		{
+			char t[160];
+			std::snprintf(t, sizeof(t), "Recompiling the game from your ROMs\ncompiling, %zu of %zu", done, files.size());
+			ui.say(t);
+		}
+		const DWORD r = WaitForMultipleObjects(DWORD(running.size()), running.data(), FALSE, 50);
+		if (r == WAIT_TIMEOUT)
+		{
+			if (given_up()) return RecompMade::GivenUp;
+			continue;
+		}
+		const size_t i = r - WAIT_OBJECT_0;
+		DWORD code = 1;
+		GetExitCodeProcess(running[i], &code);
+		CloseHandle(running[i]);
+		const size_t which = running_index[i];
+		running.erase(running.begin() + i); running_index.erase(running_index.begin() + i);
+		if (code != 0)
+		{
+			end_all();
+			return fail("compiling " + files[which] + " failed: " + read_file(work + "\\cc_" + std::to_string(which) + ".log").substr(0, 400));
+		}
+		done++;
+	}
+
+	// 3. linked into a DLL
+	if (ui.say) ui.say("Recompiling the game from your ROMs\nlinking");
+	{
+		std::string cmd = quote(tools.zig) + " c++ -shared -target x86_64-windows-gnu -o " + quote(work + "\\module.dll");
+		for (const std::string &o : objects) cmd += " " + quote(o);
+		HANDLE h = start(cmd, work, env, work + "\\link.log");
+		if (!h) return fail("the linker could not be started");
+		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("linking failed: " + read_file(work + "\\link.log").substr(0, 400));
+	}
+	if (!MoveFileExA((work + "\\module.dll").c_str(), dll.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return fail("the module could not be kept at " + dll);
+	remove_tree(work);
+	log = "made " + dll;
+	return RecompMade::Yes;
+}

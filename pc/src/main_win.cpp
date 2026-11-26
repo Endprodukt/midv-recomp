@@ -1,4 +1,4 @@
-// Cruis'n USA PC - Windows front end: settings + launcher, window, video backend, input, pacing
+// MidV Recomp (Cruis'n USA, Cruis'n World, Off Road Challenge) - Windows front end: settings + launcher, window, video backend, input, pacing
 #include <windows.h>
 #include <mmsystem.h>
 #include <objbase.h>
@@ -32,6 +32,7 @@
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
 #include "platform/splash.h"
+#include "platform/recomp_build.h"
 #include "video/video_backend.h"
 
 #pragma comment(lib, "winmm.lib")
@@ -263,6 +264,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	S.load(ini);
 	if (CRUISN_APP_KIND == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (CRUISN_APP_KIND == 2) { S.version = S.version_world; S.rom = S.rom_world; }
+	if (CRUISN_APP_KIND == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
@@ -291,9 +293,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (std::string v = arg_value(a, "--version"); !v.empty()) S.version = v;
 	if (!arg_value(a, "--rom").empty() || !arg_value(a, "--version").empty())
 	{
-		const bool selected_world = S.version.rfind("world-", 0) == 0;
-		if (!arg_value(a, "--rom").empty()) (selected_world ? S.rom_world : S.rom_usa) = S.rom;
-		if (!arg_value(a, "--version").empty()) (selected_world ? S.version_world : S.version_usa) = S.version;
+		const int selected = game_of_version(S.version);
+		if (!arg_value(a, "--rom").empty()) (selected == kGameOffroad ? S.rom_offroad : selected == kGameWorld ? S.rom_world : S.rom_usa) = S.rom;
+		if (!arg_value(a, "--version").empty()) (selected == kGameOffroad ? S.version_offroad : selected == kGameWorld ? S.version_world : S.version_usa) = S.version;
 	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
 	if (std::string v = arg_value(a, "--backend"); !v.empty())
@@ -313,7 +315,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (std::string v = arg_value(a, "--smooth"); !v.empty()) S.video.smooth_output = v != "0";
 	if (a.find("--fullscreen") != std::string::npos) S.video.window_mode = WindowMode::Fullscreen;
 	if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
-	const bool world_requested = S.version.rfind("world-", 0) == 0;
+	const bool world_requested = game_of_version(S.version) != kGameUsa;   // (not Cruis'n USA: its ROM set is not looked for)
 
 	// ---- the launcher executable always opens Home; game executables use the startup toggle or Shift
 	bool want_launcher = CRUISN_APP_KIND == 0 || S.show_launcher;
@@ -335,19 +337,21 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const bool rom_ok = !S.rom.empty() && GetFileAttributesA(exe_relative(S.rom).c_str()) != INVALID_FILE_ATTRIBUTES;
 		if (!rom_ok && !want_launcher)
 		{
-			const bool need_world = S.version.rfind("world-", 0) == 0;
+			const int need = game_of_version(S.version);
 			const int r = MessageBoxA(nullptr,
-			    need_world ? "Cruis'n World needs the crusnwld.zip ROM set. Select it now, or configure it in the launcher."
-			               : "Cruis'n USA needs the crusnusa.zip ROM set. Select it now, or configure it in the launcher.",
-			    need_world ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed", MB_OKCANCEL | MB_ICONINFORMATION);
+			    need == kGameOffroad ? "Off Road Challenge needs the offroadc.zip ROM set. Select it now, or configure it in the launcher." :
+			    need == kGameWorld ? "Cruis'n World needs the crusnwld.zip ROM set. Select it now, or configure it in the launcher."
+			                       : "Cruis'n USA needs the crusnusa.zip ROM set. Select it now, or configure it in the launcher.",
+			    need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
+			    MB_OKCANCEL | MB_ICONINFORMATION);
 			std::string pth;
-			if (r == IDOK && browse_rom(nullptr, pth)) { S.rom = pth; (need_world ? S.rom_world : S.rom_usa) = pth; S.save(ini); }
+			if (r == IDOK && browse_rom(nullptr, pth)) { S.rom = pth; (need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa) = pth; S.save(ini); }
 			else want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
 		if (first_start)
 		{
-			const char *shortcut_name = CRUISN_APP_KIND == 2 ? "Cruis'n World" : CRUISN_APP_KIND == 1 ? "Cruis'n USA" : "Cruis'n Launcher";
+			const char *shortcut_name = CRUISN_APP_KIND == 3 ? "Off Road Challenge" : CRUISN_APP_KIND == 2 ? "Cruis'n World" : CRUISN_APP_KIND == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
 			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
 			    !create_desktop_shortcut(shortcut_name))
@@ -381,10 +385,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
 	}
 	const bool world = S.version.rfind("world-", 0) == 0;
-	S.dsw = world ? S.dsw_world : S.dsw_usa;
-	S.rubberband = world ? S.rubberband_world : S.rubberband_usa;
+	const bool offroad = game_of_version(S.version) == kGameOffroad;
+	S.dsw = offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;
+	S.rubberband = offroad ? 100 : world ? S.rubberband_world : S.rubberband_usa;
 	if (arg_value(a, "--nvram").empty()) S.nvram = default_nvram_for_version(S.version);
-	const bool game_steady_cadence = !world && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
+	const char *const game_name = offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA";
+	const bool game_steady_cadence = !world && !offroad && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
 	auto runtime_video = [&]() {
 		VideoSettings v = S.video;
 		return v;
@@ -394,7 +400,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	std::string err;
 	if (!m.load_roms(exe_relative(S.rom), S.version, err))
 	{
-		MessageBoxA(nullptr, ("ROM load failed:\n" + err + "\n\nSet the ROM path in the launcher (Home > ROM zip).").c_str(), "Cruis'n USA", MB_ICONERROR);
+		MessageBoxA(nullptr, ("ROM load failed:\n" + err + "\n\nSet the ROM path in the launcher (Home > ROM zip).").c_str(), game_name, MB_ICONERROR);
 		return 1;
 	}
 	m.rom_patches.draw_distance_pct = S.video.draw_distance;
@@ -403,12 +409,20 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.rom_patches.cruise_leg_rate = game_steady_cadence && arg_value(a, "--steady") != "0";   // (steady_cadence = false: the machine as it is)
 	m.cpu_overclock = S.smooth_frames ? 2 : 1;   // a frame per vblank needs the frame's work done within one vblank
 	m.dcs_thread = S.dsp_thread;
-	m.cpu_debug().jit_enabled = S.cpu_jit;
+	// Both processors' programs run as code made from the user's ROMs: recompiled into this program when it was built with
+	// them (tools/recomp: the blocks register themselves), and translated to x86 code when they are loaded for everything
+	// else (tms320c3x_jit.cpp, adsp2100_jit.hxx). The interpreters are the reference of the headless test tool; this
+	// program does not offer them.
+	m.cpu_debug().jit_enabled = true;
 	m.blit_ns_per_pixel = world ? double(S.world_draw_ns) : 0.0;
 	m.rom_patches.world_garage_timeout = S.world_draw_ns == 0;   // (with the board's drawing time the original counter is right)
-	if (std::string v = arg_value(a, "--jit"); !v.empty()) m.cpu_debug().jit_enabled = v != "0";
-	m.steady_cadence = game_steady_cadence ? 1 : 0;
-	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = std::clamp(std::atoi(v.c_str()), 0, 2);
+	// The schedule: Cruis'n USA 4.4 / 4.5 (whose program the original source names) and Cruis'n World run on the native
+	// schedule (no time slices: from vblank to the game's next wait, MidVUnit::run_to_hold); the other USA revisions on the
+	// steady cadence; steady_cadence = false is the machine as it is, with its slowdowns.
+	const int game_schedule = !S.steady_cadence ? 0 : offroad ? (m.native_schedule_ready() ? 3 : 0) : world || m.usa_label("MWAIT0") ? 3 : 1;
+	m.steady_cadence = game_schedule;
+	int steady_forced = -1;   // --steady n: kept while the menu applies the settings
+	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = steady_forced = std::clamp(std::atoi(v.c_str()), 0, 3);   // (3: the native schedule, see MidVUnit::run_to_hold)
 	if (std::string v = arg_value(a, "--dcs-thread"); !v.empty()) m.dcs_thread = std::atoi(v.c_str());   // -1 auto, 0 off, 1 on
 	m.rom_patches.wide_margin = S.video.renderer == Renderer::Cpu ? 0 : wide_margin_for(runtime_video());
 	m.rom_patches.no_lod = S.video.no_lod;
@@ -439,7 +453,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
-	const char *game_title = world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
+	const char *game_title = offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
 	HWND hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);
 	ShowWindow(hwnd, SW_SHOW);
@@ -482,7 +496,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			auto be = create_gl_backend();
 			if (!be || !be->init(hwnd, vopt, e))
 			{
-				MessageBoxA(hwnd, ("Video backend failed:\n" + e).c_str(), "Cruis'n USA", MB_ICONERROR);
+				MessageBoxA(hwnd, ("Video backend failed:\n" + e).c_str(), game_name, MB_ICONERROR);
 				return 1;
 			}
 			video = std::move(be);
@@ -496,7 +510,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			tc.replace = S.video.replace_textures;
 			tc.budget_mb = S.video.texture_pack_mb;
 			// (a folder per game: the two games' pictures.txt would otherwise list each other's places in the strip)
-			const std::string tdir = m.is_world() ? "textures/world/" : "textures/usa/";
+			const std::string tdir = m.is_offroad() ? "textures/offroad/" : m.is_world() ? "textures/world/" : "textures/usa/";
 			tc.dump_dir = exe_relative(tdir + "dump");
 			tc.repl_dir = exe_relative(tdir + "replace");
 			m.texrepl.configure(tc);
@@ -655,6 +669,28 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		splash.hide();
 		SetForegroundWindow(hwnd);
 	};
+	// The game's recompiled program (tools/recomp, recomp_build.cpp): the module that comes with the program is loaded.
+	// Where there is none and the compiler is beside the program, one is made from the ROMs behind the loading picture
+	// and kept. Without either the program translates the code as it always did. recomp.log beside the program says
+	// which of these happened.
+	{
+		Splash splash;
+		RecompBuildStep step;
+		step.say = [&](const std::string &t) {
+			if (!shot.empty()) return;
+			if (!splash.shown()) splash.show(hwnd, t.c_str(), world); else splash.set_caption(t.c_str());
+		};
+		step.idle = [&]() {
+			MSG mm;
+			while (PeekMessage(&mm, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&mm); DispatchMessage(&mm); }
+			return !g_quit;
+		};
+		std::string dir = exe_dir(), rlog;
+		if (!dir.empty() && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
+		const bool made = recomp_ensure(dir, exe_relative(S.rom), S.version, game_schedule, step, rlog);
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", S.version.c_str(), made ? "recompiled" : "translated", rlog.c_str()); std::fclose(f); }
+	}
+	if (g_quit) return 0;
 	boot_to_attract();
 	hook_audio(true);
 	std::fill(std::begin(g_pressed), std::end(g_pressed), false);
@@ -715,7 +751,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		audio.set_volume(float(S.audio.volume) / 100.0f);
 		audio.set_latency_ms(S.audio.latency_ms);
 		m.inputs.dsw = S.dsw;
-		m.steady_cadence = game_steady_cadence ? 1 : 0;
+		m.steady_cadence = steady_forced >= 0 ? steady_forced : game_schedule;
 		g_hide_mouse = S.video.hide_mouse;
 		m.clean_sky = S.video.clean_sky;
 		static WindowMode shown_mode = S.video.window_mode;

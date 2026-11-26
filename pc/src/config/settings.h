@@ -132,17 +132,16 @@ struct Settings
 	// paths / game
 	std::string rom;           // path of crusnusa.zip; empty until the user has pointed to it (asked for at the first start)
 	std::string version = "4.5";
-	std::string rom_usa, rom_world;
-	std::string version_usa = "4.5", version_world = "world-2.4";
+	std::string rom_usa, rom_world, rom_offroad;
+	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = true;
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
 	int rubberband_usa = 100, rubberband_world = 100;
-	bool steady_cadence = true; // give the emulated CPU what a game frame still needs before its vblank (no third vblank per picture)
+	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
-	bool cpu_jit = true;       // the emulated CPU's instructions as x86 code blocks (tms320c3x_jit.cpp): same results, less time (false: the interpreter)
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
 
 	VideoSettings video;
@@ -151,8 +150,8 @@ struct Settings
 	FfbSettings ffb;
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off
-	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec;
-	std::map<int, int> adjustments_usa, adjustments_world;
+	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec, dsw_offroad = 0xfffd;
+	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 
 	Settings();
 	void reset_controls_to_defaults();
@@ -178,6 +177,12 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63")
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2 };
+inline int game_of_version(const std::string &version)
+{
+	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad : kGameUsa;
+}
 
 // list of actions (from actions.def)
 struct ActionInfo { const char *id, *label, *def_key, *def_pad, *group; };

@@ -27,6 +27,7 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 		if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) { out = m_ram1[a - 0x400000]; return true; }
 		return false;
 	};
+	if (m_offroad) return offroad_telemetry(t);
 	if (m_world)
 	{
 		// World keeps the player car in its object table. The pointer and offsets
@@ -135,4 +136,11 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 	t.car_hits = m_car_hits; t.car_hit_speed = m_car_hit[0]; t.car_hit_rot = m_car_hit[1]; t.car_hit_long = m_car_hit[2]; t.car_hit_lat = m_car_hit[3];
 	t.wreck = m_wreck_addr ? int(m_ram0[m_wreck_addr] != 0) : 0;
 	return true;
+}
+
+// Off Road Challenge.
+bool MidVUnit::offroad_telemetry(Telemetry &t) const
+{
+	(void)t;
+	return false;
 }

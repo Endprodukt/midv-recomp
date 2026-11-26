@@ -94,7 +94,8 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   counted down, no rotation). The force feedback took that for a spin: aligning torque off and no sideways kick for the
   very hit. Telemetry now reports a spin only for the value 1 (the car really turns). Mean peak force in the 12 frames
   after a car hit, one autopilot race: 0.47 -> 0.57.
-- **JIT is the default** (`cpu_jit = true`); the interpreter remains as `cpu_jit = false`.
+- **Both processors' programs are translated** (25 November 2026; both games): no interpreter in the game programs any
+  more, `cpu_jit` is gone from cruisn.ini. See [RECOMPILATION.md](RECOMPILATION.md) (state, tests, what is next).
 - **Stutter at the initials screen and at the next track** (GPU): see PERFORMANCE.md, "The polygon pass: shade only
   what is seen". Applies to both games (OpenGL); the shown picture is bit-identical to before.
 - **Finish in wide** like USA, 4:3 from the open tour map on (`world_shown`, `hud_shown`).
@@ -276,6 +277,6 @@ interpreter's time is dispatch); the display routine in native code (half of eve
 
 1. User test of the current build: transmission selection, ground lines, widescreen in menus and garage, wheel feel.
 2. HUD placement details in widescreen (flag girl, results screens), 16:9 check on all screens.
-3. Native blocks: 96 % of the executed instructions of both games are translated code (PERFORMANCE.md, stage 4). Next of
-   this kind: the same for the sound board's ADSP-2105 (17 % of the process' time); whole routines as host code after that.
+3. Recompilation: done for both processors, 100 % of the executed instructions (RECOMPILATION.md). Next of this kind
+   is listed there: the sound CPU's memory access and arithmetic written out, ADDF / SUBF.
 4. Replace the gear-display hacks; World 1.3 patterns.

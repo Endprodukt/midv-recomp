@@ -10,6 +10,7 @@ public:
 	// covers the client area of `game` with the picture (resource BACKGROUND, cropped to fit) and a caption
 	void show(HWND game, const char *caption, bool world = false);
 	void hide();
+	void set_caption(const char *caption);   // (a new caption on the picture that is shown)
 	bool shown() const { return m_wnd != nullptr; }
 
 private:

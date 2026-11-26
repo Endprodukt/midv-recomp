@@ -1,4 +1,5 @@
 // Disassemble the Cruis'n USA main CPU ROM (for locating patch sites):  romdis <rom.zip> <version-dir|-> <startword> <count>
+// or a RAM dump of the headless tool (RAMDUMP=x.bin):                     romdis <x.bin> - <startword> <count>
 #include "emu.h"
 #include "../../src/cpu/tms320c3x/tms320c3x_dasm.h"
 #include <cstdio>
@@ -17,11 +18,21 @@ struct Buf : util::disasm_interface::data_buffer
 int main(int argc, char **argv)
 {
 	if (argc < 5) { std::fprintf(stderr, "romdis <zip> <dir or -> <start hex> <count>\n"); return 1; }
-	mz_zip_archive z{};
-	if (!mz_zip_reader_init_file(&z, argv[1], 0)) return 2;
-	std::string dir = std::string(argv[2]) == "-" ? "" : argv[2];
 	std::vector<uint32_t> words;
-	for (int u = 10; u <= 13; u++)
+	const std::string path = argv[1];
+	const bool raw = path.size() > 4 && path.compare(path.size() - 4, 4, ".bin") == 0;   // a RAM dump (little-endian words)
+	mz_zip_archive z{};
+	if (raw)
+	{
+		FILE *f = std::fopen(argv[1], "rb");
+		if (!f) return 2;
+		uint32_t w;
+		while (std::fread(&w, 4, 1, f) == 1) words.push_back(w);
+		std::fclose(f);
+	}
+	else if (!mz_zip_reader_init_file(&z, argv[1], 0)) return 2;
+	std::string dir = std::string(argv[2]) == "-" ? "" : argv[2];
+	for (int u = 10; u <= 13 && !raw; u++)
 	{
 		char suf[16]; std::snprintf(suf, sizeof suf, ".u%d", u);
 		std::vector<uint8_t> data;

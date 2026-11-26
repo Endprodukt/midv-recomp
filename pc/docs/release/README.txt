@@ -1,16 +1,21 @@
-Cruis'n USA and Cruis'n World for Windows
-========================================
+MidV Recomp: Cruis'n USA, Cruis'n World and Off Road Challenge for Windows
+==========================================================================
 
-Windows version by Endprodukt, 2026. An emulator made for these two games: the original arcade
-programs run on an emulation of their board; it is not a port of the games' code.  https://github.com/Endprodukt/cruisin-usa-pc
+Windows version by Endprodukt, 2026. The original arcade programs are recompiled: the code of both processors of the
+board, written as C++ from the ROMs and compiled, is in the modules folder (one file per version) and is loaded when a
+game starts. The ROMs themselves - graphics, sound, data - are not part of this package, and it is not a port of the
+games' source.  https://github.com/Endprodukt/midv-recomp
 
 What you need
-  * crusnusa.zip for USA and crusnwld.zip for World. ROM sets are NOT included. Choose each zip under Home in the launcher.
+  * crusnusa.zip for USA, crusnwld.zip for World and offroadc.zip for Off Road Challenge. ROM sets are NOT included (MAME sets: merged, non-merged or split).
+    Choose each zip under Home in the launcher.
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
+  * Keep the modules folder beside the programs. Without a version's module the game still runs: its code is then
+    translated when the ROMs are loaded. recomp.log beside the programs says which of the two happened at each start.
 
 Start
-  Run Cruis'n Launcher.exe to choose USA or World. Cruis'n USA.exe and Cruis'n World.exe start their respective game directly.
-  Settings are shared in cruisn.ini. Every USA and World ROM revision has its own calibrated CMOS save in nvram/.
+  Run MidV Recomp Launcher.exe to choose USA or World. Cruis'n USA.exe and Cruis'n World.exe start their respective game directly.
+  Settings are shared in cruisn.ini. Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 

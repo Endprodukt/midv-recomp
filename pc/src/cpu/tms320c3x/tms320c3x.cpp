@@ -290,16 +290,29 @@ void tms320c3x_device::set_input(int inputnum, int state)
 		IREG(TMR_IF) |= m_irq_state & 0x0f;
 }
 
+#ifndef C3X_RC_COPY   // (the recompiled program's copy of the core: the handlers and what they call, not the run loop)
 // Is the block still what memory holds? Its page's write count has not moved since the last comparison: yes. Otherwise
 // the words are compared; when they are the same the page becomes a code page (its writes are counted from now on, and
 // the blocks' own stores to it go through the handlers) and the block takes the count.
-__forceinline bool tms320c3x_device::jit_valid(JitBlock *b)
+CRUISN_FORCEINLINE bool tms320c3x_device::jit_valid(JitBlock *b)
 {
+	if (b->compare)
+	{
+		// always compared: word by word through the page table when the block's end lies in the next page
+		if (!b->cross) return std::memcmp(b->source, b->words, size_t(b->count) * sizeof(uint32_t)) == 0;
+		for (int i = 0; i < b->count; i++)
+		{
+			const uint32_t a = (b->pc + uint32_t(i)) & 0xffffff;
+			const uint32_t *p = m_bus->rpage[a >> PAGE_SHIFT];
+			if (!p || p[a & (PAGE_WORDS - 1)] != b->words[i]) return false;
+		}
+		return true;
+	}
 	const uint32_t page = b->pc >> PAGE_SHIFT;
-	if (b->gen != 0 && b->gen == m_jit_pagegen[page]) return true;
+	if (*b->genp != 0 && *b->genp == m_jit_pagegen[page]) return true;
 	for (int i = 0; i < b->count; i++) if (b->source[i] != b->words[i]) return false;
 	if (!m_jit_codepage[page]) { m_jit_codepage[page] = 1; m_jit_wpage[page] = nullptr; if (m_jit_pagegen[page] == 0) m_jit_pagegen[page] = 1; }
-	b->gen = m_jit_pagegen[page];
+	*b->genp = m_jit_pagegen[page];
 	return true;
 }
 
@@ -354,6 +367,7 @@ int tms320c3x_device::run(int cycles)
 			if (hit && on_hook && on_hook()) continue;
 		}
 
+		m_jit_why = m_pc > 0xffffff ? 0 : 4;
 		if (trace_jumps)
 		{
 			if (m_pc != trace_last + 1) { trace_ring[trace_pos & (kTrace - 1)] = (uint64_t(trace_last) << 32) | m_pc; trace_pos++; }
@@ -361,53 +375,92 @@ int tms320c3x_device::run(int cycles)
 			if (trace_step) trace_step();
 		}
 #ifndef C3X_PROFILE
-		else if (jit_enabled && m_pc < kJitSpan && !m_is_lopower)
+		else if (jit_enabled && m_pc <= 0xffffff && !m_is_lopower)
 		{
-			uint32_t bi = m_jit_mem ? m_jit_index[m_pc] : 0;
-			if (bi == 0)
+			// Everything runs as translated code: the block that starts here, or, when the time slice has no room for all of
+			// it, the one-step block (so that a slice ends at the same instruction as in the interpreter).
+			m_jit_why = 1;
+			if (!m_jit_mem && jit_compile(m_pc, true) == kJitNone && !m_jit_mem) { jit_enabled = false; continue; }   // (allocates)
+			// (jit_compile empties the cache when the code buffer is full, and with it the table the slot is in: the slot is
+			// looked up again after every call. Off Road Challenge, whose program is half as large again as Cruis'n's,
+			// fills the buffer in a race; writing through the old pointer ended the program.)
+			auto slot_of = [&]() { uint32_t *sl = m_jit_ipage[0][m_pc >> PAGE_SHIFT]; return sl ? sl + (m_pc & (PAGE_WORDS - 1)) : jit_slot(m_pc, 0); };
+			uint32_t *slot = slot_of();
+			if (*slot == 0) { const uint32_t made = jit_compile(m_pc); slot = slot_of(); *slot = made; jit_compiled++; jit_late[m_pc < kJitSpan ? 0 : 1]++; }
+			if (*slot != kJitNone)
 			{
-				bi = jit_compile(m_pc);
-				if (m_jit_mem) m_jit_index[m_pc] = bi;
-				jit_compiled++;
-			}
-			if (bi != kJitNone)
-			{
-				JitBlock *b = &m_jit_blocks[bi];
+				JitBlock *b = &m_jit_blocks[*slot];
 				// a repeat block that ends inside this block (it was compiled without it, or with another one): compile it again
-				if ((IREG(TMR_ST) & RMFLAG) && uint32_t(IREG(TMR_RE) - m_pc) < uint32_t(b->count - 1))
+				if ((IREG(TMR_ST) & RMFLAG) && uint32_t(IREG(TMR_RE) - m_pc) < uint32_t(b->rep_span))
 				{
-					bi = jit_compile(m_pc);
-					m_jit_index[m_pc] = bi;
-					b = bi != kJitNone ? &m_jit_blocks[bi] : nullptr;
+					const uint32_t made = jit_compile(m_pc);
+					slot = slot_of();
+					*slot = made;
+					jit_late[3]++;
+					if (*slot == kJitNone) continue;
+					b = &m_jit_blocks[*slot];
 				}
-				if (b && m_icount >= b->count)
+				if (m_icount < b->count)
 				{
-					if (jit_valid(b))
+					slot = jit_slot(m_pc, 1);
+					if (*slot == 0) { const uint32_t made = jit_compile(m_pc, false, true); slot = jit_slot(m_pc, 1); *slot = made; jit_compiled++; jit_late[2]++; }
+					if (*slot == kJitNone) { m_jit_why = 2; goto interpret; }
+					b = &m_jit_blocks[*slot];
+					jit_single_run++;
+				}
+				if (jit_linkstat)
+				{
+					const bool single = slot != &m_jit_ipage[0][m_pc >> PAGE_SHIFT][m_pc & (PAGE_WORDS - 1)];
+					jit_linkwhy[(IREG(TMR_ST) & RMFLAG) ? 0 : single ? 4 : b->compare ? 1 : !b->published ? 2 : *b->genp != m_jit_pagegen[b->pc >> PAGE_SHIFT] ? 3 : hook_filter[m_pc & kHookMask] ? 6 : 5]++;
+				}
+				if (!jit_valid(b))
+				{
+					// the code there has changed: it is compiled again at once
+					*slot = 0;
+					if (m_pc < kJitSpan) m_jit_entry[m_pc] = m_jit_mem;
+					continue;
+				}
+				// from now on a block that ends here goes straight on to this one (not to a hooked address: the run loop
+				// calls the hook; not while the instructions are counted)
+				if (!b->published && jit_link && !jit_stats && !b->compare && m_pc < kJitSpan && slot == &m_jit_ipage[0][m_pc >> PAGE_SHIFT][m_pc & (PAGE_WORDS - 1)])
+				{
+					bool hooked = false;
+					if (hook_filter[m_pc & kHookMask]) for (uint32_t h : hook_pc) hooked |= m_pc == h;
+					if (!hooked) { m_jit_entry[m_pc] = b->linked; b->published = true; }
+				}
+				// From one block straight to the next, as long as this loop would have got there with nothing else to
+				// do: time left, no repeat block, no hook, a block that is already compiled, fits and is unchanged.
+				for (;;)
+				{
+					jit_blocks_run++;
+					if (recomp_collect && b->pc < kJitSpan)
 					{
-						// From one block straight to the next, as long as this loop would have got there with nothing else to
-						// do: time left, no repeat block, no hook, a block that is already compiled, fits and is unchanged.
-						for (;;)
-						{
-							jit_blocks_run++;
-							if (jit_stats) { jit_insts_run += b->count; jit_calls_run += b->calls; }
-							b->code(this);
-							if (m_icount <= 0 || (IREG(TMR_ST) & RMFLAG) || m_is_lopower || m_pc >= kJitSpan || hook_filter[m_pc & kHookMask]) break;
-							const uint32_t ni = m_jit_index[m_pc];
-							if (ni == 0 || ni == kJitNone) break;
-							b = &m_jit_blocks[ni];
-							if (m_icount < b->count || !jit_valid(b)) break;
-						}
-						continue;
+						if (m_recomp_ran.empty()) m_recomp_ran.assign(kJitSpan, 0);
+						for (uint32_t w = 0; w < b->count && b->pc + w < kJitSpan; w++) m_recomp_ran[b->pc + w] = 1;
 					}
-					m_jit_index[m_pc] = 0;   // the code there has changed: compile it again at the next visit
+					if (jit_stats) { jit_insts_run += b->count; jit_calls_run += b->calls; if (!b->rfn && !b->rpart) { jit_translated_run++; jit_translated_insts += b->count; if (recomp_missed) recomp_missed->push_back(b->pc | 0x40000000u); } }
+					if (b->rfn) { for (void *f = b->rfn(this); f; f = reinterpret_cast<C3xRecompFn>(f)(this)) {} }
+					else if (b->rpart) b->rpart(this, b->rfrom, b->rto);
+					else b->code(this);
+					if (m_icount <= 0 || (IREG(TMR_ST) & RMFLAG) || m_is_lopower || m_pc > 0xffffff || hook_filter[m_pc & kHookMask]) break;
+					const uint32_t *t = m_jit_ipage[0][m_pc >> PAGE_SHIFT];
+					const uint32_t ni = t ? t[m_pc & (PAGE_WORDS - 1)] : 0;
+					if (ni == 0 || ni == kJitNone) break;
+					b = &m_jit_blocks[ni];
+					if (m_icount < b->count || !jit_valid(b)) break;
 				}
+				continue;
 			}
 		}
+	interpret:
 #endif
+		if (jit_stats && jit_enabled) { jit_interp[m_jit_why]++; }
 		execute_one();
 	}
 	return cycles - m_icount;
 }
+
+#endif
 
 void tms320c3x_device::trace_dump(int n) const
 {

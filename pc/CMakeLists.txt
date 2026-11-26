@@ -10,6 +10,10 @@ if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
   # symbols for the development profiler (no runtime cost); whole-program optimisation was measured and gave nothing
   add_compile_options($<$<CONFIG:Release>:/Oi> $<$<CONFIG:Release>:/Zi>)
+  # several compilers of one target write its program database at once (MSBuild's parallel build): serialised writes
+  add_compile_options(/FS)
+  # the files of one target compiled side by side (the recompiled program is many big files)
+  add_compile_options(/MP)
   add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
 endif()
 
@@ -18,12 +22,12 @@ if(C3X_PROFILE)
   add_compile_definitions(C3X_PROFILE)
 endif()
 
-add_library(cpu_c3x STATIC src/cpu/tms320c3x/tms320c3x.cpp src/cpu/tms320c3x/tms320c3x_jit.cpp)
+add_library(cpu_c3x STATIC src/cpu/tms320c3x/tms320c3x.cpp src/cpu/tms320c3x/tms320c3x_jit.cpp src/cpu/tms320c3x/tms320c3x_recomp.cpp src/compat/cruisn_rc_host.cpp)
 target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/telemetry.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp)
 target_include_directories(machine PUBLIC src)
 target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
@@ -41,13 +45,18 @@ target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_F
 
 set(CRUISN_GUI_SOURCES
   src/main_win.cpp
-  src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp
+  src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp
   src/video/gl_backend.cpp src/video/vk_backend.cpp
   src/config/settings.cpp
   src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp
   src/outputs/outputs.cpp
   src/launcher/launcher.cpp)
-foreach(game IN ITEMS launcher usa world)
+# The recompilation (tools/recomp/README.md): with CRUISN_ROMS set to the folder that holds crusnusa.zip and crusnwld.zip
+# (and Zig in third_party/zig), the build makes the modules that come with the programs - the games' programs recompiled
+# from the ROMs - and puts them beside the programs. A program without its module translates the code when the ROMs are
+# loaded.
+include(tools/recomp/recompile.cmake)
+foreach(game IN ITEMS launcher usa world offroad)
   add_executable(cruisn_${game} WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_${game}.rc)
   target_include_directories(cruisn_${game} PRIVATE assets)
   target_link_libraries(cruisn_${game} PRIVATE machine volk imgui)
@@ -55,18 +64,36 @@ endforeach()
 target_compile_definitions(cruisn_launcher PRIVATE CRUISN_APP_KIND=0)
 target_compile_definitions(cruisn_usa PRIVATE CRUISN_APP_KIND=1)
 target_compile_definitions(cruisn_world PRIVATE CRUISN_APP_KIND=2)
-set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "Cruis'n Launcher")
+target_compile_definitions(cruisn_offroad PRIVATE CRUISN_APP_KIND=3)
+set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launcher")
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
+set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
 
 # Every build of the program also puts it into two folders beside the sources:
-#   release/        the program as it is played here: the three programs and the documents; cruisn.ini, nvram/ and
-#                   whatever else the program writes stay (nothing but the programs and documents is overwritten)
-#   release CLEAN/  only what is handed out: the three programs and the documents, nothing else
+#   release/        the program as it is played here: the three programs, the recompiled modules and the documents;
+#                   cruisn.ini, nvram/ and whatever else the program writes stay (nothing else is overwritten)
+#   release CLEAN/  only what is handed out: the three programs, the recompiled modules and the documents
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
+set(CRUISN_RELEASE_DIRS "release" "release CLEAN")
+# CRUISN_BUNDLE_COMPILER: also what a game program needs to make a module itself (the headless machine, the cores'
+# sources, Zig: about 320 MB). Not needed with the modules beside the programs.
+option(CRUISN_BUNDLE_COMPILER "put the recompiler and Zig beside the programs (a program then makes a missing module itself)" OFF)
 if(NOT C3X_PROFILE)
-  foreach(dir IN ITEMS "release" "release CLEAN")
-    foreach(game IN ITEMS launcher usa world)
+  string(REPLACE ";" "|" module_list "${CRUISN_MODULE_FILES}")
+  foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
+    list(APPEND bundle_cmds COMMAND ${CMAKE_COMMAND} -DDST=${CMAKE_SOURCE_DIR}/${dir} -DSRC=${CMAKE_SOURCE_DIR}/src "-DMODULE_LIST=${module_list}"
+         -DCOMPILER=${CRUISN_BUNDLE_COMPILER} -DZIG=${CMAKE_SOURCE_DIR}/third_party/zig -DHEADLESS=$<TARGET_FILE:cruisn_headless>
+         -P ${CMAKE_SOURCE_DIR}/tools/recomp/bundle.cmake)
+  endforeach()
+  add_custom_target(cruisn_bundle ALL ${bundle_cmds} DEPENDS cruisn_headless ${CRUISN_MODULE_FILES} VERBATIM)
+  if(TARGET cruisn_modules)
+    add_dependencies(cruisn_bundle cruisn_modules)
+  endif()
+endif()
+if(NOT C3X_PROFILE)
+  foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
+    foreach(game IN ITEMS launcher usa world offroad)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${CMAKE_SOURCE_DIR}/${dir}/"
@@ -76,7 +103,7 @@ if(NOT C3X_PROFILE)
   endforeach()
 endif()
 
-add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp)
+add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp src/cpu/adsp2100/adsp2100_recomp.cpp)
 target_include_directories(cpu_adsp PUBLIC src)
 
 # development tool: disassembles the game ROM to find patch sites

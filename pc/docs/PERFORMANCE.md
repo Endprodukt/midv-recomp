@@ -970,6 +970,7 @@ remains the reference and the default.
 ## Native blocks, stage 3, and the program translated ahead - 5 October 2026
 
 The blocks are the default now (`cpu_jit = true`; `false` is the interpreter, which stays the reference).
+(25 November 2026: the option is gone from the game programs, see the last chapter.)
 
 **More instructions as x86 code**: LDIcond with a register or a constant (all conditions, through the condition table),
 MPYI (24-bit operands, 64-bit product, V / LV when it does not fit; overflow mode calls the handler), ASH by a constant,
@@ -1247,3 +1248,39 @@ Estimated at 10 - 20 % of the main CPU's time. Not started.
 **And what it means for the user's settings.** The main CPU takes 2.3 - 4.2 ms of a 16.7 ms frame; the GPU at 8x
 takes 5 ms in the median and 12 ms at the 99th percentile. More native code moves the first number; what decides
 whether a frame is late at 8x is the second.
+
+## Both programs fully translated - 25 November 2026
+
+Asked for: no interpreter in the game. Design and tests: [RECOMPILATION.md](RECOMPILATION.md). Headless, 6000 frames of
+an autopilot race, `CPUTIME=1` (ms over the run; i5-13600K):
+
+| | main CPU interpreted | translated | sound CPU interpreted | translated |
+|---|---|---|---|---|
+| USA track 1, 100 % | 12327 (2.05 a frame) | 7191 (1.20) | 3752 | 3263 |
+| USA track 1, 400 % | 27818 (4.64) | 14566 (2.43) | 3813 | 3250 |
+| World Hawaii, 100 % | 7805 (1.30) | 4698 (0.78) | 2840 | 2624 |
+| World Hawaii, 400 % | 14933 (2.49) | 8340 (1.39) | 2823 | 2593 |
+
+(The sound CPU's interpreter was 3250 ms in USA before its loop was split into routines for the translator; the
+translated code is as fast as that interpreter was.)
+
+**The steps, USA track 1 at 100 %, main CPU:**
+
+| | ms | instructions the interpreter still ran |
+|---|---|---|
+| the blocks as they were (stage 5) | 7630 | 207 million of 1990 million: 111 outside the program RAM (the routines in the CPU's own RAM), 84 after delayed branches, 11 at the ends of time slices |
+| everything in blocks | 7800 | 0 |
+| ...and block linked to block | 7190 | 0 |
+
+Putting the last tenth of the instructions into blocks cost time at first: the run loop, not the interpreter, was the
+expensive part (15 % of the process in the sampling profile: look the block up, compare its page count, test the repeat
+mode, the hooks, the cycle count - 330 million times). With a block's end jumping to the next block's entry
+(`m_jit_entry`) the run loop is entered 42 million times; most of what is left is the end of a time slice (12 million
+one-step blocks) and repeat blocks whose first pass finds a block that was not cut for them (22 million).
+
+**In the game** (`--perf`, window, OpenGL, 2x, 21:9, draw distance 400 %, USA track 1, autopilot): 60.0 fps, main CPU
+3.1 to 4.5 ms and sound CPU 0.65 to 0.74 ms per displayed frame in the race, no frame over 17.2 ms.
+
+**Translation time.** The game program: 33,016 blocks in 30 ms when the program is in memory. The sound program:
+about 5,500 blocks over the first seconds (8,300 in 6000 frames: the DCS program loads code and tables into the same
+memory, and a block that finds its words changed is made again).

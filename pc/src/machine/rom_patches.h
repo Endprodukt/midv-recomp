@@ -26,6 +26,7 @@ struct RomPatchOptions
 // patches `ram` (the first words of the program, as copied to RAM at boot); returns the number of patches applied
 int apply_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log);
 int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log);
+int apply_offroad_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log);
 
 // C3x short-float helpers (exposed for tests)
 uint32_t c3x_float(double v);

@@ -63,19 +63,34 @@
 #define DECLARE_DEF         uint32_t defval; uint32_t *defptr = &defval
 #define UPDATE_DEF()        *defptr = defval
 
+// The recompiled program's copy of the core (tools/recomp, C3X_RC_COPY): each handler and each address mode is built into
+// the blocks that use it, and the address mode is chosen by a switch on the constant opcode instead of a table of member
+// pointers (which the compiler does not see through).
+#ifdef C3X_RC_COPY
+#define C3X_OP CRUISN_FORCEINLINE
+#undef INDIRECT_D
+#undef INDIRECT_1
+#undef INDIRECT_1_DEF
+#define INDIRECT_D(op,o)        indirect_d_sw(op,o)
+#define INDIRECT_1(op,o)        indirect_1_sw(op,o)
+#define INDIRECT_1_DEF(op,o)    indirect_1_def_sw(op,o,defptr)
+#else
+#define C3X_OP
+#endif
+
 
 
 //**************************************************************************
 //  IMPLEMENTATION
 //**************************************************************************
 
-void tms320c3x_device::illegal(uint32_t op)
+C3X_OP void tms320c3x_device::illegal(uint32_t op)
 {
 	logerror("Illegal op @ %06X: %08X (tbl=%03X)\n", m_pc - 1, op, op >> 21);
 }
 
 
-void tms320c3x_device::unimplemented(uint32_t op)
+C3X_OP void tms320c3x_device::unimplemented(uint32_t op)
 {
 	if (trace_jumps) trace_dump(120);
 	if (!crashed) std::fprintf(stderr, "Unimplemented op @ %06X: %08X (tbl=%03X)\n", m_pc - 1, op, op >> 21);
@@ -372,13 +387,13 @@ void tms320c3x_device::double_to_dsp_with_flags(double val, tmsreg &result)
 
 // integer to floating point conversion
 #if USE_FP
-void tms320c3x_device::int2float(tmsreg &srcdst)
+C3X_OP void tms320c3x_device::int2float(tmsreg &srcdst)
 {
 	double val = srcdst.mantissa();
 	double_to_dsp_with_flags(val, srcdst);
 }
 #else
-void tms320c3x_device::int2float(tmsreg &srcdst)
+C3X_OP void tms320c3x_device::int2float(tmsreg &srcdst)
 {
 	uint32_t man = srcdst.mantissa();
 	int exp, cnt;
@@ -423,7 +438,7 @@ void tms320c3x_device::int2float(tmsreg &srcdst)
 
 // floating point to integer conversion
 #if USE_FP
-void tms320c3x_device::float2int(tmsreg &srcdst, int setflags)
+C3X_OP void tms320c3x_device::float2int(tmsreg &srcdst, int setflags)
 {
 	int32_t val;
 
@@ -442,7 +457,7 @@ void tms320c3x_device::float2int(tmsreg &srcdst, int setflags)
 	if (setflags) OR_NZ(val);
 }
 #else
-void tms320c3x_device::float2int(tmsreg &srcdst, bool setflags)
+C3X_OP void tms320c3x_device::float2int(tmsreg &srcdst, bool setflags)
 {
 	int32_t man = srcdst.mantissa();
 	int shift = 31 - srcdst.exponent();
@@ -511,13 +526,13 @@ void tms320c3x_device::negf(tmsreg &dst, tmsreg &src)
 
 // add two floating point values
 #if USE_FP
-void tms320c3x_device::addf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::addf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	double val = src1.as_double() + src2.as_double();
 	double_to_dsp_with_flags(val, dst);
 }
 #else
-void tms320c3x_device::addf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::addf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	int64_t man;
 	int64_t m1, m2;
@@ -629,13 +644,13 @@ void tms320c3x_device::addf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 
 // subtract two floating point values
 #if USE_FP
-void tms320c3x_device::subf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::subf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	double val = src1.as_double() - src2.as_double();
 	double_to_dsp_with_flags(val, dst);
 }
 #else
-void tms320c3x_device::subf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::subf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	int64_t man;
 	int64_t m1, m2;
@@ -744,13 +759,13 @@ void tms320c3x_device::subf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 
 // multiply two floating point values
 #if USE_FP
-void tms320c3x_device::mpyf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::mpyf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	double val = (double)src1.as_float() * (double)src2.as_float();
 	double_to_dsp_with_flags(val, dst);
 }
 #else
-void tms320c3x_device::mpyf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
+C3X_OP void tms320c3x_device::mpyf(tmsreg &dst, tmsreg &src1, tmsreg &src2)
 {
 	// reset over/underflow conditions
 	CLR_NZVUF();
@@ -887,33 +902,33 @@ void tms320c3x_device::norm(tmsreg &dst, tmsreg &src)
 
 // immediate displacement variants
 
-uint32_t tms320c3x_device::mod00_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod00_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + (uint8_t)op;
 }
 
-uint32_t tms320c3x_device::mod01_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod01_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - (uint8_t)op;
 }
 
-uint32_t tms320c3x_device::mod02_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod02_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) += (uint8_t)op;
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod03_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod03_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) -= (uint8_t)op;
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod04_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod04_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -921,7 +936,7 @@ uint32_t tms320c3x_device::mod04_d(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod05_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod05_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -929,7 +944,7 @@ uint32_t tms320c3x_device::mod05_d(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod06_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod06_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -940,7 +955,7 @@ uint32_t tms320c3x_device::mod06_d(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod07_d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod07_d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -954,43 +969,43 @@ uint32_t tms320c3x_device::mod07_d(uint32_t op, uint8_t ar)
 
 // immediate displacement variants (implied 1)
 
-uint32_t tms320c3x_device::mod00_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod00_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + 1;
 }
 
-uint32_t tms320c3x_device::mod01_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod01_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - 1;
 }
 
-uint32_t tms320c3x_device::mod02_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod02_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return ++IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod03_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod03_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return --IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod04_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod04_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg)++;
 }
 
-uint32_t tms320c3x_device::mod05_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod05_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg)--;
 }
 
-uint32_t tms320c3x_device::mod06_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod06_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1001,7 +1016,7 @@ uint32_t tms320c3x_device::mod06_1(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod07_1(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod07_1(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1015,33 +1030,33 @@ uint32_t tms320c3x_device::mod07_1(uint32_t op, uint8_t ar)
 
 // IR0 displacement variants
 
-uint32_t tms320c3x_device::mod08(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod08(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + IREG(TMR_IR0);
 }
 
-uint32_t tms320c3x_device::mod09(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod09(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - IREG(TMR_IR0);
 }
 
-uint32_t tms320c3x_device::mod0a(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0a(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) += IREG(TMR_IR0);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod0b(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0b(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) -= IREG(TMR_IR0);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod0c(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0c(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1049,7 +1064,7 @@ uint32_t tms320c3x_device::mod0c(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod0d(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0d(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1057,7 +1072,7 @@ uint32_t tms320c3x_device::mod0d(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod0e(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0e(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1068,7 +1083,7 @@ uint32_t tms320c3x_device::mod0e(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod0f(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod0f(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1082,33 +1097,33 @@ uint32_t tms320c3x_device::mod0f(uint32_t op, uint8_t ar)
 
 // IR1 displacement variants
 
-uint32_t tms320c3x_device::mod10(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod10(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + IREG(TMR_IR1);
 }
 
-uint32_t tms320c3x_device::mod11(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod11(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - IREG(TMR_IR1);
 }
 
-uint32_t tms320c3x_device::mod12(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod12(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) += IREG(TMR_IR1);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod13(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod13(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	IREG(reg) -= IREG(TMR_IR1);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod14(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod14(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1116,7 +1131,7 @@ uint32_t tms320c3x_device::mod14(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod15(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod15(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1124,7 +1139,7 @@ uint32_t tms320c3x_device::mod15(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod16(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod16(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1135,7 +1150,7 @@ uint32_t tms320c3x_device::mod16(uint32_t op, uint8_t ar)
 	return result;
 }
 
-uint32_t tms320c3x_device::mod17(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod17(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1149,19 +1164,19 @@ uint32_t tms320c3x_device::mod17(uint32_t op, uint8_t ar)
 
 // special variants
 
-uint32_t tms320c3x_device::mod18(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod18(uint32_t op, uint8_t ar)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod19(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::mod19(uint32_t op, uint8_t ar)
 {
 	unimplemented(op);
 	return 0;
 }
 
-uint32_t tms320c3x_device::modillegal(uint32_t op, uint8_t ar)
+C3X_OP uint32_t tms320c3x_device::modillegal(uint32_t op, uint8_t ar)
 {
 	illegal(op);
 	return 0;
@@ -1170,19 +1185,19 @@ uint32_t tms320c3x_device::modillegal(uint32_t op, uint8_t ar)
 
 // immediate displacement variants (implied 1)
 
-uint32_t tms320c3x_device::mod00_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod00_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + 1;
 }
 
-uint32_t tms320c3x_device::mod01_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod01_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - 1;
 }
 
-uint32_t tms320c3x_device::mod02_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod02_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) + 1;
@@ -1191,7 +1206,7 @@ uint32_t tms320c3x_device::mod02_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod03_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod03_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) - 1;
@@ -1200,7 +1215,7 @@ uint32_t tms320c3x_device::mod03_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod04_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod04_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) + 1;
@@ -1208,7 +1223,7 @@ uint32_t tms320c3x_device::mod04_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod05_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod05_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) - 1;
@@ -1216,7 +1231,7 @@ uint32_t tms320c3x_device::mod05_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod06_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod06_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1228,7 +1243,7 @@ uint32_t tms320c3x_device::mod06_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 	return result;
 }
 
-uint32_t tms320c3x_device::mod07_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod07_1_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1243,19 +1258,19 @@ uint32_t tms320c3x_device::mod07_1_def(uint32_t op, uint8_t ar, uint32_t *&defpt
 
 // IR0 displacement variants
 
-uint32_t tms320c3x_device::mod08_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod08_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + IREG(TMR_IR0);
 }
 
-uint32_t tms320c3x_device::mod09_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod09_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - IREG(TMR_IR0);
 }
 
-uint32_t tms320c3x_device::mod0a_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0a_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) + IREG(TMR_IR0);
@@ -1264,7 +1279,7 @@ uint32_t tms320c3x_device::mod0a_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod0b_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0b_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) - IREG(TMR_IR0);
@@ -1273,7 +1288,7 @@ uint32_t tms320c3x_device::mod0b_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod0c_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0c_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) + IREG(TMR_IR0);
@@ -1281,7 +1296,7 @@ uint32_t tms320c3x_device::mod0c_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod0d_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0d_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) - IREG(TMR_IR0);
@@ -1289,7 +1304,7 @@ uint32_t tms320c3x_device::mod0d_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod0e_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0e_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1301,7 +1316,7 @@ uint32_t tms320c3x_device::mod0e_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return result;
 }
 
-uint32_t tms320c3x_device::mod0f_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod0f_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1316,19 +1331,19 @@ uint32_t tms320c3x_device::mod0f_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 
 // IR1 displacement variants
 
-uint32_t tms320c3x_device::mod10_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod10_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) + IREG(TMR_IR1);
 }
 
-uint32_t tms320c3x_device::mod11_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod11_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg) - IREG(TMR_IR1);
 }
 
-uint32_t tms320c3x_device::mod12_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod12_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) + IREG(TMR_IR1);
@@ -1337,7 +1352,7 @@ uint32_t tms320c3x_device::mod12_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod13_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod13_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t defval = IREG(reg) - IREG(TMR_IR1);
@@ -1346,7 +1361,7 @@ uint32_t tms320c3x_device::mod13_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return defval;
 }
 
-uint32_t tms320c3x_device::mod14_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod14_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) + IREG(TMR_IR1);
@@ -1354,7 +1369,7 @@ uint32_t tms320c3x_device::mod14_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod15_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod15_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	*defptrptr = IREG(reg) - IREG(TMR_IR1);
@@ -1362,7 +1377,7 @@ uint32_t tms320c3x_device::mod15_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod16_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod16_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1374,7 +1389,7 @@ uint32_t tms320c3x_device::mod16_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return result;
 }
 
-uint32_t tms320c3x_device::mod17_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod17_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	uint32_t result = IREG(reg);
@@ -1386,19 +1401,19 @@ uint32_t tms320c3x_device::mod17_def(uint32_t op, uint8_t ar, uint32_t *&defptrp
 	return result;
 }
 
-uint32_t tms320c3x_device::mod18_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod18_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	int reg = TMR_AR0 + (ar & 7);
 	return IREG(reg);
 }
 
-uint32_t tms320c3x_device::mod19_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::mod19_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	unimplemented(op);
 	return 0;
 }
 
-uint32_t tms320c3x_device::modillegal_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
+C3X_OP uint32_t tms320c3x_device::modillegal_def(uint32_t op, uint8_t ar, uint32_t *&defptrptr)
 {
 	illegal(op);
 	return 0;
@@ -1437,14 +1452,14 @@ uint32_t tms320c3x_device::modillegal_def(uint32_t op, uint8_t ar, uint32_t *&de
 	OR_NZF(m_r[dreg]);                                                  \
 }
 
-void tms320c3x_device::absf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::absf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	int sreg = op & 7;
 	ABSF(dreg, sreg);
 }
 
-void tms320c3x_device::absf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::absf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -1452,7 +1467,7 @@ void tms320c3x_device::absf_dir(uint32_t op)
 	ABSF(dreg, TMR_TEMP1);
 }
 
-void tms320c3x_device::absf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::absf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -1460,7 +1475,7 @@ void tms320c3x_device::absf_ind(uint32_t op)
 	ABSF(dreg, TMR_TEMP1);
 }
 
-void tms320c3x_device::absf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::absf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -1487,28 +1502,28 @@ void tms320c3x_device::absf_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::absi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::absi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	ABSI(dreg, src);
 }
 
-void tms320c3x_device::absi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::absi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	ABSI(dreg, src);
 }
 
-void tms320c3x_device::absi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::absi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	ABSI(dreg, src);
 }
 
-void tms320c3x_device::absi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::absi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -1536,7 +1551,7 @@ void tms320c3x_device::absi_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::addc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::addc_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -1544,7 +1559,7 @@ void tms320c3x_device::addc_reg(uint32_t op)
 	ADDC(dreg, dst, src);
 }
 
-void tms320c3x_device::addc_dir(uint32_t op)
+C3X_OP void tms320c3x_device::addc_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -1552,7 +1567,7 @@ void tms320c3x_device::addc_dir(uint32_t op)
 	ADDC(dreg, dst, src);
 }
 
-void tms320c3x_device::addc_ind(uint32_t op)
+C3X_OP void tms320c3x_device::addc_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -1560,7 +1575,7 @@ void tms320c3x_device::addc_ind(uint32_t op)
 	ADDC(dreg, dst, src);
 }
 
-void tms320c3x_device::addc_imm(uint32_t op)
+C3X_OP void tms320c3x_device::addc_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -1570,13 +1585,13 @@ void tms320c3x_device::addc_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::addf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::addf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	addf(m_r[dreg], m_r[dreg], m_r[op & 7]);
 }
 
-void tms320c3x_device::addf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::addf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -1584,7 +1599,7 @@ void tms320c3x_device::addf_dir(uint32_t op)
 	addf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::addf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::addf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -1592,7 +1607,7 @@ void tms320c3x_device::addf_ind(uint32_t op)
 	addf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::addf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::addf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -1619,7 +1634,7 @@ void tms320c3x_device::addf_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::addi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::addi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -1627,7 +1642,7 @@ void tms320c3x_device::addi_reg(uint32_t op)
 	ADDI(dreg, dst, src);
 }
 
-void tms320c3x_device::addi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::addi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -1635,7 +1650,7 @@ void tms320c3x_device::addi_dir(uint32_t op)
 	ADDI(dreg, dst, src);
 }
 
-void tms320c3x_device::addi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::addi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -1643,7 +1658,7 @@ void tms320c3x_device::addi_ind(uint32_t op)
 	ADDI(dreg, dst, src);
 }
 
-void tms320c3x_device::addi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::addi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -1666,7 +1681,7 @@ void tms320c3x_device::addi_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::and_reg(uint32_t op)
+C3X_OP void tms320c3x_device::and_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -1674,7 +1689,7 @@ void tms320c3x_device::and_reg(uint32_t op)
 	AND(dreg, dst, src);
 }
 
-void tms320c3x_device::and_dir(uint32_t op)
+C3X_OP void tms320c3x_device::and_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -1682,7 +1697,7 @@ void tms320c3x_device::and_dir(uint32_t op)
 	AND(dreg, dst, src);
 }
 
-void tms320c3x_device::and_ind(uint32_t op)
+C3X_OP void tms320c3x_device::and_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -1690,7 +1705,7 @@ void tms320c3x_device::and_ind(uint32_t op)
 	AND(dreg, dst, src);
 }
 
-void tms320c3x_device::and_imm(uint32_t op)
+C3X_OP void tms320c3x_device::and_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -1713,7 +1728,7 @@ void tms320c3x_device::and_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::andn_reg(uint32_t op)
+C3X_OP void tms320c3x_device::andn_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -1721,7 +1736,7 @@ void tms320c3x_device::andn_reg(uint32_t op)
 	ANDN(dreg, dst, src);
 }
 
-void tms320c3x_device::andn_dir(uint32_t op)
+C3X_OP void tms320c3x_device::andn_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -1729,7 +1744,7 @@ void tms320c3x_device::andn_dir(uint32_t op)
 	ANDN(dreg, dst, src);
 }
 
-void tms320c3x_device::andn_ind(uint32_t op)
+C3X_OP void tms320c3x_device::andn_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -1737,7 +1752,7 @@ void tms320c3x_device::andn_ind(uint32_t op)
 	ANDN(dreg, dst, src);
 }
 
-void tms320c3x_device::andn_imm(uint32_t op)
+C3X_OP void tms320c3x_device::andn_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -1787,7 +1802,7 @@ void tms320c3x_device::andn_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::ash_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ash_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = IREG(op & 31);
@@ -1795,7 +1810,7 @@ void tms320c3x_device::ash_reg(uint32_t op)
 	ASH(dreg, src, count);
 }
 
-void tms320c3x_device::ash_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ash_dir(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = RMEM(DIRECT(op));
@@ -1803,7 +1818,7 @@ void tms320c3x_device::ash_dir(uint32_t op)
 	ASH(dreg, src, count);
 }
 
-void tms320c3x_device::ash_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ash_ind(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = RMEM(INDIRECT_D(op, op >> 8));
@@ -1811,7 +1826,7 @@ void tms320c3x_device::ash_ind(uint32_t op)
 	ASH(dreg, src, count);
 }
 
-void tms320c3x_device::ash_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ash_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = op;
@@ -1821,13 +1836,13 @@ void tms320c3x_device::ash_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::cmpf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	subf(m_r[TMR_TEMP2], m_r[dreg], m_r[op & 7]);
 }
 
-void tms320c3x_device::cmpf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -1835,7 +1850,7 @@ void tms320c3x_device::cmpf_dir(uint32_t op)
 	subf(m_r[TMR_TEMP2], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::cmpf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -1843,7 +1858,7 @@ void tms320c3x_device::cmpf_ind(uint32_t op)
 	subf(m_r[TMR_TEMP2], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::cmpf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -1861,28 +1876,28 @@ void tms320c3x_device::cmpf_imm(uint32_t op)
 	OR_NZ(_res);                                                    \
 }
 
-void tms320c3x_device::cmpi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	uint32_t dst = IREG((op >> 16) & 31);
 	CMPI(dst, src);
 }
 
-void tms320c3x_device::cmpi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	uint32_t dst = IREG((op >> 16) & 31);
 	CMPI(dst, src);
 }
 
-void tms320c3x_device::cmpi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	uint32_t dst = IREG((op >> 16) & 31);
 	CMPI(dst, src);
 }
 
-void tms320c3x_device::cmpi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	uint32_t dst = IREG((op >> 16) & 31);
@@ -1891,7 +1906,7 @@ void tms320c3x_device::cmpi_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::fix_reg(uint32_t op)
+C3X_OP void tms320c3x_device::fix_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	m_r[TMR_TEMP1] = m_r[op & 7];
@@ -1899,7 +1914,7 @@ void tms320c3x_device::fix_reg(uint32_t op)
 	m_r[dreg].set_mantissa(m_r[TMR_TEMP1].mantissa());
 }
 
-void tms320c3x_device::fix_dir(uint32_t op)
+C3X_OP void tms320c3x_device::fix_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -1908,7 +1923,7 @@ void tms320c3x_device::fix_dir(uint32_t op)
 	m_r[dreg].set_mantissa(m_r[TMR_TEMP1].mantissa());
 }
 
-void tms320c3x_device::fix_ind(uint32_t op)
+C3X_OP void tms320c3x_device::fix_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -1917,7 +1932,7 @@ void tms320c3x_device::fix_ind(uint32_t op)
 	m_r[dreg].set_mantissa(m_r[TMR_TEMP1].mantissa());
 }
 
-void tms320c3x_device::fix_imm(uint32_t op)
+C3X_OP void tms320c3x_device::fix_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	SHORT2FP(TMR_TEMP1, op);
@@ -1933,28 +1948,28 @@ void tms320c3x_device::fix_imm(uint32_t op)
 	int2float(m_r[dreg]);                                   \
 }
 
-void tms320c3x_device::float_reg(uint32_t op)
+C3X_OP void tms320c3x_device::float_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 7;
 	FLOAT(dreg, src);
 }
 
-void tms320c3x_device::float_dir(uint32_t op)
+C3X_OP void tms320c3x_device::float_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
 	FLOAT(dreg, src);
 }
 
-void tms320c3x_device::float_ind(uint32_t op)
+C3X_OP void tms320c3x_device::float_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
 	FLOAT(dreg, src);
 }
 
-void tms320c3x_device::float_imm(uint32_t op)
+C3X_OP void tms320c3x_device::float_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 7;
@@ -1963,7 +1978,7 @@ void tms320c3x_device::float_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::idle(uint32_t op)
+C3X_OP void tms320c3x_device::idle(uint32_t op)
 {
 	m_is_idling = true;
 	IREG(TMR_ST) |= GIEFLAG;
@@ -1974,7 +1989,7 @@ void tms320c3x_device::idle(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::lde_reg(uint32_t op)
+C3X_OP void tms320c3x_device::lde_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	m_r[dreg].set_exponent(m_r[op & 7].exponent());
@@ -1982,7 +1997,7 @@ void tms320c3x_device::lde_reg(uint32_t op)
 		m_r[dreg].set_mantissa(0);
 }
 
-void tms320c3x_device::lde_dir(uint32_t op)
+C3X_OP void tms320c3x_device::lde_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -1992,7 +2007,7 @@ void tms320c3x_device::lde_dir(uint32_t op)
 		m_r[dreg].set_mantissa(0);
 }
 
-void tms320c3x_device::lde_ind(uint32_t op)
+C3X_OP void tms320c3x_device::lde_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2002,7 +2017,7 @@ void tms320c3x_device::lde_ind(uint32_t op)
 		m_r[dreg].set_mantissa(0);
 }
 
-void tms320c3x_device::lde_imm(uint32_t op)
+C3X_OP void tms320c3x_device::lde_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2013,7 +2028,7 @@ void tms320c3x_device::lde_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	m_r[dreg] = m_r[op & 7];
@@ -2021,7 +2036,7 @@ void tms320c3x_device::ldf_reg(uint32_t op)
 	OR_NZF(m_r[dreg]);
 }
 
-void tms320c3x_device::ldf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -2030,7 +2045,7 @@ void tms320c3x_device::ldf_dir(uint32_t op)
 	OR_NZF(m_r[dreg]);
 }
 
-void tms320c3x_device::ldf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2039,7 +2054,7 @@ void tms320c3x_device::ldf_ind(uint32_t op)
 	OR_NZF(m_r[dreg]);
 }
 
-void tms320c3x_device::ldf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(dreg, op);
@@ -2066,28 +2081,28 @@ void tms320c3x_device::ldfi_ind(uint32_t op) { unimplemented(op); }
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::ldi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	LDI(dreg, src);
 }
 
-void tms320c3x_device::ldi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	LDI(dreg, src);
 }
 
-void tms320c3x_device::ldi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	LDI(dreg, src);
 }
 
-void tms320c3x_device::ldi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2101,27 +2116,27 @@ void tms320c3x_device::ldii_ind(uint32_t op) { unimplemented(op); }
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldm_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldm_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	m_r[dreg].set_mantissa(m_r[op & 7].mantissa());
 }
 
-void tms320c3x_device::ldm_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldm_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
 	m_r[dreg].set_mantissa(res);
 }
 
-void tms320c3x_device::ldm_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldm_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
 	m_r[dreg].set_mantissa(res);
 }
 
-void tms320c3x_device::ldm_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldm_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2168,7 +2183,7 @@ void tms320c3x_device::ldm_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::lsh_reg(uint32_t op)
+C3X_OP void tms320c3x_device::lsh_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = IREG(op & 31);
@@ -2176,7 +2191,7 @@ void tms320c3x_device::lsh_reg(uint32_t op)
 	LSH(dreg, src, count);
 }
 
-void tms320c3x_device::lsh_dir(uint32_t op)
+C3X_OP void tms320c3x_device::lsh_dir(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = RMEM(DIRECT(op));
@@ -2184,7 +2199,7 @@ void tms320c3x_device::lsh_dir(uint32_t op)
 	LSH(dreg, src, count);
 }
 
-void tms320c3x_device::lsh_ind(uint32_t op)
+C3X_OP void tms320c3x_device::lsh_ind(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = RMEM(INDIRECT_D(op, op >> 8));
@@ -2192,7 +2207,7 @@ void tms320c3x_device::lsh_ind(uint32_t op)
 	LSH(dreg, src, count);
 }
 
-void tms320c3x_device::lsh_imm(uint32_t op)
+C3X_OP void tms320c3x_device::lsh_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	int count = op;
@@ -2202,13 +2217,13 @@ void tms320c3x_device::lsh_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpyf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	mpyf(m_r[dreg], m_r[dreg], m_r[op & 31]);
 }
 
-void tms320c3x_device::mpyf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2216,7 +2231,7 @@ void tms320c3x_device::mpyf_dir(uint32_t op)
 	mpyf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::mpyf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2224,7 +2239,7 @@ void tms320c3x_device::mpyf_ind(uint32_t op)
 	mpyf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::mpyf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2251,7 +2266,7 @@ void tms320c3x_device::mpyf_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::mpyi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -2259,7 +2274,7 @@ void tms320c3x_device::mpyi_reg(uint32_t op)
 	MPYI(dreg, dst, src);
 }
 
-void tms320c3x_device::mpyi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2267,7 +2282,7 @@ void tms320c3x_device::mpyi_dir(uint32_t op)
 	MPYI(dreg, dst, src);
 }
 
-void tms320c3x_device::mpyi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2275,7 +2290,7 @@ void tms320c3x_device::mpyi_ind(uint32_t op)
 	MPYI(dreg, dst, src);
 }
 
-void tms320c3x_device::mpyi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2304,28 +2319,28 @@ void tms320c3x_device::mpyi_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::negb_reg(uint32_t op)
+C3X_OP void tms320c3x_device::negb_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	NEGB(dreg, src);
 }
 
-void tms320c3x_device::negb_dir(uint32_t op)
+C3X_OP void tms320c3x_device::negb_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	NEGB(dreg, src);
 }
 
-void tms320c3x_device::negb_ind(uint32_t op)
+C3X_OP void tms320c3x_device::negb_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	NEGB(dreg, src);
 }
 
-void tms320c3x_device::negb_imm(uint32_t op)
+C3X_OP void tms320c3x_device::negb_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2334,13 +2349,13 @@ void tms320c3x_device::negb_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::negf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::negf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	negf(m_r[dreg], m_r[op & 7]);
 }
 
-void tms320c3x_device::negf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::negf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -2348,7 +2363,7 @@ void tms320c3x_device::negf_dir(uint32_t op)
 	negf(m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::negf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::negf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2356,7 +2371,7 @@ void tms320c3x_device::negf_ind(uint32_t op)
 	negf(m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::negf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::negf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2383,28 +2398,28 @@ void tms320c3x_device::negf_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::negi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::negi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	NEGI(dreg, src);
 }
 
-void tms320c3x_device::negi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::negi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	NEGI(dreg, src);
 }
 
-void tms320c3x_device::negi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::negi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	NEGI(dreg, src);
 }
 
-void tms320c3x_device::negi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::negi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2413,24 +2428,24 @@ void tms320c3x_device::negi_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::nop_reg(uint32_t op)
+C3X_OP void tms320c3x_device::nop_reg(uint32_t op)
 {
 }
 
-void tms320c3x_device::nop_ind(uint32_t op)
+C3X_OP void tms320c3x_device::nop_ind(uint32_t op)
 {
 	RMEM(INDIRECT_D(op, op >> 8));
 }
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::norm_reg(uint32_t op)
+C3X_OP void tms320c3x_device::norm_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	norm(m_r[dreg], m_r[op & 7]);
 }
 
-void tms320c3x_device::norm_dir(uint32_t op)
+C3X_OP void tms320c3x_device::norm_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -2438,7 +2453,7 @@ void tms320c3x_device::norm_dir(uint32_t op)
 	norm(m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::norm_ind(uint32_t op)
+C3X_OP void tms320c3x_device::norm_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2446,7 +2461,7 @@ void tms320c3x_device::norm_ind(uint32_t op)
 	norm(m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::norm_imm(uint32_t op)
+C3X_OP void tms320c3x_device::norm_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2468,28 +2483,28 @@ void tms320c3x_device::norm_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::not_reg(uint32_t op)
+C3X_OP void tms320c3x_device::not_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	NOT(dreg, src);
 }
 
-void tms320c3x_device::not_dir(uint32_t op)
+C3X_OP void tms320c3x_device::not_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	NOT(dreg, src);
 }
 
-void tms320c3x_device::not_ind(uint32_t op)
+C3X_OP void tms320c3x_device::not_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	NOT(dreg, src);
 }
 
-void tms320c3x_device::not_imm(uint32_t op)
+C3X_OP void tms320c3x_device::not_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2498,7 +2513,7 @@ void tms320c3x_device::not_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::pop(uint32_t op)
+C3X_OP void tms320c3x_device::pop(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	uint32_t val = RMEM(IREG(TMR_SP)--);
@@ -2512,7 +2527,7 @@ void tms320c3x_device::pop(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::popf(uint32_t op)
+C3X_OP void tms320c3x_device::popf(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	uint32_t val = RMEM(IREG(TMR_SP)--);
@@ -2521,12 +2536,12 @@ void tms320c3x_device::popf(uint32_t op)
 	OR_NZF(m_r[dreg]);
 }
 
-void tms320c3x_device::push(uint32_t op)
+C3X_OP void tms320c3x_device::push(uint32_t op)
 {
 	WMEM(++IREG(TMR_SP), IREG((op >> 16) & 31));
 }
 
-void tms320c3x_device::pushf(uint32_t op)
+C3X_OP void tms320c3x_device::pushf(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	WMEM(++IREG(TMR_SP), FP2LONG(dreg));
@@ -2547,7 +2562,7 @@ void tms320c3x_device::pushf(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::or_reg(uint32_t op)
+C3X_OP void tms320c3x_device::or_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -2555,7 +2570,7 @@ void tms320c3x_device::or_reg(uint32_t op)
 	OR(dreg, dst, src);
 }
 
-void tms320c3x_device::or_dir(uint32_t op)
+C3X_OP void tms320c3x_device::or_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2563,7 +2578,7 @@ void tms320c3x_device::or_dir(uint32_t op)
 	OR(dreg, dst, src);
 }
 
-void tms320c3x_device::or_ind(uint32_t op)
+C3X_OP void tms320c3x_device::or_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2571,7 +2586,7 @@ void tms320c3x_device::or_ind(uint32_t op)
 	OR(dreg, dst, src);
 }
 
-void tms320c3x_device::or_imm(uint32_t op)
+C3X_OP void tms320c3x_device::or_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2581,7 +2596,7 @@ void tms320c3x_device::or_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::maxspeed(uint32_t op)
+C3X_OP void tms320c3x_device::maxspeed(uint32_t op)
 {
 	// 0x10800000 MAXSPEED
 	// 0x10800001 LOPOWER
@@ -2612,7 +2627,7 @@ void tms320c3x_device::maxspeed(uint32_t op)
 	}                                                               \
 }
 
-void tms320c3x_device::rnd_reg(uint32_t op)
+C3X_OP void tms320c3x_device::rnd_reg(uint32_t op)
 {
 	int sreg = op & 7;
 	int dreg = (op >> 16) & 7;
@@ -2620,7 +2635,7 @@ void tms320c3x_device::rnd_reg(uint32_t op)
 	RND(dreg);
 }
 
-void tms320c3x_device::rnd_dir(uint32_t op)
+C3X_OP void tms320c3x_device::rnd_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -2628,7 +2643,7 @@ void tms320c3x_device::rnd_dir(uint32_t op)
 	RND(dreg);
 }
 
-void tms320c3x_device::rnd_ind(uint32_t op)
+C3X_OP void tms320c3x_device::rnd_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2636,7 +2651,7 @@ void tms320c3x_device::rnd_ind(uint32_t op)
 	RND(dreg);
 }
 
-void tms320c3x_device::rnd_imm(uint32_t op)
+C3X_OP void tms320c3x_device::rnd_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(dreg, op);
@@ -2645,7 +2660,7 @@ void tms320c3x_device::rnd_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::rol(uint32_t op)
+C3X_OP void tms320c3x_device::rol(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	uint32_t res = IREG(dreg);
@@ -2662,7 +2677,7 @@ void tms320c3x_device::rol(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::rolc(uint32_t op)
+C3X_OP void tms320c3x_device::rolc(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	uint32_t res = IREG(dreg);
@@ -2679,7 +2694,7 @@ void tms320c3x_device::rolc(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::ror(uint32_t op)
+C3X_OP void tms320c3x_device::ror(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	uint32_t res = IREG(dreg);
@@ -2696,7 +2711,7 @@ void tms320c3x_device::ror(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::rorc(uint32_t op)
+C3X_OP void tms320c3x_device::rorc(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	uint32_t res = IREG(dreg);
@@ -2715,7 +2730,7 @@ void tms320c3x_device::rorc(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::rpts_reg(uint32_t op)
+C3X_OP void tms320c3x_device::rpts_reg(uint32_t op)
 {
 	IREG(TMR_RC) = IREG(op & 31);
 	IREG(TMR_RS) = m_pc;
@@ -2725,7 +2740,7 @@ void tms320c3x_device::rpts_reg(uint32_t op)
 	m_delayed = true;
 }
 
-void tms320c3x_device::rpts_dir(uint32_t op)
+C3X_OP void tms320c3x_device::rpts_dir(uint32_t op)
 {
 	IREG(TMR_RC) = RMEM(DIRECT(op));
 	IREG(TMR_RS) = m_pc;
@@ -2735,7 +2750,7 @@ void tms320c3x_device::rpts_dir(uint32_t op)
 	m_delayed = true;
 }
 
-void tms320c3x_device::rpts_ind(uint32_t op)
+C3X_OP void tms320c3x_device::rpts_ind(uint32_t op)
 {
 	IREG(TMR_RC) = RMEM(INDIRECT_D(op, op >> 8));
 	IREG(TMR_RS) = m_pc;
@@ -2745,7 +2760,7 @@ void tms320c3x_device::rpts_ind(uint32_t op)
 	m_delayed = true;
 }
 
-void tms320c3x_device::rpts_imm(uint32_t op)
+C3X_OP void tms320c3x_device::rpts_imm(uint32_t op)
 {
 	IREG(TMR_RC) = (uint16_t)op;
 	IREG(TMR_RS) = m_pc;
@@ -2757,12 +2772,12 @@ void tms320c3x_device::rpts_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::stf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::stf_dir(uint32_t op)
 {
 	WMEM(DIRECT(op), FP2LONG((op >> 16) & 7));
 }
 
-void tms320c3x_device::stf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::stf_ind(uint32_t op)
 {
 	WMEM(INDIRECT_D(op, op >> 8), FP2LONG((op >> 16) & 7));
 }
@@ -2774,12 +2789,12 @@ void tms320c3x_device::stfi_ind(uint32_t op) { unimplemented(op); }
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::sti_dir(uint32_t op)
+C3X_OP void tms320c3x_device::sti_dir(uint32_t op)
 {
 	WMEM(DIRECT(op), IREG((op >> 16) & 31));
 }
 
-void tms320c3x_device::sti_ind(uint32_t op)
+C3X_OP void tms320c3x_device::sti_ind(uint32_t op)
 {
 	WMEM(INDIRECT_D(op, op >> 8), IREG((op >> 16) & 31));
 }
@@ -2814,7 +2829,7 @@ void tms320c3x_device::sigi(uint32_t op) { unimplemented(op); }
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::subb_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subb_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -2822,7 +2837,7 @@ void tms320c3x_device::subb_reg(uint32_t op)
 	SUBB(dreg, dst, src);
 }
 
-void tms320c3x_device::subb_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subb_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2830,7 +2845,7 @@ void tms320c3x_device::subb_dir(uint32_t op)
 	SUBB(dreg, dst, src);
 }
 
-void tms320c3x_device::subb_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subb_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2838,7 +2853,7 @@ void tms320c3x_device::subb_ind(uint32_t op)
 	SUBB(dreg, dst, src);
 }
 
-void tms320c3x_device::subb_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subb_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2859,28 +2874,28 @@ void tms320c3x_device::subb_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::subc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subc_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
 	SUBC(dreg, src);
 }
 
-void tms320c3x_device::subc_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subc_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
 	SUBC(dreg, src);
 }
 
-void tms320c3x_device::subc_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subc_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
 	SUBC(dreg, src);
 }
 
-void tms320c3x_device::subc_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subc_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2889,13 +2904,13 @@ void tms320c3x_device::subc_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	subf(m_r[dreg], m_r[dreg], m_r[op & 7]);
 }
 
-void tms320c3x_device::subf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -2903,7 +2918,7 @@ void tms320c3x_device::subf_dir(uint32_t op)
 	subf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::subf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -2911,7 +2926,7 @@ void tms320c3x_device::subf_ind(uint32_t op)
 	subf(m_r[dreg], m_r[dreg], m_r[TMR_TEMP1]);
 }
 
-void tms320c3x_device::subf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -2938,7 +2953,7 @@ void tms320c3x_device::subf_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::subi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subi_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -2946,7 +2961,7 @@ void tms320c3x_device::subi_reg(uint32_t op)
 	SUBI(dreg, dst, src);
 }
 
-void tms320c3x_device::subi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subi_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2954,7 +2969,7 @@ void tms320c3x_device::subi_dir(uint32_t op)
 	SUBI(dreg, dst, src);
 }
 
-void tms320c3x_device::subi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subi_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2962,7 +2977,7 @@ void tms320c3x_device::subi_ind(uint32_t op)
 	SUBI(dreg, dst, src);
 }
 
-void tms320c3x_device::subi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subi_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -2972,7 +2987,7 @@ void tms320c3x_device::subi_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subrb_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subrb_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -2980,7 +2995,7 @@ void tms320c3x_device::subrb_reg(uint32_t op)
 	SUBB(dreg, src, dst);
 }
 
-void tms320c3x_device::subrb_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subrb_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -2988,7 +3003,7 @@ void tms320c3x_device::subrb_dir(uint32_t op)
 	SUBB(dreg, src, dst);
 }
 
-void tms320c3x_device::subrb_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subrb_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -2996,7 +3011,7 @@ void tms320c3x_device::subrb_ind(uint32_t op)
 	SUBB(dreg, src, dst);
 }
 
-void tms320c3x_device::subrb_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subrb_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -3006,13 +3021,13 @@ void tms320c3x_device::subrb_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subrf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subrf_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	subf(m_r[dreg], m_r[op & 7], m_r[dreg]);
 }
 
-void tms320c3x_device::subrf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subrf_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
@@ -3020,7 +3035,7 @@ void tms320c3x_device::subrf_dir(uint32_t op)
 	subf(m_r[dreg], m_r[TMR_TEMP1], m_r[dreg]);
 }
 
-void tms320c3x_device::subrf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subrf_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
@@ -3028,7 +3043,7 @@ void tms320c3x_device::subrf_ind(uint32_t op)
 	subf(m_r[dreg], m_r[TMR_TEMP1], m_r[dreg]);
 }
 
-void tms320c3x_device::subrf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subrf_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(TMR_TEMP1, op);
@@ -3037,7 +3052,7 @@ void tms320c3x_device::subrf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subri_reg(uint32_t op)
+C3X_OP void tms320c3x_device::subri_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -3045,7 +3060,7 @@ void tms320c3x_device::subri_reg(uint32_t op)
 	SUBI(dreg, src, dst);
 }
 
-void tms320c3x_device::subri_dir(uint32_t op)
+C3X_OP void tms320c3x_device::subri_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -3053,7 +3068,7 @@ void tms320c3x_device::subri_dir(uint32_t op)
 	SUBI(dreg, src, dst);
 }
 
-void tms320c3x_device::subri_ind(uint32_t op)
+C3X_OP void tms320c3x_device::subri_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -3061,7 +3076,7 @@ void tms320c3x_device::subri_ind(uint32_t op)
 	SUBI(dreg, src, dst);
 }
 
-void tms320c3x_device::subri_imm(uint32_t op)
+C3X_OP void tms320c3x_device::subri_imm(uint32_t op)
 {
 	uint32_t src = (int16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -3078,28 +3093,28 @@ void tms320c3x_device::subri_imm(uint32_t op)
 	OR_NZ(_res);                                                    \
 }
 
-void tms320c3x_device::tstb_reg(uint32_t op)
+C3X_OP void tms320c3x_device::tstb_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	uint32_t dst = IREG((op >> 16) & 31);
 	TSTB(dst, src);
 }
 
-void tms320c3x_device::tstb_dir(uint32_t op)
+C3X_OP void tms320c3x_device::tstb_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	uint32_t dst = IREG((op >> 16) & 31);
 	TSTB(dst, src);
 }
 
-void tms320c3x_device::tstb_ind(uint32_t op)
+C3X_OP void tms320c3x_device::tstb_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	uint32_t dst = IREG((op >> 16) & 31);
 	TSTB(dst, src);
 }
 
-void tms320c3x_device::tstb_imm(uint32_t op)
+C3X_OP void tms320c3x_device::tstb_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	uint32_t dst = IREG((op >> 16) & 31);
@@ -3121,7 +3136,7 @@ void tms320c3x_device::tstb_imm(uint32_t op)
 		update_special(dreg);                                       \
 }
 
-void tms320c3x_device::xor_reg(uint32_t op)
+C3X_OP void tms320c3x_device::xor_reg(uint32_t op)
 {
 	uint32_t src = IREG(op & 31);
 	int dreg = (op >> 16) & 31;
@@ -3129,7 +3144,7 @@ void tms320c3x_device::xor_reg(uint32_t op)
 	XOR(dreg, dst, src);
 }
 
-void tms320c3x_device::xor_dir(uint32_t op)
+C3X_OP void tms320c3x_device::xor_dir(uint32_t op)
 {
 	uint32_t src = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 31;
@@ -3137,7 +3152,7 @@ void tms320c3x_device::xor_dir(uint32_t op)
 	XOR(dreg, dst, src);
 }
 
-void tms320c3x_device::xor_ind(uint32_t op)
+C3X_OP void tms320c3x_device::xor_ind(uint32_t op)
 {
 	uint32_t src = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 31;
@@ -3145,7 +3160,7 @@ void tms320c3x_device::xor_ind(uint32_t op)
 	XOR(dreg, dst, src);
 }
 
-void tms320c3x_device::xor_imm(uint32_t op)
+C3X_OP void tms320c3x_device::xor_imm(uint32_t op)
 {
 	uint32_t src = (uint16_t)op;
 	int dreg = (op >> 16) & 31;
@@ -3155,13 +3170,13 @@ void tms320c3x_device::xor_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::iack_dir(uint32_t op)
+C3X_OP void tms320c3x_device::iack_dir(uint32_t op)
 {
 	offs_t addr = DIRECT(op);
 	RMEM(addr);
 }
 
-void tms320c3x_device::iack_ind(uint32_t op)
+C3X_OP void tms320c3x_device::iack_ind(uint32_t op)
 {
 	offs_t addr = INDIRECT_D(op, op >> 8);
 	RMEM(addr);
@@ -3169,7 +3184,7 @@ void tms320c3x_device::iack_ind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::addc3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::addc3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3177,7 +3192,7 @@ void tms320c3x_device::addc3_regreg(uint32_t op)
 	ADDC(dreg, src1, src2);
 }
 
-void tms320c3x_device::addc3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::addc3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3185,7 +3200,7 @@ void tms320c3x_device::addc3_indreg(uint32_t op)
 	ADDC(dreg, src1, src2);
 }
 
-void tms320c3x_device::addc3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::addc3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3193,7 +3208,7 @@ void tms320c3x_device::addc3_regind(uint32_t op)
 	ADDC(dreg, src1, src2);
 }
 
-void tms320c3x_device::addc3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::addc3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3205,7 +3220,7 @@ void tms320c3x_device::addc3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::addf3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::addf3_regreg(uint32_t op)
 {
 	int sreg1 = (op >> 8) & 7;
 	int sreg2 = op & 7;
@@ -3213,7 +3228,7 @@ void tms320c3x_device::addf3_regreg(uint32_t op)
 	addf(m_r[dreg], m_r[sreg1], m_r[sreg2]);
 }
 
-void tms320c3x_device::addf3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::addf3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	int sreg2 = op & 7;
@@ -3222,7 +3237,7 @@ void tms320c3x_device::addf3_indreg(uint32_t op)
 	addf(m_r[dreg], m_r[TMR_TEMP1], m_r[sreg2]);
 }
 
-void tms320c3x_device::addf3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::addf3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	int sreg1 = (op >> 8) & 7;
@@ -3231,7 +3246,7 @@ void tms320c3x_device::addf3_regind(uint32_t op)
 	addf(m_r[dreg], m_r[sreg1], m_r[TMR_TEMP2]);
 }
 
-void tms320c3x_device::addf3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::addf3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3245,7 +3260,7 @@ void tms320c3x_device::addf3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::addi3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::addi3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3253,7 +3268,7 @@ void tms320c3x_device::addi3_regreg(uint32_t op)
 	ADDI(dreg, src1, src2);
 }
 
-void tms320c3x_device::addi3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::addi3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3261,7 +3276,7 @@ void tms320c3x_device::addi3_indreg(uint32_t op)
 	ADDI(dreg, src1, src2);
 }
 
-void tms320c3x_device::addi3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::addi3_regind(uint32_t op)
 {
 	// Radikal Bikers confirms via ADDI3 AR3,*AR3++(1),R2 / SUB $0001,R2 sequence
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
@@ -3270,7 +3285,7 @@ void tms320c3x_device::addi3_regind(uint32_t op)
 	ADDI(dreg, src1, src2);
 }
 
-void tms320c3x_device::addi3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::addi3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3282,7 +3297,7 @@ void tms320c3x_device::addi3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::and3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::and3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3290,7 +3305,7 @@ void tms320c3x_device::and3_regreg(uint32_t op)
 	AND(dreg, src1, src2);
 }
 
-void tms320c3x_device::and3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::and3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3298,7 +3313,7 @@ void tms320c3x_device::and3_indreg(uint32_t op)
 	AND(dreg, src1, src2);
 }
 
-void tms320c3x_device::and3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::and3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3306,7 +3321,7 @@ void tms320c3x_device::and3_regind(uint32_t op)
 	AND(dreg, src1, src2);
 }
 
-void tms320c3x_device::and3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::and3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3318,7 +3333,7 @@ void tms320c3x_device::and3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::andn3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::andn3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3326,7 +3341,7 @@ void tms320c3x_device::andn3_regreg(uint32_t op)
 	ANDN(dreg, src1, src2);
 }
 
-void tms320c3x_device::andn3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::andn3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3334,7 +3349,7 @@ void tms320c3x_device::andn3_indreg(uint32_t op)
 	ANDN(dreg, src1, src2);
 }
 
-void tms320c3x_device::andn3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::andn3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3342,7 +3357,7 @@ void tms320c3x_device::andn3_regind(uint32_t op)
 	ANDN(dreg, src1, src2);
 }
 
-void tms320c3x_device::andn3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::andn3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3354,7 +3369,7 @@ void tms320c3x_device::andn3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ash3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::ash3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3362,7 +3377,7 @@ void tms320c3x_device::ash3_regreg(uint32_t op)
 	ASH(dreg, src1, src2);
 }
 
-void tms320c3x_device::ash3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::ash3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3370,7 +3385,7 @@ void tms320c3x_device::ash3_indreg(uint32_t op)
 	ASH(dreg, src1, src2);
 }
 
-void tms320c3x_device::ash3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::ash3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3378,7 +3393,7 @@ void tms320c3x_device::ash3_regind(uint32_t op)
 	ASH(dreg, src1, src2);
 }
 
-void tms320c3x_device::ash3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::ash3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3390,14 +3405,14 @@ void tms320c3x_device::ash3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::cmpf3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf3_regreg(uint32_t op)
 {
 	int sreg1 = (op >> 8) & 7;
 	int sreg2 = op & 7;
 	subf(m_r[TMR_TEMP1], m_r[sreg1], m_r[sreg2]);
 }
 
-void tms320c3x_device::cmpf3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	int sreg2 = op & 7;
@@ -3405,7 +3420,7 @@ void tms320c3x_device::cmpf3_indreg(uint32_t op)
 	subf(m_r[TMR_TEMP1], m_r[TMR_TEMP1], m_r[sreg2]);
 }
 
-void tms320c3x_device::cmpf3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	int sreg1 = (op >> 8) & 7;
@@ -3413,7 +3428,7 @@ void tms320c3x_device::cmpf3_regind(uint32_t op)
 	subf(m_r[TMR_TEMP1], m_r[sreg1], m_r[TMR_TEMP2]);
 }
 
-void tms320c3x_device::cmpf3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpf3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3426,28 +3441,28 @@ void tms320c3x_device::cmpf3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::cmpi3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
 	CMPI(src1, src2);
 }
 
-void tms320c3x_device::cmpi3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
 	CMPI(src1, src2);
 }
 
-void tms320c3x_device::cmpi3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
 	CMPI(src1, src2);
 }
 
-void tms320c3x_device::cmpi3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::cmpi3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3458,7 +3473,7 @@ void tms320c3x_device::cmpi3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::lsh3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::lsh3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3466,7 +3481,7 @@ void tms320c3x_device::lsh3_regreg(uint32_t op)
 	LSH(dreg, src1, src2);
 }
 
-void tms320c3x_device::lsh3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::lsh3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3474,7 +3489,7 @@ void tms320c3x_device::lsh3_indreg(uint32_t op)
 	LSH(dreg, src1, src2);
 }
 
-void tms320c3x_device::lsh3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::lsh3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3482,7 +3497,7 @@ void tms320c3x_device::lsh3_regind(uint32_t op)
 	LSH(dreg, src1, src2);
 }
 
-void tms320c3x_device::lsh3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::lsh3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3494,7 +3509,7 @@ void tms320c3x_device::lsh3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpyf3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf3_regreg(uint32_t op)
 {
 	int sreg1 = (op >> 8) & 7;
 	int sreg2 = op & 7;
@@ -3502,7 +3517,7 @@ void tms320c3x_device::mpyf3_regreg(uint32_t op)
 	mpyf(m_r[dreg], m_r[sreg1], m_r[sreg2]);
 }
 
-void tms320c3x_device::mpyf3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	int sreg2 = op & 7;
@@ -3511,7 +3526,7 @@ void tms320c3x_device::mpyf3_indreg(uint32_t op)
 	mpyf(m_r[dreg], m_r[TMR_TEMP1], m_r[sreg2]);
 }
 
-void tms320c3x_device::mpyf3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	int sreg1 = (op >> 8) & 7;
@@ -3520,7 +3535,7 @@ void tms320c3x_device::mpyf3_regind(uint32_t op)
 	mpyf(m_r[dreg], m_r[sreg1], m_r[TMR_TEMP2]);
 }
 
-void tms320c3x_device::mpyf3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3534,7 +3549,7 @@ void tms320c3x_device::mpyf3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpyi3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3542,7 +3557,7 @@ void tms320c3x_device::mpyi3_regreg(uint32_t op)
 	MPYI(dreg, src1, src2);
 }
 
-void tms320c3x_device::mpyi3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3550,7 +3565,7 @@ void tms320c3x_device::mpyi3_indreg(uint32_t op)
 	MPYI(dreg, src1, src2);
 }
 
-void tms320c3x_device::mpyi3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3558,7 +3573,7 @@ void tms320c3x_device::mpyi3_regind(uint32_t op)
 	MPYI(dreg, src1, src2);
 }
 
-void tms320c3x_device::mpyi3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3570,7 +3585,7 @@ void tms320c3x_device::mpyi3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::or3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::or3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3578,7 +3593,7 @@ void tms320c3x_device::or3_regreg(uint32_t op)
 	OR(dreg, src1, src2);
 }
 
-void tms320c3x_device::or3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::or3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3586,7 +3601,7 @@ void tms320c3x_device::or3_indreg(uint32_t op)
 	OR(dreg, src1, src2);
 }
 
-void tms320c3x_device::or3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::or3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3594,7 +3609,7 @@ void tms320c3x_device::or3_regind(uint32_t op)
 	OR(dreg, src1, src2);
 }
 
-void tms320c3x_device::or3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::or3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3606,7 +3621,7 @@ void tms320c3x_device::or3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subb3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::subb3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3614,7 +3629,7 @@ void tms320c3x_device::subb3_regreg(uint32_t op)
 	SUBB(dreg, src1, src2);
 }
 
-void tms320c3x_device::subb3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::subb3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3622,7 +3637,7 @@ void tms320c3x_device::subb3_indreg(uint32_t op)
 	SUBB(dreg, src1, src2);
 }
 
-void tms320c3x_device::subb3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::subb3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3630,7 +3645,7 @@ void tms320c3x_device::subb3_regind(uint32_t op)
 	SUBB(dreg, src1, src2);
 }
 
-void tms320c3x_device::subb3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::subb3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3642,7 +3657,7 @@ void tms320c3x_device::subb3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subf3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::subf3_regreg(uint32_t op)
 {
 	int sreg1 = (op >> 8) & 7;
 	int sreg2 = op & 7;
@@ -3650,7 +3665,7 @@ void tms320c3x_device::subf3_regreg(uint32_t op)
 	subf(m_r[dreg], m_r[sreg1], m_r[sreg2]);
 }
 
-void tms320c3x_device::subf3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::subf3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	int sreg2 = op & 7;
@@ -3659,7 +3674,7 @@ void tms320c3x_device::subf3_indreg(uint32_t op)
 	subf(m_r[dreg], m_r[TMR_TEMP1], m_r[sreg2]);
 }
 
-void tms320c3x_device::subf3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::subf3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	int sreg1 = (op >> 8) & 7;
@@ -3668,7 +3683,7 @@ void tms320c3x_device::subf3_regind(uint32_t op)
 	subf(m_r[dreg], m_r[sreg1], m_r[TMR_TEMP2]);
 }
 
-void tms320c3x_device::subf3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::subf3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3682,7 +3697,7 @@ void tms320c3x_device::subf3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::subi3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::subi3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3690,7 +3705,7 @@ void tms320c3x_device::subi3_regreg(uint32_t op)
 	SUBI(dreg, src1, src2);
 }
 
-void tms320c3x_device::subi3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::subi3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3698,7 +3713,7 @@ void tms320c3x_device::subi3_indreg(uint32_t op)
 	SUBI(dreg, src1, src2);
 }
 
-void tms320c3x_device::subi3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::subi3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3706,7 +3721,7 @@ void tms320c3x_device::subi3_regind(uint32_t op)
 	SUBI(dreg, src1, src2);
 }
 
-void tms320c3x_device::subi3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::subi3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3718,28 +3733,28 @@ void tms320c3x_device::subi3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::tstb3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::tstb3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
 	TSTB(src1, src2);
 }
 
-void tms320c3x_device::tstb3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::tstb3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
 	TSTB(src1, src2);
 }
 
-void tms320c3x_device::tstb3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::tstb3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
 	TSTB(src1, src2);
 }
 
-void tms320c3x_device::tstb3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::tstb3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3750,7 +3765,7 @@ void tms320c3x_device::tstb3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::xor3_regreg(uint32_t op)
+C3X_OP void tms320c3x_device::xor3_regreg(uint32_t op)
 {
 	uint32_t src1 = IREG((op >> 8) & 31);
 	uint32_t src2 = IREG(op & 31);
@@ -3758,7 +3773,7 @@ void tms320c3x_device::xor3_regreg(uint32_t op)
 	XOR(dreg, src1, src2);
 }
 
-void tms320c3x_device::xor3_indreg(uint32_t op)
+C3X_OP void tms320c3x_device::xor3_indreg(uint32_t op)
 {
 	uint32_t src1 = RMEM(INDIRECT_1(op, op >> 8));
 	uint32_t src2 = IREG(op & 31);
@@ -3766,7 +3781,7 @@ void tms320c3x_device::xor3_indreg(uint32_t op)
 	XOR(dreg, src1, src2);
 }
 
-void tms320c3x_device::xor3_regind(uint32_t op)
+C3X_OP void tms320c3x_device::xor3_regind(uint32_t op)
 {
 	uint32_t src2 = RMEM(INDIRECT_1(op, op));
 	uint32_t src1 = IREG((op >> 8) & 31);
@@ -3774,7 +3789,7 @@ void tms320c3x_device::xor3_regind(uint32_t op)
 	XOR(dreg, src1, src2);
 }
 
-void tms320c3x_device::xor3_indind(uint32_t op)
+C3X_OP void tms320c3x_device::xor3_indind(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src1 = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -3786,26 +3801,26 @@ void tms320c3x_device::xor3_indind(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfu_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfu_reg(uint32_t op)
 {
 	m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfu_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfu_dir(uint32_t op)
 {
 	uint32_t res = RMEM(DIRECT(op));
 	int dreg = (op >> 16) & 7;
 	LONG2FP(dreg, res);
 }
 
-void tms320c3x_device::ldfu_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfu_ind(uint32_t op)
 {
 	uint32_t res = RMEM(INDIRECT_D(op, op >> 8));
 	int dreg = (op >> 16) & 7;
 	LONG2FP(dreg, res);
 }
 
-void tms320c3x_device::ldfu_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfu_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 7;
 	SHORT2FP(dreg, op);
@@ -3813,13 +3828,13 @@ void tms320c3x_device::ldfu_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldflo_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldflo_reg(uint32_t op)
 {
 	if (CONDITION_LO())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldflo_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldflo_dir(uint32_t op)
 {
 	if (CONDITION_LO())
 	{
@@ -3829,7 +3844,7 @@ void tms320c3x_device::ldflo_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldflo_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldflo_ind(uint32_t op)
 {
 	if (CONDITION_LO())
 	{
@@ -3841,7 +3856,7 @@ void tms320c3x_device::ldflo_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldflo_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldflo_imm(uint32_t op)
 {
 	if (CONDITION_LO())
 	{
@@ -3852,13 +3867,13 @@ void tms320c3x_device::ldflo_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfls_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfls_reg(uint32_t op)
 {
 	if (CONDITION_LS())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfls_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfls_dir(uint32_t op)
 {
 	if (CONDITION_LS())
 	{
@@ -3868,7 +3883,7 @@ void tms320c3x_device::ldfls_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfls_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfls_ind(uint32_t op)
 {
 	if (CONDITION_LS())
 	{
@@ -3880,7 +3895,7 @@ void tms320c3x_device::ldfls_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfls_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfls_imm(uint32_t op)
 {
 	if (CONDITION_LS())
 	{
@@ -3891,13 +3906,13 @@ void tms320c3x_device::ldfls_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfhi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhi_reg(uint32_t op)
 {
 	if (CONDITION_HI())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfhi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhi_dir(uint32_t op)
 {
 	if (CONDITION_HI())
 	{
@@ -3907,7 +3922,7 @@ void tms320c3x_device::ldfhi_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfhi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhi_ind(uint32_t op)
 {
 	if (CONDITION_HI())
 	{
@@ -3919,7 +3934,7 @@ void tms320c3x_device::ldfhi_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfhi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhi_imm(uint32_t op)
 {
 	if (CONDITION_HI())
 	{
@@ -3930,13 +3945,13 @@ void tms320c3x_device::ldfhi_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfhs_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhs_reg(uint32_t op)
 {
 	if (CONDITION_HS())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfhs_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhs_dir(uint32_t op)
 {
 	if (CONDITION_HS())
 	{
@@ -3946,7 +3961,7 @@ void tms320c3x_device::ldfhs_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfhs_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhs_ind(uint32_t op)
 {
 	if (CONDITION_HS())
 	{
@@ -3958,7 +3973,7 @@ void tms320c3x_device::ldfhs_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfhs_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfhs_imm(uint32_t op)
 {
 	if (CONDITION_HS())
 	{
@@ -3969,13 +3984,13 @@ void tms320c3x_device::ldfhs_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfeq_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfeq_reg(uint32_t op)
 {
 	if (CONDITION_EQ())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfeq_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfeq_dir(uint32_t op)
 {
 	if (CONDITION_EQ())
 	{
@@ -3985,7 +4000,7 @@ void tms320c3x_device::ldfeq_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfeq_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfeq_ind(uint32_t op)
 {
 	if (CONDITION_EQ())
 	{
@@ -3997,7 +4012,7 @@ void tms320c3x_device::ldfeq_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfeq_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfeq_imm(uint32_t op)
 {
 	if (CONDITION_EQ())
 	{
@@ -4008,13 +4023,13 @@ void tms320c3x_device::ldfeq_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfne_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfne_reg(uint32_t op)
 {
 	if (CONDITION_NE())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfne_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfne_dir(uint32_t op)
 {
 	if (CONDITION_NE())
 	{
@@ -4024,7 +4039,7 @@ void tms320c3x_device::ldfne_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfne_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfne_ind(uint32_t op)
 {
 	if (CONDITION_NE())
 	{
@@ -4036,7 +4051,7 @@ void tms320c3x_device::ldfne_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfne_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfne_imm(uint32_t op)
 {
 	if (CONDITION_NE())
 	{
@@ -4047,13 +4062,13 @@ void tms320c3x_device::ldfne_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldflt_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldflt_reg(uint32_t op)
 {
 	if (CONDITION_LT())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldflt_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldflt_dir(uint32_t op)
 {
 	if (CONDITION_LT())
 	{
@@ -4063,7 +4078,7 @@ void tms320c3x_device::ldflt_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldflt_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldflt_ind(uint32_t op)
 {
 	if (CONDITION_LT())
 	{
@@ -4075,7 +4090,7 @@ void tms320c3x_device::ldflt_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldflt_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldflt_imm(uint32_t op)
 {
 	if (CONDITION_LT())
 	{
@@ -4086,13 +4101,13 @@ void tms320c3x_device::ldflt_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfle_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfle_reg(uint32_t op)
 {
 	if (CONDITION_LE())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfle_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfle_dir(uint32_t op)
 {
 	if (CONDITION_LE())
 	{
@@ -4102,7 +4117,7 @@ void tms320c3x_device::ldfle_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfle_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfle_ind(uint32_t op)
 {
 	if (CONDITION_LE())
 	{
@@ -4114,7 +4129,7 @@ void tms320c3x_device::ldfle_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfle_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfle_imm(uint32_t op)
 {
 	if (CONDITION_LE())
 	{
@@ -4125,13 +4140,13 @@ void tms320c3x_device::ldfle_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfgt_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfgt_reg(uint32_t op)
 {
 	if (CONDITION_GT())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfgt_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfgt_dir(uint32_t op)
 {
 	if (CONDITION_GT())
 	{
@@ -4141,7 +4156,7 @@ void tms320c3x_device::ldfgt_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfgt_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfgt_ind(uint32_t op)
 {
 	if (CONDITION_GT())
 	{
@@ -4153,7 +4168,7 @@ void tms320c3x_device::ldfgt_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfgt_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfgt_imm(uint32_t op)
 {
 	if (CONDITION_GT())
 	{
@@ -4164,13 +4179,13 @@ void tms320c3x_device::ldfgt_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfge_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfge_reg(uint32_t op)
 {
 	if (CONDITION_GE())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfge_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfge_dir(uint32_t op)
 {
 	if (CONDITION_GE())
 	{
@@ -4180,7 +4195,7 @@ void tms320c3x_device::ldfge_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfge_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfge_ind(uint32_t op)
 {
 	if (CONDITION_GE())
 	{
@@ -4192,7 +4207,7 @@ void tms320c3x_device::ldfge_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfge_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfge_imm(uint32_t op)
 {
 	if (CONDITION_GE())
 	{
@@ -4203,13 +4218,13 @@ void tms320c3x_device::ldfge_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfnv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnv_reg(uint32_t op)
 {
 	if (CONDITION_NV())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfnv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnv_dir(uint32_t op)
 {
 	if (CONDITION_NV())
 	{
@@ -4219,7 +4234,7 @@ void tms320c3x_device::ldfnv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfnv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnv_ind(uint32_t op)
 {
 	if (CONDITION_NV())
 	{
@@ -4231,7 +4246,7 @@ void tms320c3x_device::ldfnv_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfnv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnv_imm(uint32_t op)
 {
 	if (CONDITION_NV())
 	{
@@ -4242,13 +4257,13 @@ void tms320c3x_device::ldfnv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfv_reg(uint32_t op)
 {
 	if (CONDITION_V())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfv_dir(uint32_t op)
 {
 	if (CONDITION_V())
 	{
@@ -4258,7 +4273,7 @@ void tms320c3x_device::ldfv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfv_ind(uint32_t op)
 {
 	if (CONDITION_V())
 	{
@@ -4270,7 +4285,7 @@ void tms320c3x_device::ldfv_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfv_imm(uint32_t op)
 {
 	if (CONDITION_V())
 	{
@@ -4281,13 +4296,13 @@ void tms320c3x_device::ldfv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfnuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnuf_reg(uint32_t op)
 {
 	if (CONDITION_NUF())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfnuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnuf_dir(uint32_t op)
 {
 	if (CONDITION_NUF())
 	{
@@ -4297,7 +4312,7 @@ void tms320c3x_device::ldfnuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfnuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnuf_ind(uint32_t op)
 {
 	if (CONDITION_NUF())
 	{
@@ -4309,7 +4324,7 @@ void tms320c3x_device::ldfnuf_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfnuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnuf_imm(uint32_t op)
 {
 	if (CONDITION_NUF())
 	{
@@ -4320,13 +4335,13 @@ void tms320c3x_device::ldfnuf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfuf_reg(uint32_t op)
 {
 	if (CONDITION_UF())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfuf_dir(uint32_t op)
 {
 	if (CONDITION_UF())
 	{
@@ -4336,7 +4351,7 @@ void tms320c3x_device::ldfuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfuf_ind(uint32_t op)
 {
 	if (CONDITION_UF())
 	{
@@ -4348,7 +4363,7 @@ void tms320c3x_device::ldfuf_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfuf_imm(uint32_t op)
 {
 	if (CONDITION_UF())
 	{
@@ -4359,13 +4374,13 @@ void tms320c3x_device::ldfuf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfnlv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnlv_reg(uint32_t op)
 {
 	if (CONDITION_NLV())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfnlv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnlv_dir(uint32_t op)
 {
 	if (CONDITION_NLV())
 	{
@@ -4375,7 +4390,7 @@ void tms320c3x_device::ldfnlv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfnlv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnlv_ind(uint32_t op)
 {
 	if (CONDITION_NLV())
 	{
@@ -4387,7 +4402,7 @@ void tms320c3x_device::ldfnlv_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfnlv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnlv_imm(uint32_t op)
 {
 	if (CONDITION_NLV())
 	{
@@ -4398,13 +4413,13 @@ void tms320c3x_device::ldfnlv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldflv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldflv_reg(uint32_t op)
 {
 	if (CONDITION_LV())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldflv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldflv_dir(uint32_t op)
 {
 	if (CONDITION_LV())
 	{
@@ -4414,7 +4429,7 @@ void tms320c3x_device::ldflv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldflv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldflv_ind(uint32_t op)
 {
 	if (CONDITION_LV())
 	{
@@ -4426,7 +4441,7 @@ void tms320c3x_device::ldflv_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldflv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldflv_imm(uint32_t op)
 {
 	if (CONDITION_LV())
 	{
@@ -4437,13 +4452,13 @@ void tms320c3x_device::ldflv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfnluf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnluf_reg(uint32_t op)
 {
 	if (CONDITION_NLUF())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfnluf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnluf_dir(uint32_t op)
 {
 	if (CONDITION_NLUF())
 	{
@@ -4453,7 +4468,7 @@ void tms320c3x_device::ldfnluf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfnluf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnluf_ind(uint32_t op)
 {
 	if (CONDITION_NLUF())
 	{
@@ -4465,7 +4480,7 @@ void tms320c3x_device::ldfnluf_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfnluf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfnluf_imm(uint32_t op)
 {
 	if (CONDITION_NLUF())
 	{
@@ -4476,13 +4491,13 @@ void tms320c3x_device::ldfnluf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfluf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfluf_reg(uint32_t op)
 {
 	if (CONDITION_LUF())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfluf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfluf_dir(uint32_t op)
 {
 	if (CONDITION_LUF())
 	{
@@ -4492,7 +4507,7 @@ void tms320c3x_device::ldfluf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfluf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfluf_ind(uint32_t op)
 {
 	if (CONDITION_LUF())
 	{
@@ -4504,7 +4519,7 @@ void tms320c3x_device::ldfluf_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfluf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfluf_imm(uint32_t op)
 {
 	if (CONDITION_LUF())
 	{
@@ -4515,13 +4530,13 @@ void tms320c3x_device::ldfluf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfzuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldfzuf_reg(uint32_t op)
 {
 	if (CONDITION_ZUF())
 		m_r[(op >> 16) & 7] = m_r[op & 7];
 }
 
-void tms320c3x_device::ldfzuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldfzuf_dir(uint32_t op)
 {
 	if (CONDITION_ZUF())
 	{
@@ -4531,7 +4546,7 @@ void tms320c3x_device::ldfzuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldfzuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldfzuf_ind(uint32_t op)
 {
 	if (CONDITION_ZUF())
 	{
@@ -4543,7 +4558,7 @@ void tms320c3x_device::ldfzuf_ind(uint32_t op)
 		INDIRECT_D(op, op >> 8);
 }
 
-void tms320c3x_device::ldfzuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldfzuf_imm(uint32_t op)
 {
 	if (CONDITION_ZUF())
 	{
@@ -4554,7 +4569,7 @@ void tms320c3x_device::ldfzuf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldiu_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldiu_reg(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	IREG(dreg) = IREG(op & 31);
@@ -4562,7 +4577,7 @@ void tms320c3x_device::ldiu_reg(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::ldiu_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldiu_dir(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	IREG(dreg) = RMEM(DIRECT(op));
@@ -4570,7 +4585,7 @@ void tms320c3x_device::ldiu_dir(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::ldiu_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldiu_ind(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	IREG(dreg) = RMEM(INDIRECT_D(op, op >> 8));
@@ -4578,7 +4593,7 @@ void tms320c3x_device::ldiu_ind(uint32_t op)
 		update_special(dreg);
 }
 
-void tms320c3x_device::ldiu_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldiu_imm(uint32_t op)
 {
 	int dreg = (op >> 16) & 31;
 	IREG(dreg) = (int16_t)op;
@@ -4588,7 +4603,7 @@ void tms320c3x_device::ldiu_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldilo_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldilo_reg(uint32_t op)
 {
 	if (CONDITION_LO())
 	{
@@ -4599,7 +4614,7 @@ void tms320c3x_device::ldilo_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilo_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldilo_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LO())
@@ -4611,7 +4626,7 @@ void tms320c3x_device::ldilo_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilo_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldilo_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LO())
@@ -4623,7 +4638,7 @@ void tms320c3x_device::ldilo_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilo_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldilo_imm(uint32_t op)
 {
 	if (CONDITION_LO())
 	{
@@ -4636,7 +4651,7 @@ void tms320c3x_device::ldilo_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldils_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldils_reg(uint32_t op)
 {
 	if (CONDITION_LS())
 	{
@@ -4647,7 +4662,7 @@ void tms320c3x_device::ldils_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldils_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldils_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LS())
@@ -4659,7 +4674,7 @@ void tms320c3x_device::ldils_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldils_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldils_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LS())
@@ -4671,7 +4686,7 @@ void tms320c3x_device::ldils_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldils_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldils_imm(uint32_t op)
 {
 	if (CONDITION_LS())
 	{
@@ -4684,7 +4699,7 @@ void tms320c3x_device::ldils_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldihi_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldihi_reg(uint32_t op)
 {
 	if (CONDITION_HI())
 	{
@@ -4695,7 +4710,7 @@ void tms320c3x_device::ldihi_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihi_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldihi_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_HI())
@@ -4707,7 +4722,7 @@ void tms320c3x_device::ldihi_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihi_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldihi_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_HI())
@@ -4719,7 +4734,7 @@ void tms320c3x_device::ldihi_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihi_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldihi_imm(uint32_t op)
 {
 	if (CONDITION_HI())
 	{
@@ -4732,7 +4747,7 @@ void tms320c3x_device::ldihi_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldihs_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldihs_reg(uint32_t op)
 {
 	if (CONDITION_HS())
 	{
@@ -4743,7 +4758,7 @@ void tms320c3x_device::ldihs_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihs_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldihs_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_HS())
@@ -4755,7 +4770,7 @@ void tms320c3x_device::ldihs_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihs_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldihs_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_HS())
@@ -4767,7 +4782,7 @@ void tms320c3x_device::ldihs_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldihs_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldihs_imm(uint32_t op)
 {
 	if (CONDITION_HS())
 	{
@@ -4780,7 +4795,7 @@ void tms320c3x_device::ldihs_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldieq_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldieq_reg(uint32_t op)
 {
 	if (CONDITION_EQ())
 	{
@@ -4791,7 +4806,7 @@ void tms320c3x_device::ldieq_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldieq_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldieq_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_EQ())
@@ -4803,7 +4818,7 @@ void tms320c3x_device::ldieq_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldieq_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldieq_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_EQ())
@@ -4815,7 +4830,7 @@ void tms320c3x_device::ldieq_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldieq_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldieq_imm(uint32_t op)
 {
 	if (CONDITION_EQ())
 	{
@@ -4828,7 +4843,7 @@ void tms320c3x_device::ldieq_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldine_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldine_reg(uint32_t op)
 {
 	if (CONDITION_NE())
 	{
@@ -4839,7 +4854,7 @@ void tms320c3x_device::ldine_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldine_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldine_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_NE())
@@ -4851,7 +4866,7 @@ void tms320c3x_device::ldine_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldine_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldine_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_NE())
@@ -4863,7 +4878,7 @@ void tms320c3x_device::ldine_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldine_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldine_imm(uint32_t op)
 {
 	if (CONDITION_NE())
 	{
@@ -4876,7 +4891,7 @@ void tms320c3x_device::ldine_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldilt_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldilt_reg(uint32_t op)
 {
 	if (CONDITION_LT())
 	{
@@ -4887,7 +4902,7 @@ void tms320c3x_device::ldilt_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilt_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldilt_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LT())
@@ -4899,7 +4914,7 @@ void tms320c3x_device::ldilt_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilt_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldilt_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LT())
@@ -4911,7 +4926,7 @@ void tms320c3x_device::ldilt_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilt_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldilt_imm(uint32_t op)
 {
 	if (CONDITION_LT())
 	{
@@ -4924,7 +4939,7 @@ void tms320c3x_device::ldilt_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldile_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldile_reg(uint32_t op)
 {
 	if (CONDITION_LE())
 	{
@@ -4935,7 +4950,7 @@ void tms320c3x_device::ldile_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldile_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldile_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LE())
@@ -4947,7 +4962,7 @@ void tms320c3x_device::ldile_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldile_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldile_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LE())
@@ -4959,7 +4974,7 @@ void tms320c3x_device::ldile_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldile_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldile_imm(uint32_t op)
 {
 	if (CONDITION_LE())
 	{
@@ -4972,7 +4987,7 @@ void tms320c3x_device::ldile_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldigt_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldigt_reg(uint32_t op)
 {
 	if (CONDITION_GT())
 	{
@@ -4983,7 +4998,7 @@ void tms320c3x_device::ldigt_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldigt_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldigt_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_GT())
@@ -4995,7 +5010,7 @@ void tms320c3x_device::ldigt_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldigt_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldigt_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_GT())
@@ -5007,7 +5022,7 @@ void tms320c3x_device::ldigt_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldigt_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldigt_imm(uint32_t op)
 {
 	if (CONDITION_GT())
 	{
@@ -5020,7 +5035,7 @@ void tms320c3x_device::ldigt_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldige_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldige_reg(uint32_t op)
 {
 	if (CONDITION_GE())
 	{
@@ -5031,7 +5046,7 @@ void tms320c3x_device::ldige_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldige_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldige_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_GE())
@@ -5043,7 +5058,7 @@ void tms320c3x_device::ldige_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldige_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldige_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_GE())
@@ -5055,7 +5070,7 @@ void tms320c3x_device::ldige_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldige_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldige_imm(uint32_t op)
 {
 	if (CONDITION_GE())
 	{
@@ -5068,7 +5083,7 @@ void tms320c3x_device::ldige_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldinv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldinv_reg(uint32_t op)
 {
 	if (CONDITION_NV())
 	{
@@ -5079,7 +5094,7 @@ void tms320c3x_device::ldinv_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldinv_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_NV())
@@ -5091,7 +5106,7 @@ void tms320c3x_device::ldinv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldinv_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_NV())
@@ -5103,7 +5118,7 @@ void tms320c3x_device::ldinv_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldinv_imm(uint32_t op)
 {
 	if (CONDITION_NV())
 	{
@@ -5116,7 +5131,7 @@ void tms320c3x_device::ldinv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldiuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldiuf_reg(uint32_t op)
 {
 	if (CONDITION_UF())
 	{
@@ -5127,7 +5142,7 @@ void tms320c3x_device::ldiuf_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldiuf_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_UF())
@@ -5139,7 +5154,7 @@ void tms320c3x_device::ldiuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldiuf_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_UF())
@@ -5151,7 +5166,7 @@ void tms320c3x_device::ldiuf_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldiuf_imm(uint32_t op)
 {
 	if (CONDITION_UF())
 	{
@@ -5164,7 +5179,7 @@ void tms320c3x_device::ldiuf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldinuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldinuf_reg(uint32_t op)
 {
 	if (CONDITION_NUF())
 	{
@@ -5175,7 +5190,7 @@ void tms320c3x_device::ldinuf_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldinuf_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_NUF())
@@ -5187,7 +5202,7 @@ void tms320c3x_device::ldinuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldinuf_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_NUF())
@@ -5199,7 +5214,7 @@ void tms320c3x_device::ldinuf_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldinuf_imm(uint32_t op)
 {
 	if (CONDITION_NUF())
 	{
@@ -5212,7 +5227,7 @@ void tms320c3x_device::ldinuf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldiv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldiv_reg(uint32_t op)
 {
 	if (CONDITION_V())
 	{
@@ -5223,7 +5238,7 @@ void tms320c3x_device::ldiv_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldiv_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_V())
@@ -5235,7 +5250,7 @@ void tms320c3x_device::ldiv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldiv_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_V())
@@ -5247,7 +5262,7 @@ void tms320c3x_device::ldiv_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldiv_imm(uint32_t op)
 {
 	if (CONDITION_V())
 	{
@@ -5260,7 +5275,7 @@ void tms320c3x_device::ldiv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldinlv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldinlv_reg(uint32_t op)
 {
 	if (CONDITION_NLV())
 	{
@@ -5271,7 +5286,7 @@ void tms320c3x_device::ldinlv_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinlv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldinlv_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_NLV())
@@ -5283,7 +5298,7 @@ void tms320c3x_device::ldinlv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinlv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldinlv_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_NLV())
@@ -5295,7 +5310,7 @@ void tms320c3x_device::ldinlv_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinlv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldinlv_imm(uint32_t op)
 {
 	if (CONDITION_NLV())
 	{
@@ -5308,7 +5323,7 @@ void tms320c3x_device::ldinlv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldilv_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldilv_reg(uint32_t op)
 {
 	if (CONDITION_LV())
 	{
@@ -5319,7 +5334,7 @@ void tms320c3x_device::ldilv_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilv_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldilv_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LV())
@@ -5331,7 +5346,7 @@ void tms320c3x_device::ldilv_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilv_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldilv_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LV())
@@ -5343,7 +5358,7 @@ void tms320c3x_device::ldilv_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldilv_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldilv_imm(uint32_t op)
 {
 	if (CONDITION_LV())
 	{
@@ -5356,7 +5371,7 @@ void tms320c3x_device::ldilv_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldinluf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldinluf_reg(uint32_t op)
 {
 	if (CONDITION_NLUF())
 	{
@@ -5367,7 +5382,7 @@ void tms320c3x_device::ldinluf_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinluf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldinluf_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_NLUF())
@@ -5379,7 +5394,7 @@ void tms320c3x_device::ldinluf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinluf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldinluf_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_NLUF())
@@ -5391,7 +5406,7 @@ void tms320c3x_device::ldinluf_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldinluf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldinluf_imm(uint32_t op)
 {
 	if (CONDITION_NLUF())
 	{
@@ -5404,7 +5419,7 @@ void tms320c3x_device::ldinluf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldiluf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldiluf_reg(uint32_t op)
 {
 	if (CONDITION_LUF())
 	{
@@ -5415,7 +5430,7 @@ void tms320c3x_device::ldiluf_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiluf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldiluf_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_LUF())
@@ -5427,7 +5442,7 @@ void tms320c3x_device::ldiluf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiluf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldiluf_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_LUF())
@@ -5439,7 +5454,7 @@ void tms320c3x_device::ldiluf_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldiluf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldiluf_imm(uint32_t op)
 {
 	if (CONDITION_LUF())
 	{
@@ -5452,7 +5467,7 @@ void tms320c3x_device::ldiluf_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldizuf_reg(uint32_t op)
+C3X_OP void tms320c3x_device::ldizuf_reg(uint32_t op)
 {
 	if (CONDITION_ZUF())
 	{
@@ -5463,7 +5478,7 @@ void tms320c3x_device::ldizuf_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldizuf_dir(uint32_t op)
+C3X_OP void tms320c3x_device::ldizuf_dir(uint32_t op)
 {
 	uint32_t val = RMEM(DIRECT(op));
 	if (CONDITION_ZUF())
@@ -5475,7 +5490,7 @@ void tms320c3x_device::ldizuf_dir(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldizuf_ind(uint32_t op)
+C3X_OP void tms320c3x_device::ldizuf_ind(uint32_t op)
 {
 	uint32_t val = RMEM(INDIRECT_D(op, op >> 8));
 	if (CONDITION_ZUF())
@@ -5487,7 +5502,7 @@ void tms320c3x_device::ldizuf_ind(uint32_t op)
 	}
 }
 
-void tms320c3x_device::ldizuf_imm(uint32_t op)
+C3X_OP void tms320c3x_device::ldizuf_imm(uint32_t op)
 {
 	if (CONDITION_ZUF())
 	{
@@ -5503,6 +5518,7 @@ void tms320c3x_device::ldizuf_imm(uint32_t op)
 inline void tms320c3x_device::execute_delayed(uint32_t newpc)
 {
 	m_delayed = true;
+	if (jit_stats && jit_enabled) jit_interp[5] += 3;
 
 	execute_one();
 	execute_one();
@@ -5521,20 +5537,20 @@ inline void tms320c3x_device::execute_delayed(uint32_t newpc)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::br_imm(uint32_t op)
+C3X_OP void tms320c3x_device::br_imm(uint32_t op)
 {
 	m_pc = op & 0xffffff;
 	burn_cycle(3);
 }
 
-void tms320c3x_device::brd_imm(uint32_t op)
+C3X_OP void tms320c3x_device::brd_imm(uint32_t op)
 {
 	execute_delayed(op & 0xffffff);
 }
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::call_imm(uint32_t op)
+C3X_OP void tms320c3x_device::call_imm(uint32_t op)
 {
 	WMEM(++IREG(TMR_SP), m_pc);
 	m_pc = op & 0xffffff;
@@ -5543,7 +5559,7 @@ void tms320c3x_device::call_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::rptb_imm(uint32_t op)
+C3X_OP void tms320c3x_device::rptb_imm(uint32_t op)
 {
 	IREG(TMR_RS) = m_pc;
 	IREG(TMR_RE) = op & 0xffffff;
@@ -5557,7 +5573,7 @@ void tms320c3x_device::swi(uint32_t op) { unimplemented(op); }
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::brc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::brc_reg(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5566,7 +5582,7 @@ void tms320c3x_device::brc_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::brcd_reg(uint32_t op)
+C3X_OP void tms320c3x_device::brcd_reg(uint32_t op)
 {
 	if (condition(op >> 16))
 		execute_delayed(IREG(op & 31));
@@ -5574,7 +5590,7 @@ void tms320c3x_device::brcd_reg(uint32_t op)
 		execute_delayed(~0);
 }
 
-void tms320c3x_device::brc_imm(uint32_t op)
+C3X_OP void tms320c3x_device::brc_imm(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5583,7 +5599,7 @@ void tms320c3x_device::brc_imm(uint32_t op)
 	}
 }
 
-void tms320c3x_device::brcd_imm(uint32_t op)
+C3X_OP void tms320c3x_device::brcd_imm(uint32_t op)
 {
 	if (condition(op >> 16))
 		execute_delayed(m_pc + 2 + (int16_t)op);
@@ -5593,7 +5609,7 @@ void tms320c3x_device::brcd_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::dbc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::dbc_reg(uint32_t op)
 {
 	int reg = TMR_AR0 + ((op >> 22) & 7);
 	int res = (IREG(reg) - 1) & 0xffffff;
@@ -5605,7 +5621,7 @@ void tms320c3x_device::dbc_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::dbcd_reg(uint32_t op)
+C3X_OP void tms320c3x_device::dbcd_reg(uint32_t op)
 {
 	int reg = TMR_AR0 + ((op >> 22) & 7);
 	int res = (IREG(reg) - 1) & 0xffffff;
@@ -5616,7 +5632,7 @@ void tms320c3x_device::dbcd_reg(uint32_t op)
 		execute_delayed(~0);
 }
 
-void tms320c3x_device::dbc_imm(uint32_t op)
+C3X_OP void tms320c3x_device::dbc_imm(uint32_t op)
 {
 	int reg = TMR_AR0 + ((op >> 22) & 7);
 	int res = (IREG(reg) - 1) & 0xffffff;
@@ -5628,7 +5644,7 @@ void tms320c3x_device::dbc_imm(uint32_t op)
 	}
 }
 
-void tms320c3x_device::dbcd_imm(uint32_t op)
+C3X_OP void tms320c3x_device::dbcd_imm(uint32_t op)
 {
 	int reg = TMR_AR0 + ((op >> 22) & 7);
 	int res = (IREG(reg) - 1) & 0xffffff;
@@ -5641,7 +5657,7 @@ void tms320c3x_device::dbcd_imm(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::callc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::callc_reg(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5651,7 +5667,7 @@ void tms320c3x_device::callc_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::callc_imm(uint32_t op)
+C3X_OP void tms320c3x_device::callc_imm(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5674,7 +5690,7 @@ void tms320c3x_device::trap(int trapnum)
 	burn_cycle(4);
 }
 
-void tms320c3x_device::trapc(uint32_t op)
+C3X_OP void tms320c3x_device::trapc(uint32_t op)
 {
 	if (condition(op >> 16))
 		trap(op & 0x3f);
@@ -5682,7 +5698,7 @@ void tms320c3x_device::trapc(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::retic_reg(uint32_t op)
+C3X_OP void tms320c3x_device::retic_reg(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5693,7 +5709,7 @@ void tms320c3x_device::retic_reg(uint32_t op)
 	}
 }
 
-void tms320c3x_device::retsc_reg(uint32_t op)
+C3X_OP void tms320c3x_device::retsc_reg(uint32_t op)
 {
 	if (condition(op >> 16))
 	{
@@ -5704,7 +5720,7 @@ void tms320c3x_device::retsc_reg(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpyaddf_0(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddf_0(uint32_t op)
 {
 	// src3 * src4, src1 + src2
 	DECLARE_DEF;
@@ -5718,7 +5734,7 @@ void tms320c3x_device::mpyaddf_0(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddf_1(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddf_1(uint32_t op)
 {
 	// src3 * src1, src4 + src2
 	DECLARE_DEF;
@@ -5732,7 +5748,7 @@ void tms320c3x_device::mpyaddf_1(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddf_2(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddf_2(uint32_t op)
 {
 	// src1 * src2, src3 + src4
 	DECLARE_DEF;
@@ -5746,7 +5762,7 @@ void tms320c3x_device::mpyaddf_2(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddf_3(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddf_3(uint32_t op)
 {
 	// src3 * src1, src2 + src4
 	DECLARE_DEF;
@@ -5762,7 +5778,7 @@ void tms320c3x_device::mpyaddf_3(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpysubf_0(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubf_0(uint32_t op)
 {
 	// src3 * src4, src1 - src2
 	DECLARE_DEF;
@@ -5776,7 +5792,7 @@ void tms320c3x_device::mpysubf_0(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubf_1(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubf_1(uint32_t op)
 {
 	// src3 * src1, src4 - src2
 	DECLARE_DEF;
@@ -5790,7 +5806,7 @@ void tms320c3x_device::mpysubf_1(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubf_2(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubf_2(uint32_t op)
 {
 	// src1 * src2, src3 - src4
 	DECLARE_DEF;
@@ -5804,7 +5820,7 @@ void tms320c3x_device::mpysubf_2(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubf_3(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubf_3(uint32_t op)
 {
 	// src3 * src1, src2 - src4
 	DECLARE_DEF;
@@ -5820,7 +5836,7 @@ void tms320c3x_device::mpysubf_3(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpyaddi_0(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddi_0(uint32_t op)
 {
 	// src3 * src4, src1 + src2
 	DECLARE_DEF;
@@ -5843,7 +5859,7 @@ void tms320c3x_device::mpyaddi_0(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddi_1(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddi_1(uint32_t op)
 {
 	// src3 * src1, src4 + src2
 	DECLARE_DEF;
@@ -5866,7 +5882,7 @@ void tms320c3x_device::mpyaddi_1(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddi_2(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddi_2(uint32_t op)
 {
 	// src1 * src2, src3 + src4
 	DECLARE_DEF;
@@ -5889,7 +5905,7 @@ void tms320c3x_device::mpyaddi_2(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyaddi_3(uint32_t op)
+C3X_OP void tms320c3x_device::mpyaddi_3(uint32_t op)
 {
 	// src3 * src1, src2 + src4
 	DECLARE_DEF;
@@ -5914,7 +5930,7 @@ void tms320c3x_device::mpyaddi_3(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::mpysubi_0(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubi_0(uint32_t op)
 {
 	// src3 * src4, src1 - src2
 	DECLARE_DEF;
@@ -5937,7 +5953,7 @@ void tms320c3x_device::mpysubi_0(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubi_1(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubi_1(uint32_t op)
 {
 	// src3 * src1, src4 - src2
 	DECLARE_DEF;
@@ -5960,7 +5976,7 @@ void tms320c3x_device::mpysubi_1(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubi_2(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubi_2(uint32_t op)
 {
 	// src1 * src2, src3 - src4
 	DECLARE_DEF;
@@ -5983,7 +5999,7 @@ void tms320c3x_device::mpysubi_2(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpysubi_3(uint32_t op)
+C3X_OP void tms320c3x_device::mpysubi_3(uint32_t op)
 {
 	// src3 * src1, src2 - src4
 	DECLARE_DEF;
@@ -6008,7 +6024,7 @@ void tms320c3x_device::mpysubi_3(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::stfstf(uint32_t op)
+C3X_OP void tms320c3x_device::stfstf(uint32_t op)
 {
 	DECLARE_DEF;
 	WMEM(INDIRECT_1_DEF(op, op >> 8), FP2LONG((op >> 16) & 7));
@@ -6016,7 +6032,7 @@ void tms320c3x_device::stfstf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::stisti(uint32_t op)
+C3X_OP void tms320c3x_device::stisti(uint32_t op)
 {
 	DECLARE_DEF;
 	WMEM(INDIRECT_1_DEF(op, op >> 8), IREG((op >> 16) & 7));
@@ -6026,7 +6042,7 @@ void tms320c3x_device::stisti(uint32_t op)
 
 /*-----------------------------------------------------*/
 
-void tms320c3x_device::ldfldf(uint32_t op)
+C3X_OP void tms320c3x_device::ldfldf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t res;
@@ -6041,7 +6057,7 @@ void tms320c3x_device::ldfldf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::ldildi(uint32_t op)
+C3X_OP void tms320c3x_device::ldildi(uint32_t op)
 {
 	DECLARE_DEF;
 	IREG((op >> 19) & 7) = RMEM(INDIRECT_1_DEF(op, op >> 8));
@@ -6057,7 +6073,7 @@ void tms320c3x_device::ldildi(uint32_t op)
 //  sreg1 = ((op >> 19) & 7)
 //  dreg1 = ((op >> 22) & 7)
 
-void tms320c3x_device::absfstf(uint32_t op)
+C3X_OP void tms320c3x_device::absfstf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6071,7 +6087,7 @@ void tms320c3x_device::absfstf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::absisti(uint32_t op)
+C3X_OP void tms320c3x_device::absisti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6084,7 +6100,7 @@ void tms320c3x_device::absisti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::addf3stf(uint32_t op)
+C3X_OP void tms320c3x_device::addf3stf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6097,7 +6113,7 @@ void tms320c3x_device::addf3stf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::addi3sti(uint32_t op)
+C3X_OP void tms320c3x_device::addi3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6111,7 +6127,7 @@ void tms320c3x_device::addi3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::and3sti(uint32_t op)
+C3X_OP void tms320c3x_device::and3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6125,7 +6141,7 @@ void tms320c3x_device::and3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::ash3sti(uint32_t op)
+C3X_OP void tms320c3x_device::ash3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6139,7 +6155,7 @@ void tms320c3x_device::ash3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::fixsti(uint32_t op)
+C3X_OP void tms320c3x_device::fixsti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6153,7 +6169,7 @@ void tms320c3x_device::fixsti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::floatstf(uint32_t op)
+C3X_OP void tms320c3x_device::floatstf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6167,7 +6183,7 @@ void tms320c3x_device::floatstf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::ldfstf(uint32_t op)
+C3X_OP void tms320c3x_device::ldfstf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6180,7 +6196,7 @@ void tms320c3x_device::ldfstf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::ldisti(uint32_t op)
+C3X_OP void tms320c3x_device::ldisti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6190,7 +6206,7 @@ void tms320c3x_device::ldisti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::lsh3sti(uint32_t op)
+C3X_OP void tms320c3x_device::lsh3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6204,7 +6220,7 @@ void tms320c3x_device::lsh3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyf3stf(uint32_t op)
+C3X_OP void tms320c3x_device::mpyf3stf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6217,7 +6233,7 @@ void tms320c3x_device::mpyf3stf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::mpyi3sti(uint32_t op)
+C3X_OP void tms320c3x_device::mpyi3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6231,7 +6247,7 @@ void tms320c3x_device::mpyi3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::negfstf(uint32_t op)
+C3X_OP void tms320c3x_device::negfstf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6244,7 +6260,7 @@ void tms320c3x_device::negfstf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::negisti(uint32_t op)
+C3X_OP void tms320c3x_device::negisti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6257,7 +6273,7 @@ void tms320c3x_device::negisti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::notsti(uint32_t op)
+C3X_OP void tms320c3x_device::notsti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6270,7 +6286,7 @@ void tms320c3x_device::notsti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::or3sti(uint32_t op)
+C3X_OP void tms320c3x_device::or3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6284,7 +6300,7 @@ void tms320c3x_device::or3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::subf3stf(uint32_t op)
+C3X_OP void tms320c3x_device::subf3stf(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = FP2LONG((op >> 16) & 7);
@@ -6297,7 +6313,7 @@ void tms320c3x_device::subf3stf(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::subi3sti(uint32_t op)
+C3X_OP void tms320c3x_device::subi3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6311,7 +6327,7 @@ void tms320c3x_device::subi3sti(uint32_t op)
 	UPDATE_DEF();
 }
 
-void tms320c3x_device::xor3sti(uint32_t op)
+C3X_OP void tms320c3x_device::xor3sti(uint32_t op)
 {
 	DECLARE_DEF;
 	uint32_t src3 = IREG((op >> 16) & 7);
@@ -6329,6 +6345,126 @@ void tms320c3x_device::xor3sti(uint32_t op)
 //**************************************************************************
 //  FUNCTION TABLE
 //**************************************************************************
+
+#ifdef C3X_RC_COPY
+CRUISN_FORCEINLINE uint32_t tms320c3x_device::indirect_d_sw(uint32_t op, uint8_t o)
+{
+	switch ((o >> 3) & 31)
+	{
+	case 0: return mod00_d(op, o);
+	case 1: return mod01_d(op, o);
+	case 2: return mod02_d(op, o);
+	case 3: return mod03_d(op, o);
+	case 4: return mod04_d(op, o);
+	case 5: return mod05_d(op, o);
+	case 6: return mod06_d(op, o);
+	case 7: return mod07_d(op, o);
+	case 8: return mod08(op, o);
+	case 9: return mod09(op, o);
+	case 10: return mod0a(op, o);
+	case 11: return mod0b(op, o);
+	case 12: return mod0c(op, o);
+	case 13: return mod0d(op, o);
+	case 14: return mod0e(op, o);
+	case 15: return mod0f(op, o);
+	case 16: return mod10(op, o);
+	case 17: return mod11(op, o);
+	case 18: return mod12(op, o);
+	case 19: return mod13(op, o);
+	case 20: return mod14(op, o);
+	case 21: return mod15(op, o);
+	case 22: return mod16(op, o);
+	case 23: return mod17(op, o);
+	case 24: return mod18(op, o);
+	case 25: return mod19(op, o);
+	case 26: return modillegal(op, o);
+	case 27: return modillegal(op, o);
+	case 28: return modillegal(op, o);
+	case 29: return modillegal(op, o);
+	case 30: return modillegal(op, o);
+	case 31: return modillegal(op, o);
+	}
+	return 0;
+}
+CRUISN_FORCEINLINE uint32_t tms320c3x_device::indirect_1_sw(uint32_t op, uint8_t o)
+{
+	switch ((o >> 3) & 31)
+	{
+	case 0: return mod00_1(op, o);
+	case 1: return mod01_1(op, o);
+	case 2: return mod02_1(op, o);
+	case 3: return mod03_1(op, o);
+	case 4: return mod04_1(op, o);
+	case 5: return mod05_1(op, o);
+	case 6: return mod06_1(op, o);
+	case 7: return mod07_1(op, o);
+	case 8: return mod08(op, o);
+	case 9: return mod09(op, o);
+	case 10: return mod0a(op, o);
+	case 11: return mod0b(op, o);
+	case 12: return mod0c(op, o);
+	case 13: return mod0d(op, o);
+	case 14: return mod0e(op, o);
+	case 15: return mod0f(op, o);
+	case 16: return mod10(op, o);
+	case 17: return mod11(op, o);
+	case 18: return mod12(op, o);
+	case 19: return mod13(op, o);
+	case 20: return mod14(op, o);
+	case 21: return mod15(op, o);
+	case 22: return mod16(op, o);
+	case 23: return mod17(op, o);
+	case 24: return mod18(op, o);
+	case 25: return mod19(op, o);
+	case 26: return modillegal(op, o);
+	case 27: return modillegal(op, o);
+	case 28: return modillegal(op, o);
+	case 29: return modillegal(op, o);
+	case 30: return modillegal(op, o);
+	case 31: return modillegal(op, o);
+	}
+	return 0;
+}
+CRUISN_FORCEINLINE uint32_t tms320c3x_device::indirect_1_def_sw(uint32_t op, uint8_t o, uint32_t *&defptr)
+{
+	switch ((o >> 3) & 31)
+	{
+	case 0: return mod00_1_def(op, o, defptr);
+	case 1: return mod01_1_def(op, o, defptr);
+	case 2: return mod02_1_def(op, o, defptr);
+	case 3: return mod03_1_def(op, o, defptr);
+	case 4: return mod04_1_def(op, o, defptr);
+	case 5: return mod05_1_def(op, o, defptr);
+	case 6: return mod06_1_def(op, o, defptr);
+	case 7: return mod07_1_def(op, o, defptr);
+	case 8: return mod08_def(op, o, defptr);
+	case 9: return mod09_def(op, o, defptr);
+	case 10: return mod0a_def(op, o, defptr);
+	case 11: return mod0b_def(op, o, defptr);
+	case 12: return mod0c_def(op, o, defptr);
+	case 13: return mod0d_def(op, o, defptr);
+	case 14: return mod0e_def(op, o, defptr);
+	case 15: return mod0f_def(op, o, defptr);
+	case 16: return mod10_def(op, o, defptr);
+	case 17: return mod11_def(op, o, defptr);
+	case 18: return mod12_def(op, o, defptr);
+	case 19: return mod13_def(op, o, defptr);
+	case 20: return mod14_def(op, o, defptr);
+	case 21: return mod15_def(op, o, defptr);
+	case 22: return mod16_def(op, o, defptr);
+	case 23: return mod17_def(op, o, defptr);
+	case 24: return mod18_def(op, o, defptr);
+	case 25: return mod19_def(op, o, defptr);
+	case 26: return modillegal_def(op, o, defptr);
+	case 27: return modillegal_def(op, o, defptr);
+	case 28: return modillegal_def(op, o, defptr);
+	case 29: return modillegal_def(op, o, defptr);
+	case 30: return modillegal_def(op, o, defptr);
+	case 31: return modillegal_def(op, o, defptr);
+	}
+	return 0;
+}
+#endif
 
 uint32_t (tms320c3x_device::*const tms320c3x_device::s_indirect_d[0x20])(uint32_t, uint8_t) =
 {

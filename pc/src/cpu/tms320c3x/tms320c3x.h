@@ -6,11 +6,16 @@
 
 #include "../../compat/emu_compat.h"
 #include <vector>
+#include <string>
+#include <memory>
+#include "c3x_recomp_registry.h"
 
 enum { TMS320C3X_IRQ0 = 0, TMS320C3X_IRQ1, TMS320C3X_IRQ2, TMS320C3X_IRQ3 };
 
+
 class tms320c3x_device
 {
+	template <unsigned> friend struct c3x_recomp_part;   // (the recompiled blocks: the handlers and the registers)
 	struct tmsreg
 	{
 		// constructors
@@ -75,8 +80,9 @@ public:
 	// After changing hook_pc call refresh_hooks(): the run loop first looks the low 12 bits of the PC up in a table, so the cost
 	// per instruction stays one byte load however many hooks there are. (12 bits, not 8: with 14 hooks one instruction in 18
 	// passed an 8-bit filter and went through the comparison of all hooks, 3.5 % of the interpreter's time in the profile.)
-	static constexpr int kHooks = 16;
-	uint32_t hook_pc[kHooks] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+	static constexpr int kHooks = 32;
+	uint32_t hook_pc[kHooks] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
 	static constexpr uint32_t kHookMask = 4095;
 	uint8_t hook_filter[kHookMask + 1] = {};
 	void refresh_hooks()
@@ -92,19 +98,49 @@ public:
 	bool jit_native = true;    // frequent instructions as x86 code of their own instead of a call of the handler
 	bool jit_float = true;     // the floating point arithmetic (MPYF, ADDF, SUBF) as x86 code of its own instead of a call of the routine
 	uint64_t jit_blocks_run = 0, jit_insts_run = 0, jit_compiled = 0;   // statistics
+	uint64_t jit_late[4] = {};   // blocks translated while the program ran: in the program RAM, outside it, one-step blocks, again for a repeat block
 	bool jit_stats = false;          // count the instructions run in blocks and those among them done by a handler
 	uint64_t jit_calls_run = 0;
+	uint64_t jit_single_run = 0;     // one-step blocks run (the end of a time slice)
+	// instructions the interpreter still executed although blocks are on, by reason: 0 outside the block span, 1 nothing to
+	// compile, 2 the block does not fit into the time slice, 3 the code changed, 4 tracing / low power, 5 inside a handler (the
+	// three instructions after a delayed branch)
+	uint64_t jit_interp[6] = {};
 	uint32_t jit_ahead = 0;          // blocks made by the last translation ahead
 	double jit_ahead_ms = 0;         // ...and the host time it took
+	bool jit_linkstat = false; uint64_t jit_linkwhy[8] = {};   // (development) why a block was entered from the run loop
+	bool jit_link = true;      // a block's end goes straight to the next block instead of back to the run loop
+	CRUISN_VECTOR(uint32_t) jit_leaders;   // addresses known to begin code (the machine's label table): translated ahead with the rest
+	uint32_t jit_guest_pc(const void *host) const;   // the address of the block whose code contains host (profiling), ~0 none
+	// The recompiled program (c3x_recomp_register): used instead of translating a block where it has one (false: everything
+	// translated at run time, as before). recomp_used counts the blocks taken from it since the last flush of the blocks.
+	bool recomp_enabled = true;
+	uint64_t recomp_used = 0, recomp_used_total = 0;
+	uint64_t jit_translated_run = 0, jit_translated_insts = 0;   // (jit_stats) blocks the run loop entered that are the translator's, not the recompiled program's, and their instructions
+	uint64_t recomp_parts = 0;   // ...and the runs of a recompiled block's instructions taken (one-step blocks, the rest of a block, cut blocks)
+	std::vector<uint32_t> *recomp_missed = nullptr;   // (development) the addresses of blocks in the program RAM the recompiled program had none for (bit 31: a one-step block), and with bit 30 each entry of the run loop into one of them (jit_stats)
+	// The recompiler's side (the headless tool, tools/recomp): every block made while the program runs is kept, and
+	// recomp_write() writes them as C++ - one file per `parts` share, named <path>_<k>.cpp, for the set `name`.
+	bool recomp_collect = false;
+	CRUISN_VECTOR(std::pair<uint32_t, uint32_t>) recomp_variable;   // (the recompiler) the words the settings' patches put at an address, sorted: MidVUnit::patch_sites()
+	std::vector<std::vector<uint32_t>> *recomp_images = nullptr;   // (the recompiler) the program as other settings patch it: MidVUnit::patch_images()
+	bool recomp_write(const char *path, const char *name, int parts) const;
+	static std::string recomp_layout_text();
+	static uint32_t recomp_layout();   // (the layout of this object, for a set made for it: see the registry)
+	struct RecompKey { uint32_t pc, count; uint32_t words[24]; bool operator<(const RecompKey &o) const; };   // (24: kJitMax)
+	CRUISN_VECTOR(RecompKey) m_recomp_kept;
+	// ...and which words of the program RAM ran as part of a block (one byte per word of the first 128K): what is code for
+	// certain. recomp_write() leaves out the blocks of places nothing shows to be code (data the search ahead took for it).
+	CRUISN_VECTOR(uint8_t) m_recomp_ran;
 	bool jit_translate_ahead = true; // translate the whole program when it is in memory (false: block by block as it runs)
-	std::function<bool()> on_hook;
+	CRUISN_FUNCTION(bool()) on_hook;
 	// Diagnostics (headless tool): with trace_jumps every change of the program flow is kept in a ring (from, to); trace_dump prints
 	// the last `n` of them, repeated loops collapsed. Used to see how the program got to a crash or a hang.
 	bool trace_jumps = false;
 	static constexpr uint32_t kTrace = 8192;
 	uint64_t trace_ring[kTrace] = {};
 	uint32_t trace_pos = 0, trace_last = 0;
-	std::function<void()> trace_step;   // optional: called before every instruction while trace_jumps is on
+	CRUISN_FUNCTION(void()) trace_step;   // optional: called before every instruction while trace_jumps is on
 	void trace_dump(int n) const;
 	void skip_rest_of_slice() { m_icount = 0; }
 	// The program ran into something that is not code (a wild jump). The cabinet's watchdog resets the board then; the machine
@@ -122,8 +158,8 @@ public:
 	uint64_t m_tag_hits[16] = {};
 #endif
 
-	std::function<void(int)> on_xf0;
-	std::function<void(int)> on_xf1;
+	CRUISN_FUNCTION(void(int)) on_xf0;
+	CRUISN_FUNCTION(void(int)) on_xf1;
 
 	uint32_t primary_bus_control_r() { return m_primary_bus_control; }
 	void     primary_bus_control_w(uint32_t data, uint32_t mem_mask = ~0u);
@@ -135,13 +171,13 @@ public:
 
 protected:
 	inline uint32_t ROPCODE(offs_t pc) { return RMEM(pc); }
-	inline uint32_t RMEM(offs_t addr)
+	CRUISN_FORCEINLINE uint32_t RMEM(offs_t addr)
 	{
 		addr &= 0xffffff;
 		const uint32_t *p = m_bus->rpage[addr >> PAGE_SHIFT];
 		return p ? p[addr & (PAGE_WORDS - 1)] : m_bus->slow_read(m_bus->ctx, addr);
 	}
-	__forceinline void WMEM(offs_t addr, uint32_t data)
+	CRUISN_FORCEINLINE void WMEM(offs_t addr, uint32_t data)
 	{
 		addr &= 0xffffff;
 		uint32_t *p = m_bus->wpage[addr >> PAGE_SHIFT];
@@ -745,17 +781,33 @@ protected:
 		const uint32_t *source = nullptr;                 // where the block's opcodes are in memory
 		uint32_t pc = 0;
 		uint16_t count = 0;
+		uint16_t rep_span = 0;                            // a repeat block's end among the first rep_span instructions cuts the block there
+		bool compare = false;                             // compared with memory at every entry (no write count for its page)
+		bool cross = false;                               // ...its last words lie in the next page
 		uint16_t calls = 0;                               // instructions of the block that are done by calling their handler
-		uint32_t gen = 0;                                 // the page's write count when the block was last compared with memory (0: never)
+		uint32_t *genp = nullptr;                         // the page's write count when the block was last compared with memory (0: never); it lies in front of the block's code
+		uint8_t *linked = nullptr;                        // the entry for a block that goes straight on to this one
+		bool published = false;                           // ...is in the table of entries
+		C3xRecompFn rfn = nullptr;                        // the recompiled program's function instead of `code` (recomp_find)
+		C3xRecompPartFn rpart = nullptr;                  // ...or a run of a recompiled block's instructions, rfrom .. rto (recomp_find_part)
+		uint8_t rfrom = 0, rto = 0;
 		uint32_t words[kJitMax] = {};                     // ...and what they were when it was compiled
 	};
-	std::vector<JitBlock> m_jit_blocks;
-	std::vector<uint32_t> m_jit_index;                    // address -> block (0 not compiled yet, kJitNone nothing to compile)
+	CRUISN_VECTOR(JitBlock) m_jit_blocks;
+	// address -> block (0 not compiled yet, kJitNone nothing to compile): [0] blocks, [1] one-step blocks; a table per page
+	uint32_t *m_jit_ipage[2][PAGE_COUNT] = {};
+	CRUISN_VECTOR(std::unique_ptr<uint32_t[]>) m_jit_istore;
+	uint32_t *jit_slot(uint32_t pc, int kind);
+	void jit_delay_end();
+	void jit_wmem(uint32_t addr, uint32_t data) { WMEM(addr, data); }   // a store of the translated code that is not to plain memory
+	void jit_repeat_end();
 	uint8_t *m_jit_mem = nullptr;
+	CRUISN_VECTOR(uint8_t *) m_jit_entry;                   // address -> where a block that ends there goes on (a block's linked entry, or the way out)
 	size_t m_jit_used = 0;
 	bool m_jit_flush = false;
+	int m_jit_why = 0;
 	void jit_flush();
-	uint32_t jit_compile(uint32_t pc, bool ahead = false);
+	uint32_t jit_compile(uint32_t pc, bool ahead = false, bool single = false);
 	void jit_precompile();
 	void jit_ash(uint32_t dreg, uint32_t src, uint32_t count);   // ASH / LSH by a register (the handlers' macros)
 	void jit_lsh(uint32_t dreg, uint32_t src, uint32_t count);
@@ -764,8 +816,12 @@ protected:
 	// when its page's count has moved. The blocks' own stores use m_jit_wpage, the bus' table without those pages.
 	uint8_t m_jit_codepage[PAGE_COUNT] = {};
 	uint32_t m_jit_pagegen[PAGE_COUNT] = {};
-	std::vector<uint32_t *> m_jit_wpage;
+	CRUISN_VECTOR(uint32_t *) m_jit_wpage;
 	bool jit_valid(JitBlock *b);
+	bool jit_form(uint32_t pc, bool ahead, bool single, JitBlock &blk, int &n, int &delay, bool &delay_special);
+	const C3xRecompBlock *recomp_find(const JitBlock &blk, int n);
+	const C3xRecompBlock *recomp_find_part(const JitBlock &blk, int n, bool single, int &from, int &to);
+	void recomp_keep();   // (recomp_collect: the blocks made so far, before they are thrown away)
 	enum { kPure, kMemory, kSpecial, kFlow };
 	static int jit_class(uint32_t op);
 	static const uint32_t *jit_conditions();              // the condition table (flags -> conditions that hold)
@@ -774,6 +830,10 @@ protected:
 	static uint32_t (tms320c3x_device::*const s_indirect_d[0x20])(uint32_t, uint8_t);
 	static uint32_t (tms320c3x_device::*const s_indirect_1[0x20])(uint32_t, uint8_t);
 	static uint32_t (tms320c3x_device::*const s_indirect_1_def[0x20])(uint32_t, uint8_t, uint32_t *&);
+	// (the recompiled program's copy of the core only: the address modes by a switch, 320c3x_ops.ipp)
+	uint32_t indirect_d_sw(uint32_t op, uint8_t o);
+	uint32_t indirect_1_sw(uint32_t op, uint8_t o);
+	uint32_t indirect_1_def_sw(uint32_t op, uint8_t o, uint32_t *&defptr);
 };
 
 using tms320c31_device = tms320c3x_device;

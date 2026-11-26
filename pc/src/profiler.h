@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -50,7 +51,7 @@ public:
 			sym->SizeOfStruct = sizeof(SYMBOL_INFO);
 			sym->MaxNameLen = 255;
 			DWORD64 disp = 0;
-			std::string fn = SymFromAddr(proc, a, &disp, sym) ? sym->Name : "?";
+			std::string fn = SymFromAddr(proc, a, &disp, sym) ? sym->Name : name_unknown ? name_unknown(a) : "?";
 			by_func[fn]++;
 			IMAGEHLP_LINE64 line{};
 			line.SizeOfStruct = sizeof(line);
@@ -73,6 +74,8 @@ public:
 		dump("by function", by_func);
 		dump("by source line", by_line);
 	}
+
+	std::function<std::string(DWORD64)> name_unknown;   // a name for an address without a symbol (translated code)
 
 private:
 	HANDLE m_target = nullptr;

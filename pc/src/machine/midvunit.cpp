@@ -12,6 +12,7 @@
 #include "../../third_party/miniz/miniz.h"
 #include "default_nvram.h"
 #include "default_world_nvram.h"
+#include "default_offroad_nvram.h"
 #include "cmos.h"
 #include "telemetry.h"
 
@@ -102,7 +103,7 @@ bool rom_matches(const std::string &version, int unit, const std::vector<uint8_t
 	std::snprintf(b, sizeof b, "%08X", crc);
 	const bool program = unit >= 10 && unit <= 13;
 	err = "ROM u" + std::to_string(unit) + " is not the one of " + (program ? "version " + version : "this game") + " (CRC " + b + ")";
-	if (other) err += std::string(": it is the ROM of ") + (std::string(other) == "usa" ? "Cruis'n USA" : std::string(other) == "world" ? "Cruis'n World" : std::string("version ") + other)
+	if (other) err += std::string(": it is the ROM of ") + (std::string(other) == "usa" ? "Cruis'n USA" : std::string(other) == "world" ? "Cruis'n World" : std::string(other) == "offroad" ? "Off Road Challenge" : std::string("version ") + other)
 	                  + ". Choose that version in the launcher, or load the set that holds " + version + ".";
 	else err += ": the file is damaged or not from a known set.";
 	return false;
@@ -116,6 +117,8 @@ const std::map<std::string, std::string> &version_dirs()
 		{"world-2.5", ""}, {"world-2.4", "crusnwld24/"}, {"world-2.3", "crusnwld23/"},
 		{"world-2.0", "crusnwld20/"}, {"world-1.9", "crusnwld19/"},
 		{"world-1.7", "crusnwld17/"}, {"world-1.3", "crusnwld13/"},
+		{"offroad-1.63", ""}, {"offroad-1.5", "offroadc5/"}, {"offroad-1.4", "offroadc4/"},
+		{"offroad-1.3", "offroadc3/"}, {"offroad-1.1", "offroadc1/"}, {"offroad-1.0", "offroadc0/"},
 	};
 	return m;
 }
@@ -192,19 +195,24 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 
 	m_code_orig.clear();
 	m_world = version.rfind("world-", 0) == 0;
+	m_offroad = version.rfind("offroad-", 0) == 0;
+	const char *const shared_key = m_world ? "world" : m_offroad ? "offroad" : "usa";   // (rom_crcs.h)
+	const bool big_images = m_world || m_offroad;   // three image banks of 4 MB (Cruis'n USA: four of 2 MB)
 	m_rom_version = version;
-	// A merged set stores clone program ROMs in subdirectories. A split clone zip
-	// stores those four ROMs at its root and inherits graphics/audio from crusnwld.zip.
+	// The three kinds of MAME sets. Merged: one zip, the parent's files at its root and each clone's four program ROMs in a
+	// subdirectory. Non-merged: a zip per version with all of its files at the root. Split: a clone's zip holds only its four
+	// program ROMs (at the root) and takes graphics and sound from the parent's zip beside it.
 	ZipFile parent;
 	ZipFile *shared = &zf;
-	if (m_world && zf.find("", ".u14") < 0)
+	if (zf.find("", ".u14") < 0)
 	{
+		const char *const parent_name = m_world ? "crusnwld.zip" : m_offroad ? "offroadc.zip" : "crusnusa.zip";
 		const size_t slash = zip_path.find_last_of("/\\");
-		const std::string parent_path = (slash == std::string::npos ? "" : zip_path.substr(0, slash + 1)) + "crusnwld.zip";
-		if (!parent.init(parent_path)) { err = "shared World ROMs missing; put crusnwld.zip beside the clone zip"; return false; }
+		const std::string parent_path = (slash == std::string::npos ? "" : zip_path.substr(0, slash + 1)) + parent_name;
+		if (!parent.init(parent_path)) { err = std::string("graphics and sound ROMs missing; put ") + parent_name + " beside the clone zip"; return false; }
 		shared = &parent;
 	}
-	if (m_world) m_adc_shift = 16;
+	if (m_world || m_offroad) m_adc_shift = 16;
 	else m_adc_shift = 24;
 	std::fill(m_rom.begin(), m_rom.end(), 0xffffffffu);
 
@@ -212,6 +220,8 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 		char suffix[16];
 		std::snprintf(suffix, sizeof(suffix), ".u%d", unit);
 		int idx = source.find(d, suffix);
+		// a clone's own zip (non-merged or split): its program ROMs are at the root; they are checked against the version below
+		if (idx < 0 && !d.empty() && !m_world && unit >= 10 && unit <= 13) idx = source.find("", suffix);
 		if (idx < 0 && m_world && unit >= 10 && unit <= 13 && &source == &zf)
 		{
 			const std::string file = version.substr(6) + (version == "world-2.5" ? "_cruisn_world_automatic_u" : "_cruisn_world_u")
@@ -235,7 +245,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			err = "extract failed for u" + std::to_string(unit);
 			return false;
 		}
-		if (!rom_matches(unit >= 10 && unit <= 13 ? version : m_world ? "world" : "usa", unit, data, err)) return false;
+		if (!rom_matches(unit >= 10 && unit <= 13 ? version : shared_key, unit, data, err)) return false;
 		// ROM_LOAD32_BYTE: file byte i goes to byte 'lane' of 32-bit word (byteoff/4 + i)
 		uint8_t *rom8 = reinterpret_cast<uint8_t *>(m_rom.data());
 		for (size_t i = 0; i < data.size(); i++)
@@ -251,10 +261,10 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	for (int u = 10; u <= 13; u++)
 		if (!load_game(zf, dir, u, 0x000000, u - 10))
 			return false;
-	// World has three 4-MB image banks; USA has four 2-MB banks.
-	for (int g = 0; g < (m_world ? 3 : 4); g++)
+	// World and Off Road Challenge have three 4-MB image banks; USA has four 2-MB banks.
+	for (int g = 0; g < (big_images ? 3 : 4); g++)
 		for (int l = 0; l < 4; l++)
-			if (!load_game(*shared, "", 14 + g * 4 + l, (m_world ? 0x400000 : 0x200000) + g * (m_world ? 0x400000 : 0x200000), l))
+			if (!load_game(*shared, "", 14 + g * 4 + l, (big_images ? 0x400000 : 0x200000) + g * (big_images ? 0x400000 : 0x200000), l))
 				return false;
 
 	// sound ROMs u2..u9 : ROM_LOAD16_BYTE at i * 0x200000 (low byte lane)
@@ -275,7 +285,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			err = "extract failed for sound ROM";
 			return false;
 		}
-		if (!rom_matches(m_world ? "world" : "usa", 2 + i, data, err)) return false;
+		if (!rom_matches(shared_key, 2 + i, data, err)) return false;
 		for (size_t k = 0; k < data.size(); k++)
 			sound_rom[size_t(i) * 0x200000 + k * 2] = data[k];
 	}
@@ -295,6 +305,71 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	return true;
 }
 
+int MidVUnit::apply_game_patches(std::vector<uint32_t> &rom, const RomPatchOptions &o, std::string &log) const
+{
+	return m_world ? apply_world_rom_patches(rom, o, log) : m_offroad ? apply_offroad_rom_patches(rom, o, log) : apply_rom_patches(rom, o, log);
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> MidVUnit::patch_sites() const
+{
+	std::vector<std::pair<uint32_t, uint32_t>> site;
+	if (m_code_orig.empty()) return site;
+	auto patched = [&](const RomPatchOptions &o) {
+		std::vector<uint32_t> r(m_rom.begin(), m_rom.end());
+		std::copy(m_code_orig.begin(), m_code_orig.end(), r.begin());
+		std::string log;
+		apply_game_patches(r, o, log);
+		r.resize(0x20000);
+		return r;
+	};
+	const std::vector<uint32_t> base = patched(rom_patches);
+	std::vector<RomPatchOptions> variants;
+	for (int dd : {25, 50, 75, 90, 110, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000}) { RomPatchOptions o = rom_patches; o.draw_distance_pct = dd; variants.push_back(o); }
+	for (int wm : {0, 32, 64, 96, 128, 160, 192, 224, 256}) { RomPatchOptions o = rom_patches; o.wide_margin = wm; variants.push_back(o); }
+	for (int rb : {0, 25, 50, 75, 150, 200, 300}) { RomPatchOptions o = rom_patches; o.rubberband_pct = rb; variants.push_back(o); }
+	{ RomPatchOptions o = rom_patches; o.no_lod = !o.no_lod; variants.push_back(o); }
+	{ RomPatchOptions o = rom_patches; o.smooth_frames = !o.smooth_frames; variants.push_back(o); }
+	{ RomPatchOptions o = rom_patches; o.cruise_leg_rate = !o.cruise_leg_rate; variants.push_back(o); }
+	{ RomPatchOptions o = rom_patches; o.world_garage_timeout = !o.world_garage_timeout; variants.push_back(o); }
+	for (const RomPatchOptions &o : variants)
+	{
+		const std::vector<uint32_t> v = patched(o);
+		for (size_t i = 0; i < 0x20000; i++)
+			if (v[i] != base[i]) { site.emplace_back(uint32_t(i), v[i]); site.emplace_back(uint32_t(i), base[i]); }
+	}
+	std::sort(site.begin(), site.end());
+	site.erase(std::unique(site.begin(), site.end()), site.end());
+	return site;
+}
+
+std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
+{
+	std::vector<std::vector<uint32_t>> images;
+	if (m_code_orig.empty()) return images;
+	auto add = [&](const RomPatchOptions &o) {
+		std::vector<uint32_t> r(m_rom.begin(), m_rom.end());
+		std::copy(m_code_orig.begin(), m_code_orig.end(), r.begin());
+		std::string log;
+		apply_game_patches(r, o, log);
+		r.resize(0x20000);
+		if (std::find(images.begin(), images.end(), r) == images.end()) images.push_back(std::move(r));
+	};
+	add(rom_patches);
+	for (int dd : {rom_patches.draw_distance_pct, 100, 50, 400})
+		for (int lod = 0; lod < 2; lod++)
+			for (int wm : {rom_patches.wide_margin, 0, 128})
+			{
+				RomPatchOptions o = rom_patches;
+				o.draw_distance_pct = dd; o.no_lod = lod != 0; o.wide_margin = wm;
+				add(o);
+				{ RomPatchOptions t = o; t.smooth_frames = !t.smooth_frames; add(t); }
+				{ RomPatchOptions t = o; t.cruise_leg_rate = !t.cruise_leg_rate; add(t); }
+				{ RomPatchOptions t = o; t.world_garage_timeout = !t.world_garage_timeout; add(t); }
+				{ RomPatchOptions t = o; t.rubberband_pct = t.rubberband_pct == 100 ? 150 : 100; add(t); }
+			}
+	return images;
+}
+
 void MidVUnit::reset()
 {
 	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
@@ -309,7 +384,7 @@ void MidVUnit::reset()
 	std::copy(m_code_orig.begin(), m_code_orig.end(), m_rom.begin());
 	{
 		std::string plog;
-		int n = m_world ? apply_world_rom_patches(m_rom, rom_patches, plog) : apply_rom_patches(m_rom, rom_patches, plog);
+		int n = apply_game_patches(m_rom, rom_patches, plog);
 		if (m_world && rom_patches.draw_distance_pct > 100 && m_rom.size() > 0x4d)
 		{
 			const uint32_t ptr = m_rom[0x4d];
@@ -323,7 +398,9 @@ void MidVUnit::reset()
 	}
 	// boot: the first 128K words of the ROM are copied to RAM at 0
 	std::copy(m_rom.begin(), m_rom.begin() + 0x20000, m_ram0.begin());
+	m_sync_ready = false;
 	if (m_world) setup_world_feedback_hooks();
+	else if (m_offroad) setup_offroad_hooks();
 	else setup_idle_hooks();
 
 	m_control_data = 0;
@@ -332,10 +409,11 @@ void MidVUnit::reset()
 	m_pic_state = m_pic_index = m_pic_total = m_pic_addr = m_pic_time_index = 0;
 	m_pic_time_written = false;
 	std::fill(std::begin(m_pic_nvram), std::end(m_pic_nvram), 0xff);
-	if (m_world)
+	if (m_world || m_offroad)
 	{
-		// MAME's Midway PIC2 serial encoding (fixed, reproducible cabinet identity).
-		constexpr uint32_t serial = 450123456;
+		// MAME's Midway PIC2 serial encoding (fixed, reproducible cabinet identity). The first three digits are the game's
+		// number, which the program checks: 450 Cruis'n World, 230 Off Road Challenge (MAME's set_upper).
+		const uint32_t serial = m_offroad ? 230123456 : 450123456;
 		uint8_t digit[9];
 		for (int i = 0; i < 9; i++) { uint32_t div = 1; for (int j = i + 1; j < 9; j++) div *= 10; digit[i] = uint8_t((serial / div) % 10); }
 		m_pic_data[12] = 0x12; m_pic_data[13] = 0x34;
@@ -474,6 +552,101 @@ void MidVUnit::catch_up()
 		budget -= chunk;
 	}
 	if (due) { if (waiting()) catchups++; else catchup_fails++; }
+}
+
+// The native schedule (steady_cadence 3). The program is not given time slices: after each vblank interrupt it runs on
+// until it waits for the next one - the wait loops the idle hooks know (the poll of a word only an interrupt changes, the
+// sort that waits for the page swap) and the frame governor at MWAIT0. Emulated time (sound board, A-D converter, the
+// CPU's timers) advances per scanline as always and stands still while the program runs, as in catch_up.
+// What the CPU's speed decided on the machine is decided here by counting: how many vblanks a game frame takes.
+//  * governed (FRAMRATE 1..4: races, attract drive): FRAMRATE + 1, the cadence the game asks for - no slowdowns.
+//  * not governed (selection screens, logos; their sequences are counted in game frames): as many as the machine's CPU
+//    would have needed for the instructions the frame executed, so they keep their pace.
+// The interrupt therefore always falls into a wait, never into the frame's work.
+// A program that does not reach a wait (boot, the tests, anything outside the main loop) gets a vblank's instructions
+// per vblank like the machine; while the main loop runs, up to eight times that.
+// A label of the game's original source (the repository's root) as an address in the program: known for ROM 4.4 and 4.5,
+// whose code is that source's (docs/RECOMPILATION.md). 0: not this version, or no such label.
+namespace {
+struct UsaLabel { const char *name; uint32_t addr; int code; };
+const UsaLabel usa_labels[] = {
+#include "usa_labels.inc"
+};
+}
+
+uint32_t MidVUnit::usa_label(const char *name) const
+{
+	typedef UsaLabel Label;
+	const Label *const labels = usa_labels;
+	if (m_rom_version != "4.5" && m_rom_version != "4.4") return 0;
+	const Label *lo = labels, *hi = labels + sizeof usa_labels / sizeof *usa_labels;
+	while (lo < hi)
+	{
+		const Label *mid = lo + (hi - lo) / 2;
+		const int c = std::strcmp(mid->name, name);
+		if (c == 0) return mid->addr;
+		if (c < 0) lo = mid + 1; else hi = mid;
+	}
+	return 0;
+}
+
+bool MidVUnit::sync_governor()
+{
+	const uint32_t rate = m_sync_rate_addr ? m_ram0[m_sync_rate_addr] : m_sync_rate_imm, in = m_ram0[m_sync_in_addr];
+	const int64_t done = m_sync_work + (m_sync_chunk - std::max(0, m_cpu->icount()));
+	if (m_sync_need == ~0u)
+	{
+		const int64_t per_vblank = int64_t(double(CPU_HZ) / m_refresh_hz) * m_oc_q4 / 4;
+		m_sync_need = (rate >= 1 && rate <= 4) ? rate : uint32_t(std::min<int64_t>(done / per_vblank, 12));
+	}
+	if (int32_t(in) < int32_t(m_sync_need)) { sync_hold(); m_cpu->skip_rest_of_slice(); return true; }
+	m_sync_need = ~0u;
+	m_sync_work -= done;
+	m_sync_alive = 120;
+	return false;
+}
+
+void MidVUnit::sync_hold()
+{
+	m_sync_left = std::max(0, m_cpu->icount());
+	m_sync_hold = true;
+}
+
+bool MidVUnit::run_to_hold(int64_t budget)
+{
+	m_slice_len = 0;
+	m_sync_hold = false;
+	// While the main loop runs, emulated time stands still during the program's run: nothing it reads depends on how
+	// far into the vblank it is (the A-D converter's results are delivered at its waits, see run_frame; the CPU's timer
+	// is read only for the game's own profiling), so the run is one piece, stopped by a wait alone. Outside the main loop
+	// (boot, the tests) time goes with the instructions, so that its delay loops and polls see the devices answer.
+	const bool frozen = m_sync_alive > 0;
+	while (budget > 0 && !m_sync_hold)
+	{
+		m_sync_chunk = int(std::min<int64_t>(budget, frozen ? 0x7fffffff : m_adc_event != ~0ull ? 1000 : 5000));
+		m_sync_left = 0;
+		int ran;
+		{ PerfTimer pt(perf_cpu_ms); ran = m_cpu->run(m_sync_chunk); }
+		ran -= m_sync_left;   // (after the call: the hook that held the program sets it)
+		m_sync_chunk = 0;
+		instr_total += uint64_t(ran);
+		m_sync_work += ran;
+		budget -= std::max(ran, 1);
+		if (m_cpu->crashed || frozen) break;
+		// emulated time goes with the instructions as far as this vblank's time reaches (run_frame takes what was used
+		// here off the scanlines that follow), so that what the program waits for outside the hooked loops - the A-D
+		// converter, an answer of the sound board - arrives
+		const uint64_t adv = std::min<uint64_t>(uint64_t(ran) * 4 / uint64_t(m_oc_q4), m_sync_ahead_max > m_sync_ahead ? m_sync_ahead_max - m_sync_ahead : 0);
+		m_cycles_total += adv;
+		m_sync_ahead += adv;
+		if (m_adc_event != ~0ull && (m_cycles_total >= m_adc_event || m_sync_ahead >= m_sync_ahead_max))
+		{
+			m_adc_event = ~0ull;
+			adc_conversion_done();
+		}
+		sync_dcs();
+	}
+	return m_sync_hold;
 }
 
 int MidVUnit::run_cpu(int cycles)
@@ -756,7 +929,7 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	case 0x980040: return m_page_control;
 	case 0x980083: dma_trigger(); return 0;
 	case 0x990000: return 4;                        // INTCS
-	case 0x991030: return m_world ? uint32_t((inputs.in1 & 0x7fff) | pic_status()) * 0x10001u : inputs.in1;
+	case 0x991030: return m_world || m_offroad ? uint32_t((inputs.in1 & 0x7fff) | pic_status()) * 0x10001u : inputs.in1;
 	case 0x991060:
 	{
 		uint16_t val = inputs.in0;
@@ -765,10 +938,10 @@ uint32_t MidVUnit::io_read(offs_t addr)
 		val = (val | 0x3c00) ^ gearbits[std::min(std::max(inputs.gear, 0), 4)];
 		return (uint32_t(val) << 16) | val;
 	}
-	case 0x992000: return inputs.dsw;
+	case 0x992000: return m_offroad ? inputs.dsw * 0x10001u : inputs.dsw;   // (Off Road Challenge reads the switches from the upper half of the word)
 	case 0x993000: return (m_control_data & 0x40) ? 0xffffffffu : (uint32_t(adc_read()) << m_adc_shift);
 	case 0x995000: return uint32_t(m_wheel_board_output) << 8;
-	case 0x996000: return m_world ? uint32_t(pic_read()) << 16 : 0;
+	case 0x996000: return m_world || m_offroad ? uint32_t(pic_read()) << 16 : 0;
 	default:
 		if (m_world && addr >= 0x9d0000 && addr < 0x9d2000)
 		{
@@ -807,10 +980,10 @@ void MidVUnit::io_write(offs_t addr, uint32_t data)
 		break;
 	case 0x994000:
 		m_control_data = uint16_t(data);
-		if (on_dcs_reset) on_dcs_reset((m_control_data >> (m_world ? 11 : 1)) & 1);
+		if (on_dcs_reset) on_dcs_reset((m_control_data >> (m_world || m_offroad ? 11 : 1)) & 1);
 		break;
 	case 0x9d0000: if (m_world) m_world_bit_index = 0; break;
-	case 0x996000: if (m_world) pic_write(uint8_t(data >> 16)); break;
+	case 0x996000: if (m_world || m_offroad) pic_write(uint8_t(data >> 16)); break;
 	case 0x995000: wheel_board_write(data); break;
 	case 0x995020: m_cmos_protected = ((data & 0xc00) != 0xc00); break;
 	case 0x997000: m_comm_data = uint16_t(data >> 16); break;
@@ -1033,7 +1206,7 @@ void MidVUnit::dma_trigger()
 		if (backdrop) m_bd_frame = m_frame_count;
 		if (backdrop && texrepl.exporting()) export_panorama(q);
 		if (backdrop && m_wide && world_shown()) world_backdrop(q);
-		else { m_bd_n = 0; gpu_add_quad(q); }
+		else { m_bd_n = 0; gpu_add_quad(q); if (m_offroad) offroad_sky(q); }
 		quads_last_frame++;
 		m_dma_data_index = 0;
 		return;
@@ -1975,6 +2148,7 @@ bool MidVUnit::run_frame()
 
 	const double cycles_per_frame = double(CPU_HZ) / m_refresh_hz;
 	const double cycles_per_line = cycles_per_frame / double(m_vtotal);
+	const bool sync = steady_cadence == 3 && m_sync_ready;
 
 	for (m_vpos = 0; m_vpos < m_vtotal; m_vpos++)
 	{
@@ -2009,7 +2183,32 @@ bool MidVUnit::run_frame()
 		}
 
 		// scanline interrupt (level triggered, released ~40 ns later)
-		if (m_vpos == m_irq_line)
+		// (before the program has set the video timing there is no interrupt line: it runs once per frame all the same)
+		const bool no_irq_line = m_irq_line < 0 || m_irq_line >= m_vtotal;
+		if (sync && (m_vpos == m_irq_line || (no_irq_line && m_vpos == 0)))
+		{
+			if (!no_irq_line)
+			{
+				m_cpu->set_input(0, ASSERT_LINE);
+				run_to_hold(2);
+				m_cpu->set_input(0, CLEAR_LINE);
+			}
+			const int64_t per_vblank = int64_t(cycles_per_frame) * m_oc_q4 / 4;
+			m_sync_ahead_max = uint64_t(cycles_per_frame);
+			bool held = run_to_hold(m_sync_alive > 0 ? per_vblank * 8 : per_vblank);
+			// the A-D converter's "done" interrupts, each of which starts the next conversion: emulated time stands still
+			// while the program runs, so they are delivered here, one after the other
+			for (int k = 0; k < 8 && held && m_adc_event != ~0ull; k++)
+			{
+				m_adc_event = ~0ull;
+				adc_conversion_done();
+				held = run_to_hold(per_vblank);
+			}
+			sync_frames++;
+				if (!held) sync_unheld++;
+			if (m_sync_alive > 0) m_sync_alive--;
+		}
+		else if (m_vpos == m_irq_line && !sync)
 		{
 			catch_up();
 			m_cpu->set_input(0, ASSERT_LINE);
@@ -2023,6 +2222,14 @@ bool MidVUnit::run_frame()
 		m_cycle_frac += cycles_per_line;
 		int line_cycles = int(m_cycle_frac);
 		m_cycle_frac -= line_cycles;
+		if (sync)
+		{
+			const uint64_t used = std::min<uint64_t>(m_sync_ahead, uint64_t(line_cycles));
+			m_sync_ahead -= used;
+			m_cycles_total += uint64_t(line_cycles) - used;
+			sync_dcs();
+			continue;
+		}
 
 		while (line_cycles > 0)
 		{
@@ -2075,6 +2282,7 @@ void MidVUnit::load_default_nvram()
 		fill_world_default_nvram(m_nvram, m_rom_version);
 		return;
 	}
+	if (m_offroad) { fill_offroad_default_nvram(m_nvram); return; }
 	for (const NvPair &p : kDefaultNvram)
 		if (p.index < m_nvram.size())
 			m_nvram[p.index] = p.value;
@@ -2095,7 +2303,11 @@ bool MidVUnit::load_nvram(const std::string &path)
 	// The control calibration (CMOS words 8..31) is fixed by design: wheel 0x10..0xf0 with centre 0x80 and
 	// pedals 0..0xff, exactly what the input layer produces. A file carrying other calibration values
 	// (e.g. from an older build or a service-menu recalibration) is rejected so the wheel stays centred.
-	if (!m_world)
+	if (m_offroad)
+	{
+		if (!cmos::world_checksum_ok(tmp)) return false;   // (the game would restore its factory settings, and with them its own calibration)
+	}
+	else if (!m_world)
 	{
 		for (const NvPair &p : kDefaultNvram)
 			if (p.index >= 8 && p.index < 32 && tmp[p.index] != p.value)
@@ -2484,14 +2696,19 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 			// only the HUD's corners move: the top and bottom bands and the course map at the right edge. Whatever is drawn in
 			// the middle band (track names, banners, results) stays where it is, in one piece.
 			const float cx = (minx + maxx) * 0.5f, cy = (miny + maxy) * 0.5f;
-			const bool band = cy < float(kHudTop) || cy >= float(kHudBottom);
+			// (Off Road Challenge: the course map in the lower left corner begins at y = 256, and nothing else is drawn there)
+			const bool band = cy < float(kHudTop) || cy >= float(kHudBottom) || (m_offroad && cy >= 250.0f && cx < 118.0f);
 			const bool map = cx > 420 && cy < 215 && maxx - minx < 90;
 			// Cruis'n World writes its texts glyph by glyph through this routine (no string hook as in USA), also the stunt
 			// bonus line in the bottom band ("JUMBO FLIP BONUS 1 SEC", arcade x 123 to 390): placed by thirds it was torn into
 			// three pieces. There the corners are only as wide as the HUD itself (speed and clock end at x = 114, rank and
 			// rev counter begin at 422), and a glyph that continues the row of the one before it goes where that one went.
-			const float lo = m_world ? 118.0f : 171.0f, hi = m_world ? 400.0f : 341.0f;
-			if (band && cx < lo) shift = float(m_wide) * (1.0f - m_hud_spread);
+			// Off Road Challenge: rank, lap times and course map end at x = 111, clock, nitro bottles and rev counter begin at
+			// 402. The sky's pictures come from the same routine (256 px squares): they are no part of the HUD.
+			const float lo = m_world || m_offroad ? 118.0f : 171.0f, hi = m_world || m_offroad ? 400.0f : 341.0f;
+			const bool sky = m_offroad && maxx - minx > 200 && maxy - miny > 200;
+			if (sky) {}
+			else if (band && cx < lo) shift = float(m_wide) * (1.0f - m_hud_spread);
 			else if ((band && cx > hi) || (map && cx > 341)) shift = float(m_wide) * (1.0f + m_hud_spread);
 			if (m_world && band && maxx - minx < 40)
 			{
@@ -2703,6 +2920,7 @@ void MidVUnit::text_begin()
 // back to the middle (leaving its pieces in the margins) when the race ends
 bool MidVUnit::hud_shown() const
 {
+	if (m_offroad) { const uint32_t mode = offroad_mode(); return mode == 3 || mode == 4; }   // a race and its end
 	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && ((m_ram0[fa - 1] == 4 && (m_ram0[fa] & 0xcu)) || (m_ram0[fa - 1] == 5 && (m_ram0[fa] & 0x2u))); }   // a race and its finish
 	const uint32_t m = m_ram0[0xC8F5] & 0xf;
 	return m == 4 || m == 5 || m == 7;
@@ -2710,6 +2928,7 @@ bool MidVUnit::hud_shown() const
 
 bool MidVUnit::in_race() const
 {
+	if (m_offroad) return offroad_mode() == 3;
 	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && m_ram0[fa - 1] == 4; }
 	return (m_ram0[0xC8F5] & 0xf) == 4;   // _MODE == MGAME
 }
@@ -2720,6 +2939,7 @@ bool MidVUnit::in_race() const
 bool MidVUnit::writer_is_2d()
 {
 	uint32_t pc = m_cpu->pc();
+	if (m_offroad) return pc >= m_or_2d_lo && pc < m_or_2d_hi;
 	auto it = m_pc2d.find(pc);
 	if (it != m_pc2d.end()) return it->second != 0;
 	bool found = false;
@@ -2743,6 +2963,120 @@ bool MidVUnit::writer_is_2d()
 // interpreter spent about 40% of its time there. Both loops are recognised by their instruction patterns, so a ROM version
 // that does not contain them simply runs unchanged. Interrupts are only raised between time slices, which is where the skip ends.
 // ---------------------------------------------------------------------------------------
+// Off Road Challenge (1997). Another program than the two Cruis'n games (none of their routines is in it), so what the
+// extensions need was found again, in revision 1.63:
+//
+// The mode word (0x1C0DC; found by comparing the RAM of fourteen moments of an attract cycle and of a game):
+//   6 start-up, 0 the attract mode's logos and title, 1 its demo race, 7 the high score table,
+//   2 the selection screens (truck, transmission, track, "prepare to race") and the continue screen with the speed shop,
+//   3 a race from the countdown on, 4 its end ("race again", "time expired", game over).
+uint32_t MidVUnit::offroad_mode() const { return m_rom_version == "offroad-1.63" ? m_ram0[0x1C0DC] : ~0u; }
+bool MidVUnit::offroad_attract() const { const uint32_t mode = offroad_mode(); return mode == 0 || mode == 1 || mode == 6 || mode == 7; }
+// The 3D world fills the picture in the demo race, the race and its end. The selection screens are 3D rooms too, but made
+// for the 4:3 picture with a panel below them: they stay between the bars.
+bool MidVUnit::offroad_shown() const { const uint32_t mode = offroad_mode(); return mode == 1 || mode == 3 || mode == 4; }
+
+void MidVUnit::setup_offroad_hooks()
+{
+	for (uint32_t &h : m_cpu->hook_pc) h = ~0u;
+	m_cpu->on_hook = nullptr;
+	m_ofree_addr = 0;
+	m_wreck_addr = 0;
+	m_activehi_addr = 0;
+	m_or_2d_lo = m_or_2d_hi = 0;
+	m_or_sky_n = 0;
+	const auto &c = m_ram0;
+	// The 2D routine: every sprite (HUD, texts, the pictures of the sky) is sent by one routine that copies 16 prepared
+	// words to the drawing hardware (1.63: F280 LDI (busy),R0 / RETSNE / POP R1 / LDI (queue),AR1 / LDIU $98,DP /
+	// F285 wait for the FIFO / fifteen "LDI *++AR2(1),R0 || STI R0,*AR1" / STI R0,*AR1 / BUD R1 / F299 LDI ($0083),R0:
+	// the trigger). The 3D routines write their words one by one and trigger in line.
+	for (uint32_t i = 0x20; i + 4 < 0x20000 && !m_or_2d_lo; i++)
+		if (c[i] == 0x68200001u && c[i + 1] == 0x08200083u && c[i - 1] == 0x1540C100u && c[i - 2] == 0xDA00C112u && c[i - 15] == 0xDA00C112u)
+		{
+			m_or_2d_lo = i - 0x18;
+			m_or_2d_hi = i + 4;
+		}
+	// Widescreen: the two routines that leave out what lies beside the picture, by the sphere around a model or a piece
+	// of ground (1.63: 1C44 MPYF 1/z,R1 (the radius in pixels) / LDF x / MPYF 1/z,R0 / ADDF (half width),R0 /
+	// 1C48 ADDF3 R0,R1,R3 / BLED out / SUBF3 R0,R1,R3 / LDF y / CMPF (width),R3 / BGED out; the same at 2582). There is
+	// no free word for "ADDF margin,R1": a hook at the first test adds the margin to the radius. The tests for the
+	// picture's top and bottom that follow get the larger radius too, which only keeps a little more.
+	uint32_t reject[2] = {~0u, ~0u};
+	if (rom_patches.wide_margin > 0)
+		for (uint32_t i = 1, k = 0; i + 4 < 0x20000 && k < 2; i++)
+			if ((c[i] & 0xffff0000u) == 0x01A00000u && c[i + 1] == 0x20830001u && (c[i + 2] & 0xffff0000u) == 0x6A280000u && c[i + 3] == 0x26830001u &&
+			    (c[i - 1] & 0xffffff00u) == 0x0A404000u)
+				reject[k++] = i + 1;
+	m_cpu->hook_pc[0] = reject[0];
+	m_cpu->hook_pc[1] = reject[1];
+	// ...and the polygon routines, for what reaches over an edge: a polygon is left out when all four corners are left of
+	// x = 0, read from their signs (1.63, nine routines: AND3 *AR4,*AR3,R0 / AND *AR5,R0 / AND *AR6,R0 / 203D BLTD out,
+	// or LDI *AR3,R3 / BGTD on / ... / AND3 *AR5,*AR4,R0 / AND *AR6,R0 / 245F BLTD out). The right edge is a number in
+	// RAM that rom_patches moves; the left one is the sign. A hook at the branch takes the negative flag back unless all
+	// four corners are left of the margin as well (as in Cruis'n World's clipper).
+	uint32_t left_n = 0;
+	if (rom_patches.wide_margin > 0)
+		for (uint32_t i = 2; i + 1 < 0x20000 && left_n < 12; i++)
+			if ((c[i] & 0xffff0000u) == 0x6A270000u && c[i - 1] == 0x02C0C600u && (c[i - 2] == 0x02C0C500u || c[i - 2] == 0x21E0C5C4u))
+				m_cpu->hook_pc[2 + left_n++] = i;
+	if (std::getenv("OFFROADHOOK_LOG"))
+		std::fprintf(stderr, "Off Road hooks: 2D routine %06X-%06X wide %06X %06X left edge tests %u\n", m_or_2d_lo, m_or_2d_hi, reject[0], reject[1], left_n);
+	m_cpu->refresh_hooks();
+	const uint32_t reject0 = reject[0], reject1 = reject[1];
+	m_cpu->on_hook = [this, reject0, reject1]() -> bool {
+		const uint32_t pc = m_cpu->pc();
+		if (pc == reject0 || pc == reject1) { m_cpu->set_reg_float(1, m_cpu->reg_float(1) + double(rom_patches.wide_margin)); return false; }
+		// (the others: a left edge test)
+		const uint32_t st = m_cpu->reg(21);
+		if (st & 8u)   // all four x negative
+		{
+			const int32_t m = -int32_t(rom_patches.wide_margin);
+			if (int32_t(ram_peek(m_cpu->reg(11))) >= m || int32_t(ram_peek(m_cpu->reg(12))) >= m || int32_t(ram_peek(m_cpu->reg(13))) >= m || int32_t(ram_peek(m_cpu->reg(14))) >= m)
+				m_cpu->set_reg(21, st & ~8u);
+		}
+		return false;
+	};
+}
+
+// Widescreen: the sky of a scene is drawn by the 2D routine as 256 px squares, four columns of two from x0 (-259 .. -3)
+// on - 1,024 px, a panorama that repeats (El Paso: after three columns). That covers the arcade's 512 px and stops in the
+// margins. Each square is drawn again one period to the left and to the right where the four columns do not reach and a
+// margin shows. The period is read from the columns themselves: the column that shows the first one's picture again.
+void MidVUnit::offroad_sky(const VQuad &q)
+{
+	int x0 = 32767, x1 = -32768, y0 = 32767, y1 = -32768;
+	for (int i = 0; i < 4; i++)
+	{
+		const int x = int16_t(q.dma[2 + i * 2]), y = int16_t(q.dma[3 + i * 2]);
+		x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+	}
+	if (!writer_is_2d() || (q.dma[0] & 0x300) != 0x100 || x1 - x0 != 256 || y1 - y0 != 256) { m_or_sky_n = 0; return; }
+	if (m_or_sky_n == 0) { m_or_sky_first = x0; m_or_sky_y = y0; }
+	if (y0 == m_or_sky_y)
+	{
+		const int col = (x0 - m_or_sky_first) / 256;
+		const uint32_t tex = uint32_t(q.dma[14]) << 16 | q.dma[1];
+		if (col >= 0 && col < 4)
+		{
+			m_or_sky_tex[col] = tex;
+			if (col > 0 && tex == m_or_sky_tex[0] && m_or_sky_period != col * 256) m_or_sky_period = col * 256;
+			else if (col == 3 && tex != m_or_sky_tex[0] && tex != m_or_sky_tex[1] && tex != m_or_sky_tex[2]) m_or_sky_period = 1024;
+		}
+	}
+	m_or_sky_n++;
+	if (!m_wide || !world_shown()) return;
+	for (int side = -1; side <= 1; side += 2)
+		for (int k = 1; k <= 2; k++)
+		{
+			const int x = x0 + side * k * m_or_sky_period;
+			if (x + 256 > m_or_sky_first && x < m_or_sky_first + 1024) continue;   // (one of the four columns is there)
+			if (x + 256 <= -m_wide || x >= 512 + m_wide) continue;
+			VQuad c = q;
+			for (int i = 0; i < 4; i++) c.dma[2 + i * 2] = uint16_t(int16_t(q.dma[2 + i * 2]) + side * k * m_or_sky_period);
+			gpu_add_quad(c);
+		}
+}
+
 void MidVUnit::setup_world_feedback_hooks()
 {
 	for (uint32_t &h : m_cpu->hook_pc) h = ~0u;
@@ -2910,15 +3244,48 @@ void MidVUnit::setup_world_feedback_hooks()
 	m_cpu->hook_pc[6] = wait_vbl_pc;
 	m_cpu->hook_pc[7] = wait_swap_pc;
 	m_cpu->hook_pc[8] = idle ? sort_pc : ~0u;
+	// The native schedule (steady_cadence 3) for World: its main loop is USA's, with the governor's rate a constant
+	// (World 2.4: 5576 LDI (vblanks),R0 / CMPI 1,R0 / BLT 5576), the swap waited for at 557C and at the other places that
+	// poll the same word right after setting it (4A1F, 5590: the cold start of a screen).
+	uint32_t swap_more[2] = {~0u, ~0u};
+	if (wait_swap_pc != ~0u)
+		for (uint32_t i = 0, k = 0; i + 1 < 0x20000 && k < 2; i++)
+			if (i != wait_swap_pc && c[i] == (0x08200000u | wait_swap_addr) && c[i + 1] == 0x6A06FFFEu) swap_more[k++] = i;
+	m_cpu->hook_pc[19] = swap_more[0];
+	m_cpu->hook_pc[20] = swap_more[1];
+	// ...and USA's COMM_HOLDFORA2D, until the A-D converter's interrupts have read the wheel and the pedals (World 2.4:
+	// 7776 LDI (state),R1 / CMPI 3,R1 / BNE 7776)
+	uint32_t a2d_pc = ~0u, a2d_addr = 0;
+	for (uint32_t i = 0; i + 2 < 0x20000 && a2d_pc == ~0u; i++)
+		if ((c[i] & 0xffff0000u) == 0x08210000u && c[i + 1] == 0x04E10003u && c[i + 2] == 0x6A06FFFDu) { a2d_pc = i; a2d_addr = c[i] & 0xffffu; }
+	m_cpu->hook_pc[21] = a2d_pc;
+	m_sync_in_addr = wait_vbl_addr; m_sync_rate_addr = 0; m_sync_rate_imm = 1;
+	m_sync_ready = wait_vbl_pc != ~0u && wait_swap_pc != ~0u;
 	m_cpu->refresh_hooks();
 	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
 	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc, clipl0, clipl1,
-	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr]() -> bool {
+	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr, swap_more, a2d_pc, a2d_addr]() -> bool {
 		const uint32_t pc = m_cpu->pc();
+		const bool native = steady_cadence == 3 && m_sync_chunk > 0;
+		if (native && pc == wait_vbl_pc) return sync_governor();
+		if (native && pc == a2d_pc)
+		{
+			if (m_ram0[a2d_addr] == 3) return false;
+			sync_hold();
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
+		if (native && (pc == wait_swap_pc || pc == swap_more[0] || pc == swap_more[1]))
+		{
+			if (m_ram0[wait_swap_addr] == 0) return false;
+			sync_hold();
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
 		if (pc == sort_pc)
 		{
 			if (m_ram0[sort_busy_addr] == 0) { m_sort_wait = false; return false; }   // the swap has happened: the pass leaves
-			if (m_sort_wait) { m_cpu->skip_rest_of_slice(); return true; }            // sorted, still waiting
+			if (m_sort_wait) { if (steady_cadence == 3 && m_sync_chunk > 0) sync_hold(); m_cpu->skip_rest_of_slice(); return true; }   // sorted, still waiting
 			auto word = [&](uint32_t a) -> uint32_t * {
 				if (a < m_ram0.size()) return &m_ram0[a];
 				if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) return &m_ram1[a - 0x400000];
@@ -2947,6 +3314,7 @@ void MidVUnit::setup_world_feedback_hooks()
 					*word(m_sort_nodes[k].obj) = k + 1 < m_sort_nodes.size() ? m_sort_nodes[k + 1].obj : 0u;
 			}
 			m_sort_wait = true;
+			if (steady_cadence == 3 && m_sync_chunk > 0) sync_hold();
 			m_cpu->skip_rest_of_slice();
 			return true;
 		}
@@ -3232,10 +3600,52 @@ void MidVUnit::setup_idle_hooks()
 	m_cpu->hook_pc[11] = textend_pc;
 	m_cpu->hook_pc[12] = carhit_pc;
 	m_cpu->hook_pc[13] = mapfull_pc;
+	m_cpu->hook_pc[14] = m_mwait0_pc ? m_mwait0_pc : ~0u;   // the frame governor (the native schedule answers it)
+	m_sync_in_addr = m_framrate_addr ? m_framrate_addr - 1 : 0; m_sync_rate_addr = m_framrate_addr; m_sync_rate_imm = 0;
+	m_sync_ready = m_mwait0_pc && m_framrate_addr && m_idle_flag_addr;
+	// The native schedule's other waits, by their names in the source. MWAIT and C_WAIT: until the interrupt has swapped
+	// the pages (CLEARRDY). COMM_MASTER's WTLPMI: the link's answer or a number of vblanks (the branch back, 11 words on).
+	const uint32_t mwait_pc = usa_label("MWAIT") ? usa_label("MWAIT") : ~0u, cwait_pc = usa_label("C_WAIT") ? usa_label("C_WAIT") : ~0u;
+	const uint32_t commw_pc = usa_label("WTLPMI") ? usa_label("WTLPMI") + 11 : ~0u;
+	// COMM_HOLDFORA2D: until the interrupts of the A-D converter have read all three pedals and the wheel (RDPOT 3)
+	const uint32_t a2d_pc = usa_label("COMM_HOLDFORA2D") ? usa_label("COMM_HOLDFORA2D") : ~0u;
+	m_cpu->hook_pc[18] = a2d_pc;
+	m_cpu->hook_pc[15] = mwait_pc;
+	m_cpu->hook_pc[16] = cwait_pc;
+	m_cpu->hook_pc[17] = commw_pc;
+	// every place the source names in the code is translated before the program runs (tms320c3x_device::jit_precompile)
+	m_cpu->jit_leaders.clear();
+	if (m_rom_version == "4.5" || m_rom_version == "4.4")
+		for (const UsaLabel &l : usa_labels) if (l.code) m_cpu->jit_leaders.push_back(l.addr);
 	m_cpu->refresh_hooks();
 	m_zsort_first = true;
-	m_cpu->on_hook = [this, sync_pc, sort_entry, sort_top, dact_pc, dact_skip, snd_pc, objinit_pc, ofreecnt, debris_ptr, routine_pc, routine_tab, wdog_pc, palq_pc, palq_free, palq_active, hit_pc, text_pc, textend_pc, carhit_pc, mapfull_pc]() -> bool {
+	m_cpu->on_hook = [this, sync_pc, sort_entry, sort_top, dact_pc, dact_skip, snd_pc, objinit_pc, ofreecnt, debris_ptr, routine_pc, routine_tab, wdog_pc, palq_pc, palq_free, palq_active, hit_pc, text_pc, textend_pc, carhit_pc, mapfull_pc, mwait_pc, cwait_pc, commw_pc, a2d_pc]() -> bool {
 		uint32_t pc = m_cpu->pc();
+		if (pc == m_mwait0_pc) return steady_cadence == 3 && m_sync_chunk > 0 && sync_governor();
+		if (pc == mwait_pc || pc == cwait_pc)
+		{
+			if (steady_cadence != 3 || m_sync_chunk <= 0 || m_ram0[m_idle_flag_addr] == 0) return false;
+			sync_hold();
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
+		if (pc == a2d_pc)
+		{
+			if (steady_cadence != 3 || m_sync_chunk <= 0 || m_ram0[m_ram0[pc] & 0xffff] == 3) return false;
+			sync_hold();
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
+		if (pc == commw_pc)
+		{
+			// one pass of the loop per vblank: held here, and let through once when the program comes back
+			if (steady_cadence != 3 || m_sync_chunk <= 0) return false;
+			if (m_sync_passed) { m_sync_passed = false; return false; }
+			m_sync_passed = true;
+			sync_hold();
+			m_cpu->skip_rest_of_slice();
+			return true;
+		}
 		if (pc == mapfull_pc)
 		{
 			m_map_full = true;
@@ -3481,6 +3891,7 @@ void MidVUnit::setup_idle_hooks()
 			// R0 still equals the polled word: nothing changes until the next interrupt
 			if (m_ram0[m_idle_sync_addr] == m_cpu->reg(0))
 			{
+				sync_hold();
 				m_cpu->skip_rest_of_slice();
 				return true;
 			}
@@ -3499,6 +3910,7 @@ void MidVUnit::setup_idle_hooks()
 		}
 		if (m_cpu->reg(6) == 0 && m_ram0[m_idle_flag_addr] != 0)
 		{
+			sync_hold();
 			m_cpu->skip_rest_of_slice();
 			return true;
 		}

@@ -557,6 +557,46 @@ void world_garage_timeout(std::vector<uint32_t> &ram, int &applied, std::string 
 	log += "  World garage: counter not found\n";
 }
 
+// Off Road Challenge (found in revision 1.63; a revision without these instructions is left as it is).
+//
+// Widescreen. The game does not cut its polygons at the picture's edges (the drawing hardware does), so they reach into
+// the margins by themselves. What it does at the edges is to leave out what lies beside the picture:
+//   * a model, a piece of ground: by the sphere around it, against x = 0 and the picture's width (two routines, 1.63:
+//     1C48 and 2582). The margin is added to the sphere's radius there by a hook (MidVUnit::setup_offroad_hooks);
+//   * a corner of a polygon: the routine that projects the corners notes for each whether it lies more than 16 pixels
+//     outside the picture (1.63: 1ED7 and 1F17: CMPI -16,R2 / LDILT 1,R1 / CMPI 528,R2 / LDIGT 1,R1), and the polygon
+//     routines go by these notes. The two limits are moved outwards by the margin here;
+//   * a polygon of something that reaches over an edge: left out when all four corners are left of x = 0 (by their
+//     signs: a hook, see there) or right of the last column, which the program keeps as a number beside the picture's
+//     size (1.63: 11230 256.0, 512.0, 400.0, 512, 400, 511, 399). The 511 gets the margin here; the clipper for
+//     polygons of more than 2,048 pixels uses the same number.
+int apply_offroad_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log)
+{
+	int applied = 0;
+	if (opt.wide_margin > 0)
+	{
+		int n = 0;
+		for (size_t i = 0; i + 4 <= std::min<size_t>(0x20000, ram.size()); i++)
+			if (ram[i] == 0x04E2FFF0u && ram[i + 1] == 0x53E10001u && ram[i + 2] == 0x04E20210u && ram[i + 3] == 0x54E10001u)
+			{
+				ram[i] = 0x04E20000u | (uint32_t(-(16 + opt.wide_margin)) & 0xffffu);
+				ram[i + 2] = 0x04E20000u | uint32_t(528 + opt.wide_margin);
+				n++;
+			}
+		if (n) { applied += n; log += "  polygon corners: the picture's edges moved out by " + std::to_string(opt.wide_margin) + " px (" + std::to_string(n) + " sites)\n"; }
+		for (size_t i = 0; i + 7 <= std::min<size_t>(0x20000, ram.size()); i++)
+			if (ram[i] == 0x08000000u && ram[i + 1] == 0x09000000u && ram[i + 2] == 0x08480000u && ram[i + 3] == 0x200u && ram[i + 4] == 0x190u &&
+			    ram[i + 5] == 0x1FFu && ram[i + 6] == 0x18Fu)
+			{
+				ram[i + 5] = uint32_t(511 + opt.wide_margin);
+				applied++;
+				log += "  polygons: the last column is " + std::to_string(511 + opt.wide_margin) + "\n";
+				break;
+			}
+	}
+	return applied;
+}
+
 int apply_world_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log)
 {
 	int distance_applied = 0;

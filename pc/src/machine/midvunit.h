@@ -55,6 +55,10 @@ public:
 
 	bool load_roms(const std::string &zip_path, const std::string &version, std::string &err);
 	bool is_world() const { return m_world; }
+	// Off Road Challenge (1997): the board of Cruis'n World (the security PIC, the control register, 12 MB of image ROMs)
+	// without its protection device at 0x9d0000. m_world stays false: that is the game Cruis'n World and what was found in it.
+	bool is_offroad() const { return m_offroad; }
+	bool native_schedule_ready() const { return m_sync_ready; }   // the game's waits were found (reset): steady_cadence 3 can be used
 	void reset();
 	// diagnostics for the headless tool
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
@@ -62,6 +66,7 @@ public:
 	uint32_t ram_peek(uint32_t a) const { return (a >= 0x809000 && a < 0x80A000) ? m_iram_page[a - 0x809000] : a < m_ram0.size() ? m_ram0[a] : (a >= 0x400000 && a - 0x400000 < m_ram1.size()) ? m_ram1[a - 0x400000] : 0xDEADBEEFu; }
 	bool in_attract() const
 	{
+		if (m_offroad) return offroad_attract();
 		if (!m_world) return (m_ram0[0xC8F5] & 0xf) == 2;
 		const uint32_t flags_addr = m_rom_version == "world-2.5" ? 0xEBDDu :
 		                            m_rom_version == "world-2.4" ? 0xEBE3u :
@@ -81,6 +86,7 @@ public:
 	// girls') and sometimes another backdrop behind it, which shows in the margins. From then on: 4:3 with black bars.
 	bool world_shown() const
 	{
+		if (m_offroad) return offroad_shown();
 		if (m_world)
 		{
 			// Cruis'n World: mode (the word before the flags) 2 attract, 3 selection screens and garage, 4 race, 5 and 7 results
@@ -147,7 +153,23 @@ public:
 	// 0: the machine as it is. 1: a game frame that would miss the vblank it is due at gets the instructions it still needs
 	// (catch_up); frames that are in time run exactly as with 0. 2: the same before every vblank (the first version, kept for
 	// the comparison in docs/PERFORMANCE.md; it changes where in the frame the interrupts fall).
+	// 3: the native schedule (USA): no time slices. Once per vblank the interrupt is raised and the program then runs on
+	// until it waits for the next one (see run_to_hold); the frame governor is answered in sync_governor.
 	int steady_cadence = 1;
+	uint64_t sync_frames = 0, sync_unheld = 0;   // mode 3: vblanks run that way / of which the program did not reach a wait in
+	bool run_to_hold(int64_t budget);
+	bool sync_governor();
+	void sync_hold();
+	uint32_t usa_label(const char *name) const;
+	bool     m_sync_ready = false;         // the waits and the governor of this program are known (USA: by the source's names, World: by pattern)
+	uint32_t m_sync_in_addr = 0, m_sync_rate_addr = 0, m_sync_rate_imm = 0;   // the governor: vblanks since the last picture / the minimum (a word, or a constant)
+	bool     m_sync_passed = false;        // the wait that held the program lets it through when it comes back
+	bool     m_sync_hold = false;          // the program waits for the next interrupt
+	int      m_sync_chunk = 0, m_sync_left = 0;   // instructions given to the CPU in the current call / not executed of them
+	int64_t  m_sync_work = 0;              // instructions since the main loop last passed its governor
+	uint32_t m_sync_need = ~0u;            // vblanks the current game frame has to see before its picture is requested
+	uint64_t m_sync_ahead = 0, m_sync_ahead_max = 0;   // emulated time the program's run has used of the scanlines to come / at most
+	int      m_sync_alive = 0;             // vblanks left for which the main loop counts as running (it passed the governor lately)
 	double steady_budget_ms = 0.0;         // optional host time limit per display frame for catch_up (0 = none: the emulation stays deterministic)
 	uint64_t instr_total = 0, instr_extra = 0;   // instructions given to the main CPU / of which by catch_up
 	uint64_t cycles_total() const { return m_cycles_total; }
@@ -197,6 +219,15 @@ public:
 	std::map<uint32_t, uint32_t> m_pchist;
 	bool read_telemetry(struct Telemetry &t) const;   // player car state for motion / force feedback
 	RomPatchOptions rom_patches;           // applied to the RAM copy at reset
+	// The recompiler (tools/recomp): the words of the program the patches change with other settings than the current
+	// ones, as (address, word) for every word seen there, sorted - draw distance, widescreen and rubber band at many
+	// values, the switches on and off. Where two of them differ only in the low 16 bits (a constant, a direct address),
+	// a recompiled block reads those bits from memory.
+	std::vector<std::pair<uint32_t, uint32_t>> patch_sites() const;
+	// ...and the program as other settings patch it ([0]: as the current ones do): draw distance below and above the
+	// original, the full models, the widescreen, each with and without the others, and the single switches. Where a patch
+	// replaces a whole instruction, the recompiler makes the block for each of them.
+	std::vector<std::vector<uint32_t>> patch_images() const;
 
 	// emulate one full video frame; returns true if the visible image changed
 	bool run_frame();
@@ -270,6 +301,7 @@ public:
 private:
 	friend struct MachineBusThunks;
 	bool m_world = false;
+	bool m_offroad = false;
 	std::string m_rom_version;
 	uint16_t m_world_bit_index = 0;
 	uint16_t m_pic_latch = 0;
@@ -316,6 +348,16 @@ private:
 	int run_cpu(int cycles);
 	void setup_idle_hooks();
 	void setup_world_feedback_hooks();
+	void setup_offroad_hooks();
+	uint32_t offroad_mode() const;         // Off Road Challenge: the game's mode word (see offroad_shown), ~0 when not known
+	void offroad_sky(const VQuad &q);      // ...widescreen: the sky's pictures repeated into the margins
+	uint32_t m_or_2d_lo = 0, m_or_2d_hi = 0;   // ...its 2D routine (the sprites: HUD, texts, the sky's pictures)
+	int m_or_sky_n = 0, m_or_sky_first = 0, m_or_sky_y = 0, m_or_sky_period = 768;   // ...the sky pictures of the picture being drawn
+	uint32_t m_or_sky_tex[4] = {};
+	bool offroad_attract() const;          // Off Road Challenge: nobody is playing
+	bool offroad_telemetry(Telemetry &t) const;
+	bool offroad_shown() const;            // ...the 3D world fills the picture (see world_shown)
+	int apply_game_patches(std::vector<uint32_t> &rom, const RomPatchOptions &o, std::string &log) const;   // the patches of the game that is loaded
 	void sky_cleanup(const VQuad &q);
 	void world_backdrop(VQuad q);
 	void blit_account(const VQuad &q);

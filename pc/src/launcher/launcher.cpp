@@ -16,6 +16,7 @@
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
 #include "../machine/default_world_nvram.h"
+#include "../machine/default_offroad_nvram.h"
 #include "../machine/nvram_manager.h"
 #include "../outputs/outputs.h"
 #include "../platform/monitors.h"
@@ -51,6 +52,7 @@ struct Launcher
 	bool dirty = false;
 	bool quit = false, play = false;
 	bool settings_world = false;
+	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
 	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
@@ -74,6 +76,7 @@ struct Launcher
 	Launcher(Settings &st, const std::string &p, InputHub &h, Controls &c) : s(st), ini_path(p), hub(h), ctl(c)
 	{
 		settings_world = s.version.rfind("world-", 0) == 0;
+		settings_offroad = game_of_version(s.version) == kGameOffroad;
 		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
 	}
@@ -85,14 +88,19 @@ void prepare_selected_nvram(Launcher &L);
 void game_selector(Launcher &L)
 {
 	if (L.in_game) return;
-	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world))
+	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad))
 	{
-		nv_save(L); L.settings_world = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Cruis'n World", L.settings_world))
 	{
-		nv_save(L); L.settings_world = true; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.nv_loaded = false; prepare_selected_nvram(L);
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Off Road Challenge", L.settings_offroad))
+	{
+		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
 }
@@ -142,42 +150,42 @@ bool vulkan_available()
 
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("Cruis'n for Windows - the original game code running on an emulation of its board (V-Unit, TMS320C31, DCS sound). "
+	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), recompiled from the ROMs. "
 	                   "Everything configured here is written to cruisn.ini next to the program.");
 	ImGui::Spacing();
-	static const char *const usa_versions[] = {"4.5", "4.4", "4.1", "4.0", "2.1", "2.0", "1.1"};
-	static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "2.3", "2.0", "1.9", "1.7", "1.3"};
-	static const char *const world_ids[] = {"world-2.5", "world-2.4", "world-2.3", "world-2.0", "world-1.9", "world-1.7", "world-1.3"};
-	for (int game = 0; game < 2; game++)
+	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4. The machine still loads the older
+	// revisions of both ROM sets (the test tool runs them); they are not offered here.
+	static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)"};
+	static const char *const world_ids[] = {"world-2.5", "world-2.4"};
+	for (int game = 0; game < 3; game++)
 	{
-		const bool world = game == 1;
-		std::string &path = world ? L.s.rom_world : L.s.rom_usa;
-		std::string &version = world ? L.s.version_world : L.s.version_usa;
+		const bool world = game == 1, offroad = game == 2;
+		std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
+		std::string &version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
 		ImGui::PushID(game);
-		ImGui::SeparatorText(world ? "Cruis'n World" : "Cruis'n USA");
+		ImGui::SeparatorText(offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA");
 		char rom[512];
 		std::snprintf(rom, sizeof(rom), "%s", path.c_str());
 		ImGui::SetNextItemWidth(-220);
 		if (edited(L, ImGui::InputText("ROM zip", rom, sizeof(rom)))) path = rom;
 		ImGui::SameLine();
 		if (ImGui::Button("Browse...")) { std::string pth = path; if (browse_rom(GetActiveWindow(), pth)) { path = pth; L.dirty = true; } }
-		if (path.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Choose the %s ROM zip.", world ? "World" : "USA");
+		if (path.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Choose the %s ROM zip.", offroad ? "Off Road Challenge (offroadc.zip)" : world ? "World" : "USA");
 		else if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 			ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "This ROM zip does not exist.");
-		int vi = 0;
-		for (int i = 0; i < 7; i++) if (version == (world ? world_ids[i] : usa_versions[i])) vi = i;
 		if (world)
 		{
-			if (combo(L, "Version", vi, world_versions)) { nv_save(L); version = world_ids[vi]; L.nv_loaded = false; L.settings_world = true; prepare_selected_nvram(L); }
+			int vi = version == world_ids[0] ? 0 : 1;
+			if (combo(L, "Version", vi, world_versions)) { nv_save(L); version = world_ids[vi]; L.nv_loaded = false; L.settings_world = true; L.settings_offroad = false; prepare_selected_nvram(L); }
 		}
-		else if (combo(L, "Version", vi, usa_versions)) { nv_save(L); version = usa_versions[vi]; L.nv_loaded = false; L.settings_world = false; prepare_selected_nvram(L); }
+		else ImGui::TextDisabled(offroad ? "Version 1.63" : "Version 4.5");
 		ImGui::PopID();
 	}
 	ImGui::SeparatorText("Startup");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
 	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. Both games start with pre-calibrated controls.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
-	help("Cruis'n Launcher always opens here. The USA and World executables start directly when this is off; hold Shift to open the launcher.");
+	help("MidV Recomp Launcher always opens here. The game executables start directly when this is off; hold Shift to open the launcher.");
 
 }
 
@@ -366,7 +374,7 @@ void page_video(Launcher &L)
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		for (const char *game : {"/usa", "/world"})
+		for (const char *game : {"/usa", "/world", "/offroad"})
 		{
 			CreateDirectoryA((d + game).c_str(), nullptr);
 			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
@@ -396,7 +404,7 @@ void page_audio(Launcher &L)
 	edited(L, ImGui::SliderInt("Buffered audio (ms)", &a.latency_ms, 20, 300));
 	help("How much sound is kept queued. Lower = less delay but more risk of crackle on a slow system.");
 	ImGui::Spacing();
-	ImGui::TextWrapped("The DCS sound board is emulated instruction by instruction; its stream is resampled to 48 kHz for the Windows mixer.");
+	ImGui::TextWrapped("The DCS sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the Windows mixer.");
 }
 
 // ---- controls ------------------------------------------------------------------------------------------------
@@ -812,15 +820,21 @@ void page_controls(Launcher &L)
 
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
+// the game the Game and DIP pages show: its version, its saved adjustments and its switches
+const std::string &selected_version(const Launcher &L) { return L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
+std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
+
 std::string selected_nv_path(const Launcher &L)
 {
-	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	const std::string &version = selected_version(L);
 	return exe_relative(default_nvram_for_version(version));
 }
 
 void prepare_selected_nvram(Launcher &L)
 {
-	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	const std::string &version = selected_version(L);
 	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
 		L.status = "Could not prepare this version's save in nvram/.";
 }
@@ -849,15 +863,40 @@ const std::vector<cmos::AdjInfo> &world_adjustments()
 	return t;
 }
 
+// Off Road Challenge 1.63: the cells its ADJUSTMENT MENU writes (found by changing each entry there once), with the
+// ranges the menu allows. Not listed: the pricing, the attract mode's theme and the minimum volume.
+const std::vector<cmos::AdjInfo> &offroad_adjustments()
+{
+	using A = cmos::AdjInfo;
+	static const std::vector<A> t = {
+		{28, "Free play", "No coins needed.", A::OnOff, 0, 1, 1, 1},
+		{29, "First place awards free race", "", A::OnOff, 0, 1, 1, 1},
+		{41, "Multi player free race", "0 off; 1, 2, 3: with 2, 3 or 4 linked players.", A::Number, 0, 3, 1, 0},
+		{31, "Start bonus time", "Seconds added to (or taken from) the time a race starts with.", A::Number, -20, 20, 1, 0},
+		{32, "Check point bonus time", "Seconds added to (or taken from) the time a check point gives.", A::Number, -20, 20, 1, 0},
+		{40, "Continue cash bonus (x $10000)", "", A::Number, 0, 20, 1, 6},
+		{33, "Attract mode sound", "", A::OnOff, 0, 1, 1, 0},
+		{37, "High score entry", "", A::OnOff, 0, 1, 1, 1},
+		{36, "Speed in MPH", "Off: KPH.", A::OnOff, 0, 1, 1, 1},
+		{38, "Show girls", "", A::OnOff, 0, 1, 1, 1},
+		{39, "Show road kill", "", A::OnOff, 0, 1, 1, 1},
+		{30, "Game difficulty", "0 (easy) to 10 (hard).", A::Number, 0, 10, 1, 5},
+		{45, "Max credits", "", A::Number, 10, 70, 1, 30},
+	};
+	return t;
+}
+
 void nv_load(Launcher &L)
 {
 	prepare_selected_nvram(L);
 	std::string path = selected_nv_path(L);
 	L.nv_from_default = false;
-	if (!cmos::load_file(path, L.nv) || (L.settings_world ? !cmos::world_checksum_ok(L.nv) : !cmos::checksum_ok(L.nv)))
+	if (!cmos::load_file(path, L.nv) || (selected_cells(L) ? !cmos::world_checksum_ok(L.nv) : !cmos::checksum_ok(L.nv)))
 	{
 		L.nv.assign(cmos::WORDS, 0xffffffffu);
-		if (L.settings_world)
+		if (L.settings_offroad)
+			fill_offroad_default_nvram(L.nv);
+		else if (L.settings_world)
 			fill_world_default_nvram(L.nv, L.s.version_world);
 		else
 		{
@@ -866,11 +905,11 @@ void nv_load(Launcher &L)
 		}
 		L.nv_from_default = true;
 	}
-	const auto &saved = L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa;
+	const auto &saved = selected_adjustments(L);
 	for (const auto &[index, value] : saved)
 	{
 		if (L.settings_world && L.s.version_world == "world-1.3" && index == 47) continue;
-		if (L.settings_world) cmos::set_world(L.nv, index, uint32_t(value));
+		if (selected_cells(L)) cmos::set_world(L.nv, index, uint32_t(value));
 		else cmos::set(L.nv, index, uint32_t(value));
 	}
 	L.nv_loaded = true;
@@ -880,7 +919,7 @@ void nv_load(Launcher &L)
 void nv_save(Launcher &L)
 {
 	if (!L.nv_loaded || !L.nv_dirty) return;
-	const std::string &version = L.settings_world ? L.s.version_world : L.s.version_usa;
+	const std::string &version = selected_version(L);
 	const bool ok = prepare_version_nvram(L.s, version, selected_nv_path(L));
 	const bool config_ok = ok && L.s.save(L.ini_path);
 	L.status = config_ok ? "Game settings written to this version's save." : "Could not write the game settings.";
@@ -891,8 +930,9 @@ void page_game(Launcher &L)
 {
 	game_selector(L);
 	if (!L.nv_loaded) nv_load(L);
-	ImGui::SeparatorText("Opponents");
+	if (!L.settings_offroad)
 	{
+		ImGui::SeparatorText("Opponents");
 		static const int steps[] = {0, 25, 50, 100, 150};
 		static const char *const names[] = {"None (no rubber banding)", "25%", "Reduced (50%)", "Original (100%)", "Stronger (150%)"};
 		int cur = 3;
@@ -907,12 +947,12 @@ void page_game(Launcher &L)
 	                   "service menu. They take effect at the next start. The control calibration is fixed and not listed.");
 	if (L.nv_from_default) ImGui::TextDisabled("No save file yet (or it was rejected): showing the factory values; the file is created when you apply.");
 	ImGui::Spacing();
-	const auto &adjustments = L.settings_world ? world_adjustments() : cmos::adjustments();
+	const auto &adjustments = L.settings_offroad ? offroad_adjustments() : L.settings_world ? world_adjustments() : cmos::adjustments();
 	for (const cmos::AdjInfo &a : adjustments)
 	{
 		if (L.settings_world && L.s.version_world == "world-1.3" && a.index == 47) continue;
 		ImGui::PushID(a.index);
-		int v = int(L.settings_world ? cmos::get_world(L.nv, a.index) : cmos::get(L.nv, a.index));
+		int v = int(selected_cells(L) ? cmos::get_world(L.nv, a.index) : cmos::get(L.nv, a.index));
 		v = std::clamp(v, a.min, a.max);
 		int nvv = v;
 		ImGui::SetNextItemWidth(260);
@@ -977,7 +1017,7 @@ void page_game(Launcher &L)
 		}
 		if (a.help && *a.help) help(a.help);
 		if (nvv != v) {
-			if (L.settings_world) { cmos::set_world(L.nv, a.index, uint32_t(nvv)); L.s.adjustments_world[a.index] = nvv; }
+			if (selected_cells(L)) { cmos::set_world(L.nv, a.index, uint32_t(nvv)); selected_adjustments(L)[a.index] = nvv; }
 			else { cmos::set(L.nv, a.index, uint32_t(nvv)); L.s.adjustments_usa[a.index] = nvv; }
 			L.nv_dirty = true; L.dirty = true;
 		}
@@ -986,7 +1026,7 @@ void page_game(Launcher &L)
 	ImGui::Spacing();
 	if (ImGui::Button("Restore factory values"))
 		for (const cmos::AdjInfo &a : adjustments) {
-			if (L.settings_world) { cmos::set_world(L.nv, a.index, uint32_t(a.def)); L.s.adjustments_world[a.index] = a.def; }
+			if (selected_cells(L)) { cmos::set_world(L.nv, a.index, uint32_t(a.def)); selected_adjustments(L)[a.index] = a.def; }
 			else { cmos::set(L.nv, a.index, uint32_t(a.def)); L.s.adjustments_usa[a.index] = a.def; }
 			L.nv_dirty = true; L.dirty = true;
 		}
@@ -1015,7 +1055,7 @@ const Coinage kCoinage[] = {
 
 bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const char *off, const char *tip)
 {
-	uint16_t &dsw = L.settings_world ? L.s.dsw_world : L.s.dsw_usa;
+	uint16_t &dsw = selected_dsw(L);
 	// the switch reads 0 when "On": the bit set means the named 'off' state
 	bool isset = (dsw & bit) != 0;
 	int idx = isset ? 0 : 1;       // 0 = off-name, 1 = on-name
@@ -1039,10 +1079,30 @@ bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const
 void page_dip(Launcher &L)
 {
 	game_selector(L);
-	uint16_t &dsw = L.settings_world ? L.s.dsw_world : L.s.dsw_usa;
+	uint16_t &dsw = selected_dsw(L);
 	ImGui::TextWrapped("The cabinet's DIP switch blocks SW2 (operator) and SW3 (coinage), as listed by the game's driver. "
 	                   "Changes apply at the next start.");
 	ImGui::SeparatorText("SW2");
+	if (L.settings_offroad)
+	{
+		// Off Road Challenge (MAME's offroadc): SW2 7 to 1 are bits 1 to 7, SW3 5 to 1 the country's coinage
+		dip_bit(L, "Gear shifter switch", 0x0002, "Normally open", "Normally closed", "");
+		dip_bit(L, "Trophy girls", 0x0004, "Missing", "Present", "");
+		dip_bit(L, "Road kill", 0x0008, "Missing", "Present", "");
+		dip_bit(L, "Link", 0x0020, "Enabled", "Disabled", "Link play is not implemented: enabled, the game waits for the other cabinets at its start.");
+		static const char *const link_names[] = {"4", "3", "2", "1"};
+		int link = (dsw >> 6) & 3;
+		if (combo(L, "Link machine", link, link_names)) dsw = uint16_t((dsw & ~0x00c0) | (link << 6));
+		ImGui::SeparatorText("SW3");
+		static const char *const countries[] = {"USA", "German", "French", "Canada", "Swiss", "Italy", "UK", "Spain", "Australia", "Japan", "Taiwan", "Austria",
+		                                        "Belgium", "Sweden", "Finland", "Netherlands", "Norway", "Denmark", "Hungary"};
+		int country = std::clamp(0x1f - ((dsw >> 11) & 0x1f), 0, 18);
+		if (combo(L, "Coinage", country, countries)) dsw = uint16_t((dsw & ~0xf800) | ((0x1f - country) << 11));
+		ImGui::Spacing();
+		ImGui::Text("DSW = 0x%04X", dsw);
+		if (ImGui::Button("Defaults")) { dsw = 0xfffd; L.dirty = true; }
+		return;
+	}
 	if (L.settings_world)
 	{
 		static const char *const link_names[] = {"1", "2", "3", "4"};
@@ -1127,11 +1187,15 @@ void page_about(Launcher &)
 		ImGui::Unindent();
 	};
 	ImGui::TextWrapped("Cruis'n USA and Cruis'n World for Windows");
-	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/cruisin-usa-pc");
+	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
 	ImGui::Spacing();
-	ImGui::TextWrapped("The original game programs run on an emulation of the arcade board (Midway V-Unit: TMS320C31 "
-	                   "CPU, DCS sound board), with a GPU renderer, widescreen, force feedback and this launcher around it. The game's ROMs "
-	                   "are not included: you need your own crusnusa.zip and crusnwld.zip.");
+	ImGui::TextWrapped("The original game programs are recompiled: the code of both processors of the arcade board (Midway V-Unit: "
+	                   "TMS320C31 CPU, ADSP-2105 of the DCS sound board) runs as x86 code made from the ROMs - with a GPU renderer, "
+	                   "widescreen, force feedback and this launcher around it. The game's ROMs are not included: you need your own "
+	                   "crusnusa.zip and crusnwld.zip (MAME sets: merged, non-merged or split).");
+	ImGui::TextWrapped("The recompiled code - written as C++ from the ROMs and compiled - comes with the program, one module per "
+	                   "version in the modules folder, and is loaded when a game starts. recomp.log beside the program says what "
+	                   "was done at each start. Without a version's module its code is translated when the ROMs are loaded.");
 
 	head("The game");
 	line("Cruis'n USA (1994)", "Created by Eugene Jarvis and the team at TV Games, Inc., built and published by Midway Manufacturing Company "
@@ -1146,7 +1210,8 @@ void page_about(Launcher &)
 
 	head("Made possible by");
 	line("MAME - mamedev.org", "The V-Unit driver (midvunit), the TMS3203x and ADSP-21xx CPU cores and the DCS audio emulation by Aaron Giles "
-	                           "and the MAME contributors are the foundation of the emulation. Without two decades of "
+	                           "and the MAME contributors are the foundation of the hardware side: what every instruction does, and the "
+	                           "reference the translation is checked against, come from there. Without two decades of "
 	                           "their documentation of this board none of this would exist. Licence: BSD-3-Clause.");
 	line("historicalsource", "For preserving and publishing the game's source code.");
 
@@ -1257,18 +1322,19 @@ void load_font(float scale)
 	else { ImFontConfig fc; fc.SizePixels = 15.0f * scale; io.Fonts->AddFontDefault(&fc); }
 }
 
-void choose_game(Launcher &L, bool world, HWND hwnd)
+void choose_game(Launcher &L, int game, HWND hwnd)
 {
-	std::string &path = world ? L.s.rom_world : L.s.rom_usa;
+	const bool world = game == kGameWorld, offroad = game == kGameOffroad;
+	std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
 		std::string pth = path;
-		if (!browse_rom(hwnd, pth)) { L.page = P_HOME; L.status = world ? "Set the World ROM zip first." : "Set the USA ROM zip first."; return; }
+		if (!browse_rom(hwnd, pth)) { L.page = P_HOME; L.status = offroad ? "Set the Off Road Challenge ROM zip first." : world ? "Set the World ROM zip first." : "Set the USA ROM zip first."; return; }
 		path = pth;
 		L.dirty = true;
 	}
 	L.s.rom = path;
-	L.s.version = world ? L.s.version_world : L.s.version_usa;
+	L.s.version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
 	L.s.nvram = default_nvram_for_version(L.s.version);
 	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
 	{
@@ -1290,7 +1356,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("%s", L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
+	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -1300,8 +1366,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
-	// the buttons at the bottom: two games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = 4;
+	// the buttons at the bottom: three games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
+	const int nb = L.in_game ? 4 : 5;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
@@ -1317,8 +1383,9 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	else
 	{
-		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, false, hwnd);
-		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, true, hwnd);
+		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, kGameUsa, hwnd);
+		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, kGameWorld, hwnd);
+		if (ImGui::Button("Play Off Road", ImVec2(-1, bh))) choose_game(L, kGameOffroad, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -1396,7 +1463,7 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 		delete m_impl; m_impl = nullptr;
 		return false;
 	}
-	if (settings.version.rfind("world-", 0) != 0)
+	if (game_of_version(settings.version) == kGameUsa)
 		m_impl->logo = load_picture("LOGO", m_impl->logo_w, m_impl->logo_h);
 	m_impl->L.in_game = true;
 	m_impl->L.page = P_VIDEO;
@@ -1481,10 +1548,10 @@ bool browse_rom(void *owner_hwnd, std::string &path)
 	OPENFILENAMEA ofn{};
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = static_cast<HWND>(owner_hwnd);
-	ofn.lpstrFilter = "Cruis'n ROM sets (crusnusa.zip; crusnwld.zip)\0crusnusa.zip;crusnwld.zip\0Zip files (*.zip)\0*.zip\0All files\0*.*\0";
+	ofn.lpstrFilter = "ROM sets (crusnusa.zip; crusnwld.zip; offroadc.zip)\0crusnusa.zip;crusnwld.zip;offroadc.zip\0Zip files (*.zip)\0*.zip\0All files\0*.*\0";
 	ofn.lpstrFile = file;
 	ofn.nMaxFile = sizeof(file);
-	ofn.lpstrTitle = "Choose a Cruis'n USA or World ROM zip";
+	ofn.lpstrTitle = "Choose a Cruis'n USA, Cruis'n World or Off Road Challenge ROM zip";
 	ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
 	if (!GetOpenFileNameA(&ofn))
 	{
@@ -1532,7 +1599,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		x = top_left.x; y = top_left.y;
 	}
 	else AdjustWindowRect(&r, style, FALSE);
-	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "Cruis'n - Paused" : "Cruis'n - Launcher", style | WS_VISIBLE, x, y,
+	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "MidV Recomp - Paused" : "MidV Recomp Launcher", style | WS_VISIBLE, x, y,
 	                          r.right - r.left, r.bottom - r.top, owner, nullptr, hi, nullptr);
 	SetForegroundWindow(hwnd);
 	HDC dc = GetDC(hwnd);
@@ -1555,7 +1622,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
-	const GLuint logo = (in_game && settings.version.rfind("world-", 0) == 0) ? 0 : load_picture("LOGO", logo_w, logo_h);
+	const GLuint logo = (in_game && game_of_version(settings.version) != kGameUsa) ? 0 : load_picture("LOGO", logo_w, logo_h);
 	const GLuint backdrop = in_game ? 0 : load_picture("BACKGROUND", bg_w, bg_h);
 	GLuint game_tex = 0;
 	if (in_game && game_backdrop && game_backdrop->width > 0 && game_backdrop->height > 0 && !game_backdrop->rgba.empty())
