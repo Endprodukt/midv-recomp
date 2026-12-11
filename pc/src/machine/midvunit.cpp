@@ -15,6 +15,7 @@
 #include "default_offroad_nvram.h"
 #include "cmos.h"
 #include "telemetry.h"
+#include "../perf.h"
 
 #include <windows.h>
 namespace {
@@ -173,11 +174,13 @@ MidVUnit::MidVUnit()
 
 MidVUnit::~MidVUnit()
 {
+	tween_twin_stop();   // (the twin's thread reads this machine's slots)
 	m_dcs_worker.reset();   // first: its last slices still deliver sound into members declared after it
 }
 
 bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version, std::string &err)
 {
+	m_rom_zip = zip_path;
 	ZipFile zf;
 	if (!zf.init(zip_path))
 	{
@@ -305,6 +308,20 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	return true;
 }
 
+// The DIP switches of a linked game (MAME's midvunit.cpp, the three games' SW2):
+//   Cruis'n USA:        bit 0 clear = master, set = slave; bit 2 clear = linking on (two cabinets)
+//   Cruis'n World:      bits 0-1 the cabinet's number less one; bit 2 clear = linking on; bits 3-4 the number of cabinets
+//                       less one
+//   Off Road Challenge: bit 5 clear = link on; bits 6-7 the cabinet: 3, 2, 1, 0 for the first to the fourth
+uint16_t MidVUnit::link_dsw(uint16_t dsw, int cabinet, int cabinets) const
+{
+	cabinet = std::clamp(cabinet, 1, 4);
+	cabinets = std::clamp(cabinets, 2, 4);
+	if (m_offroad) return uint16_t((dsw & ~0x00e0) | (uint16_t(4 - cabinet) << 6));
+	if (m_world) return uint16_t((dsw & ~0x001f) | uint16_t(cabinet - 1) | (uint16_t(cabinets - 1) << 3));
+	return uint16_t((dsw & ~0x0005) | (cabinet > 1 ? 1 : 0));
+}
+
 int MidVUnit::apply_game_patches(std::vector<uint32_t> &rom, const RomPatchOptions &o, std::string &log) const
 {
 	return m_world ? apply_world_rom_patches(rom, o, log) : m_offroad ? apply_offroad_rom_patches(rom, o, log) : apply_rom_patches(rom, o, log);
@@ -366,12 +383,20 @@ std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
 				{ RomPatchOptions t = o; t.cruise_leg_rate = !t.cruise_leg_rate; add(t); }
 				{ RomPatchOptions t = o; t.world_garage_timeout = !t.world_garage_timeout; add(t); }
 				{ RomPatchOptions t = o; t.rubberband_pct = t.rubberband_pct == 100 ? 150 : 100; add(t); }
+				{ RomPatchOptions t = o; t.depth_points = !t.depth_points; add(t); }
 			}
+	// every draw distance the launcher offers, and the one a game program sets for it with the distance fade on: its
+	// numbers stand in tables inside the code (recomp_write makes the blocks around them), and a module has to hold for
+	// each of them, not only for the four above
+	for (int step : {25, 50, 75, 100, 150, 200, 300, 400, 500, 600})
+		for (int dd : {step, faded_draw_distance(step)})
+			for (int lod = 0; lod < 2; lod++) { RomPatchOptions o = rom_patches; o.draw_distance_pct = dd; o.no_lod = lod != 0; add(o); }
 	return images;
 }
 
 void MidVUnit::reset()
 {
+	if (m_twin) tween_free_slot(-1);   // (the twin's thread reads the slots this resets)
 	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
 	{
 		std::fill(m_rom.begin() + m_world_dd_table_start,
@@ -382,8 +407,24 @@ void MidVUnit::reset()
 	// so patching only the RAM copy would be undone). The image is restored from the pristine copy first.
 	if (m_code_orig.empty()) m_code_orig.assign(m_rom.begin(), m_rom.begin() + 0x20000);
 	std::copy(m_code_orig.begin(), m_code_orig.end(), m_rom.begin());
+	m_cpu->recomp_pristine = m_code_orig.data();   // (the static program's check of its module: which words a patch wrote)
+	// the link to other cabinets: the game's kind of protocol, the CPU's interrupt 2 and the DIP switches
+	link.cpu_pc = [this]() { return m_cpu->pc(); };
+	link.cpu_irq = [this](int line, int state) { m_cpu->set_input(line, state); };
+	link.dsw_read = [this]() { return uint32_t(inputs.dsw); };
+	link.set_linktype(m_offroad ? 3 : m_world ? 2 : 1);
+	link.reset();
 	{
 		std::string plog;
+		if (m_offroad)
+		{
+			// (the longer 1/z table, from the unpatched ROM; its pages are mapped for reading only, and unmapped again
+			// when the setting no longer needs it)
+			for (size_t p = 0; p < m_or_ztable.size() / tms320c3x_device::PAGE_WORDS; p++) m_bus->rpage[(kOffroadZTable >> tms320c3x_device::PAGE_SHIFT) + p] = nullptr;
+			offroad_z_table(m_rom, rom_patches.draw_distance_pct, m_or_ztable);
+			for (size_t p = 0; p < m_or_ztable.size() / tms320c3x_device::PAGE_WORDS; p++)
+				m_bus->rpage[(kOffroadZTable >> tms320c3x_device::PAGE_SHIFT) + p] = &m_or_ztable[p * tms320c3x_device::PAGE_WORDS];
+		}
 		int n = apply_game_patches(m_rom, rom_patches, plog);
 		if (m_world && rom_patches.draw_distance_pct > 100 && m_rom.size() > 0x4d)
 		{
@@ -399,9 +440,13 @@ void MidVUnit::reset()
 	// boot: the first 128K words of the ROM are copied to RAM at 0
 	std::copy(m_rom.begin(), m_rom.begin() + 0x20000, m_ram0.begin());
 	m_sync_ready = false;
-	if (m_world) setup_world_feedback_hooks();
+	if (m_world) { setup_world_feedback_hooks(); world_zone_setup(); }
 	else if (m_offroad) setup_offroad_hooks();
 	else setup_idle_hooks();
+	// the hand-written routines the program has, on hooks of their own
+	m_cpu->native_enabled = native_routines;
+	native_routines_found = m_cpu->native_install();
+	m_cpu->refresh_hooks();
 
 	m_control_data = 0;
 	m_world_bit_index = 0;
@@ -452,6 +497,8 @@ void MidVUnit::reset()
 	m_wheel_board_output = 0;
 	m_wheel_board_last = 0;
 	galil_set_input(":");
+	// (tween: the twin is a machine with these settings - set up anew with them)
+	if (m_twin) tween_twin_config();
 }
 
 // The emulated CPU's clock factor for the coming frame.
@@ -475,7 +522,7 @@ void MidVUnit::update_clock()
 		{
 			const bool governed = m_framrate_addr && m_ram0[m_framrate_addr] >= 1 && m_ram0[m_framrate_addr] <= 4;
 			// (mode 2 of catch_up did all the extra work itself and kept the clock at 1)
-			const int want = governed ? (steady_cadence == 2 ? 4 : (dd >= 300 ? 12 : 8)) : 4 + (dd - 100) / 100;
+			const int want = governed ? (steady_cadence == 2 ? 4 : (dd >= 500 ? 16 : dd >= 300 ? 12 : 8)) : 4 + (dd - 100) / 100;
 			q = std::max(q, want);
 		}
 	}
@@ -489,8 +536,14 @@ void MidVUnit::update_clock()
 		if (const uint32_t fa = world_flags_addr())
 		{
 			const uint32_t mode = m_ram0[fa - 1];
-			if (mode == 4 || mode == 2 || mode == 5) q = std::max(q, dd >= 300 ? 12 : 8);
+			if (mode == 4 || mode == 2 || mode == 5) q = std::max(q, dd >= 500 ? 16 : dd >= 300 ? 12 : 8);
 		}
+	// Off Road Challenge: the same headroom while a scene is drawn (demo race, race, its end)
+	if (m_offroad && auto_overclock && dd > 100)
+	{
+		const uint32_t mode = offroad_mode();
+		if (mode == 1 || mode == 3 || mode == 4) q = std::max(q, dd >= 500 ? 16 : dd >= 300 ? 12 : 8);
+	}
 	m_oc_q4 = q;
 }
 
@@ -590,6 +643,16 @@ uint32_t MidVUnit::usa_label(const char *name) const
 	return 0;
 }
 
+const char *MidVUnit::usa_label_at(uint32_t addr, uint32_t &off) const
+{
+	const char *best = nullptr;
+	uint32_t at = 0;
+	if (m_rom_version != "4.5" && m_rom_version != "4.4") return nullptr;
+	for (const UsaLabel &l : usa_labels) if (l.code && l.addr <= addr && (!best || l.addr > at)) { best = l.name; at = l.addr; }
+	off = addr - at;
+	return best;
+}
+
 bool MidVUnit::sync_governor()
 {
 	const uint32_t rate = m_sync_rate_addr ? m_ram0[m_sync_rate_addr] : m_sync_rate_imm, in = m_ram0[m_sync_in_addr];
@@ -598,11 +661,17 @@ bool MidVUnit::sync_governor()
 	{
 		const int64_t per_vblank = int64_t(double(CPU_HZ) / m_refresh_hz) * m_oc_q4 / 4;
 		m_sync_need = (rate >= 1 && rate <= 4) ? rate : uint32_t(std::min<int64_t>(done / per_vblank, 12));
+		// a frame per vblank: in a race only (_MODE's main mode MGAME; the word's address is ROM 4.5's and 4.4's)
+		m_nr_factor = 1;
+		// (the page swap after the governor takes a vblank itself: FRAMRATE + 1 vblanks a frame in the original)
+		if (native_rate && m_nr_exec_pc != ~0u && rate >= 1 && rate <= 4 && (m_ram0[0xC8F5] & 0xF) == 4) { m_nr_factor = rate + 1; m_sync_need = 0; }
 	}
 	if (int32_t(in) < int32_t(m_sync_need)) { sync_hold(); m_cpu->skip_rest_of_slice(); return true; }
 	m_sync_need = ~0u;
 	m_sync_work -= done;
 	m_sync_alive = 120;
+	// (a frame per vblank: the game's own comparison with FRAMRATE, three words, is passed over)
+	if (m_nr_factor > 1) { native_rate_frames++; m_cpu->set_pc(m_mwait0_pc + 3); return true; }
 	return false;
 }
 
@@ -830,6 +899,8 @@ uint32_t MidVUnit::bus_read(offs_t addr)
 
 void MidVUnit::bus_write(offs_t addr, uint32_t data)
 {
+	// (the second run of the drawing routine, tween_run: its polygons are taken, nothing else of it reaches a device)
+	if (m_tw_run && addr != 0x600000) return;
 	if (addr == 0x600000)
 	{
 		dma_queue_write(data);
@@ -938,7 +1009,10 @@ uint32_t MidVUnit::io_read(offs_t addr)
 		val = (val | 0x3c00) ^ gearbits[std::min(std::max(inputs.gear, 0), 4)];
 		return (uint32_t(val) << 16) | val;
 	}
-	case 0x992000: return m_offroad ? inputs.dsw * 0x10001u : inputs.dsw;   // (Off Road Challenge reads the switches from the upper half of the word)
+	// (The switches are on the upper half of the word: Cruis'n USA's start-up shifts it down by 16 into DIPRAM (CUSA.ASM),
+	// Off Road Challenge reads them there too. Until 27 November 2026 the Cruis'n games got them in the lower half only:
+	// Cruis'n USA then saw every switch as 0 - found when two linked cabinets both took themselves for the master.)
+	case 0x992000: return inputs.dsw * 0x10001u;
 	case 0x993000: return (m_control_data & 0x40) ? 0xffffffffu : (uint32_t(adc_read()) << m_adc_shift);
 	case 0x995000: return uint32_t(m_wheel_board_output) << 8;
 	case 0x996000: return m_world || m_offroad ? uint32_t(pic_read()) << 16 : 0;
@@ -952,6 +1026,7 @@ uint32_t MidVUnit::io_read(offs_t addr)
 		return 0;
 	case 0x997000:
 	{
+		if (link.active()) return link.data_r();
 		uint16_t data = 0;
 		uint16_t mask = 0;
 		if (m_comm_flags & 0x20) mask |= (m_comm_data >> 4) & 0xf00;
@@ -986,8 +1061,8 @@ void MidVUnit::io_write(offs_t addr, uint32_t data)
 	case 0x996000: if (m_world || m_offroad) pic_write(uint8_t(data >> 16)); break;
 	case 0x995000: wheel_board_write(data); break;
 	case 0x995020: m_cmos_protected = ((data & 0xc00) != 0xc00); break;
-	case 0x997000: m_comm_data = uint16_t(data >> 16); break;
-	case 0x997001: m_comm_flags = uint8_t((data >> 24) & 0xe0); break;
+	case 0x997000: m_comm_data = uint16_t(data >> 16); if (link.active()) link.data_w(data); break;
+	case 0x997001: m_comm_flags = uint8_t((data >> 24) & 0xe0); if (link.active()) link.flags_w(data); break;
 	case 0x9a0000:
 		if (on_sound_data) on_sound_data(uint8_t(data));
 		break;
@@ -1081,7 +1156,12 @@ void MidVUnit::wheel_board_write(uint32_t data)
 				}
 				else
 				{
-					if (std::strstr(m_galil_output, "MG \"V\" IBO {$2.0}")) galil_set_input("V$00");
+					// (A game frame per vblank, native_rate: the answer "no axis stopped" instead. PLMOTION of MOTION.ASM
+					// asks every 30th frame of the player's process; on "V$00" G_STRING sets WAITTIK to 2, which lights
+					// MOTION_SAFETY_ON until WAITTIK - NFRAMES is 0: within the same call at the cabinet's two vblanks a
+					// frame, a frame later at one - and HUD.ASM showed "SAFETY MAT ACTIVATED" for that frame, a flash
+					// twice a second, the user, 11 December 2026.)
+					if (std::strstr(m_galil_output, "MG \"V\" IBO {$2.0}")) galil_set_input(m_nr_factor > 1 ? "V$06" : "V$00");
 					else if (std::strstr(m_galil_output, "MG \"X\", _TSX {$2.0}")) galil_set_input("X$00");
 					else if (std::strstr(m_galil_output, "MG \"Y\", _TSY {$2.0}")) galil_set_input("Y$00");
 					else if (std::strstr(m_galil_output, "MG \"Z\", _TSZ {$2.0}")) galil_set_input("Z$00");
@@ -1128,6 +1208,7 @@ void MidVUnit::dma_queue_write(uint32_t data)
 
 void MidVUnit::dma_trigger()
 {
+	struct TwT { MidVUnit &m; double t0; ~TwT() { if (m.m_tw_run) m.m_tw_ms_quad += perf_now_ms() - t0; } } twt{*this, m_tw_run ? perf_now_ms() : 0.0};
 	VQuad q;
 	std::memcpy(q.dma, m_dma_data, sizeof(q.dma));
 	// World draws the neutral glyph through the same HUD path as three erroneous
@@ -1176,6 +1257,24 @@ void MidVUnit::dma_trigger()
 		}
 	}
 	if (quad_stats) poly_stat(q);
+	if (quad_dump)
+	{
+		fprintf(quad_dump, "%llu %llu %06X %d", (unsigned long long)m_frame_count, (unsigned long long)page_flips, m_cpu->pc(), int(writer_is_2d()));
+		for (int r = 8; r <= 20; r++) fprintf(quad_dump, " %X", m_cpu->reg(r));
+		for (int k = 0; k < 6; k++) fprintf(quad_dump, " %X", ram_peek(m_cpu->reg(20) - uint32_t(k)));
+		for (int k = 0; k < 15; k++) fprintf(quad_dump, " %X", q.dma[k]);
+		fprintf(quad_dump, " %X", m_offroad ? m_ram0[0x1120C] : 0u);
+		// (what the word on top of the stack points at: Off Road Challenge's entry in its list of what to draw)
+		for (int k = -3; k < 9; k++) fprintf(quad_dump, " %X", ram_peek(ram_peek(m_cpu->reg(20)) + uint32_t(k)));
+		fprintf(quad_dump, " P%X V%d%c", unsigned(m_page_control), m_vpos, 10);
+	}
+	if (depth_stats && !writer_is_2d())
+	{
+		float z[4];
+		depth_quads++;
+		if (quad_z(q, z) && std::max(std::max(z[0], z[1]), std::max(z[2], z[3])) > 3.0f * std::min(std::min(z[0], z[1]), std::min(z[2], z[3]))) depth_odd++;
+		if (quad_z(q, z)) { depth_hits++; m_depth_far_now = std::max(m_depth_far_now, std::min(std::min(z[0], z[1]), std::min(z[2], z[3]))); }
+	}
 	if (m_frame_count >= wide_log_from)
 	{
 		const bool bd = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
@@ -1194,19 +1293,27 @@ void MidVUnit::dma_trigger()
 	// at the start: a picture stretched backwards over five others, 1,280 pixels wide. On the cabinet all of it lies beyond
 	// the right edge of the screen (the next picture repairs the part inside); in the widescreen margin it was a grey smear
 	// over the sky. With a margin such a sky picture is not drawn: what it covers has been drawn by the pictures before it.
-	if (m_gpu && m_wide && !m_world && (q.dma[0] & 0x2f00) == 0x0100 && (q.dma[10] & 0xff) == 0 && q.dma[11] == 0 && q.dma[12] == 0x00ff && (q.dma[13] & 0xff) == 0xff)
+	// (Cruis'n USA alone. Until 30 November 2026 Off Road Challenge went through this test too, and a polygon of a
+	// mountain whose texture happens to have these corners was dropped whenever it was wider than 400 pixels - found
+	// when the tween's twin, which had no renderer and so did not test, drew one polygon more than the game.)
+	if ((m_gpu || m_is_twin) && m_wide && !m_world && !m_offroad && (q.dma[0] & 0x2f00) == 0x0100 && (q.dma[10] & 0xff) == 0 && q.dma[11] == 0 && q.dma[12] == 0x00ff && (q.dma[13] & 0xff) == 0xff)
 	{
 		int x0 = 32767, x1 = -32768;
 		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); }
 		if (x1 - x0 > 400) { m_dma_data_index = 0; return; }
 	}
-	if (m_gpu)
+	if (m_gpu || m_is_twin)
 	{
 		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
 		if (backdrop) m_bd_frame = m_frame_count;
 		if (backdrop && texrepl.exporting()) export_panorama(q);
+		if (backdrop && subpixel) world_backdrop_shift(q);
+		if (subpixel && m_usa_bd_lo && m_cpu->pc() >= m_usa_bd_lo && m_cpu->pc() < m_usa_bd_hi) usa_backdrop_shift(q);
+		if (subpixel && m_or_sky_lo) offroad_sky_shift(q);
 		if (backdrop && m_wide && world_shown()) world_backdrop(q);
 		else { m_bd_n = 0; gpu_add_quad(q); if (m_offroad) offroad_sky(q); }
+		m_bd_dx = m_bd_dy = 0.0f;
+		for (float &v : m_bd_corner) v = 0.0f;
 		quads_last_frame++;
 		m_dma_data_index = 0;
 		return;
@@ -1331,6 +1438,92 @@ void MidVUnit::export_panorama(const VQuad &q)
 		t.dma[14] = uint16_t(base + j * int(m_bd_step));
 		texrepl.lookup(t.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, nullptr);
 	}
+}
+
+// Cruis'n World, subpixel: the sky between its whole pixels (the user, 29 November 2026, with the polygons' corners
+// exact: "die Hintergruende bewegen sich jetzt etwas ruckelig, grosse Schritte statt feine Schritte").
+// The backdrop is rows of three 256-pixel tiles. Where a row lies along itself comes from the heading: 2.4, 963D: the
+// heading times 244.4375 is made a whole number (FIX R2,R2), its low eight bits are the row's shift - the sky turns
+// by whole pixels of the 512, four or eight pixels of the picture at a time. A hook at that FIX keeps what it cuts
+// off (m_bd_frac), and the tiles are moved by it along the row (the row's direction is the camera's roll: D546, -D545).
+// Across the row - the camera's pitch and roll - the game computes the tiles' corners as floats and keeps them in a
+// list before it rounds them (9717: STF R7,*AR1++ / FIX / STI, the list's end in D53E): the first corner's own
+// fraction is taken from there for the whole tile. (All of a tile by one amount: with the camera rolled each corner
+// has a fraction of its own, up to half a pixel that is not followed.) A corner the game puts on a whole number lies
+// on it, not in the pixel's middle.
+void MidVUnit::world_backdrop_shift(const VQuad &q)
+{
+	m_bd_dx = m_bd_dy = 0.0f;
+	if (m_bd_fix_pc == ~0u || (q.dma[0] & 0x300) != 0x100) return;   // (the tiles; the plain boxes reach beyond the picture anyway)
+	float cs = 1.0f, sn = 0.0f;
+	if (m_bd_cos_addr && m_bd_sin_addr)
+	{
+		cs = float(c3x_to_double(m_ram0[m_bd_cos_addr])); sn = float(c3x_to_double(m_ram0[m_bd_sin_addr]));
+		if (!(std::fabs(cs) <= 1.01f) || !(std::fabs(sn) <= 1.01f) || std::fabs(cs * cs + sn * sn - 1.0f) > 0.05f) { cs = 1.0f; sn = 0.0f; }
+	}
+	float bx = -0.5f, by = -0.5f;
+	if (m_bd_ptr_addr)
+	{
+		const uint32_t end = m_ram0[m_bd_ptr_addr];
+		const float x0 = float(c3x_to_double(ram_peek(end - 8))), y0 = float(c3x_to_double(ram_peek(end - 7))), x2 = float(c3x_to_double(ram_peek(end - 4))), y2 = float(c3x_to_double(ram_peek(end - 3)));
+		if (std::floor(x0) == float(int16_t(q.dma[2])) && std::floor(y0) == float(int16_t(q.dma[3])) && std::floor(x2) == float(int16_t(q.dma[6])) && std::floor(y2) == float(int16_t(q.dma[7])))
+		{ bx = x0 - std::floor(x0) - 0.5f; by = y0 - std::floor(y0) - 0.5f; }
+	}
+	// (the row moves against the number: a larger shift lies farther left - measured, the tiles' places from frame to
+	// frame are even with the fraction taken off and jump back and forth with it added)
+	m_bd_dx = bx - m_bd_frac * cs;
+	m_bd_dy = by + m_bd_frac * sn;
+}
+
+// Cruis'n USA, the same (4.5: the backdrop's routine at 8280..8470). Its three senders - the sky's tiles, plain boxes,
+// the ground's tiles - take a quad's corners from twelve floats at AR6 (x, y, z of four points: +0, +3, +9, +6) and
+// round them down as they send them, so each corner's own fraction is there to be read (the first corner that is
+// not on the picture's bottom edge speaks for the quad). What is not there is the heading's: 840A makes the heading
+// times a factor a whole number before any of it is computed (FIX R2,R2, the hook; m_bd_frac), and the quad is moved
+// by it along its own top edge.
+void MidVUnit::usa_backdrop_shift(const VQuad &q)
+{
+	m_bd_dx = m_bd_dy = 0.0f;
+	for (float &c : m_bd_corner) c = 0.0f;
+	const uint32_t block = m_cpu->reg(14);
+	// (AR6 is one column of points on when the quad is sent: this quad's four are the two before it and the two at it)
+	static const int at[4] = {-6, -3, 3, 0};
+	float fx[4], fy[4];
+	for (int v = 0; v < 4; v++)
+	{
+		fx[v] = float(c3x_to_double(ram_peek(block + uint32_t(at[v])))); fy[v] = float(c3x_to_double(ram_peek(block + uint32_t(at[v]) + 1)));
+		if (!(std::fabs(fx[v]) < 30000.0f) || !(std::fabs(fy[v]) < 30000.0f)) return;
+	}
+	// (along the row: the edge from the first corner on which the picture's columns run - towards the larger column)
+	const int along = (q.dma[11] & 0xff) != (q.dma[10] & 0xff) ? 1 : 3;
+	const float turn = (q.dma[10 + along] & 0xff) > (q.dma[10] & 0xff) ? 1.0f : -1.0f;
+	const float ex = turn * (fx[along] - fx[0]), ey = turn * (fy[along] - fy[0]), len = std::sqrt(ex * ex + ey * ey);
+	if (len < 8.0f) return;
+	// Every corner where its own float has it (m_bd_corner). At first the whole quad was moved by one corner's
+	// fraction: with the camera rolled - any bend - the corners' fractions differ, two quads no longer met in the
+	// corner they share, and the line where the sky's tiles meet each other and the sea flickered (the user,
+	// 29 November 2026: "in usa flackert er an der Verbindungslinie und bewegt nicht sauber"). A corner two quads
+	// share is the same float for both. A corner the game holds on the picture's bottom edge stays there.
+	bool all = true;
+	for (int v = 0; v < 4 && all; v++)
+	{
+		const int y = int16_t(q.dma[3 + v * 2]);
+		all = std::floor(fx[v]) == float(int16_t(q.dma[2 + v * 2])) && (y >= 400 || std::floor(fy[v]) == float(y));
+	}
+	if (all)
+	{
+		for (int v = 0; v < 4; v++)
+		{
+			m_bd_corner[v * 2] = fx[v] - std::floor(fx[v]) - 0.5f + m_bd_frac * ex / len;
+			m_bd_corner[v * 2 + 1] = int16_t(q.dma[3 + v * 2]) >= 400 ? 0.0f : fy[v] - std::floor(fy[v]) - 0.5f + m_bd_frac * ey / len;
+		}
+		return;
+	}
+	// (a quad whose corners are not these floats: all of it by the first corner's fraction, as before)
+	int v = 0;
+	while (v < 3 && int16_t(q.dma[3 + v * 2]) >= 400) v++;
+	m_bd_dx = fx[v] - std::floor(fx[v]) - 0.5f + m_bd_frac * ex / len;
+	m_bd_dy = fy[v] - std::floor(fy[v]) - 0.5f + m_bd_frac * ey / len;
 }
 
 void MidVUnit::world_backdrop(VQuad q)
@@ -1820,7 +2013,19 @@ void MidVUnit::update_screen_rows(int from, int to, int page)
 
 void MidVUnit::page_control_write(uint32_t data)
 {
-	if ((m_page_control ^ data) & 1) { page_flips++; if (quad_stats) poly_frame_end(); }
+	// Pictures in between (vunit_interp.cpp). Bit 0, the page on display, changes: the picture on it is complete. Bit 2,
+	// the page that is drawn on, changes: a new picture begins there, and its record starts. The two are not the same
+	// moment: Off Road Challenge begins the next picture before the finished one goes on display, and with the record
+	// started at that later moment the first of its polygons - opponents' wheels - were missing from it and stood where
+	// they had been (the user, 28 November 2026: the wheels in Mojave).
+	if (quad_dump && m_page_control != uint16_t(data)) fprintf(quad_dump, "PCW %llu %d %X %X%c", (unsigned long long)m_frame_count, m_vpos, unsigned(m_page_control), unsigned(data), 10);
+	if (m_gpu && interpolate && ((m_page_control ^ data) & 5))
+	{
+		gpu_flush_quads();
+		if ((m_page_control ^ data) & 1) interp_flip(int(data & 1));
+		if (((m_page_control ^ data) & 4) && int((data >> 2) & 1) != int(data & 1)) interp_begin(int((data >> 2) & 1));
+	}
+	if ((m_page_control ^ data) & 1) { page_flips++; if (quad_stats) poly_frame_end(); if (depth_stats) { depth_far_seen.push_back(m_depth_far_now); m_depth_far_now = 0; } }
 	if (((m_page_control ^ data) & 1) && !m_gpu)
 	{
 		// the visible page flips: everything up to the current beam position was drawn from the old page
@@ -2082,6 +2287,48 @@ void MidVUnit::draw_quad(const VQuad &q)
 // frame execution
 // ---------------------------------------------------------------------------------------
 
+// The video hardware fed from a recording (midvunit.h). A picture runs from the start of one vertical blank to the
+// start of the next, as the other emulator counts them: the rows are taken when the blank begins.
+void MidVUnit::replay_access(uint32_t when, bool read, offs_t addr, uint32_t data)
+{
+	const int vpos = (m_vis_h + int(uint64_t(when) * uint64_t(m_vtotal) >> 16)) % std::max(m_vtotal, 1);
+	if (m_replay_vblank && vpos < m_vis_h) { m_replay_vblank = false; m_partial_next_row = 0; }
+	m_vpos = vpos;
+	if (read) bus_read(addr); else bus_write(addr, data);
+}
+
+void MidVUnit::replay_frame_end()
+{
+	if (m_gpu && !gpu_hidden)
+	{
+		// a graphics backend: what run_frame does when the vertical blank begins
+		m_present_page = m_page_control & 1;
+		gpu_flush_quads();
+		gpu_sync_state();
+		for (int pg = 0; pg < 2; pg++)
+		{
+			if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) m_gpu->clear_margins(pg);
+			m_cpu_page_writes[pg] = 0;
+		}
+		m_gpu->latch(m_present_page, m_vis_h);
+		m_display_dirty = true;
+		m_replay_vblank = true;
+		m_frame_count++;
+		return;
+	}
+	if (m_replay_vblank) m_partial_next_row = 0;   // (no access in the visible part of this picture)
+	if (m_partial_next_row < m_vis_h) update_screen_rows(m_partial_next_row, m_vis_h - 1, m_page_control & 1);
+	m_partial_next_row = m_vis_h;
+	m_replay_vblank = true;
+	m_frame_count++;
+	for (int y = 0; y < m_vis_h; y++)
+	{
+		uint32_t *row = &m_frame[size_t(y) * FRAME_STRIDE];
+		for (int x = 0; x < m_vis_w; x++)
+			row[x] = m_palette_rgb[row[x] & 0x7fff];
+	}
+}
+
 bool MidVUnit::run_frame()
 {
 	if (m_cpu->crashed)
@@ -2092,6 +2339,8 @@ bool MidVUnit::run_frame()
 		reset();
 	}
 	if (car_log_frames > 0) car_log_frames--;
+	if (link.active()) link.poll();
+	if (m_wz.full > 0) world_zone_lookahead();
 	if (m_world && m_wide)
 	{
 		// the ground colour for the next picture: taken over when there is none yet or the textures changed (another
@@ -2103,7 +2352,10 @@ bool MidVUnit::run_frame()
 			if (!m_gnd_valid || m_gnd_other > 30) { m_gnd = m_gnd_now; m_gnd_valid = true; m_gnd_other = 0; }
 		}
 		m_gnd_now = Ground{};
-		if (!in_race()) m_gnd_valid = false;
+		// (...and none under water - Hawaii's tunnel: there is no ground beside the road there, the coast's would stay
+		// below the sea's backdrop, and a car that drives alongside for a second was taken for ground - a band of its
+		// paint along the horizon outside the windows. The strip below the backdrop is then in the backdrop's own colour.)
+		if (!in_race() || world_under_water()) m_gnd_valid = false;
 	}
 	if (m_frame_count > wide_log_from)
 	{
@@ -2125,7 +2377,15 @@ bool MidVUnit::run_frame()
 	// starts. The window is the original one until the race mode is set.
 	if (m_activehi_addr)
 	{
-		const double k = (m_ram0[0xC8F5] & 0xf) == 3 ? 1.0 : double(rom_patches.draw_distance_pct) / 100.0;
+		// (26 November 2026: what goes wrong is the drone's target, not its steering. Before the drive the game takes the
+		// second piece of the active road list as the place to drive to (INTRO.ASM, before MOVELOOP: DYNALIST_TRUEBEGIN,
+		// OLINK4) and drives until the car is within 700 units of it. With the longer window the list begins further back
+		// - in Chicago with pieces that lie before the start - so the target is a place the car never comes to. The
+		// window is therefore the original one until the target is taken, and the longer one from MOVELOOP on: the far
+		// scenery is there while the car drives onto the track, in every race. MOVELOOP is known for 4.4 and 4.5.)
+		if ((m_ram0[0xC8F5] & 0xf) != 3) m_intro_target = false;
+		const bool original_window = (m_ram0[0xC8F5] & 0xf) == 3 && !(intro_long_window && m_intro_target);
+		const double k = original_window ? 1.0 : double(rom_patches.draw_distance_pct) / 100.0;
 		m_ram0[m_activehi_addr] = uint32_t(75000 * k);
 		m_ram0[m_activehi_addr + 1] = uint32_t(80000 * k);
 	}
@@ -2159,6 +2419,7 @@ bool MidVUnit::run_frame()
 			m_present_page = m_page_control & 1;
 			gpu_flush_quads();
 			gpu_sync_state();
+			const bool between = interpolate && m_ip_steps && m_ip_i < m_ip_steps && m_present_page == m_ip_page;
 			if (page_flips != m_latched_flips || m_present_page != m_latched_page || m_front_drawn || m_cpu_page_writes[m_present_page]) m_display_dirty = true;
 			m_latched_flips = page_flips; m_latched_page = m_present_page; m_front_drawn = false;
 			// The game clears a page either with a full-screen fill (stretched over the margins in gpu_add_quad) or, for boot and
@@ -2167,10 +2428,43 @@ bool MidVUnit::run_frame()
 			// finished 3D picture for many vblanks while it loads, and the margins must stay.)
 			for (int pg = 0; pg < 2; pg++)
 			{
-				if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) m_gpu->clear_margins(pg);
+				if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) { m_gpu->clear_margins(pg); if (interpolate) interp_record_margins(pg); }
 				m_cpu_page_writes[pg] = 0;
 			}
-			m_gpu->latch(m_present_page, m_vis_h);
+			// pictures in between: the vblanks before the new picture's last show the way to it from the picture before
+			if (m_ip_shown) { m_display_dirty = true; m_ip_shown = false; }
+			if (between)
+			{
+				if (m_ip_ready != m_ip_i) { tween_run(m_ip_page, float(m_ip_i) / float(m_ip_steps)); interp_draw(float(m_ip_i) / float(m_ip_steps), m_ip_page, true); }   // (else: drawn ahead)
+				m_ip_ready = 0;
+				m_ip_i++;
+				m_gpu->latch(2, m_vis_h);
+				m_display_dirty = true; m_ip_shown = true;
+			}
+			else m_gpu->latch(m_present_page, m_vis_h);
+			// The picture the game shows next, a vblank ahead. The game has sent it and waits for its turn; when that
+			// is due at this very vblank (the game swaps the pages right after this line, at the pace it has kept), its
+			// polygons are found now (interp_match) and the first picture on the way to it is drawn now, on page 2 - the
+			// renderer works on it while the game computes the picture after. Done when the pages are swapped instead,
+			// all of it came after the game's work, in the same sixtieth of a second as the picture's own drawing, and
+			// with a long draw distance at a high resolution that did not fit (the user, 28 November 2026: Cruis'n World in
+			// fullscreen at 48.7 frames a second). If the game does not swap after all, or adds to the picture, or
+			// changes its pace, the work is done again where it was done before (interp_flip).
+			if (interpolate && !between && m_ip_spacing >= 2 && m_ip_spacing <= 4 && int(m_frame_count - m_ip_flip_frame) == m_ip_spacing)
+			{
+				const int back = (m_page_control >> 2) & 1;
+				const RecPage &rb = m_rec[back];
+				if (back != m_present_page && rb.valid && rb.q.size() >= 64 && m_ip_prev_valid)
+				{
+					if (!(m_ip_m_valid && m_ip_m_page == back && m_ip_m_n == rb.q.size())) interp_match(back);
+					if (m_ip_m_ok && !(m_ip_pre_valid && m_ip_pre_page == back && m_ip_pre_n == rb.q.size() && m_ip_pre_cmds == rb.cmd.size()))
+					{
+						tween_run(back, 1.0f / float(m_ip_spacing)); interp_draw(1.0f / float(m_ip_spacing), back, false);
+						m_gpu->flush();   // (to the renderer now: it is to work while the game does, not after)
+						m_ip_pre_valid = true; m_ip_pre_page = back; m_ip_pre_n = rb.q.size(); m_ip_pre_cmds = rb.cmd.size(); m_ip_pre_steps = m_ip_spacing;
+					}
+				}
+			}
 		}
 		if (m_vpos == m_vis_h && m_sel_on)
 			if (const uint32_t fa = world_flags_addr(); !fa || m_ram0[fa - 1] != 3) { sel_release(); m_sel_on = false; }   // (no texture write may follow the end of the selection)
@@ -2407,24 +2701,24 @@ void MidVUnit::gpu_sync_state()
 	}
 	if (m_pal_hi >= 0)
 	{
+		if (interpolate) interp_note_state(false, m_pal_lo, m_pal_hi);
 		m_gpu->upload_palette(m_palette_rgb.data(), m_pal_lo, m_pal_hi);
 		m_pal_lo = 0x7fffffff; m_pal_hi = -1;
 	}
 	if (m_tex_hi >= 0)
 	{
+		if (interpolate) interp_note_state(true, m_tex_lo, m_tex_hi);
 		m_gpu->upload_texture_rows(m_textureram.data(), m_tex_lo, m_tex_hi);
 		m_tex_lo = 0x7fffffff; m_tex_hi = -1;
 	}
+	// the CPU-drawn layer (HUD text, gauges) follows the same placement as the 2D quads
+	int l = m_wide, c = m_wide, r = m_wide;
+	if (m_hud_spread > 0 && hud_shown())
 	{
-		// the CPU-drawn layer (HUD text, gauges) follows the same placement as the 2D quads
-		int l = m_wide, c = m_wide, r = m_wide;
-		if (m_hud_spread > 0 && hud_shown())
-		{
-			l = int(std::lround(m_wide * (1.0f - m_hud_spread)));
-			r = int(std::lround(m_wide * (1.0f + m_hud_spread)));
-		}
-		m_gpu->set_overlay_offsets(l, c, r);
+		l = int(std::lround(m_wide * (1.0f - m_hud_spread)));
+		r = int(std::lround(m_wide * (1.0f + m_hud_spread)));
 	}
+	m_gpu->set_overlay_offsets(l, c, r);
 	for (int pg = 0; pg < 2; pg++)
 	{
 		if (m_ovl_hi[pg] < 0)
@@ -2435,6 +2729,7 @@ void MidVUnit::gpu_sync_state()
 		// The CPU layer has already cleared their valid bits, so refresh it all.
 		const int first = m_world ? 0 : m_ovl_lo[pg];
 		const int last = m_world ? 511 : m_ovl_hi[pg];
+		if (interpolate) interp_record_overlay(pg, layer, first, last, l, c, r);
 		m_gpu->upload_overlay(pg, layer, first, last);
 		// pixels are consumed: clear the valid bits of the uploaded rows
 		for (int y = first; y <= last; y++)
@@ -2446,20 +2741,64 @@ void MidVUnit::gpu_sync_state()
 
 void MidVUnit::gpu_flush_quads()
 {
-	if (!m_gpu || m_gseg.empty())
+	if ((!m_gpu && !m_is_twin) || m_gseg.empty())
 		return;
+	pieces_flush();
+	if (m_tw_run)
+	{
+		// (the second run of the drawing routine: into its own record, not to the renderer)
+		interp_record_batch(m_tw_rec);
+		m_gq.clear(); m_gq_z.clear(); m_gs_obj.clear(); m_gs_depth.clear(); m_gs.clear(); m_gz.clear(); m_gseg.clear();
+		m_gq_tag.clear(); m_gs_tag.clear(); m_gz_tag.clear();
+		return;
+	}
 	PerfTimer pt(perf_feed_ms);
 	perf_quads += m_gq.size();
 	gpu_sync_state();
 	if (!m_gq.empty() && m_gq_page == int(m_page_control & 1)) m_front_drawn = true;   // drawn into the page that is on display
+	if (interpolate) interp_record_batch(m_rec[m_gq_page & 1]);
 	// quads and (modern) shadow passes go out in the order the game sent them, but together: the backend sees all quads
 	// before the first is painted, and need not shade what a later one hides (IVideoBackend::occlude)
 	m_gpu->occlude(m_gq_page, m_gq.data(), int(m_gq.size()));
+	// scene_depth: what a car is tested against is the plain quads painted before it in this batch (m_painted), and
+	// what is right in front of the camera is not tested at all (car_tested)
+	m_gq_z.resize(scene_depth ? m_gq.size() : 0, {0.0f, 0.0f, 0.0f, 0.0f});
+	m_gs_obj.resize(scene_depth ? m_gs.size() : 0, 0u);
+	m_gs_depth.resize(scene_depth ? m_gs.size() : 0, 0.0f);
+	if (scene_depth)
+	{
+		m_cars.clear();
+		for (const GSeg &s : m_gseg)
+		{
+			if (s.kind < 2) continue;
+			float nearest = 1e30f;
+			for (int i = 0; i < s.count; i++)
+				for (int k = 0; k < 4; k++)
+					if (const float z = s.kind == 2 ? m_gz[size_t(s.first + i)].zp[k] : m_gq_z[size_t(s.first + i)][size_t(k)]; z > 0.0f) nearest = std::min(nearest, z);
+			m_cars.push_back({s.obj, nearest});
+		}
+	}
+	painted_reset();
 	for (const GSeg &s : m_gseg)
 	{
 		perf_draws++;
-		if (s.kind == 1) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
-		else if (s.kind == 0) m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count);
+		if (s.kind == 1 && scene_depth)
+		{
+			// (a shadow whose car is hidden behind the ground at that place is not painted)
+			m_shadow_q.clear();
+			for (int i = s.first; i < s.first + s.count; i++)
+				if (!shadow_hidden(m_gs[size_t(i)], m_gs_obj[size_t(i)], m_gs_depth[size_t(i)], m_gq.data(), m_gq_z.data(), m_gq.size())) m_shadow_q.push_back(m_gs[size_t(i)]);
+			if (!m_shadow_q.empty()) m_gpu->draw_shadows(m_gq_page, m_shadow_q.data(), int(m_shadow_q.size()));
+		}
+		else if (s.kind == 1) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
+		else if (s.kind == 0) { m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count); if (scene_depth) m_painted.push_back({s.first, s.count}); }
+		else if (s.kind == 3)
+		{
+			m_test_q.assign(m_gq.begin() + s.first, m_gq.begin() + s.first + s.count);
+			for (int i = 0; i < s.count; i++) for (int k = 0; k < 4; k++) m_test_q[size_t(i)].zp[k] = m_gq_z[size_t(s.first + i)][size_t(k)];
+			car_draw(m_gq_page, m_gq.data(), m_gq_z.data(), m_gq.size(), m_test_q.data(), m_gq.data() + s.first, s.count, false, car_tested(s.obj, s.count), s.count);
+			m_painted.push_back({s.first, s.count});
+		}
 		else
 		{
 			// One car. Its depth runs from the nearest point (1) to the farthest (above 0): zmin / z, which is what a
@@ -2482,37 +2821,18 @@ void MidVUnit::gpu_flush_quads()
 					fprintf(stderr, "CARZ obj %06X q%d flags %04X pal %04X tex %04X uv %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f z %.1f %.1f %.1f %.1f xy %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f%c", s.obj, i,
 					        g[i].flags & 0xffffu, g[i].pixdata & 0xffffu, g[i].texbase & 0x3fffu, g[i].t[0] - 0.5f, g[i].t[1] - 0.5f, g[i].t[2] - 0.5f, g[i].t[3] - 0.5f, g[i].t[4] - 0.5f, g[i].t[5] - 0.5f, g[i].t[6] - 0.5f, g[i].t[7] - 0.5f,
 					        g[i].zp[0], g[i].zp[1], g[i].zp[2], g[i].zp[3], g[i].p[0], g[i].p[1], g[i].p[2], g[i].p[3], g[i].p[4], g[i].p[5], g[i].p[6], g[i].p[7], 10);
-			float zmin = 1e30f;
-			for (int i = 0; i < s.count; i++)
-				for (int k = 0; k < 4; k++)
-				{
-					g[i].zp[k] = std::max(g[i].zp[k] - float(i) - ((g[i].flags & 0xb00) == 0x900 ? 30.0f : 0.0f), 1.0f);
-					zmin = std::min(zmin, g[i].zp[k]);
-				}
-			for (int i = 0; i < s.count; i++)
-			{
-				double w[4], mx = 0, my = 0, mw = 0;
-				for (int k = 0; k < 4; k++) { w[k] = 0.05 + 0.9 * double(zmin) / double(g[i].zp[k]); mx += g[i].p[k * 2]; my += g[i].p[k * 2 + 1]; mw += w[k]; }
-				mx /= 4; my /= 4; mw /= 4;
-				double sxx = 0, sxy = 0, syy = 0, sxw = 0, syw = 0;
-				for (int k = 0; k < 4; k++)
-				{
-					const double dx = g[i].p[k * 2] - mx, dy = g[i].p[k * 2 + 1] - my;
-					sxx += dx * dx; sxy += dx * dy; syy += dy * dy; sxw += dx * (w[k] - mw); syw += dy * (w[k] - mw);
-				}
-				const double det = sxx * syy - sxy * sxy;
-				double a = 0, b = 0;
-				if (det > 1e-3 * (sxx + syy) * (sxx + syy) && det > 0.05) { a = (sxw * syy - syw * sxy) / det; b = (syw * sxx - sxw * sxy) / det; }
-				const double c = mw - a * (mx - g[i].p[0]) - b * (my - g[i].p[1]) + double(i) * 2e-6;
-				g[i].zp[0] = float(a); g[i].zp[1] = float(b); g[i].zp[2] = float(c); g[i].zp[3] = 1.0f;
-			}
-			m_gpu->draw_depth(m_gq_page, g, s.count);
+			// (vunit_interp.cpp: the pictures in between need it as well)
+			car_draw(m_gq_page, m_gq.data(), m_gq_z.data(), m_gq.size(), g, nullptr, s.count, true, scene_depth && car_tested(s.obj, s.count), 0);
 		}
 	}
 	m_gq.clear();
+	m_gq_z.clear();
+	m_gs_obj.clear();
+	m_gs_depth.clear();
 	m_gs.clear();
 	m_gz.clear();
 	m_gseg.clear();
+	m_gq_tag.clear(); m_gs_tag.clear(); m_gz_tag.clear();
 }
 
 // car_depth. The games draw a car as one list of polygons in a fixed order - far wheels, body, near wheels - without
@@ -2531,6 +2851,46 @@ void MidVUnit::gpu_flush_quads()
 // that share a side): a group of less than a twelfth of the largest is a neighbour's edge or a stray texel, and the
 // polygon is drawn only inside the box around all the others (what lies inside that box stays). lo / hi: the box's first and last column and row (8 bits each) within the
 // polygon's texture window, for the high halves of GpuQuad::flags and GpuQuad::pixdata.
+// Has the picture a polygon reads a checkerboard in itself (see gpu_add_quad)? Its solid texels are looked for: a texel
+// with at least three see-through neighbours and the same texel across a corner, the two between them see-through.
+// They lie at every other place ((column + row) & 1 is the same for all) and have one colour; a picture with fewer
+// than 24 of one kind has no board (a thin slanted line reads the same way). Returns what the renderer is told in the
+// texture base, or 0: bit 16 the picture has one, bit 17 where the solid texels lie, bits 18 to 25 their texel
+// (kQuadFrag, which decides texel by texel what belongs to the board).
+uint32_t MidVUnit::board_picture(const uint16_t *d)
+{
+	int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+	for (int i = 0; i < 4; i++)
+	{
+		const int u = d[10 + i] & 0xff, v = d[10 + i] >> 8;
+		u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
+	}
+	const int w = u1 - u0 + 1, h = v1 - v0 + 1;
+	if (w < 6 || h < 6) return 0;
+	Board &b = m_boards[(uint64_t(d[14]) << 32) | uint64_t(u0) | (uint64_t(u1) << 8) | (uint64_t(v0) << 16) | (uint64_t(v1) << 24)];
+	if (b.gen == m_tex_gen) return b.mark;
+	b = Board{m_tex_gen, 0};
+	auto at = [&](int x, int y) -> uint8_t {
+		const size_t lin = size_t(d[14]) * 256 + size_t((v0 + y) & 255) * 256 + size_t(u0 + x);
+		return lin < m_textureram.size() ? m_textureram[lin] : uint8_t(0);
+	};
+	std::array<int, 512> count{};   // (per texel and place)
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+		{
+			const uint8_t t = at(x, y);
+			if (t == 0 || (at(x, y - 1) == 0) + (at(x - 1, y) == 0) + (at(x + 1, y) == 0) + (at(x, y + 1) == 0) < 3) continue;
+			for (int k = 0; k < 4; k++)
+			{
+				const int dx = k & 1 ? 1 : -1, dy = k & 2 ? 1 : -1;
+				if (at(x + dx, y + dy) == t && at(x + dx, y) == 0 && at(x, y + dy) == 0) { count[size_t(t) * 2 + size_t((u0 + x + v0 + y) & 1)]++; break; }
+			}
+		}
+	const size_t best = size_t(std::max_element(count.begin(), count.end()) - count.begin());
+	if (count[best] >= 24) b.mark = 0x10000u | uint32_t(best & 1) << 17 | uint32_t(best >> 1) << 18;
+	return b.mark;
+}
+
 bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
 {
 	if ((d[0] & 0x2f00) != 0x0900) return false;   // textured, keyed (texel 0 see-through), not dithered
@@ -2603,13 +2963,155 @@ bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
 	return c.clip;
 }
 
+// How far the game draws, in the units of quad_z: an object whose nearest point is beyond it is left out (Cruis'n USA
+// HIGH_CLIP_LEV8 = 80000 and the same in Cruis'n World, Off Road Challenge 47296), times the draw distance setting,
+// which moves that limit. Measured: the farthest polygon of a picture lies at 78,000 (median) at 100 % in both Cruis'n
+// games and at 300,000 at 400 %, at 46,800 in Off Road Challenge.
+float MidVUnit::depth_far() const
+{
+	return (m_offroad ? 47296.0f : 80000.0f) * float(rom_patches.draw_distance_pct) / 100.0f;
+}
+
 bool MidVUnit::car_quad_z(const VQuad &q, float z[4], uint32_t &obj)
 {
 	if ((q.dma[0] & 0x2000) != 0) return false;   // (the car's shadow: dithered, on the ground)
 	obj = m_cpu->reg(8);
 	const uint32_t id = ram_peek(obj + 0xF);
 	if (id == 0xDEADBEEFu || ((id & 0xF00u) != 0x100u && (id & 0xF00u) != 0x200u)) return false;
+	return quad_z(q, z);
+}
+
+// The depth of any polygon the object loop plots (see car_depth above): the four points its indices name are read from
+// the list of projected points; if they are the polygon's corners, their z is its depth. Polygons that do not come from
+// that loop - the near-clipped ones, the 2D pictures, the sky - fail the check.
+//
+// What "depth" is near the camera (Cruis'n USA, Cruis'n World). The games do not divide by z: a point is put on the
+// screen with a factor from a table, table[z / 16] (USA 4.5: ROM F00050, the pointer in RAM 0x52). From z = 1008 on
+// that factor is 512 / (z + 1); nearer it is 1.5 * 3 ^ (-z / 1008), and behind the camera's plane 1.5 - 0.03 * z / 16
+// (down to z = -1024): what comes close does not grow without bound, and what is beside or behind the camera still has
+// a place on the screen. For the texture's perspective and for the way of a point between two pictures the depth that
+// counts is 512 / factor - z itself far away, but 341 at z = 0 where z would say "at the camera".
+static inline float eff_depth(float z)
+{
+	if (z >= 1008.0f) return z;
+	if (z >= 0.0f) return (512.0f / 1.5f) * std::exp(z * (1.0986123f / 1008.0f));
+	return 512.0f / (1.5f - 0.001875f * z);
+}
+
+// Off Road Challenge, the same: a point's depth is the index into the game's table of factors (1.63: at CB0FC7), an
+// integer, or a float from the loop for small far objects. The table is 504 / z from z = 504 on and 2 - z / 504
+// nearer, also behind the camera's plane; the depth that counts is 504 / factor.
+static bool offroad_raw(uint32_t w, float &raw)
+{
+	if (int32_t(w) > -1500 && int32_t(w) < 0x00100000) raw = float(int32_t(w));
+	else if (w >= 0x05000000u && w < 0x18000000u && !(w & 0x00800000u)) raw = float(c3x_to_double(w));
+	else return false;
+	return raw > -1500.0f && raw < 1e7f;
+}
+static inline float offroad_eff(float z) { return z >= 504.0f ? z : 504.0f / (2.0f - z / 504.0f); }
+static bool offroad_depth(uint32_t w, float &out)
+{
+	float raw = 0;
+	if (!offroad_raw(w, raw)) return false;
+	out = offroad_eff(raw);
+	return out >= 1.0f && out < 1e7f;
+}
+
+bool MidVUnit::quad_z(const VQuad &q, float z[4]) const
+{
+	return quad_points(q, z, nullptr);
+}
+
+// ...and, with xy, the corners' places on the screen as the game computed them (x0 y0 .. x3 y3; `subpixel`). The
+// games work a point's place out as a float and send it to the drawing hardware as a whole pixel, rounded down: the
+// corner lies somewhere in that pixel, and at four or eight times the resolution it jumps by four or eight pixels
+// from one picture to the next where it should move by one (the user, 28 November 2026: objects at the roadside
+// that wobble, "wie man es von PlayStation kennt"). The float is still in the list of projected points (Cruis'n USA,
+// Cruis'n World; Off Road Challenge overwrites it with the whole number: offroad_points keeps it). A corner whose
+// float does not round down to the pixel that was sent keeps the pixel's middle.
+bool MidVUnit::quad_points(const VQuad &q, float z[4], float *xy) const
+{
+	if (xy) for (int v = 0; v < 4; v++) { xy[v * 2] = float(int16_t(q.dma[2 + v * 2])) + 0.5f; xy[v * 2 + 1] = float(int16_t(q.dma[3 + v * 2])) + 0.5f; }
+	if (m_offroad)
+	{
+		// Off Road Challenge (1.63: the loops at 1F80 and 1FC0): the projected points are x, y and the depth, three words
+		// each, in the CPU's own RAM, and AR3 to AR6 point at the polygon's four when it is sent. The depth is an integer
+		// (the index into the 1/z table; stored by every projection loop only with rom_patches.depth_points) or, from the
+		// loop for small far objects (1DE0), a float.
+		if (!rom_patches.depth_points) return false;
+		// Three more places send polygons (1.63: 26F8, 274C, 27E2 - cut-out pictures, far and near): their points are in
+		// a second list of the same three words each, in the game's RAM (its address at 0x11202: 17FC5 on in a race),
+		// and AR3 to AR6 point there. (Not the halved ground of pieces_flush, whose points are pairs: two words apart.)
+		int32_t px[4], py[4];
+		float pz[4];
+		bool copied = false;
+		for (int k = 0; k < 4; k++)
+		{
+			const uint32_t a = m_cpu->reg(11 + k);
+			const bool copy = a >= 0x10000u && a < 0x1FFFDu;
+			if (!copy && (a < 0x809800u || a > 0x809FFDu)) return false;
+			copied = copied || copy;
+			px[k] = int32_t(ram_peek(a)); py[k] = int32_t(ram_peek(a + 1));
+			if (!offroad_depth(ram_peek(a + 2), pz[k])) return false;
+		}
+		if (copied) for (int k = 1; k < 4; k++) if ((int32_t(m_cpu->reg(11 + k)) - int32_t(m_cpu->reg(11))) % 3 != 0) return false;
+		for (int v = 0; v < 4; v++)
+		{
+			const int x = int16_t(q.dma[2 + v * 2]), y = int16_t(q.dma[3 + v * 2]);
+			// (corner v is point v; two corners of a thin polygon lie in one pixel, and the first found would be the
+			// same point for both)
+			int best = px[v] == x && py[v] == y ? v : -1;
+			for (int k = 0; k < 4 && best < 0; k++) if (px[k] == x && py[k] == y) best = k;
+			if (best < 0) return false;
+			z[v] = pz[best];
+			if (xy && m_or_fx.size() >= 0x1000)
+			{
+				const int at = offroad_slot(m_cpu->reg(11 + best));
+				if (at >= 0 && std::floor(m_or_fx[size_t(at)]) == float(x) && std::floor(m_or_fy[size_t(at)]) == float(y)) { xy[v * 2] = m_or_fx[size_t(at)]; xy[v * 2 + 1] = m_or_fy[size_t(at)]; }
+			}
+		}
+		return true;
+	}
 	const uint32_t list = m_cpu->reg(17);
+	if (const uint32_t ar0 = m_cpu->reg(8); ar0 >= 0x809800u && ar0 < 0x80A000u)
+	{
+		// A polygon the game has cut at the edge of what the camera sees (the road under the car, a wall beside it: AR0
+		// is the clip buffer, see quad_tag). Its corners - the old ones and those where the cut fell - are in the same
+		// list of projected points, behind the object's own, but the index registers no longer name them: each corner is
+		// looked up by its place on the screen. These are the polygons nearest to the camera, where a texture without
+		// its depth is bent the most (the user, 28 November 2026: "so 'ne Art Warping, wie man es von PlayStation kennt").
+		if (list < 0x809800u || list >= 0x80A000u) return false;
+		const int count = int(std::min<uint32_t>(256u, (0x80A000u - list) / 3));
+		int found = 0;
+		bool have[4] = {false, false, false, false};
+		for (int k = 0; k < count && found < 4; k++)
+		{
+			const float fx = float(c3x_to_double(ram_peek(list + 3 * k))), fy = float(c3x_to_double(ram_peek(list + 3 * k + 1)));
+			if (!(std::fabs(fx) < 32768.0f) || !(std::fabs(fy) < 32768.0f)) continue;
+			const float x = std::floor(fx), y = std::floor(fy);
+			for (int v = 0; v < 4; v++)
+			{
+				if (have[v] || x != float(int16_t(q.dma[2 + v * 2])) || y != float(int16_t(q.dma[3 + v * 2]))) continue;
+				const float fz = float(c3x_to_double(ram_peek(list + 3 * k + 2)));
+				if (!(fz > -1024.0f) || !(fz < 1e7f)) break;
+				z[v] = eff_depth(fz); have[v] = true; found++;
+				if (xy) { xy[v * 2] = fx; xy[v * 2 + 1] = fy; }
+				break;   // (one point, one corner: a second corner in the same pixel is the next point that lies there)
+			}
+		}
+		// (...or the same point again: a triangle is sent with one corner twice)
+		for (int v = 0; v < 4 && found < 4; v++)
+		{
+			if (have[v]) continue;
+			for (int o = 0; o < 4 && !have[v]; o++)
+				if (have[o] && q.dma[2 + o * 2] == q.dma[2 + v * 2] && q.dma[3 + o * 2] == q.dma[3 + v * 2])
+				{
+					z[v] = z[o]; have[v] = true; found++;
+					if (xy) { xy[v * 2] = xy[o * 2]; xy[v * 2 + 1] = xy[o * 2 + 1]; }
+				}
+		}
+		return found == 4;
+	}
 	const uint32_t idx[4] = {m_cpu->reg(12), m_cpu->reg(13), m_cpu->reg(10), m_cpu->reg(11)};
 	float px[4], py[4], pz[4];
 	for (int k = 0; k < 4; k++)
@@ -2618,18 +3120,134 @@ bool MidVUnit::car_quad_z(const VQuad &q, float z[4], uint32_t &obj)
 		const uint32_t wx = ram_peek(list + idx[k]), wy = ram_peek(list + idx[k] + 1), wz = ram_peek(list + idx[k] + 2);
 		if (wx == 0xDEADBEEFu || wy == 0xDEADBEEFu || wz == 0xDEADBEEFu) return false;
 		px[k] = float(c3x_to_double(wx)); py[k] = float(c3x_to_double(wy)); pz[k] = float(c3x_to_double(wz));
-		if (!(pz[k] > 1.0f) || !(pz[k] < 1e7f)) return false;
+		if (!(pz[k] > -1024.0f) || !(pz[k] < 1e7f)) return false;
+		pz[k] = eff_depth(pz[k]);
 	}
 	for (int v = 0; v < 4; v++)
 	{
 		const float x = float(int16_t(q.dma[2 + v * 2])), y = float(int16_t(q.dma[3 + v * 2]));
-		int best = -1;
+		// (the corner that rounds down to the pixel sent; a polygon a pixel wide has two within one pixel of it, and
+		// until 29 November 2026 the first of those was taken - the depth of the wrong corner)
+		// Corner v is point v. (Two corners of a thin polygon lie in one pixel: the first found was the same point for
+		// both, and with exact corners the polygon was a line - the sky showed between the far strips of the road.)
+		int best = std::floor(px[v]) == x && std::floor(py[v]) == y ? v : -1;
+		for (int k = 0; k < 4 && best < 0; k++) if (std::floor(px[k]) == x && std::floor(py[k]) == y) best = k;
+		const bool same = best >= 0;
 		for (int k = 0; k < 4 && best < 0; k++)
 			if (std::fabs(std::floor(px[k]) - x) <= 1.0f && std::fabs(std::floor(py[k]) - y) <= 1.0f) best = k;
 		if (best < 0) return false;
 		z[v] = pz[best];
+		if (xy && same) { xy[v * 2] = px[best]; xy[v * 2 + 1] = py[best]; }
 	}
 	return true;
+}
+
+// Off Road Challenge: the ground right in front of the camera (the user, 28 November 2026: "wie sich unter einem die
+// Texturen auf einmal aendern"). A polygon of the ground with a corner beside or behind the camera - thousands of
+// pixels off the screen - is not sent as it is: the game halves it again and again ON THE SCREEN, each edge at its
+// middle, the new corner taking the middle of the two places in the texture, and sends the parts that touch the
+// picture (1.63: from 29A2). That is the hardware's even stepping through the texture, in pieces: the texture lay
+// stretched over the near ground, and differently with every picture as the far corner moved. The pieces' points are
+// places on the screen alone - pairs, one after the other in the game's RAM, which is how a piece is known - with no
+// depth.
+// The depth is put back. A piece's corner is one of three kinds:
+//  - a corner the polygon already had: it is among the object's projected points (in the CPU's own RAM) with its depth;
+//  - a point on an edge that starts at such a corner, a half, a quarter ... of the way to the edge's other end: that
+//    end is corner + 2, 4, 8, 16 times the way to the point, and is among the projected points too. The point's
+//    place in the texture is that fraction of the way, so on the polygon in space it lies at that fraction, and its
+//    depth is that fraction between the two ends' depths;
+//  - the middle of two points whose depth is known: the middle of their depths; or the fourth corner of a piece
+//    whose three others are known: the depth that goes evenly with the place in the texture.
+// With a depth at every corner the renderer steps through the texture as it lies on the polygon (GpuQuad::zp), and
+// pieces that meet in a corner have the same depth there: no seam. The places on the screen and in the texture are
+// left as the game made them.
+void MidVUnit::pieces_flush()
+{
+	if (m_piece_quads.empty()) return;
+	std::vector<PiecePoint> &P = m_piece_pts;
+	const size_t n = P.size();
+	for (size_t i = 0; i < n; i++)
+	{
+		if (P[i].known) continue;
+		for (size_t a = 0; a < n && !P[i].known; a++)
+		{
+			if (P[a].known != 1) continue;
+			for (int f = 2; f <= 16 && !P[i].known; f *= 2)
+			{
+				const int tx = P[a].x + f * (P[i].x - P[a].x), ty = P[a].y + f * (P[i].y - P[a].y), tol = f;
+				for (const PieceCand &c : m_piece_cand)
+					if (std::abs(c.x - tx) <= tol && std::abs(c.y - ty) <= tol)
+					{
+						P[i].z = P[a].z + (c.z - P[a].z) / float(f); P[i].known = 2;
+						// (subpixel: the same fraction of the way between the two exact places, if it is in the pixel the game sent)
+						if (P[a].exact && c.exact)
+						{
+							const float ex = P[a].fx + (c.fx - P[a].fx) / float(f), ey = P[a].fy + (c.fy - P[a].fy) / float(f);
+							if (std::fabs(ex - (float(P[i].x) + 0.5f)) <= 1.0f && std::fabs(ey - (float(P[i].y) + 0.5f)) <= 1.0f) { P[i].fx = ex; P[i].fy = ey; P[i].exact = true; }
+						}
+						break;
+					}
+			}
+		}
+	}
+	for (int pass = 0; pass < 4; pass++)
+	{
+		bool more = false;
+		for (size_t i = 0; i < n; i++)
+		{
+			if (P[i].known) continue;
+			for (size_t a = 0; a < n && !P[i].known; a++)
+				for (size_t b = a + 1; b < n && !P[i].known; b++)
+				{
+					if (!P[a].known || !P[b].known) continue;
+					if (std::abs(P[a].x + P[b].x - 2 * P[i].x) > 1 || std::abs(P[a].y + P[b].y - 2 * P[i].y) > 1 || std::abs(int(P[a].u) + P[b].u - 2 * P[i].u) > 1 || std::abs(int(P[a].v) + P[b].v - 2 * P[i].v) > 1) continue;
+					P[i].z = 0.5f * (P[a].z + P[b].z); P[i].known = 3; more = true;
+					if (P[a].exact && P[b].exact) { P[i].fx = 0.5f * (P[a].fx + P[b].fx); P[i].fy = 0.5f * (P[a].fy + P[b].fy); P[i].exact = true; }
+				}
+		}
+		if (!more) break;
+	}
+	for (const uint32_t at : m_piece_quads)
+	{
+		if (at >= m_gq.size()) continue;
+		GpuQuad &g = m_gq[at];
+		int idx[4], unknown = 0, last = -1;
+		bool all = true;
+		for (int k = 0; k < 4 && all; k++)
+		{
+			// (the corner as it came: g.p is shifted by the wide picture's margin and to the pixel's middle)
+			const int x = int(std::floor(g.p[k * 2])) - m_wide, y = int(std::floor(g.p[k * 2 + 1])), u = int(g.t[k * 2]), v = int(g.t[k * 2 + 1]);
+			idx[k] = -1;
+			for (size_t i = 0; i < n && idx[k] < 0; i++) if (P[i].x == x && P[i].y == y && P[i].u == u && P[i].v == v) idx[k] = int(i);
+			all = idx[k] >= 0;
+			if (all && !P[size_t(idx[k])].known) { unknown++; last = k; }
+		}
+		// (subpixel: the corners whose exact place is known lie there; `all`: every corner is one of the points)
+		if (all) for (int k = 0; k < 4; k++) if (const PiecePoint &c = P[size_t(idx[k])]; c.exact) { g.p[k * 2] = c.fx + float(m_wide); g.p[k * 2 + 1] = c.fy; m_sub_corners += subpixel_log; }
+		if (!all || unknown > 1) continue;
+		m_sub_exact += subpixel_log;   // (counted as not found when it came, see gpu_add_quad)
+		float z[4];
+		for (int k = 0; k < 4; k++) z[k] = P[size_t(idx[k])].z;
+		if (unknown == 1)
+		{
+			// (depth = a * u + b * v + c through the three others)
+			const PiecePoint &p0 = P[size_t(idx[(last + 1) & 3])], &p1 = P[size_t(idx[(last + 2) & 3])], &p2 = P[size_t(idx[(last + 3) & 3])], &m = P[size_t(idx[last])];
+			const float u1 = float(p1.u) - p0.u, v1 = float(p1.v) - p0.v, u2 = float(p2.u) - p0.u, v2 = float(p2.v) - p0.v, det = u1 * v2 - u2 * v1;
+			if (std::fabs(det) < 16.0f) continue;
+			const float a = ((p1.z - p0.z) * v2 - (p2.z - p0.z) * v1) / det, b = (u1 * (p2.z - p0.z) - u2 * (p1.z - p0.z)) / det;
+			z[last] = p0.z + a * (float(m.u) - p0.u) + b * (float(m.v) - p0.v);
+			// (...and it lies between them, or nearly: a place in the texture outside the three says nothing)
+			const float lo = std::min(p0.z, std::min(p1.z, p2.z)), hi = std::max(p0.z, std::max(p1.z, p2.z));
+			if (z[last] < lo - (hi - lo) || z[last] > hi + (hi - lo)) continue;
+		}
+		float e[4], nearest = 1e30f;
+		for (int k = 0; k < 4; k++) { e[k] = offroad_eff(std::max(z[k], -1400.0f)); nearest = std::min(nearest, e[k]); }
+		for (int k = 0; k < 4; k++) g.zp[k] = nearest / e[k];
+		if (at < m_gq_z.size()) for (int k = 0; k < 4; k++) m_gq_z[at][size_t(k)] = e[k];
+	}
+	m_piece_quads.clear();
+	m_piece_pts.clear();
+	m_piece_cand.clear();
 }
 
 void MidVUnit::gpu_add_quad(const VQuad &q)
@@ -2664,6 +3282,31 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	// hardware model: vertices are pixel centres; "right"/"bottom" points get a 0.001 nudge so that
 	// their edge pixels are included (same rule as the reference rasterizer)
 	for (int i = 0; i < 4; i++) { g.p[i * 2] += 0.5f; g.p[i * 2 + 1] += 0.5f; }
+	// (subpixel: the corners where the game computed them; the nudges are for corners on pixel centres)
+	bool exact = false;
+	if (subpixel && !is2d && !modern)
+	{
+		float z[4], xy[8];
+		exact = quad_points(q, z, xy);
+		if (exact) for (int i = 0; i < 8; i++) g.p[i] = xy[i];
+		if (subpixel_log)
+		{
+			// (tests, --subpixel-log 1) How many of the polygons the 3D routines send have their exact corners. Apart: the
+			// rectangles that stand upright on the screen and have no depth - the tiles of the sky and what this program
+			// lays under them in the margins of a wide picture (world_backdrop): they are no polygons of the 3D world.
+			bool upright = !exact;
+			for (int i = 0; i < 4 && upright; i++) upright = (vx[i] == vx[0] || vx[i] == vx[2]) && (vy[i] == vy[0] || vy[i] == vy[2]) && vx[0] != vx[2] && vy[0] != vy[2];
+			m_sub_all++; m_sub_exact += exact; m_sub_backdrop += upright;
+			if (exact) for (int i = 0; i < 4; i++) m_sub_corners += xy[i * 2] != vx[i] + 0.5f || xy[i * 2 + 1] != vy[i] + 0.5f;
+			if (m_frame_count >= m_sub_frame + 300)
+			{
+				const uint64_t world = m_sub_all - m_sub_backdrop;
+				fprintf(stderr, "SUBPIXEL f%llu polygons of the 3D world %llu, found in the game's points %llu (%.2f %%), corners at their exact place %.2f %% of all; backdrop rectangles %llu%c", (unsigned long long)m_frame_count,
+				        (unsigned long long)world, (unsigned long long)m_sub_exact, world ? 100.0 * double(m_sub_exact) / double(world) : 0.0, world ? 25.0 * double(m_sub_corners) / double(world) : 0.0, (unsigned long long)m_sub_backdrop, 10);
+				m_sub_frame = m_frame_count; m_sub_all = m_sub_exact = m_sub_backdrop = m_sub_corners = 0;
+			}
+		}
+	}
 	uint8_t rmask = 0, bmask = 0, eqmask = 0;
 	for (int vn = 0; vn < 4; vn++)
 	{
@@ -2672,7 +3315,7 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		if (vy[nx] > vy[vn] || (vy[nx] == vy[vn] && vx[nx] < vx[vn])) rmask |= 1 << vn;
 		if (vx[nx] < vx[vn] || (vx[nx] == vx[vn] && vy[nx] < vy[vn])) bmask |= 1 << vn;
 	}
-	if (eqmask != 0x0f)
+	if (eqmask != 0x0f && !exact)
 		for (int vn = 0; vn < 4; vn++)
 		{
 			int eff = vn;
@@ -2724,12 +3367,22 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 			else x += shift;
 		}
 	}
+	// (subpixel: the backdrop between its whole pixels, see world_backdrop_shift; not what this program lays under it)
+	// (a corner on the picture's bottom edge stays there)
+	if ((m_bd_dx != 0.0f || m_bd_dy != 0.0f) && !m_gnd_fill) for (int i = 0; i < 4; i++) { g.p[i * 2] += m_bd_dx; if (vy[i] < 400.0f) g.p[i * 2 + 1] += m_bd_dy; }
+	if (!m_gnd_fill) for (int i = 0; i < 8; i++) g.p[i] += m_bd_corner[i];   // (offroad_sky_shift, usa_backdrop_shift: each corner by its own)
 	g.flags = d[0];
 	g.pixdata = d[1];
+	// A HUD picture can have the checkerboard in itself: every other texel dark, the others see-through (Off Road
+	// Challenge's speed and gear displays). With modern shadows the renderer draws such a part as an even darkening, like
+	// the dithered panels above: the board's colour at half strength over what is behind (bit 16 of the texture base
+	// tells the renderer that the picture has one: kQuadFrag, and the backends' draw()).
+	const uint32_t board = is2d && m_shadow_mode == 1 && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) == 0x800 ? board_picture(d) : 0u;
 	g.texbase = d[14];
 	g.edge = 0;
 	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
+	g.texbase |= board;
 	uint32_t clo = 0, chi = 0;
 	if (clean_cutouts && !modern && cutout_clip(d, clo, chi)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
 	if (m_world && m_wide && !is2d && !m_gnd_fill && (d[0] & 0x2f00) == 0x0100 && d[14] < 0x4000)
@@ -2774,11 +3427,102 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		}
 	}
 	uint32_t obj = 0;
-	const int kind = modern ? 1 : (car_depth && car_quad_z(q, g.zp, obj)) ? 2 : 0;
+	int kind = modern ? 1 : (car_depth && car_quad_z(q, g.zp, obj)) ? 2 : 0;
+	std::array<float, 4> depth{0.0f, 0.0f, 0.0f, 0.0f};   // (scene_depth: the corners' depth as it is, see m_gq_z)
+	if (kind == 0 && !is2d && (perspective || distance_fade || scene_depth))
+	{
+		// the polygon's depth for the renderer (GpuQuad::zp): the texture's perspective, and the fade over the last part
+		// of what the game draws
+		float z[4];
+		const bool have = quad_z(q, z);
+		if (have) for (int k = 0; k < 4; k++) depth[size_t(k)] = z[k];
+		// scene_depth: a car whose parts are not sorted by their depth (car_depth off; Off Road Challenge's trucks, whose
+		// wheels are objects of their own) stays in the order it is painted in, as a run of its own that is tested
+		// against the ground and the scenery painted before it (gpu_flush_quads). Not the player's truck.
+		if (have && scene_depth)
+		{
+			uint32_t car = 0;
+			float zc[4];
+			if (m_offroad) { car = ram_peek(m_cpu->reg(20)); if (car >= 0x10039u && car < 0x10200u) { kind = 3; obj = car; } }
+			else if (car_quad_z(q, zc, car)) { kind = 3; obj = car; }
+		}
+		if (have && (perspective || distance_fade))
+		{
+			const float nearest = std::min(std::min(z[0], z[1]), std::min(z[2], z[3])), limit = depth_far();
+			float alpha = 1.0f;
+			// (the fade costs no draw distance: the game draws distance_fade_band beyond what is set - main_win.cpp -
+			// and only that last part fades; with the original distance there is no such part and nothing fades)
+			const float band = distance_fade ? distance_fade_band : 0.0f;
+			if (band > 0 && limit > 0) alpha = std::clamp((limit - nearest) / (limit * band), 0.0f, 1.0f);
+			// Off Road Challenge: by the object, not by the polygon. What stands at its limit is large - the mountains
+			// beside the track - and an object is drawn whole as soon as its nearest point is inside: faded polygon by
+			// polygon, the far half of a mountain was gone and the rest patchy. The object's depth (1.63: word 0xB of
+			// the object's place, which RAM 0x1120C points at) less its radius (0x1B70C) is that nearest point; all of
+			// the object's polygons get the same fade.
+			if (band > 0 && limit > 0 && m_rom_version == "offroad-1.63")
+			{
+				const uint32_t place = m_ram0[0x1120C];
+				const float depth = float(c3x_to_double(ram_peek(place + 0xB))), radius = float(c3x_to_double(m_ram0[0x1B70C]));
+				alpha = 1.0f;
+				if (depth > 0.0f && depth < 1e7f && radius >= 0.0f && radius < 1e6f) alpha = std::clamp((limit - (depth - radius)) / (limit * band), 0.0f, 1.0f);
+			}
+			if (alpha < 0.04f) return;
+			for (int k = 0; k < 4; k++) g.zp[k] = (perspective ? nearest / z[k] : 1.0f) * alpha;
+		}
+	}
+	if (m_offroad && perspective && rom_patches.depth_points)
+	{
+		const uint32_t a3 = m_cpu->reg(11);
+		if (kind == 0 && !is2d && g.zp[0] <= 0.0f && (d[0] & 0x300) == 0x100 && a3 < 0x100000u && m_cpu->reg(12) == a3 + 2 && m_cpu->reg(13) == a3 + 4 && m_cpu->reg(14) == a3 + 6)
+		{
+			// (a piece of a halved polygon of the ground: collected with the others of its picture, see pieces_flush)
+			if (!m_piece_quads.empty() && (m_piece_key[0] != d[0] || m_piece_key[1] != d[1] || m_piece_key[2] != d[14] || m_piece_pts.size() > 96)) pieces_flush();
+			m_piece_key[0] = d[0]; m_piece_key[1] = d[1]; m_piece_key[2] = d[14];
+			if (m_piece_quads.empty())
+			{
+				// (the object's projected points: x, y and the depth - whatever reads as such)
+				m_piece_cand.clear();
+				for (uint32_t a = 0; a + 2 < 0x800u; a++)
+				{
+					const int32_t x = int32_t(m_iram[a]), y = int32_t(m_iram[a + 1]);
+					float z = 0;
+					if (x > -16384 && x < 16384 && y > -16384 && y < 16384 && offroad_raw(m_iram[a + 2], z))
+					{
+						PieceCand c{x, y, z, 0.0f, 0.0f, false};
+						// (subpixel: its exact place, if this is a projected point's first word)
+						if (subpixel && m_or_fx.size() >= 0x1000 && std::floor(m_or_fx[a]) == float(x) && std::floor(m_or_fy[a]) == float(y)) { c.fx = m_or_fx[a]; c.fy = m_or_fy[a]; c.exact = true; }
+						m_piece_cand.push_back(c);
+					}
+				}
+			}
+			for (int k = 0; k < 4; k++)
+			{
+				PiecePoint v{int16_t(d[2 + k * 2]), int16_t(d[3 + k * 2]), uint8_t(d[10 + k] & 0xff), uint8_t(d[10 + k] >> 8), 0.0f, 0};
+				bool have = false;
+				for (const PiecePoint &p : m_piece_pts) if (p.x == v.x && p.y == v.y && p.u == v.u && p.v == v.v) { have = true; break; }
+				if (have) continue;
+				for (const PieceCand &c : m_piece_cand) if (c.x == v.x && c.y == v.y) { v.z = c.z; v.known = 1; v.fx = c.fx; v.fy = c.fy; v.exact = c.exact; break; }
+				m_piece_pts.push_back(v);
+			}
+			m_piece_quads.push_back(uint32_t(m_gq.size()));
+		}
+		else pieces_flush();
+	}
 	std::vector<GpuQuad> &dst = kind == 1 ? m_gs : kind == 2 ? m_gz : m_gq;
-	if (m_gseg.empty() || m_gseg.back().kind != kind || (kind == 2 && m_gseg.back().obj != obj)) m_gseg.push_back({kind, int(dst.size()), 0, obj});
+	if (m_gseg.empty() || m_gseg.back().kind != kind || (kind >= 2 && m_gseg.back().obj != obj)) m_gseg.push_back({kind, int(dst.size()), 0, obj});
 	m_gseg.back().count++;
 	dst.push_back(g);
+	if (scene_depth && (kind == 0 || kind == 3)) { m_gq_z.resize(m_gq.size() - 1, {0.0f, 0.0f, 0.0f, 0.0f}); m_gq_z.push_back(depth); }
+	// (whose shadow it is: the car's object, as the cars' own quads have it)
+	if (scene_depth && kind == 1)
+	{
+		m_gs_obj.resize(m_gs.size() - 1, 0u); m_gs_depth.resize(m_gs.size() - 1, 0.0f);
+		float z[4], own = 0.0f;
+		if (is_shadow && quad_z(q, z)) own = std::min(std::min(z[0], z[1]), std::min(z[2], z[3]));   // (dust: an object with a place of its own)
+		m_gs_obj.push_back(is_shadow ? (m_offroad ? ram_peek(m_cpu->reg(20)) : m_cpu->reg(8)) : 0u);
+		m_gs_depth.push_back(own);
+	}
+	if (interpolate) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));
 	if (m_gq.size() + m_gs.size() + m_gz.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
 		gpu_flush_quads();
 }
@@ -2920,7 +3664,7 @@ void MidVUnit::text_begin()
 // back to the middle (leaving its pieces in the margins) when the race ends
 bool MidVUnit::hud_shown() const
 {
-	if (m_offroad) { const uint32_t mode = offroad_mode(); return mode == 3 || mode == 4; }   // a race and its end
+	if (m_offroad) return offroad_race_scene();   // a race and its end
 	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && ((m_ram0[fa - 1] == 4 && (m_ram0[fa] & 0xcu)) || (m_ram0[fa - 1] == 5 && (m_ram0[fa] & 0x2u))); }   // a race and its finish
 	const uint32_t m = m_ram0[0xC8F5] & 0xf;
 	return m == 4 || m == 5 || m == 7;
@@ -2928,7 +3672,7 @@ bool MidVUnit::hud_shown() const
 
 bool MidVUnit::in_race() const
 {
-	if (m_offroad) return offroad_mode() == 3;
+	if (m_offroad) return offroad_mode() == 3 && offroad_race_scene();
 	if (m_world) { const uint32_t fa = world_flags_addr(); return fa && m_ram0[fa - 1] == 4; }
 	return (m_ram0[0xC8F5] & 0xf) == 4;   // _MODE == MGAME
 }
@@ -2970,11 +3714,15 @@ bool MidVUnit::writer_is_2d()
 //   6 start-up, 0 the attract mode's logos and title, 1 its demo race, 7 the high score table,
 //   2 the selection screens (truck, transmission, track, "prepare to race") and the continue screen with the speed shop,
 //   3 a race from the countdown on, 4 its end ("race again", "time expired", game over).
+// Mode 4 is also what follows the race on other screens: the entry of the initials and "game over" on the speed shop's
+// screen. The player's step through a game is a second word (0x1BE1C: 1 to 0xB the selection screens, 0x10 the race from
+// "prepare to race" to "time expired", 0xD the continue screen, 0xE game over): a race scene is on only while it is 0x10.
 uint32_t MidVUnit::offroad_mode() const { return m_rom_version == "offroad-1.63" ? m_ram0[0x1C0DC] : ~0u; }
+bool MidVUnit::offroad_race_scene() const { const uint32_t mode = offroad_mode(); return (mode == 3 || mode == 4) && m_ram0[0x1BE1C] == 0x10; }
 bool MidVUnit::offroad_attract() const { const uint32_t mode = offroad_mode(); return mode == 0 || mode == 1 || mode == 6 || mode == 7; }
 // The 3D world fills the picture in the demo race, the race and its end. The selection screens are 3D rooms too, but made
-// for the 4:3 picture with a panel below them: they stay between the bars.
-bool MidVUnit::offroad_shown() const { const uint32_t mode = offroad_mode(); return mode == 1 || mode == 3 || mode == 4; }
+// for the 4:3 picture with a panel below them: they stay between the bars, like the screens after a race.
+bool MidVUnit::offroad_shown() const { return offroad_mode() == 1 || offroad_race_scene(); }
 
 void MidVUnit::setup_offroad_hooks()
 {
@@ -3019,13 +3767,213 @@ void MidVUnit::setup_offroad_hooks()
 		for (uint32_t i = 2; i + 1 < 0x20000 && left_n < 12; i++)
 			if ((c[i] & 0xffff0000u) == 0x6A270000u && c[i - 1] == 0x02C0C600u && (c[i - 2] == 0x02C0C500u || c[i - 2] == 0x21E0C5C4u))
 				m_cpu->hook_pc[2 + left_n++] = i;
+	// The waits. The program waits for the vertical interrupt in loops of two instructions on a word that only an
+	// interrupt changes (1.63, ten places: DC42 LDI (x),R0 / BNE DC42, the main loop's; DC7A, 5DE9 ...). A third of a
+	// time slice went into them: 312 million blocks in 4000 frames, four times Cruis'n World. Interrupts are raised
+	// between time slices only, so while the word is set nothing can change before the slice ends: the rest of it is
+	// skipped (as in the other games; idle_skip).
+	uint32_t wait_n = 0;
+	if (idle_skip && !std::getenv("NOIDLESKIP"))
+		for (uint32_t i = 0; i + 1 < 0x20000 && 11 + wait_n < 21; i++)   // (21 to 23: the sky, below)
+			if ((c[i] & 0xffff0000u) == 0x08200000u && c[i + 1] == 0x6A06FFFEu) m_cpu->hook_pc[11 + wait_n++] = i;
+	// The scenery's window (offroad_window): the four places where the game has worked out for how many pieces of track
+	// ahead of the player's and behind it the scenery is to be there, and takes off how many it has (1.63: 9B6C and 9BAE
+	// SUBI (count),R4 - more are loaded; 9B8C and 9BCB SUBRI (count),R4 - the rest is dropped; each after LDINE / LDIEQ
+	// 1,R4, which leaves one piece on the side the player is not driving to).
+	uint32_t win[4] = {~0u, ~0u, ~0u, ~0u};
+	if (rom_patches.draw_distance_pct > 100)
+	{
+		for (uint32_t i = 1; i < 0x20000; i++)
+		{
+			if (c[i - 1] == 0x53640001u && c[i] == 0x1824B4B9u) win[0] = i;
+			if (c[i - 1] == 0x53640001u && c[i] == 0x19A4B4B9u) win[1] = i;
+			if (c[i - 1] == 0x52E40001u && c[i] == 0x1824B4BCu) win[2] = i;
+			if (c[i - 1] == 0x52E40001u && c[i] == 0x19A4B4BCu) win[3] = i;
+		}
+		if (win[0] == ~0u || win[1] == ~0u || win[2] == ~0u || win[3] == ~0u) win[0] = win[1] = win[2] = win[3] = ~0u;
+	}
+	for (int k = 0; k < 4; k++) m_cpu->hook_pc[27 + k] = win[k];
+	// The drawing order of what stands on the ground. The pieces of ground are one list, sorted by their distance (the
+	// square of it with the sign of the depth, an object's word 0xA: far, near, behind the camera). A truck, a cactus, a
+	// banner is not in it: it has one or two anchors among them (its words 2 and 4 - for a truck a part of the road where
+	// it is, and often a large piece of terrain of its stretch of track) and is put into the list behind the one with the
+	// smaller number, every picture (1.63: 1ACC and 1B1A; the choice at 1B13 and 1B53: LDI *+AR1(A),R0 / CMPI *+AR0(A),R0
+	// / BLE). An anchor behind the camera has a negative number and wins - which is right for the few thousand units the
+	// game leaves it switched on there (off when the number plus the radius is at or below -16,384: 4,000 to 6,000 units
+	// behind), and then the other anchor counts. With a wide picture or a longer draw distance the objects behind the
+	// camera stay switched on for 60,000 units (rom_patches.cpp: a mountain in the margin was gone), and a truck whose
+	// large anchor lay behind the camera was painted after it - after all the ground in front of the camera, through the
+	// hill it had driven behind (the user, 28 and 29 November 2026: "hier siehst du das Auto durch den Berg durch", and
+	// that the original does not do this; El Paso, 27 pictures in 580, a truck up to nine tenths over nearer ground).
+	// Two things, both so that an object the game itself would have switched off is not an anchor:
+	//  - a truck's anchors are chosen anew in every picture (1.63: E734..E75E): of the pieces of ground of its stretch of
+	//    track whose sphere it stands in, the one with the smallest number (LDI *+AR2(A),R2 / E757 CMPI RC,R2 / BGE next).
+	//    A hook there gives such an object the largest number there is;
+	//  - at the two branches of the choice between two anchors (what stands still keeps the anchors it was given) such
+	//    an object does not win against one that the game would have left on.
+	uint32_t anchor[2] = {~0u, ~0u}, anchor_pick = ~0u;
+	if (rom_patches.draw_distance_pct > 100 || rom_patches.wide_margin > 0)
+	{
+		for (uint32_t i = 2, k = 0; i + 3 < 0x20000 && k < 2; i++)
+			if (c[i] == 0x04C0000Au && c[i - 1] == 0x0840010Au && (c[i + 1] & 0xffff0000u) == 0x6A080000u && (c[i + 2] & 0xffff0000u) == 0x6A200000u && c[i + 3] == 0x15490204u)
+				anchor[k++] = i + 1;
+		for (uint32_t i = 1; i + 2 < 0x20000 && anchor_pick == ~0u; i++)
+			if (c[i] == 0x0482001Bu && c[i - 1] == 0x0842020Au && (c[i + 1] & 0xffff0000u) == 0x6A0A0000u && c[i + 2] == 0x081B0002u) anchor_pick = i;
+	}
+	m_cpu->hook_pc[24] = anchor_pick;
+	m_cpu->hook_pc[25] = anchor[0];
+	m_cpu->hook_pc[26] = anchor[1];
+	// subpixel: the loops that project an object's points (offroad_points), a hook at each one's RPTB. Twelve are the
+	// same but for what they do with the depth's index and for the register that holds the rotation (1.63: 1DA0, 1E20,
+	// 1E40, 1E80, 1EC0, 1F00, 1F40, 2300, 2360, 25C0, 27A0 with AR7, 2840 with AR4: RPTB / LDI ARn,AR5 /
+	// MPYF3 *AR1++(1),*AR5++(1),R2 ...; CMPI -$1000,IR0 keeps the index from below, CMPI (11A8),IR0 from above), the
+	// thirteenth is for small far objects (1DE0: RPTB / MPYF3 R7,*AR1++(1),R0 / ADDF R4,R0). (The first version knew the
+	// first eight: the cut-out pictures' points, from the later loops, stayed on whole pixels - 5 to 12 % of the corners.)
+	for (int k = 0; k < kOffroadLoops; k++) { m_or_proj_pc[k] = ~0u; m_or_proj_kind[k] = 0; }
+	if (subpixel)
+	{
+		m_or_fx.assign(0x1000, 0.0f); m_or_fy.assign(0x1000, 0.0f);
+		for (uint32_t i = 0x100, k = 0; i + 3 < 0x20000 && k < uint32_t(kOffroadLoops); i++)
+		{
+			if ((c[i] >> 24) != 0x64) continue;
+			const uint32_t end = c[i] & 0xffffffu;
+			if (end <= i || end > i + 0x30) continue;
+			if ((c[i + 1] & 0xfffffff8u) == 0x080D0008u && c[i + 2] == 0x24E22125u)
+			{
+				uint8_t kind = uint8_t((c[i + 1] & 0xfu) << 4);
+				for (uint32_t j = i; j <= end; j++) { if (c[j] == 0x04F1F000u) kind |= 1; if (c[j] == 0x04B111A8u) kind |= 2; }
+				m_or_proj_pc[k] = i; m_or_proj_kind[k++] = kind;
+			}
+			else if (c[i + 1] == 0x24C00721u && c[i + 2] == 0x01800004u) { m_or_proj_pc[k] = i; m_or_proj_kind[k++] = 4; }
+			// ...and the one that projects single points of a model anew, by a list of their numbers and with a height
+			// added to each (1.63: 2380 RPTB / LDI (120C),AR5 / LDI *AR3++(1),IR0: a truck's wheels on their springs)
+			else if (c[i + 1] == 0x082D120Cu && c[i + 2] == 0x08512301u) { m_or_proj_pc[k] = i; m_or_proj_kind[k++] = 8; }
+		}
+	}
+	for (int k = 0; k < kOffroadLoops; k++) m_cpu->hook_pc[32 + k] = m_or_proj_pc[k];
+	// (tween: the routine that draws the 3D world - the one the first of these loops lies in; 1.63: 1BDB, called from
+	// four places)
+	m_tw_entry = ~0u;
+	if (m_or_proj_pc[0] != ~0u)
+	{
+		uint32_t first = ~0u;
+		for (int k = 0; k < kOffroadLoops; k++) first = std::min(first, m_or_proj_pc[k]);
+		for (uint32_t e = first; e > 0x40 && e + 0x400 > first && m_tw_entry == ~0u; e--)
+			for (uint32_t i = 0x40; i < 0x20000 && i < c.size(); i++) if (c[i] == (0x62000000u | e)) { m_tw_entry = e; break; }
+	}
+	tween_find();
+	// ...and the sky (offroad_sky_shift): FLOAT (heading),R0 / MPYF (factor),R0 / FIX R0,R5 / LDI (x),AR2, and further on
+	// FIX R0,R2 / SUBI $180,R5 / LDI $FF,R0
+	m_or_sky_lo = m_or_sky_hi = 0; m_or_sky_fixx = m_or_sky_fixy = m_or_sky_roll = ~0u; m_or_sky_fx = m_or_sky_fy = 0.0f;
+	m_or_sky_cos = 1.0; m_or_sky_sin = 0.0;
+	if (subpixel)
+	{
+		for (uint32_t i = 0x100; i + 3 < 0x20000 && m_or_sky_fixx == ~0u; i++)
+			if ((c[i] & 0xffff0000u) == 0x05A00000u && (c[i + 1] & 0xffff0000u) == 0x0A200000u && c[i + 2] == 0x05050000u && (c[i + 3] & 0xffff0000u) == 0x082A0000u) m_or_sky_fixx = i + 2;
+		for (uint32_t i = m_or_sky_fixx; m_or_sky_fixx != ~0u && i < m_or_sky_fixx + 0x40 && m_or_sky_fixy == ~0u; i++)
+			if (c[i] == 0x05020000u && c[i + 1] == 0x18650180u && c[i + 2] == 0x086000FFu) m_or_sky_fixy = i;
+		for (uint32_t i = m_or_sky_fixy; m_or_sky_fixy != ~0u && i < m_or_sky_fixy + 0x60 && m_or_sky_roll == ~0u; i++)
+			if (c[i] == 0x07060000u && c[i + 1] == 0x08410304u && c[i + 2] == 0x186100C8u) m_or_sky_roll = i + 2;
+		if (m_or_sky_roll != ~0u) { m_or_sky_lo = m_or_sky_fixx - 0x10; m_or_sky_hi = m_or_sky_fixx + 0x300; }
+		else m_or_sky_fixx = m_or_sky_fixy = ~0u;
+	}
+	m_cpu->hook_pc[21] = m_or_sky_roll;
+	m_cpu->hook_pc[22] = m_or_sky_fixx;
+	m_cpu->hook_pc[23] = m_or_sky_fixy;
+	// ...and the pool the scenery's records come from: 1,200 of 22 words, linked to a list when a scene is set up (1.63:
+	// 1800 LDI (list),AR0 / LDI (pool),AR1 / LDI $04AE,RC / ... / 180B STI R0,*AR1, which ends the list at the last
+	// record). It is enough for the game's own window and for a third of what a draw distance of 600 % shows. As for the
+	// Cruis'n games' object lists, more records are linked behind the last one: the upper half of the second RAM bank,
+	// which no game uses (5,957 of them).
+	uint32_t pool_pc = ~0u;
+	if (win[0] != ~0u)
+		for (uint32_t i = 12; i < 0x20000 && pool_pc == ~0u; i++)
+			if (c[i] == 0x1540C100u && c[i - 1] == 0x15400105u && c[i - 2] == 0x1549C000u && c[i - 3] == 0x02690016u && c[i - 9] == 0x087B04AEu) pool_pc = i;
+	m_cpu->hook_pc[31] = pool_pc;
 	if (std::getenv("OFFROADHOOK_LOG"))
-		std::fprintf(stderr, "Off Road hooks: 2D routine %06X-%06X wide %06X %06X left edge tests %u\n", m_or_2d_lo, m_or_2d_hi, reject[0], reject[1], left_n);
+		std::fprintf(stderr, "Off Road hooks: 2D routine %06X-%06X wide %06X %06X left edge tests %u waits %u scenery window %06X %06X %06X %06X pool %06X anchors %06X %06X %06X sky %06X %06X %06X\n", m_or_2d_lo, m_or_2d_hi, reject[0], reject[1], left_n, wait_n, win[0], win[1], win[2], win[3], pool_pc, anchor_pick, anchor[0], anchor[1], m_or_sky_fixx, m_or_sky_fixy, m_or_sky_roll);
+	// The native schedule (steady_cadence 3) needs nothing else: the main loop sets a word when a frame's work is done
+	// (DC62: STI 1,(95A9)) and waits until the vertical interrupt has cleared it (DC42, DC7A). The interrupt counts the
+	// vblanks since the last picture (95A7) and swaps the pages, clears the word and notes how many it were (95A8, the
+	// frame's time step) once the drawing is done and the count has reached the rate the game asks for (EB39..EB47,
+	// rate in 115A4). So the program runs from one wait to the next without time slices, the interrupt decides how many
+	// vblanks a frame takes, and a frame never takes longer than the game asks for.
+	m_sync_ready = wait_n > 0;
 	m_cpu->refresh_hooks();
 	const uint32_t reject0 = reject[0], reject1 = reject[1];
-	m_cpu->on_hook = [this, reject0, reject1]() -> bool {
+	const std::array<uint32_t, 4> window{win[0], win[1], win[2], win[3]};
+	const uint32_t anchor0 = anchor[0], anchor1 = anchor[1];
+	m_cpu->on_hook = [this, reject0, reject1, window, pool_pc, anchor0, anchor1, anchor_pick]() -> bool {
 		const uint32_t pc = m_cpu->pc();
 		if (pc == reject0 || pc == reject1) { m_cpu->set_reg_float(1, m_cpu->reg_float(1) + double(rom_patches.wide_margin)); return false; }
+		if (const int tw = tween_hook(pc)) return tw == 2;
+		for (int k = 0; k < kOffroadLoops; k++) if (pc == m_or_proj_pc[k]) { tween_offroad(m_or_proj_kind[k]); offroad_points(m_or_proj_kind[k]); return false; }
+		if (pc == m_or_sky_fixx) { const double v = m_cpu->reg_float(0); m_or_sky_fx = float(v - std::floor(v)); return false; }
+		if (pc == m_or_sky_fixy) { const double v = m_cpu->reg_float(0); m_or_sky_fy = float(v - std::floor(v)); m_or_sky_row = int32_t(std::floor(v)); return false; }
+		if (pc == m_or_sky_roll)
+		{
+			if (int32_t(m_cpu->reg(1)) != m_or_sky_row) m_or_sky_fy = 0.0f;   // (kept at a limit)
+			m_or_sky_cos = c3x_to_double(ram_peek(m_cpu->reg(11) + 5)); m_or_sky_sin = m_cpu->reg_float(6);
+			return false;
+		}
+		if (pc == anchor0 || pc == anchor1 || pc == anchor_pick)
+		{
+			// (would the game have left it switched on: 19F1 ADDI radius,number / CMPI -16384 / BGT)
+			auto counts = [this](uint32_t o) {
+				const int32_t number = int32_t(ram_peek(o + 0xA));
+				if (number >= 0) return true;
+				return number + int32_t(std::floor(c3x_to_double(mem_peek(ram_peek(o + 0x14))))) > -16384;
+			};
+			if (pc == anchor_pick)
+			{
+				if (!counts(m_cpu->reg(10))) m_cpu->set_reg(2, 0x7fffffffu);   // (AR2 the object, R2 its number)
+				return false;
+			}
+			// (AR1 the first anchor, AR0 the second; the flags are those of first - second: less or equal keeps the first)
+			const bool first = counts(m_cpu->reg(9)), second = counts(m_cpu->reg(8));
+			const uint32_t st = m_cpu->reg(21);
+			if (first && !second) m_cpu->set_reg(21, st | 4u);            // (zero: the first)
+			else if (second && !first) m_cpu->set_reg(21, st & ~14u);     // (neither zero, negative nor overflow: the second)
+			return false;
+		}
+		if (pc == pool_pc)
+		{
+			// AR1 is the pool's last record; the instruction ends the list there. More records behind it, flags cleared
+			// as the game's loop does, and the list ends at the last of them.
+			constexpr uint32_t size = 0x16, base = 0x420000;
+			const uint32_t count = uint32_t(m_ram1.size() - 0x20000) / size;
+			uint32_t last = m_cpu->reg(9);
+			if (last >= m_ram0.size()) return false;
+			for (uint32_t k = 0; k < count; k++)
+			{
+				const uint32_t a = base + k * size;
+				(k ? m_ram1[last - 0x400000] : m_ram0[last]) = a;
+				m_ram1[a - 0x400000 + 5] = 0;
+				last = a;
+			}
+			m_cpu->set_reg(9, last);
+			return false;
+		}
+		for (int k = 0; k < 4; k++)
+			if (pc == window[size_t(k)])
+			{
+				const int want = offroad_window(k);
+				if (want > int32_t(m_cpu->reg(4))) m_cpu->set_reg(4, uint32_t(want));
+				return false;
+			}
+		if ((m_ram0[pc] & 0xffff0000u) == 0x08200000u)   // a wait: LDI (x),R0 / BNE to itself (DP is 1 in all of them)
+		{
+			const bool waiting = m_ram0[0x10000u | (m_ram0[pc] & 0xffffu)] != 0;
+			if (steady_cadence == 3 && m_sync_chunk > 0)
+			{
+				if (!waiting) { m_sync_alive = 120; return false; }   // (the main loop runs: emulated time stands still during its work)
+				sync_hold();
+				m_cpu->skip_rest_of_slice();
+				return true;
+			}
+			if (waiting) m_cpu->skip_rest_of_slice();
+			return false;
+		}
 		// (the others: a left edge test)
 		const uint32_t st = m_cpu->reg(21);
 		if (st & 8u)   // all four x negative
@@ -3036,6 +3984,239 @@ void MidVUnit::setup_offroad_hooks()
 		}
 		return false;
 	};
+}
+
+// Off Road Challenge, subpixel: the places on the screen of the points a projection loop is about to work out (a hook
+// at its RPTB, see setup_offroad_hooks). The game computes each as a float and stores it rounded down, over the
+// point's place in the camera's space that it had put there a moment before - nothing of the float is left. So the
+// same sum is done here, for all the points of this run (RC + 1 of them: three floats each at AR1, into three words
+// each at AR3; the rotation at AR7 or AR4 - eleven words, the fourth and the eighth not part of it - the translation in R4
+// to R6, the picture's middle in R7, the table of factors at AR0):
+//     x = v * row0 + R4,  y = v * row1 + R5,  z = v * row2 + R6,  factor = table[whole part of z]
+//     on the screen: factor * x + R7,  200 - factor * y
+// and for the small far objects (kind 4) one factor for all of them: R7 * v.x + R4 and R5 - R7 * v.y.
+// The game's own numbers have 24 bits; where the place computed here does not round down to the pixel the game
+// sends, the corner keeps that pixel's middle (quad_points).
+void MidVUnit::offroad_points(int kind)
+{
+	const uint32_t n = m_cpu->reg(27) + 1u, src = m_cpu->reg(9), dst = m_cpu->reg(11);
+	if (n > 0x2AAu || m_cpu->reg(18) != 2u || m_or_fx.size() < 0x1000) return;
+	if (kind & 8)
+	{
+		// Single points anew: AR3 is the list of their numbers (three words a point: also the place in the game's list
+		// at (0x11201)), AR1 the model's points, R7 the height added to each; rotation and translation are the twelve
+		// words at (0x1120C), the index is kept from below and from above, the picture's middle is (0x11230).
+		const uint32_t list = m_ram0[0x11201], mat = m_ram0[0x1120C], table = m_cpu->reg(8);
+		double m[12];
+		for (uint32_t k = 0; k < 12; k++) m[k] = c3x_to_double(mem_peek(mat + k));
+		const double lift = m_cpu->reg_float(7), mid = c3x_to_double(m_ram0[0x11230]);
+		const int64_t last = int32_t(m_ram0[0x111A8]);
+		if (interpolate && interp3d)
+		{
+			// (interp3d: the points as they are in the model, the height apart)
+			ProjGroup g;
+			g.src = src; g.table = table; g.kind = 8; g.last = last; g.mid = mid; g.lift = lift; g.n = n;
+			for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) g.m[r * 3 + c] = m[r * 4 + c]; g.t[r] = m[r * 4 + 3]; }
+			m_pg_points.resize(size_t(n) * 3); m_pg_slots.resize(n);
+			for (uint32_t i = 0; i < n; i++)
+			{
+				const uint32_t number = mem_peek(dst + i);
+				const int slot = offroad_slot(list + number);
+				m_pg_slots[i] = number > 0x7FFu ? -1 : slot;
+				for (uint32_t k = 0; k < 3; k++) m_pg_points[size_t(i) * 3 + k] = number > 0x7FFu ? 0.0f : float(c3x_to_double(mem_peek(src + number + k)));
+			}
+			proj_keep(g, m_pg_points.data(), m_pg_slots.data());
+		}
+		for (uint32_t i = 0; i < n; i++)
+		{
+			const uint32_t number = mem_peek(dst + i);
+			const int slot = offroad_slot(list + number);
+			if (number > 0x7FFu || slot < 0) continue;
+			const double v0 = c3x_to_double(mem_peek(src + number)), v1 = c3x_to_double(mem_peek(src + number + 1)) + lift, v2 = c3x_to_double(mem_peek(src + number + 2));
+			const double x = v0 * m[0] + m[3] + v1 * m[1] + v2 * m[2], y = v2 * m[6] + m[7] + v1 * m[5] + v0 * m[4], z = v1 * m[9] + m[11] + v0 * m[8] + v2 * m[10];
+			m_or_fx[size_t(slot)] = m_or_fy[size_t(slot)] = -1e9f;
+			if (!(std::fabs(z) < 1e9)) continue;
+			const int64_t index = std::min(std::max<int64_t>(int64_t(std::floor(z)), -0x1000), last);
+			const uint32_t at = uint32_t(int64_t(table) + index);
+			const double factor = c3x_to_double(at >= kOffroadZTable && at - kOffroadZTable < m_or_ztable.size() ? m_or_ztable[at - kOffroadZTable] : mem_peek(at));
+			m_or_fx[size_t(slot)] = float(factor * x + mid);
+			m_or_fy[size_t(slot)] = float(200.0 - factor * y);
+		}
+		return;
+	}
+	const int slot = offroad_slot(dst);
+	if (slot < 0 || offroad_slot(dst + 3u * n - 1u) != slot + int(3u * n) - 1) return;
+	float *fx = m_or_fx.data() + slot, *fy = m_or_fy.data() + slot;
+	if (kind & 4)
+	{
+		const double f = m_cpu->reg_float(7), x0 = m_cpu->reg_float(4), y0 = m_cpu->reg_float(5);
+		for (uint32_t i = 0; i < n; i++)
+		{
+			fx[3 * i] = float(f * c3x_to_double(mem_peek(src + 3 * i)) + x0);
+			fy[3 * i] = float(y0 - f * c3x_to_double(mem_peek(src + 3 * i + 1)));
+		}
+		if (interpolate && interp3d)
+		{
+			ProjGroup g;
+			g.src = src; g.kind = 4; g.f = f; g.x0 = x0; g.y0 = y0; g.n = n;
+			m_pg_points.resize(size_t(n) * 3); m_pg_slots.resize(n);
+			for (uint32_t i = 0; i < n; i++)
+			{
+				m_pg_slots[i] = slot + int(3 * i);
+				m_pg_points[size_t(i) * 3] = float(c3x_to_double(mem_peek(src + 3 * i))); m_pg_points[size_t(i) * 3 + 1] = float(c3x_to_double(mem_peek(src + 3 * i + 1))); m_pg_points[size_t(i) * 3 + 2] = 0.0f;
+			}
+			proj_keep(g, m_pg_points.data(), m_pg_slots.data());
+		}
+		return;
+	}
+	const uint32_t mat = m_cpu->reg(kind >> 4), table = m_cpu->reg(8);
+	double m[11];
+	for (uint32_t k = 0; k < 11; k++) m[k] = c3x_to_double(mem_peek(mat + k));
+	const double tx = m_cpu->reg_float(4), ty = m_cpu->reg_float(5), tz = m_cpu->reg_float(6), mid = m_cpu->reg_float(7);
+	const int64_t last = int32_t(m_ram0[0x111A8]);
+	if (interpolate && interp3d)
+	{
+		ProjGroup g;
+		g.src = src; g.table = table; g.kind = uint8_t(kind & 3); g.last = last; g.mid = mid; g.n = n;
+		for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) g.m[r * 3 + c] = m[r * 4 + c];
+		g.t[0] = tx; g.t[1] = ty; g.t[2] = tz;
+		m_pg_points.resize(size_t(n) * 3); m_pg_slots.resize(n);
+		for (uint32_t i = 0; i < n; i++)
+		{
+			m_pg_slots[i] = slot + int(3 * i);
+			for (uint32_t k = 0; k < 3; k++) m_pg_points[size_t(i) * 3 + k] = float(c3x_to_double(mem_peek(src + 3 * i + k)));
+		}
+		proj_keep(g, m_pg_points.data(), m_pg_slots.data());
+	}
+	for (uint32_t i = 0; i < n; i++)
+	{
+		const double v0 = c3x_to_double(mem_peek(src + 3 * i)), v1 = c3x_to_double(mem_peek(src + 3 * i + 1)), v2 = c3x_to_double(mem_peek(src + 3 * i + 2));
+		const double x = v0 * m[0] + tx + v1 * m[1] + v2 * m[2], y = v0 * m[4] + ty + v1 * m[5] + v2 * m[6], z = v0 * m[8] + tz + v1 * m[9] + v2 * m[10];
+		fx[3 * i] = fy[3 * i] = -1e9f;
+		if (!(std::fabs(z) < 1e9)) continue;
+		int64_t index = int64_t(std::floor(z));
+		if (kind & 1) index = std::max<int64_t>(index, -0x1000);
+		if (kind & 2) index = std::min(index, last);
+		const uint32_t at = uint32_t(int64_t(table) + index);
+		// (the longer table of a longer draw distance is on a page of its own)
+		const double factor = c3x_to_double(at >= kOffroadZTable && at - kOffroadZTable < m_or_ztable.size() ? m_or_ztable[at - kOffroadZTable] : mem_peek(at));
+		fx[3 * i] = float(factor * x + mid);
+		fy[3 * i] = float(200.0 - factor * y);
+	}
+}
+
+// Off Road Challenge, a longer draw distance: for how many pieces of track ahead of the one the player is in (which 0
+// and 1) or behind it (2 and 3) the game is to have the scenery - 0 and 2 where it loads more, 1 and 3 where it drops
+// what is beyond. The game takes the larger of this and its own number.
+//
+// A track is a row of pieces (1.63: a table of four words each at (B4B4) - flags (bit 0 the first piece, the sign the
+// last), number, the window, the piece's data; the player's is (B4B5)). The scenery of a piece - 30 to 70 objects - is
+// made when the piece comes into the window and dropped when it leaves it (9B63 / 9B82 ahead, 9BA4 / 9BC2 behind; the
+// objects' records come from one pool of 1,200). The window is a number of pieces that each piece has for itself, low
+// half ahead and high half behind: two ahead in most of El Paso, which is 60,000 to 90,000 units - enough for the
+// original's 47,296. Only what is in the window can be switched on by its distance (rom_patches.cpp), so with any draw
+// distance the scenery of a whole piece appeared at once at 70,000 units, in the middle of the picture, when the player
+// drove into the next piece (the user, 28 November 2026: "die kommen einfach reingeschossen"; and, when a fade by time
+// had been laid over it: these are objects that should be there entirely and belong to the 600 %).
+// So the window goes by distance: every piece whose border towards the player is nearer than the distance at which
+// objects are switched on, and a little more for what stands beside the track - ahead and behind alike. (The game
+// keeps one piece on the side the player is not driving to, (B4BD), and when a truck that had spun round faced
+// forwards again the scenery of twenty pieces was made at once, in the middle of the picture.) The borders are in the
+// pieces' data:
+// lines on the ground that the game tells by which piece the player is in (9B2A; word 0 how many towards the next
+// piece, four words each from word 1, then the same towards the piece before; word 0x10 the number of objects).
+// The pool: its allocator (184D) does not look whether a record is left, and 1,200 records are seven to ten pieces of
+// El Paso - 125,000 to 150,000 units, less than half of the 318,000 that 600 % draws. So the pool is made longer
+// (setup_offroad_hooks), and a piece is only taken while 350 records stay free after it (a race's own objects -
+// trucks, dust, splinters - use about 300); with fewer than 150 free the game's own number counts again and the far
+// pieces go.
+int MidVUnit::offroad_window(int which)
+{
+	constexpr int kKeepFree = 350, kLowWater = 150;
+	const bool ahead = which < 2, drop = (which & 1) != 0;
+	int free_records = 0;
+	for (uint32_t a = m_ram0[0x1B754]; a && a < 0x440000 && free_records < 10000; a = ram_peek(a)) free_records++;
+	if (drop && free_records < kLowWater) return 0;
+	// where the game takes the player to be (9ADA: the camera's place, or the object it follows)
+	double px = c3x_to_double(m_ram0[0x196FF]), pz = c3x_to_double(m_ram0[0x19701]);
+	if (const uint32_t o = m_ram0[0x19803]; o && o < 0x20000 - 0xD) { px = c3x_to_double(m_ram0[o + 0xB]); pz = c3x_to_double(m_ram0[o + 0xD]); }
+	// (the limits of the objects' distance are squares in units of 32; dropped a little farther out than loaded)
+	const double limit = std::sqrt(double(m_ram0[drop ? 0x11207 : 0x11209])) * 32.0 * 1.15;
+	auto last = [&](uint32_t e) { const uint32_t flags = mem_peek(e); return ahead ? int32_t(flags) < 0 : (flags & 1u) != 0; };
+	int want = 0;
+	uint32_t e = m_ram0[0x1B4B5];
+	for (int j = 1; j <= 48 && !last(e); j++, e += ahead ? 4u : uint32_t(-4))
+	{
+		uint32_t p = mem_peek(e + 3);
+		uint32_t n = mem_peek(p);
+		p += 1;
+		if (!ahead && n <= 4) { p += 4 * n; n = mem_peek(p); p += 1; }
+		if (n > 4) break;   // (not a piece's data)
+		double best = 1e30;
+		for (uint32_t k = 0; k < n; k++, p += 4)
+		{
+			const double x0 = double(int32_t(mem_peek(p))), z0 = double(int32_t(mem_peek(p + 1))), dx = double(int32_t(mem_peek(p + 2))) - x0, dz = double(int32_t(mem_peek(p + 3))) - z0;
+			const double len = dx * dx + dz * dz;
+			const double u = len > 0 ? std::clamp(((px - x0) * dx + (pz - z0) * dz) / len, 0.0, 1.0) : 0.0;
+			best = std::min(best, std::hypot(x0 + u * dx - px, z0 + u * dz - pz));
+		}
+		if (best < limit) want = j;
+	}
+	if (drop) return want;
+	// what the pool has room for, from the last piece that is there on
+	const int have = int(m_ram0[ahead ? 0x1B4B9 : 0x1B4BC]);
+	int room = have;
+	e = m_ram0[ahead ? 0x1B4B7 : 0x1B4BA];
+	while (room < want && !last(e))
+	{
+		e += ahead ? 4u : uint32_t(-4);
+		const int need = int(mem_peek(mem_peek(e + 3) + 0x10));
+		if (need < 0 || need > 256 || free_records - need < kKeepFree) break;
+		free_records -= need;
+		room++;
+	}
+	return std::min(want, room);
+}
+
+// Off Road Challenge, subpixel: the sky between its whole pixels. The sky is squares of 256 pixels, sent by the 2D
+// routine from a routine of its own (1.63: E228..). Where they lie comes from two numbers that the game makes whole
+// before anything else: the heading times a factor (E232: FLOAT (heading),R0 / MPYF (factor),R0 / FIX R0,R5) and
+// the pitch (E24D: FIX R0,R2, then kept between limits). Each corner is then the tile's place - whole numbers -
+// turned by the camera's roll about the picture's middle and rounded down again:
+//     x = whole(cx * cos - cy * sin) + 256,   y = whole(cy * cos + cx * sin) + 200
+// (cos in the routine's frame, AR3 + 5; sin in R6: a third hook reads them where the kept row is taken up again, E27C:
+// LDI *+AR3(4),R1 / SUBI $C8,R1 - and where the row was kept at a limit the pitch's fraction is not used; the frame's
+// words are used for other things by the time the tiles are sent). Hooks at the two FIX keep what they cut off. For a
+// tile the whole numbers cx, cy of each corner are found again from the corner that was sent (turned back and rounded; it must give
+// that corner when computed forwards), the two fractions are added to them, and the corner is where that lies - so
+// the roll's own rounding is gone too. A corner that is not found again stays as it was sent.
+void MidVUnit::offroad_sky_shift(const VQuad &q)
+{
+	for (float &v : m_bd_corner) v = 0.0f;
+	// (the 2D routine has its return address in R1: a call from the sky's routine)
+	const uint32_t from = m_cpu->reg(1);
+	if (!writer_is_2d() || from < m_or_sky_lo || from >= m_or_sky_hi || (q.dma[0] & 0x300) != 0x100) return;
+	const double cs = m_or_sky_cos, sn = m_or_sky_sin, fx = m_or_sky_fx, fy = m_or_sky_fy;
+	if (!(std::fabs(cs * cs + sn * sn - 1.0) < 0.02)) return;
+	float delta[8];
+	for (int v = 0; v < 4; v++)
+	{
+		const int x = int16_t(q.dma[2 + v * 2]), y = int16_t(q.dma[3 + v * 2]);
+		const double ux = double(x) + 0.5 - 256.0, uy = double(y) + 0.5 - 200.0;
+		const long gx = std::lround(ux * cs + uy * sn), gy = std::lround(uy * cs - ux * sn);
+		bool found = false;
+		for (int k = 0; k < 9 && !found; k++)
+		{
+			static const int kAround[9][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+			const double cx = double(gx + kAround[k][0]), cy = double(gy + kAround[k][1]);
+			if (int(std::floor(cx * cs - cy * sn)) + 256 != x || int(std::floor(cy * cs + cx * sn)) + 200 != y) continue;
+			found = true;
+			delta[v * 2] = float((cx + fx) * cs - (cy + fy) * sn + 256.0 - (double(x) + 0.5));
+			delta[v * 2 + 1] = float((cy + fy) * cs + (cx + fx) * sn + 200.0 - (double(y) + 0.5));
+		}
+		if (!found) return;
+	}
+	for (int i = 0; i < 8; i++) m_bd_corner[i] = delta[i];
 }
 
 // Widescreen: the sky of a scene is drawn by the 2D routine as 256 px squares, four columns of two from x0 (-259 .. -3)
@@ -3075,6 +4256,107 @@ void MidVUnit::offroad_sky(const VQuad &q)
 			for (int i = 0; i < 4; i++) c.dma[2 + i * 2] = uint16_t(int16_t(q.dma[2 + i * 2]) + side * k * m_or_sky_period);
 			gpu_add_quad(c);
 		}
+}
+
+// Cruis'n World, a longer draw distance, and the track that goes under water (Hawaii's tunnel; the user, 29 November
+// 2026: "man sieht aus der Entfernung Sachen, die eigentlich unter Wasser gehoeren, und andersherum: im Tunnel Sachen,
+// die ueber Wasser sein sollten").
+//
+// The game makes the scenery of the road's pieces ahead, a fixed number of pieces (2.4: 11, the word at D58C; the
+// watcher at 7B4C adds it to the player's piece and promotes everything up to there), and it has no notion of what
+// hides what: nothing of the sea's floor is to be seen from the coast road because it is not made yet, and nothing of
+// the coast from the tunnel. With the look-ahead of a longer draw distance (71 pieces at 600 %) the corals and sharks
+// stood on the sea a kilometre before the tunnel, and the cliffs behind its far end stood in the water around it.
+// Where the track changes from one to the other the game says itself: a race has a list of events (2.4: sixteen words
+// at the address in 7C57, the next one's number in D59F, each a piece and the number of a routine that runs when the
+// player reaches the piece - 7ABC; an event comes into the list when its piece is loaded). Two of the routines switch
+// the under-water backdrop on and off (A29F: OR $0200 into the flags; A2AB: ANDN - Hawaii: pieces 175 and 311), and
+// two more the sounds of the sea in the stretches of tunnel that have windows (A330 / A33D set and clear EE05 -
+// Hawaii: 180 to 235, 250 to 270, 291 to 306; between 270 and 291 the road is in the open for a moment, in a cove
+// between cliffs, and those cliffs stood in the water outside the windows). So: the look-ahead reaches as far as the
+// next of these four events that is still to come and no farther - but always the game's own 11 pieces, which is how
+// far it sees across such a place by itself - and once the player is past it, it opens up again a piece a frame.
+// Inside the tunnel one therefore sees to the end of the stretch one is in, or the game's 11 pieces.
+// Everything is found in the program (another revision has other addresses); without a longer draw distance, or if
+// something is not found, nothing is done.
+void MidVUnit::world_zone_setup()
+{
+	m_wz = WorldZone{};
+	const auto &c = m_ram0;
+	const uint32_t n = 0x20000;
+	// the watcher: LDI (car),AR1 / LDI *+AR1(50),AR1 / LDI *+AR1(1B),R4 / AND $FFFF,R4 / ADDI (look),R4 / CMPI (end),R4
+	for (uint32_t i = 0; i + 5 < n && !m_wz.look; i++)
+		if ((c[i] & 0xffff0000u) == 0x08290000u && c[i + 1] == 0x08490150u && c[i + 2] == 0x0844011Bu && c[i + 3] == 0x02E4FFFFu &&
+		    (c[i + 4] & 0xffff0000u) == 0x02240000u && (c[i + 5] & 0xffff0000u) == 0x04A40000u)
+		{ m_wz.car = c[i] & 0xffffu; m_wz.look = c[i + 4] & 0xffffu; }
+	// the events: LDI (list),AR1 / ADDI (next),AR1 / LDI *AR1,R2 / LDI R2,AR0 / AND $FFFF,R2 / CMPI R2,R1 / BLT / LSH -16,AR0 / CALL dispatch
+	uint32_t dispatch = 0;
+	for (uint32_t i = 0; i + 8 < n && !m_wz.list; i++)
+		if ((c[i] & 0xffff0000u) == 0x08290000u && (c[i + 1] & 0xffff0000u) == 0x02290000u && c[i + 2] == 0x0842C100u && c[i + 3] == 0x08080002u &&
+		    c[i + 4] == 0x02E2FFFFu && c[i + 7] == 0x09E8FFF0u && (c[i + 8] >> 24) == 0x62u)
+		{ m_wz.list = c[i] & 0xffffu; m_wz.next = c[i + 1] & 0xffffu; dispatch = c[i + 8] & 0xffffffu; }
+	// the dispatcher: CMPI 0,AR0 / RETSEQ / PUSH AR0 / ADDI (table),AR0 - and the two routines among the table's
+	if (dispatch && dispatch + 3 < n && (c[dispatch + 3] & 0xffff0000u) == 0x02280000u)
+	{
+		const uint32_t table = c[c[dispatch + 3] & 0xffffu];
+		for (uint32_t k = 1; k < 64 && table + k < n; k++)
+		{
+			const uint32_t at = c[table + k];
+			if (at < 0x100u || at + 12 >= n) continue;
+			for (uint32_t j = at; j < at + 12; j++)
+			{
+				if (c[j] == 0x78800000u) break;   // (RETSU: the routine's end)
+				if (c[j] == 0x10600200u && m_wz.enter < 0) { m_wz.enter = int(k); if ((c[j - 1] & 0xffff0000u) == 0x08200000u) m_wz.flags = c[j - 1] & 0xffffu; }
+				if (c[j] == 0x03600200u && m_wz.leave < 0) m_wz.leave = int(k);
+			}
+		}
+		// (the windows: PUSH R2 / PUSH AR2 / LDI 1,R0 / STI R0,(v) ... and SUBI R0,R0 / STI R0,(v) / RETSU, the same v)
+		for (uint32_t k = 1; k + 1 < 64 && table + k + 1 < n && m_wz.glass_on < 0; k++)
+		{
+			const uint32_t on = c[table + k], off = c[table + k + 1];
+			if (on < 0x100u || on + 4 >= n || off < 0x100u || off + 3 >= n) continue;
+			if (c[on] == 0x0F220000u && c[on + 1] == 0x0F2A0000u && c[on + 2] == 0x08600001u && (c[on + 3] & 0xffff0000u) == 0x15200000u &&
+			    c[off] == 0x18000000u && c[off + 1] == c[on + 3] && c[off + 2] == 0x78800000u)
+			{ m_wz.glass_on = int(k); m_wz.glass_off = int(k + 1); }
+		}
+	}
+	// (what the game is given as its look-ahead with this draw distance: rom_patches.cpp)
+	const int full = 11 * std::clamp(rom_patches.draw_distance_pct, 25, kMaxDrawDistance) / 100;
+	if (m_wz.car && m_wz.look && m_wz.list && m_wz.next && m_wz.enter >= 0 && m_wz.leave >= 0 && full > 11) { m_wz.full = full; m_wz.now = full; }
+	if (std::getenv("ROMPATCH_LOG"))
+		std::fprintf(stderr, "World zones: car %X look-ahead %X events %X next %X flags %X enter %d leave %d windows %d %d full %d\n", m_wz.car, m_wz.look, m_wz.list, m_wz.next, m_wz.flags, m_wz.enter, m_wz.leave, m_wz.glass_on, m_wz.glass_off, m_wz.full);
+}
+
+// (every frame, before the game runs)
+void MidVUnit::world_zone_lookahead()
+{
+	const uint32_t holder = m_ram0[m_wz.car];
+	if (!holder || holder + 0x50u >= m_ram0.size()) return;
+	const uint32_t car = m_ram0[holder + 0x50u];
+	const uint32_t list = m_ram0[m_wz.list], next = m_ram0[m_wz.next];
+	if (!car || car + 0x1Bu >= m_ram0.size() || !list || list + 16u > m_ram0.size()) return;
+	// (only while the game has its look-ahead at one of ours: not in the scenes that set it themselves)
+	if (int32_t(m_ram0[m_wz.look]) != m_wz.now && int32_t(m_ram0[m_wz.look]) != m_wz.full) return;
+	const int piece = int(m_ram0[car + 0x1Bu] & 0xffffu);
+	// (Before the track goes under water the scenery of the sea's floor begins earlier than the event: Hawaii has a
+	// coral rock at piece 160 or 161, fifteen pieces before it, which stood on the sea from 70 pieces away. The
+	// look-ahead ends kEnterMargin pieces before that event - the rock comes when the game's own 11 pieces reach it.)
+	constexpr int kEnterMargin = 24;
+	// (the windows count under water only: whatever else a track may use these two events for is not a place to stop at)
+	const bool under = m_wz.flags && (m_ram0[m_wz.flags] & 0x200u) != 0;
+	int boundary = -1;
+	for (uint32_t k = std::min(next, 16u); k < 16u && boundary < 0; k++)
+	{
+		const uint32_t e = m_ram0[list + k];
+		if (e == 0xFFFFFFFFu) continue;
+		const int kind = int(e >> 16);
+		if (kind == m_wz.enter) boundary = std::max(0, int(e & 0xffffu) - kEnterMargin);
+		else if (kind == m_wz.leave || (under && m_wz.glass_on >= 0 && (kind == m_wz.glass_on || kind == m_wz.glass_off))) boundary = int(e & 0xffffu);
+	}
+	const int want = boundary < 0 ? m_wz.full : std::clamp(boundary - piece, 11, m_wz.full);
+	// (shorter at once - the end the game has reached stays, it never takes anything back; longer a piece a frame)
+	m_wz.now = want < m_wz.now ? want : std::min(want, m_wz.now + 1);
+	m_ram0[m_wz.look] = uint32_t(m_wz.now);
 }
 
 void MidVUnit::setup_world_feedback_hooks()
@@ -3259,13 +4541,31 @@ void MidVUnit::setup_world_feedback_hooks()
 	for (uint32_t i = 0; i + 2 < 0x20000 && a2d_pc == ~0u; i++)
 		if ((c[i] & 0xffff0000u) == 0x08210000u && c[i + 1] == 0x04E10003u && c[i + 2] == 0x6A06FFFDu) { a2d_pc = i; a2d_addr = c[i] & 0xffffu; }
 	m_cpu->hook_pc[21] = a2d_pc;
+	// subpixel, the backdrop (world_backdrop_shift): the FIX that makes the heading a whole number of pixels, and in the
+	// backdrop's routine the roll's sine and cosine (LDF 0.0,R0 / STF R0,(sin) / LDF 1.0,R0 / STF R0,(cos)) and the end
+	// of the list of corners (PUSH AR1 / LDI (end),AR1 / LDI 3,AR6)
+	m_bd_fix_pc = ~0u; m_bd_sin_addr = m_bd_cos_addr = m_bd_ptr_addr = 0; m_bd_frac = 0.0f;
+	if (subpixel && m_bd_lo)
+	{
+		for (uint32_t i = m_bd_lo; i + 3 < m_bd_hi + 0x80 && i + 3 < 0x20000; i++)
+		{
+			if (m_bd_fix_pc == ~0u && c[i] == 0x0A627747u && c[i + 1] == 0x05020002u) m_bd_fix_pc = i + 1;
+			if (!m_bd_sin_addr && c[i] == 0x07608000u && (c[i + 1] & 0xffff0000u) == 0x14200000u && c[i + 2] == 0x07600000u && (c[i + 3] & 0xffff0000u) == 0x14200000u)
+			{ m_bd_sin_addr = c[i + 1] & 0xffffu; m_bd_cos_addr = c[i + 3] & 0xffffu; }
+			if (!m_bd_ptr_addr && c[i] == 0x0F290000u && (c[i + 1] & 0xffff0000u) == 0x08290000u && c[i + 2] == 0x086E0003u) m_bd_ptr_addr = c[i + 1] & 0xffffu;
+		}
+	}
+	m_cpu->hook_pc[22] = m_bd_fix_pc;
 	m_sync_in_addr = wait_vbl_addr; m_sync_rate_addr = 0; m_sync_rate_imm = 1;
 	m_sync_ready = wait_vbl_pc != ~0u && wait_swap_pc != ~0u;
+	proj_find_loops();
 	m_cpu->refresh_hooks();
 	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
 	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc, clipl0, clipl1,
 	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr, swap_more, a2d_pc, a2d_addr]() -> bool {
 		const uint32_t pc = m_cpu->pc();
+		if (const int tw = tween_hook(pc)) return tw == 2;
+		if (proj_loop_hook(pc)) return false;
 		const bool native = steady_cadence == 3 && m_sync_chunk > 0;
 		if (native && pc == wait_vbl_pc) return sync_governor();
 		if (native && pc == a2d_pc)
@@ -3282,6 +4582,7 @@ void MidVUnit::setup_world_feedback_hooks()
 			m_cpu->skip_rest_of_slice();
 			return true;
 		}
+		if (pc == m_bd_fix_pc) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v)); return false; }
 		if (pc == sort_pc)
 		{
 			if (m_ram0[sort_busy_addr] == 0) { m_sort_wait = false; return false; }   // the swap has happened: the pass leaves
@@ -3601,6 +4902,37 @@ void MidVUnit::setup_idle_hooks()
 	m_cpu->hook_pc[12] = carhit_pc;
 	m_cpu->hook_pc[13] = mapfull_pc;
 	m_cpu->hook_pc[14] = m_mwait0_pc ? m_mwait0_pc : ~0u;   // the frame governor (the native schedule answers it)
+	// a frame per vblank (native_rate): where a process goes to sleep, where one is run, where the dispatcher is done.
+	// Set whether the option is on or not: a recompiled module is made with the hooks of its run.
+	m_nr_sleep_pc = usa_label("PRC_SLEEP") ? usa_label("PRC_SLEEP") : ~0u;
+	m_nr_exec_pc = usa_label("EXEC") ? usa_label("EXEC") : ~0u;
+	m_nr_done_pc = usa_label("DISPPRCX") ? usa_label("DISPPRCX") : ~0u;
+	if (m_nr_sleep_pc == ~0u || m_nr_exec_pc == ~0u || m_nr_done_pc == ~0u || !m_framrate_addr) m_nr_sleep_pc = m_nr_exec_pc = m_nr_done_pc = ~0u;
+	m_cpu->hook_pc[28] = m_nr_sleep_pc;
+	m_cpu->hook_pc[29] = m_nr_exec_pc;
+	m_cpu->hook_pc[30] = m_nr_done_pc;
+	m_nr_factor = 1;
+	if (native_rate_fast.empty() && m_nr_sleep_pc != ~0u)
+	{
+		// The processes that run every frame: the ones that move what is on the road, each a "SLEEP 1" loop (the address
+		// is the one after the call; ROM 4.4 / 4.5, found with the source's labels). Their steps are scaled by NFRAMES.
+		static const uint32_t fast[] = {
+			0x2982, 0x2B60,                                   // PLYR.ASM: the player's car
+			0x51E6, 0x5218, 0x5244, 0x5249, 0x5260,           // RACER.ASM: the opponents
+			0x6645, 0x667D, 0x67D6, 0x6904, 0x6909,           // DRONES.ASM: traffic
+			0xA42E, 0xA518, 0xA532, 0x98BB, 0x990C,           // SIGMA.ASM, RHO.ASM: traffic of the other kinds
+			0xA722, 0xA757,                                   // COMMDRNE.ASM: the other cabinets' cars
+			0x8FD4, 0x9066, 0x9069,                           // UTIL.ASM: a car's body and wheels (CARSLP), SCAN_OBJECTS
+			0x2380, 0x23AC, 0x23B9, 0x23C4, 0x24CE, 0x2542, 0x254E, 0x2586,   // COLLA.ASM: what a collision sends flying
+			0x84FF, 0x865A,                                   // SMOKE.ASM: smoke, sparks
+			0x7CBE, 0x7D32, 0x7E40, 0x7E60,                   // CHOPPER.ASM
+			0x6A19, 0x6A33, 0x6A4E, 0x6AF6, 0x6B41, 0x6BC8, 0x6C08, 0x6C3A, 0x6C61,   // ROADKILL.ASM: animals
+			0x9C14, 0x9C66, 0x9CD2, 0x9CDC, 0x9D09,           // RROAD.ASM: the train
+		};
+		for (uint32_t w : fast)
+			if (w >= 2 && w < m_ram0.size() && m_ram0[w - 1] == (0x62000000u | m_nr_sleep_pc)) native_rate_fast.push_back(w);
+		std::sort(native_rate_fast.begin(), native_rate_fast.end());
+	}
 	m_sync_in_addr = m_framrate_addr ? m_framrate_addr - 1 : 0; m_sync_rate_addr = m_framrate_addr; m_sync_rate_imm = 0;
 	m_sync_ready = m_mwait0_pc && m_framrate_addr && m_idle_flag_addr;
 	// The native schedule's other waits, by their names in the source. MWAIT and C_WAIT: until the interrupt has swapped
@@ -3613,15 +4945,126 @@ void MidVUnit::setup_idle_hooks()
 	m_cpu->hook_pc[15] = mwait_pc;
 	m_cpu->hook_pc[16] = cwait_pc;
 	m_cpu->hook_pc[17] = commw_pc;
+	m_moveloop_pc = usa_label("MOVELOOP") ? usa_label("MOVELOOP") : ~0u;   // (the drive out of the garage: see run_frame)
+	m_cpu->hook_pc[22] = m_moveloop_pc;
+	// subpixel, the backdrop (usa_backdrop_shift): the two places that make the heading a whole number of pixels - for
+	// the sky's tiles (STF R2,(heading) / MPYF (factor),R2 / FIX R2,R2 / CMPI) and, later in the routine, for the
+	// ground's (LDF (heading),R2 / MPYF (factor),R2 / FIX R2,R2 / LDIU 0,DP / CMPI)
+	m_bd_fix_pc = ~0u; m_usa_bd_lo = m_usa_bd_hi = 0; m_bd_frac = 0.0f;
+	uint32_t usa_bd_first = ~0u;
+	if (subpixel && !m_world && !m_offroad)
+	{
+		for (uint32_t i = 0x200; i + 4 < 0x20000 && m_bd_fix_pc == ~0u; i++)
+			if ((c[i] & 0xffff0000u) == 0x07220000u && (c[i + 1] & 0xffff0000u) == 0x0A220000u && c[i + 2] == 0x05020002u && c[i + 3] == 0x50700000u && (c[i + 4] & 0xffff0000u) == 0x04A20000u)
+			{ m_bd_fix_pc = i + 2; m_usa_bd_lo = i - 0x1A8; m_usa_bd_hi = i + 0x62; }
+		for (uint32_t i = m_usa_bd_lo; m_usa_bd_lo && i + 3 < m_bd_fix_pc && usa_bd_first == ~0u; i++)
+			if ((c[i] & 0xffff0000u) == 0x14220000u && (c[i + 1] & 0xffff0000u) == 0x0A220000u && c[i + 2] == 0x05020002u && (c[i + 3] & 0xffff0000u) == 0x04A20000u) usa_bd_first = i + 2;
+	}
+	m_cpu->hook_pc[26] = m_bd_fix_pc;
+	m_cpu->hook_pc[27] = usa_bd_first;
+	// Widescreen: the polygon clipper drops a polygon, and every piece it cuts one into, whose four corners are all left
+	// of x = 0 (see setup_world_feedback_hooks: the code is the same word for word, and so is the hook). Until 28
+	// November 2026 only Cruis'n World had it: in Cruis'n USA the verge beside the road was missing in the left margin
+	// in every fourth picture of a drive, and the blue backdrop showed there, at the bottom edge beside the car (the
+	// user: "blaue Sachen auf Hoehe des Autos, am unteren Bildschirmrand").
+	uint32_t clipl_pc[2] = {~0u, ~0u};
+	if (rom_patches.wide_margin > 0)
+		for (uint32_t i = 0; i + 4 < 0x20000 && clipl_pc[1] == ~0u; i++)
+			if (c[i] == 0x21E040C0u && c[i + 1] == 0x02C00004u && c[i + 2] == 0x02C00006u && (c[i + 3] & 0xffff0000u) == 0x6A270000u)
+				clipl_pc[clipl_pc[0] == ~0u ? 0 : 1] = i + 3;
+	m_cpu->hook_pc[19] = clipl_pc[0];
+	m_cpu->hook_pc[20] = clipl_pc[1];
+	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
+	// Widescreen: the test that leaves out an object beside or below the picture (DIRQ; rom_patches' widescreen() adds
+	// the margin to the radius there). It takes the sphere around the object as large on the screen as it is at the
+	// depth of its middle:
+	//     D7 MPYF3 scale,*AR6,R3 (y) / ADDF3 R3,R4,R2 / ADDF (half height),R2 / BLTD out (above) / [ADDF margin,R4] /
+	//     SUBF R4,R3 / CMPF (half height),R3 / DE BGTD out (below) / the same with *-AR6(1) (x) and the half width:
+	//     E2 BLTD out (left), E6 BGTD out (right)
+	// For a long piece of verge beside the camera that is wrong: its middle is next to the car, where 1/z is large,
+	// and so the sphere seems to end far outside the picture - but the piece reaches ahead, and what lies ahead is
+	// nearer to the picture's middle. On the cabinet the missing part was beyond the screen's edge; in the margins of
+	// the wide picture the verge beside the road was gone and the blue backdrop showed, at the bottom edge beside the
+	// car, in every fourth picture of a drive (the user, 28 November 2026). Where one of these three tests says "out",
+	// a hook asks again with the scale at the sphere's far end, where its edge towards the picture is nearest to it.
+	uint32_t side_pc = ~0u, side_max = 0x1387;
+	if (rom_patches.wide_margin > 0)
+		for (uint32_t i = 12; i + 14 < 0x20000 && side_pc == ~0u; i++)
+			if (c[i] == 0x01A20054u && (c[i + 1] & 0xffff0000u) == 0x6A270000u && c[i + 3] == 0x17830004u && c[i + 4] == 0x04230054u && (c[i + 5] & 0xffff0000u) == 0x6A290000u &&
+			    c[i + 8] == 0x01A20053u && (c[i + 9] & 0xffff0000u) == 0x6A270000u && c[i + 12] == 0x04230053u && (c[i + 13] & 0xffff0000u) == 0x6A290000u &&
+			    (c[i - 9] & 0xffff0000u) == 0x04E30000u && c[i - 6] == 0x022B0052u)
+			{
+				side_pc = i;
+				side_max = c[i - 9] & 0xffffu;   // (CMPI last,R3: the 1/z table's last index)
+			}
+	m_cpu->hook_pc[21] = side_pc != ~0u ? side_pc + 5 : ~0u;
+	m_cpu->hook_pc[23] = side_pc != ~0u ? side_pc + 9 : ~0u;
+	m_cpu->hook_pc[24] = side_pc != ~0u ? side_pc + 13 : ~0u;
+	if (std::getenv("USAHOOK_LOG")) std::fprintf(stderr, "USA hooks: left edge of the clipper %06X %06X, objects beside the picture %06X%c", clipl0, clipl1, side_pc, 10);
+	m_intro_target = false;
 	// every place the source names in the code is translated before the program runs (tms320c3x_device::jit_precompile)
 	m_cpu->jit_leaders.clear();
 	if (m_rom_version == "4.5" || m_rom_version == "4.4")
 		for (const UsaLabel &l : usa_labels) if (l.code) m_cpu->jit_leaders.push_back(l.addr);
+	// (the routine that draws the 3D world: DIRQ, called once from the main loop - see tween_find)
+	m_tw_entry = usa_label("DIRQ") ? usa_label("DIRQ") : ~0u;
+	proj_find_loops();
 	m_cpu->refresh_hooks();
 	m_zsort_first = true;
-	m_cpu->on_hook = [this, sync_pc, sort_entry, sort_top, dact_pc, dact_skip, snd_pc, objinit_pc, ofreecnt, debris_ptr, routine_pc, routine_tab, wdog_pc, palq_pc, palq_free, palq_active, hit_pc, text_pc, textend_pc, carhit_pc, mapfull_pc, mwait_pc, cwait_pc, commw_pc, a2d_pc]() -> bool {
+	m_cpu->on_hook = [this, usa_bd_first, sync_pc, sort_entry, sort_top, dact_pc, dact_skip, snd_pc, objinit_pc, ofreecnt, debris_ptr, routine_pc, routine_tab, wdog_pc, palq_pc, palq_free, palq_active, hit_pc, text_pc, textend_pc, carhit_pc, mapfull_pc, mwait_pc, cwait_pc, commw_pc, a2d_pc, clipl0, clipl1, side_pc, side_max]() -> bool {
 		uint32_t pc = m_cpu->pc();
+		if (const int tw = tween_hook(pc)) return tw == 2;
+		if (proj_loop_hook(pc)) return false;
+		if (side_pc != ~0u && (pc == side_pc + 5 || pc == side_pc + 9 || pc == side_pc + 13))
+		{
+			// (ST: N 8, Z 4. BLTD goes on N, BGTD on neither N nor Z.)
+			const uint32_t st = m_cpu->reg(21);
+			const bool left = pc == side_pc + 9;
+			if (left ? !(st & 8u) : (st & 0xCu) != 0) return false;   // (the game keeps the object)
+			const uint32_t at = m_cpu->reg(14);
+			const double margin = double(rom_patches.wide_margin), scale = m_cpu->reg_float(1);
+			if (!(scale > 0)) return false;
+			const double radius = (m_cpu->reg_float(4) - margin) / scale, z = c3x_to_double(ram_peek(at + 1));
+			const int idx = std::clamp(int(std::floor(std::max(0.0, z + radius))) >> 4, 0, int(side_max));
+			const double far_scale = c3x_to_double(mem_peek(m_ram0[0x52] + uint32_t(idx)));
+			if (!(far_scale > 0) || !(far_scale < scale)) return false;
+			bool keep;
+			if (pc == side_pc + 5) keep = (c3x_to_double(ram_peek(at)) - radius) * far_scale <= c3x_to_double(m_ram0[0x54]);
+			else if (left) keep = (c3x_to_double(ram_peek(at - 1)) + radius) * far_scale + c3x_to_double(m_ram0[0x53]) + margin >= 0;
+			else keep = (c3x_to_double(ram_peek(at - 1)) - radius) * far_scale - margin <= c3x_to_double(m_ram0[0x53]);
+			if (keep) m_cpu->set_reg(21, left ? st & ~8u : st | 4u);
+			return false;
+		}
+		if (pc == clipl0 || pc == clipl1)
+		{
+			const uint32_t st = m_cpu->reg(21);
+			if (st & 8u)   // all four x negative
+			{
+				const uint32_t a = m_cpu->reg(8);
+				const int32_t m = -int32_t(rom_patches.wide_margin);
+				if (int32_t(ram_peek(a)) >= m || int32_t(ram_peek(a + 2)) >= m || int32_t(ram_peek(a + 4)) >= m || int32_t(ram_peek(a + 6)) >= m)
+					m_cpu->set_reg(21, st & ~8u);
+			}
+			return false;
+		}
+		if (pc == m_moveloop_pc) { m_intro_target = true; return false; }
 		if (pc == m_mwait0_pc) return steady_cadence == 3 && m_sync_chunk > 0 && sync_governor();
+		if (pc == m_nr_sleep_pc || pc == m_nr_exec_pc || pc == m_nr_done_pc)
+		{
+			// a frame per vblank (native_rate, midvunit.h). NFRAMES lies two words before FRAMRATE.
+			if (m_nr_factor <= 1) return false;
+			if (pc == m_nr_done_pc) { m_ram0[m_framrate_addr - 2] = 1; return false; }
+			// PRC_SLEEP: the wake address is the call's return address on the stack. EXEC: the process in AR7, PWAKE
+			const uint32_t wake = pc == m_nr_sleep_pc ? ram_peek(m_cpu->reg(20)) : ram_peek(m_cpu->reg(15) + 2);
+			const bool fast = std::binary_search(native_rate_fast.begin(), native_rate_fast.end(), wake);
+			if (pc == m_nr_sleep_pc) { if (!fast) m_cpu->set_reg(10, m_cpu->reg(10) * m_nr_factor); }
+			else
+			{
+				m_ram0[m_framrate_addr - 2] = fast ? 1 : m_nr_factor;
+				if (native_rate_census) native_rate_sites[wake]++;
+			}
+			return false;
+		}
 		if (pc == mwait_pc || pc == cwait_pc)
 		{
 			if (steady_cadence != 3 || m_sync_chunk <= 0 || m_ram0[m_idle_flag_addr] == 0) return false;
@@ -3886,6 +5329,7 @@ void MidVUnit::setup_idle_hooks()
 			if (hold) { m_cpu->set_pc(dact_skip); return true; }
 			return false;
 		}
+		if (pc == m_bd_fix_pc || pc == usa_bd_first) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v)); return false; }
 		if (pc == sync_pc)
 		{
 			// R0 still equals the polled word: nothing changes until the next interrupt

@@ -120,7 +120,7 @@ public:
 	{
 		m_hwnd = hwnd;
 		m_opt = opt;
-		m_opt.scale = std::clamp(m_opt.scale, 1, 8);
+		m_opt.scale = std::clamp(m_opt.scale, 1, 16);
 		VKCHECK(volkInitialize(), "Vulkan loader (vulkan-1.dll) not found");
 
 		VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -241,8 +241,13 @@ public:
 		vkDestroySampler(m_dev, m_samp_rep, nullptr);
 		vkDestroySampler(m_dev, m_samp_linear, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_quad, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_quad_blend, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_occ, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_quad_late, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_quad_late_occ, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_quad_late_order, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_quad_where, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_occ_always, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_present, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_ovl, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_smask, nullptr);
@@ -275,11 +280,11 @@ public:
 	void set_options(const VideoOptions &o) override
 	{
 		std::string err;
-		bool rescale = std::clamp(o.scale, 1, 8) != m_opt.scale || o.wide_margin != m_opt.wide_margin || mask_scale(o) != mask_scale(m_opt);
+		bool rescale = std::clamp(o.scale, 1, 16) != m_opt.scale || o.wide_margin != m_opt.wide_margin || mask_scale(o) != mask_scale(m_opt) || o.interpolate != m_opt.interpolate;
 		bool revsync = o.vsync != m_opt.vsync;
-		bool resamp = (o.smooth_output || o.aa > 0) != (m_opt.smooth_output || m_opt.aa > 0);
+		bool resamp = o.smooth_output != m_opt.smooth_output;
 		m_opt = o;
-		m_opt.scale = std::clamp(m_opt.scale, 1, 8);
+		m_opt.scale = std::clamp(m_opt.scale, 1, 16);
 		if (rescale) { vkDeviceWaitIdle(m_dev); destroy_pages(); create_pages(err); }
 		if (resamp) write_present_sets();
 		if (revsync) m_sc_dirty = true;
@@ -431,13 +436,13 @@ public:
 	// what draw() leaves out: the margins of a page drawn for the 4:3 picture, and the rows below the picture. A few arcade
 	// pixels beyond the picture are drawn all the same, for the output filters that read past its edge
 	static constexpr int kCropSlack = 8;
-	bool m_page_cropped[2] = {false, false}, m_disp_cropped = false;
+	bool m_page_cropped[3] = {false, false, false}, m_disp_cropped = false;
 	int m_vis_rows = 512;
 	// depth = place in the drawing order (see occlude): 2^22 steps of the depth buffer, then the buffer starts over
 	static constexpr unsigned kDepthSteps = 1u << 22;
 	static constexpr float kDepthStep = 1.0f / float(kDepthSteps);
-	unsigned m_depth_next[2] = {1, 1}, m_occ_base[2] = {0, 0};
-	int m_occ_left[2] = {0, 0};            // announced quads (occlude) not drawn yet
+	unsigned m_depth_next[3] = {1, 1, 1}, m_occ_base[3] = {0, 0, 0};
+	int m_occ_left[3] = {0, 0, 0};         // announced quads (occlude) not drawn yet
 	static constexpr float kOccluderArea = 4096.0f;   // bounding box, in arcade pixels: smaller quads are not worth a draw of their own
 	std::vector<GpuQuad> m_occ;
 
@@ -459,8 +464,10 @@ public:
 		return base;
 	}
 
-	// one pass of quads over the page: the occluders into the depth buffer (occl), or the quads themselves from place `base`
-	void quad_pass(int page, const GpuQuad *q, int count, unsigned base, bool occl)
+	// one pass of quads over the page: the occluders into the depth buffer (occl), or the quads themselves from place
+	// `base`. where (draw_where): 1 the quads, passing where the depth buffer has their place or a later one; 2 its mask,
+	// all at place `base` over their whole outline; 3 its cover, the occluders written whatever is stored
+	void quad_pass(int page, const GpuQuad *q, int count, unsigned base, bool occl, int where = 0)
 	{
 		// Only what the monitor shows is shaded. The game's 2D scenes are made of quads far larger than the picture (the masks
 		// around the next track's logo reach from -456 to 967), and on a wide page with 512 rows every one of them was shaded
@@ -470,7 +477,7 @@ public:
 		const bool crop = m_pillar && m_opt.keep_aspect && m_opt.wide_margin > kCropSlack;
 		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
 		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
-		m_page_cropped[page & 1] = crop;
+		m_page_cropped[pidx(page)] = crop;
 		const VkRect2D sc{{cx, 0}, {uint32_t(page_w() - 2 * cx), uint32_t(ch)}};
 		const size_t stride = sizeof(GpuQuad);
 		for (int done = 0; done < count;)
@@ -478,14 +485,24 @@ public:
 			size_t room = (m_inst_end - m_instbuf_off) / stride;
 			if (room < 256) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
 			int n = int(std::min<size_t>(size_t(count - done), room));
+			// (A run of pictures with a checkerboard of their own - bit 16 of the texture base, MidVUnit::gpu_add_quad - is
+			// blended: the shader gives the board half strength. Everything else as before, without.)
+			const bool plain = !occl && where == 0, blend = plain && (q[done].texbase & 0x10000u) != 0;
+			if (plain)
+			{
+				int k = 1;
+				while (k < n && ((q[done + k].texbase & 0x10000u) != 0) == blend) k++;
+				n = k;
+			}
 			// (half a step above the quad's own place: its own entry in the depth buffer must not hide it)
 			Params p{{m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0},
 			         {occl ? 0.0f : float(base + unsigned(done)) + 0.5f, kDepthStep, 0, occl ? 1.0f : 0.0f}, {0, 0, 0, 0}};
+			if (where == 2) { p.b[0] = 0; p.b[1] = 0; p.b[2] = float(base) * kDepthStep; p.b[3] = 0; }
 			uint32_t dyn = write_params(p);   // (may hand the frame over and start a new one: before the instance data is placed)
 			if (m_instbuf_off + size_t(n) * stride > m_inst_end) continue;
 			std::memcpy(m_instbuf.map + m_instbuf_off, q + done, size_t(n) * stride);
 			begin_page_pass(page, &sc);
-			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, occl ? m_pipe_occ : m_pipe_quad);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, where == 3 ? m_pipe_occ_always : occl || where == 2 ? m_pipe_occ : where == 1 ? m_pipe_quad_where : blend ? m_pipe_quad_blend : m_pipe_quad);
 			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
 			VkDeviceSize off = m_instbuf_off;
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
@@ -510,7 +527,7 @@ public:
 		// such quad with a later place lies: the picture is the same, the hidden pixels are never shaded.
 		// (The quads arrive here before they are drawn, all of a picture at once: the masks come last, after the scene, the
 		// shadows and the cars, which are separate draw calls.)
-		const int p = page & 1;
+		const int p = pidx(page);
 		const unsigned base = depth_take(p, count);
 		m_occ_base[p] = base;
 		m_occ_left[p] = count;
@@ -535,22 +552,56 @@ public:
 		if (count <= 0) return;
 		begin_cb();
 		// the quads' places in the order: as announced (occlude), or the next ones
-		const int p = page & 1;
+		const int p = pidx(page);
 		unsigned base;
 		if (m_occ_left[p] >= count) { base = m_occ_base[p]; m_occ_base[p] += unsigned(count); m_occ_left[p] -= count; }
 		else { m_occ_left[p] = 0; base = depth_take(p, count); }
 		quad_pass(page, q, count, base, false);
 	}
 
-	void draw_depth(int page, const GpuQuad *q, int count) override
+	void draw_over(int page, const GpuQuad *q, int count) override
 	{
-		CallPhase ph("depth quads", page, (long long)count * (long long)sizeof(GpuQuad));
+		// (draw() takes fresh places, later than all on the page, when none are announced)
+		const int p = pidx(page);
+		const int left = m_occ_left[p];
+		const unsigned base = m_occ_base[p];
+		m_occ_left[p] = 0;
+		draw(page, q, count);
+		m_occ_left[p] = left;
+		m_occ_base[p] = base;
+	}
+
+	void draw_where(int page, const GpuQuad *mask, int mask_count, const GpuQuad *cover, int cover_count, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("polygons under", page, (long long)(count + mask_count + cover_count) * (long long)sizeof(GpuQuad));
+		if (count <= 0 || mask_count <= 0) return;
+		begin_cb();
+		// (see the OpenGL backend: the mask at the last of the places taken here, the cover at the first, the quads in
+		// between and passing where the stored place is not earlier than theirs)
+		const int p = pidx(page);
+		m_occ_left[p] = 0;
+		const unsigned base = depth_take(p, count + 3), top = base + unsigned(count) + 2;
+		quad_pass(page, mask, mask_count, top, false, 2);
+		if (cover_count > 0)
+		{
+			m_occ.assign(cover, cover + cover_count);
+			for (GpuQuad &m : m_occ) m.edge = base;
+			quad_pass(page, m_occ.data(), int(m_occ.size()), 0, true, 3);
+		}
+		quad_pass(page, q, count, base + 1, false, 1);
+	}
+
+	void draw_depth(int page, const GpuQuad *q, int count, const GpuQuad *occ, int occ_count, bool own_depth, int announced) override
+	{
+		CallPhase ph("depth quads", page, (long long)(count + occ_count) * (long long)sizeof(GpuQuad));
 		if (count <= 0) return;
 		const size_t stride = sizeof(GpuQuad);
-		if (size_t(count) * stride > INST_BYTES / 2) { draw(page, q, count); return; }   // (no object has that many quads)
+		if (size_t(count + occ_count) * stride > INST_BYTES / 2) { draw(page, q, count); return; }   // (no object has that many quads)
+		// (quads that were announced, see occlude: their places in the order are passed over)
+		if (const int p = pidx(page); announced > 0 && m_occ_left[p] >= announced) { m_occ_base[p] += unsigned(announced); m_occ_left[p] -= announced; }
 		begin_cb();
 		// (see the OpenGL backend: the depth buffer is emptied in the object's rectangle, used for its own depth, emptied again)
-		const bool crop = m_page_cropped[page & 1];
+		const bool crop = m_page_cropped[pidx(page)];
 		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
 		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
 		const VkRect2D sc{{cx, 0}, {uint32_t(page_w() - 2 * cx), uint32_t(ch)}};
@@ -566,24 +617,40 @@ public:
 		if (x1 <= x0 || y1 <= y0) return;
 		for (;;)
 		{
-			if ((m_inst_end - m_instbuf_off) / stride < size_t(count)) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
+			const size_t total = size_t(count + occ_count);
+			if ((m_inst_end - m_instbuf_off) / stride < total) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
 			Params p{{m_opt.filter_textures ? 1.0f : 0.0f, page_w_px(), m_opt.scale > 1 ? 1.0f : 0.0f, 0}, {0, 1.0f, 0, 2.0f}, {0, 0, 0, 0}};
 			uint32_t dyn = write_params(p);   // (may hand the frame over and start a new one: before the instance data is placed)
-			if (m_instbuf_off + size_t(count) * stride > m_inst_end) continue;
-			std::memcpy(m_instbuf.map + m_instbuf_off, q, size_t(count) * stride);
+			if (m_instbuf_off + total * stride > m_inst_end) continue;
+			// (the occluders first, then the object's quads)
+			if (occ_count > 0) std::memcpy(m_instbuf.map + m_instbuf_off, occ, size_t(occ_count) * stride);
+			std::memcpy(m_instbuf.map + m_instbuf_off + size_t(occ_count) * stride, q, size_t(count) * stride);
 			begin_page_pass(page, &sc);
 			VkClearAttachment ca{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
 			ca.clearValue.depthStencil = {0.0f, 0};
 			VkClearRect r{{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}}, 0, 1};
 			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
-			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_quad_late);
-			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
 			VkDeviceSize off = m_instbuf_off;
+			// (nothing outside the object's rectangle: the occluders are large, and beyond it the depth buffer holds the
+			// places in the drawing order - written there, their depth kept later polygons from being painted)
+			const VkRect2D own{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
+			vkCmdSetScissor(m_cb, 0, 1, &own);
+			if (occ_count > 0)
+			{
+				// (see the OpenGL backend: what lies in front of the object writes its depth and nothing else)
+				vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_quad_late_occ);
+				vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
+				vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
+				vkCmdDraw(m_cb, 4, uint32_t(occ_count), 0, 0);
+				off += size_t(occ_count) * stride;
+			}
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, own_depth ? m_pipe_quad_late : m_pipe_quad_late_order);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
 			vkCmdDraw(m_cb, 4, uint32_t(count), 0, 0);
 			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
 			vkCmdEndRenderPass(m_cb);
-			m_instbuf_off += size_t(count) * stride;
+			m_instbuf_off += total * stride;
 			break;
 		}
 	}
@@ -618,6 +685,20 @@ public:
 		};
 		VkRect2D rm, rb, rp;
 		if (!rect(2, float(ms), mw, mh, rm) || !rect(1, float(ms), mw, mh, rb) || !rect(1, sc, pw, sz, rp)) return;
+		// The page's rectangle stays inside what the blur writes: rounded for itself it could reach a pixel further, and that
+		// pixel read what an earlier shadow had left in the second mask (a faint line at the rectangle's edge; with the
+		// pictures in between the earlier shadow is the same car's, half a step away).
+		{
+			const int b0[4] = {rb.offset.x, rb.offset.y, rb.offset.x + int(rb.extent.width), rb.offset.y + int(rb.extent.height)}, lim[4] = {0, 0, mw, mh};
+			int r[4] = {rp.offset.x, rp.offset.y, rp.offset.x + int(rp.extent.width), rp.offset.y + int(rp.extent.height)};
+			for (int k = 0; k < 2; k++)
+			{
+				if (b0[k] > lim[k]) r[k] = std::max(r[k], int(std::ceil((float(b0[k]) + 0.5f) * sc / float(ms) - 0.5f)));
+				if (b0[k + 2] < lim[k + 2]) r[k + 2] = std::min(r[k + 2], int(std::floor((float(b0[k + 2]) - 0.5f) * sc / float(ms) - 0.5f)) + 1);
+			}
+			if (r[2] <= r[0] || r[3] <= r[1]) return;
+			rp = {{r[0], r[1]}, {uint32_t(r[2] - r[0]), uint32_t(r[3] - r[1])}};
+		}
 		const VkViewport mvp{0, 0, float(mw), float(mh), 0, 1};
 
 		const size_t stride = sizeof(GpuQuad);
@@ -687,9 +768,9 @@ public:
 		int sz = m_vis_rows * m_opt.scale, pw = page_w();
 		// a page whose margins were not drawn (see quad_pass) is shown as 4:3; it is copied whole all the same: a copy of a part
 		// of the image, with an offset, took 3.5 ms at 8x where the whole takes 0.3 (measured on an RTX 3060: not the fast path)
-		m_disp_cropped = m_page_cropped[page & 1];
+		m_disp_cropped = m_page_cropped[pidx(page)];
 		const int cx = 0;
-		Img &src = m_page[page & 1];
+		Img &src = m_page[pidx(page)];
 		barrier(src.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
 		        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -705,6 +786,31 @@ public:
 		barrier(src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 		        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+	}
+
+	void copy_page(int from, int to) override
+	{
+		if (pages() < 3 && (from > 1 || to > 1)) return;
+		CallPhase ph("copy page", to);
+		begin_cb();
+		m_page_cropped[pidx(to)] = m_page_cropped[pidx(from)];
+		Img &src = m_page[pidx(from)], &dst = m_page[pidx(to)];
+		const VkPipelineStageFlags use = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+		const VkAccessFlags used = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		barrier(src.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, use, VK_PIPELINE_STAGE_TRANSFER_BIT, used, VK_ACCESS_TRANSFER_READ_BIT);
+		barrier(dst.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, use, VK_PIPELINE_STAGE_TRANSFER_BIT, used, VK_ACCESS_TRANSFER_WRITE_BIT);
+		VkImageCopy c{};
+		c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+		c.extent = {uint32_t(page_w()), uint32_t(page_h()), 1};
+		vkCmdCopyImage(m_cb, src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+		barrier(dst.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, use, VK_ACCESS_TRANSFER_WRITE_BIT, used);
+		barrier(src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, use, VK_ACCESS_TRANSFER_READ_BIT, used);
+	}
+
+	void restore_overlay(const uint16_t *layer) override
+	{
+		CallPhase ph("overlay", 0, 512 * 1024);
+		copy_rows_to_image(m_tex_ovl, layer, 512 * 2, 512, 0, 512);
 	}
 
 	void present(int vis_w, int vis_h) override
@@ -744,7 +850,7 @@ public:
 		}
 		float x0 = (dw - tw) * 0.5f, y0 = (dh - th) * 0.5f;
 		Params p{{x0 / dw * 2 - 1, y0 / dh * 2 - 1, (x0 + tw) / dw * 2 - 1, (y0 + th) / dh * 2 - 1},
-		         {pillar ? float(m_opt.wide_margin) / page_w_px() : 0.0f, 0, float(vis_w + (pillar ? 1 : 2) * m_opt.wide_margin) / page_w_px(), float(vis_h) / 512.0f}, {float(m_opt.aa), 0, 0, 0}};
+		         {pillar ? float(m_opt.wide_margin) / page_w_px() : 0.0f, 0, float(vis_w + (pillar ? 1 : 2) * m_opt.wide_margin) / page_w_px(), float(vis_h) / 512.0f}, {0, float(m_opt.look), m_opt.look_strength, 0}};
 		uint32_t dyn = write_params(p);
 
 		VkClearValue clear{};
@@ -759,7 +865,7 @@ public:
 		vkCmdSetViewport(m_cb, 0, 1, &vp);
 		vkCmdSetScissor(m_cb, 0, 1, &sc);
 		vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_present);
-		vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_present[page & 1], 1, &dyn);
+		vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_present[page], 1, &dyn);
 		vkCmdDraw(m_cb, 4, 1, 0, 0);
 		vkCmdEndRenderPass(m_cb);
 		if (m_qpool) { vkCmdWriteTimestamp(m_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_qpool, uint32_t(m_slot) * 2 + 1); m_ts_valid[m_slot] = true; }
@@ -816,7 +922,7 @@ public:
 private:
 	int m_ovl_off[3] = {0, 0, 0};
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
-	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 8); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
+	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 16); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
 	int mask_w() const { return (512 + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
 	int mask_h() const { return 512 * mask_scale(m_opt); }
 	int page_w() const { return (512 + 2 * m_opt.wide_margin) * m_opt.scale; }
@@ -1001,7 +1107,7 @@ private:
 		int sz = page_h(), pw = page_w();
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
 		rb.renderPass = m_rp_page;
-		rb.framebuffer = m_page_fb[page & 1];
+		rb.framebuffer = m_page_fb[pidx(page)];
 		rb.renderArea = {{0, 0}, {uint32_t(pw), uint32_t(sz)}};
 		vkCmdBeginRenderPass(m_cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
 		VkViewport vp{0, 0, float(pw), float(sz), 0, 1};
@@ -1216,7 +1322,7 @@ private:
 
 	void write_present_sets()
 	{
-		VkSampler s = (m_opt.smooth_output || m_opt.aa > 0) ? m_samp_linear : m_samp_nearest;
+		VkSampler s = m_opt.smooth_output ? m_samp_linear : m_samp_nearest;
 		if (m_mask.view) write_set(m_set_shadow, m_mask.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_mask2.view) write_set(m_set_shadow2, m_mask2.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_disp.view) write_set(m_set_present[0], m_disp.view, s, m_tex_pal.view, m_samp_nearest);
@@ -1232,7 +1338,8 @@ private:
 	}
 
 	// depth: 0 = none, 1 = the quads (pass where the stored place is not later: GEQUAL, nothing written), 2 = the occluders
-	// (write the place where it is later than the stored one, no colour)
+	// (write the place where it is later than the stored one, no colour), 4 = the quads of draw_where (pass where the
+	// stored place is not earlier, nothing written), 5 = its cover (the occluders, written whatever is stored)
 	bool make_pipeline(VkPipeline &out, VkRenderPass rp, VkShaderModule vs, VkShaderModule fs, bool instanced, std::string &err, bool blend = false, int depth = 0)
 	{
 		VkPipelineShaderStageCreateInfo st[2]{};
@@ -1253,15 +1360,16 @@ private:
 		vp.viewportCount = 1; vp.scissorCount = 1;
 		VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
 		rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
-		rs.depthClampEnable = depth == 3 && m_has_clamp ? VK_TRUE : VK_FALSE;
+		// (6, 7: draw_depth's occluders - depth only - and an object whose parts keep their order - no depth written)
+		rs.depthClampEnable = (depth == 3 || depth == 6 || depth == 7) && m_has_clamp ? VK_TRUE : VK_FALSE;
 		VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
 		ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 		VkPipelineColorBlendAttachmentState cba{};
-		cba.colorWriteMask = depth == 2 ? 0 : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
+		cba.colorWriteMask = depth == 2 || depth == 5 || depth == 6 ? 0 : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
 		VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
 		dss.depthTestEnable = depth != 0 ? VK_TRUE : VK_FALSE;
-		dss.depthWriteEnable = depth >= 2 ? VK_TRUE : VK_FALSE;   // (2: the occluders; 3: draw_depth, the quads' own depth)
-		dss.depthCompareOp = depth == 2 ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_GREATER_OR_EQUAL;
+		dss.depthWriteEnable = depth == 2 || depth == 3 || depth == 5 || depth == 6 ? VK_TRUE : VK_FALSE;   // (2: the occluders; 3: draw_depth, the quads' own depth)
+		dss.depthCompareOp = depth == 2 ? VK_COMPARE_OP_GREATER : depth == 4 ? VK_COMPARE_OP_LESS_OR_EQUAL : depth == 5 ? VK_COMPARE_OP_ALWAYS : VK_COMPARE_OP_GREATER_OR_EQUAL;
 		if (blend)
 		{
 			cba.blendEnable = VK_TRUE;
@@ -1298,7 +1406,12 @@ private:
 		VkShaderModule oc = make_module(spv_occluder_frag, sizeof(spv_occluder_frag));
 		VkShaderModule ql = make_module(spv_quad_frag_late, sizeof(spv_quad_frag_late));
 		bool ok = make_pipeline(m_pipe_quad, m_rp_page, qv, qf, true, err, false, 1) &&
+		          make_pipeline(m_pipe_quad_blend, m_rp_page, qv, qf, true, err, true, 1) &&
 		          make_pipeline(m_pipe_quad_late, m_rp_page, qv, ql, true, err, false, 3) &&
+		          make_pipeline(m_pipe_quad_late_occ, m_rp_page, qv, ql, true, err, false, 6) &&
+		          make_pipeline(m_pipe_quad_late_order, m_rp_page, qv, ql, true, err, false, 7) &&
+		          make_pipeline(m_pipe_quad_where, m_rp_page, qv, qf, true, err, false, 4) &&
+		          make_pipeline(m_pipe_occ_always, m_rp_page, qv, oc, true, err, false, 5) &&
 		          make_pipeline(m_pipe_occ, m_rp_page, qv, oc, true, err, false, 2) &&
 		          make_pipeline(m_pipe_smask, m_rp_mask, qv, sm, true, err) &&
 		          make_pipeline(m_pipe_scomp, m_rp_page, rv, sc, false, err, true) &&
@@ -1312,7 +1425,7 @@ private:
 	bool create_pages(std::string &err)
 	{
 		int sz = page_h(), pw = page_w();
-		for (int i = 0; i < 2; i++)
+		for (int i = 0; i < pages(); i++)
 		{
 			if (!make_image(m_page[i], pw, sz, VK_FORMAT_R8G8B8A8_UNORM,
 			                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -1350,7 +1463,7 @@ private:
 			barrier(m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 			        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 		}
-		for (int i = 0; i < 2; i++)
+		for (int i = 0; i < pages(); i++)
 		{
 			barrier(m_page[i].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1374,7 +1487,7 @@ private:
 
 	void destroy_pages()
 	{
-		for (int i = 0; i < 2; i++)
+		for (int i = 0; i < 3; i++)
 		{
 			if (m_page_fb[i]) { vkDestroyFramebuffer(m_dev, m_page_fb[i], nullptr); m_page_fb[i] = VK_NULL_HANDLE; }
 			destroy_img(m_page[i]);
@@ -1491,9 +1604,12 @@ private:
 	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0, m_repl_mips = 1;
 	bool m_has_aniso = false;
 	bool m_repl_bc7 = false, m_has_bc = false;
-	Img m_page[2], m_depth[2], m_disp;
+	Img m_page[3], m_depth[3], m_disp;
+	// pages 0 and 1 are the board's; page 2 is for the pictures in between (VideoOptions::interpolate)
+	int pages() const { return m_opt.interpolate ? 3 : 2; }
+	int pidx(int page) const { return page == 2 && m_opt.interpolate ? 2 : page & 1; }
 	static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-	VkFramebuffer m_page_fb[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+	VkFramebuffer m_page_fb[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
 	VkSampler m_samp_nearest = VK_NULL_HANDLE, m_samp_linear = VK_NULL_HANDLE;
 
 	VkRenderPass m_rp_page = VK_NULL_HANDLE, m_rp_swap = VK_NULL_HANDLE;
@@ -1507,8 +1623,10 @@ private:
 	Img m_mask, m_mask2;
 	VkDescriptorSet m_set_shadow = VK_NULL_HANDLE, m_set_shadow2 = VK_NULL_HANDLE;
 	bool m_has_clamp = false;
-	VkPipeline m_pipe_quad_late = VK_NULL_HANDLE;
+	VkPipeline m_pipe_quad_late = VK_NULL_HANDLE, m_pipe_quad_where = VK_NULL_HANDLE, m_pipe_occ_always = VK_NULL_HANDLE;
+	VkPipeline m_pipe_quad_late_occ = VK_NULL_HANDLE, m_pipe_quad_late_order = VK_NULL_HANDLE;   // draw_depth: its occluders; parts in their order
 	VkPipeline m_pipe_quad = VK_NULL_HANDLE, m_pipe_occ = VK_NULL_HANDLE, m_pipe_present = VK_NULL_HANDLE, m_pipe_ovl = VK_NULL_HANDLE;
+	VkPipeline m_pipe_quad_blend = VK_NULL_HANDLE;   // (m_pipe_quad, blended: pictures with a checkerboard of their own)
 
 	VkSwapchainKHR m_sc = VK_NULL_HANDLE;
 	VkSurfaceFormatKHR m_sc_fmt{};

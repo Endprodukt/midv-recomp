@@ -158,7 +158,8 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 {
 	if (!m_jit_mem)
 	{
-		m_jit_mem = static_cast<uint8_t *>(VirtualAlloc(nullptr, kCodeBytes, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+		// (the static program: the buffer holds the blocks' counters only, and is not memory code can run from)
+		m_jit_mem = static_cast<uint8_t *>(VirtualAlloc(nullptr, kCodeBytes, MEM_COMMIT | MEM_RESERVE, jit_static ? PAGE_READWRITE : PAGE_EXECUTE_READWRITE));
 		if (!m_jit_mem) { jit_enabled = false; return kJitNone; }
 		jit_flush();
 	}
@@ -216,6 +217,27 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		}
 	}
 	if (recomp_missed && recomp_enabled && c3x_recomp_sets()) recomp_missed->push_back(single ? pc | 0x80000000u : pc);
+	if (!ahead && recomp_enabled && c3x_recomp_sets()) recomp_late++;
+	if (jit_static)
+	{
+		// no block of the recompiled program: nothing is translated. The search ahead leaves the address alone; the run
+		// loop gets a block without code, which stands for "interpret the instruction here" until memory changes there.
+		if (ahead) return kJitNone;
+		if (recomp_late_pcs < 16)
+		{
+			bool known = false;
+			for (uint32_t i = 0; i < recomp_late_pcs; i++) known |= recomp_late_pc[i] == pc;
+			if (!known) recomp_late_pc[recomp_late_pcs++] = pc;
+		}
+		blk.interp = true;
+		blk.compare = true;
+		blk.cross = false;
+		blk.count = 1;
+		blk.rep_span = 0;
+		m_jit_used += size_t(e.p - begin);
+		m_jit_blocks.push_back(blk);
+		return uint32_t(m_jit_blocks.size() - 1);
+	}
 
 	// The entry for a block that ends and goes straight on to this one (jit_entry): the frame is the other block's, and what
 	// the run loop tests before it runs a block is tested here - room in the time slice for all of the block, no repeat

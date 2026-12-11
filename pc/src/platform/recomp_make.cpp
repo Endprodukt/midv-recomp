@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <windows.h>
@@ -154,14 +155,20 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 	GetSystemInfo(&si);
 	const size_t cores = std::max<DWORD>(1, si.dwNumberOfProcessors);
 
-	// 1. the game run from the ROMs; every block of both programs written as C++, in as many files as can be compiled
-	//    side by side
+	// 1. the machine started from the ROMs, so that the game's own loaders put the programs into memory (1200 frames, no
+	//    coin, nobody plays); the code is then found in memory and every block of both programs written as C++, in as
+	//    many files as can be compiled side by side. CRUISN_RECOMP_PLAY=1 in the environment: a race is driven as well
+	//    (4000 frames) - the module is the same but for the blocks as the run cut them, and the recompiler's report says
+	//    whether anything ran where the search found no code.
 	if (ui.say) ui.say("Recompiling the game from your ROMs\nreading the program");
 	{
-		const std::vector<std::string> extra = {"DEFAULT_NV=1", "NORASTER=1", "AUTOPILOT=1", "STEADY=" + std::to_string(steady),
+		const char *play_env = std::getenv("CRUISN_RECOMP_PLAY");
+		const bool play = play_env && play_env[0] == '1';
+		std::vector<std::string> extra = {"DEFAULT_NV=1", "NORASTER=1", "STEADY=" + std::to_string(steady),
 		                                        "RECOMP_OUT=" + work + "\\p", "RECOMP_NAME=" + version,
 		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
-		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + " --frames 4000 --autoplay", work, environment(extra), work + "\\recompile.log");
+		if (play) extra.push_back("AUTOPILOT=1");
+		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + (play ? " --frames 4000 --autoplay" : " --frames 1200"), work, environment(extra), work + "\\recompile.log");
 		if (!h) return fail("the recompiler could not be started");
 		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");
 	}

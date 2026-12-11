@@ -1,0 +1,95 @@
+# MidV Recomp: state and what is open
+
+Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
+RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
+
+## State (11 December 2026)
+
+- Three games (Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5, Off Road Challenge 1.63), recompiled modules, launcher,
+  OpenGL / Vulkan / software renderer, presets "Original" and "Modern".
+- **Static only**: a game program runs its version's module and nothing else. Without the module it does not start;
+  `--translator 1` and `--interpret-missing 1` are gone. The module check in `recomp.log` says 0 for every draw
+  distance of the launcher (it said 28 / 31 with "Modern"). RECOMPILATION.md, "Static only, and a module for every
+  draw distance". The translator and the interpreters are the headless tool's (recompiler, tests).
+- **No option for more than the games' own pictures** (11 December 2026, late; the user: "alle optionen im bezug auf
+  60hz erstmal raus. auch nicht nur ausgrauen sondern komplett raus"). "Pictures in between" and "Full frame rate in
+  races" are out of the launcher, the ini (not written, not read) and the presets; `kInterpolateAvailable = false`.
+  The code of both stays (`vunit_interp.cpp`, `MidVUnit::native_rate`), `--interpolate 1` and `--native-rate 1` on a
+  game program still work for development. Why each failed: the pictures in between were never clean for the user
+  (GRAPHICS.md); the native rate changes the handling in about 30 places (PERFORMANCE.md). Display sync and
+  "Game timing" are not 60 Hz options and stay.
+- **Linked play is marked work in progress** on the launcher's Network page, and its "Online" part is greyed out
+  (`page_network`, `BeginDisabled`; the user: until they have tested it themselves). The local network part works as before.
+- **Loading picture**: the game that is loaded decides it (`Splash::show`, `OFFROAD_BACKGROUND` in every program);
+  Off Road Challenge started from the launcher's program showed Cruis'n USA's. `assets/offroad-splash.png` is the
+  picture the user sent. The resource is in all four programs; the loading window itself was not captured.
+- **The picture against MAME**: the software renderer is MAME's to the pixel in about 82,800 frames of all three
+  games (one frame of boot text differs by a palette's timing); OpenGL and Vulkan at 1x differ in 0.05 to 0.1 % of
+  the pixels after a shader fault was corrected (every polygon a row and a column short). GRAPHICS.md, "Against
+  MAME"; the test: `tools/mamecmp`.
+
+
+## Known problems
+
+- OpenGL / Vulkan at 1x: single texels of large near polygons differ from the software renderer (0.05 to 0.1 % of a
+  race picture, small differences of colour). Not looked for a cause.
+- The headless tool's Cruis'n USA shows U10 to U13 red in the power-on test (the program is patched in RAM), and
+  `MachineInputs::dsw` has "motion" on although its comment says off (12 seconds more boot without fast boot).
+- Pictures in between: what is not on its way is listed at the end of GRAPHICS.md (new objects, particles, World's
+  far ROM-list things, the HUD); whether the user still sees the faults of 30 November is open.
+- Picture faults of Cruis'n World: WORLD_STATUS.md, "Known problems". Off Road Challenge: OFFROAD_STATUS.md.
+
+- The translator's code generator and the interpreter's loop are still linked into the game programs (one source of
+  the cores for all programs); a game program cannot reach them. Taking them out of the binary needs the cores built
+  a second time without them.
+
+## Open
+
+- More pictures a second: out for now by the user's decision; do not bring an option back unasked.
+- Cruis'n World's other tracks against MAME in a race (the track must be chosen by the wheel in `record.lua`; a poke
+  loads the wrong textures).
+- The 0.05 to 0.1 % of OpenGL / Vulkan at 1x, if the graphics renderers are to be exact too.
+- This state is not committed: see below.
+
+## How four other projects get more pictures a second (read on GitHub, 11 December 2026)
+
+Read before any new work on 60 pictures a second. None of them is "uncapped" by running the game faster without
+limit; three kinds:
+
+| Project | Game logic | Extra pictures |
+| --- | --- | --- |
+| spacestate1/namco22-decompile (0.11.1) | unchanged, 59.9 Hz (the games run at 60 by themselves) | System 22: the finished picture shown again. System 23 host (`tc2/src/tc2_render.c`), above 100 a second only: the render list's entries (matrices) of frame N moved back towards N-1, paired by model / priority in list order, half a frame of delay |
+| spita90/konami-viper-recomp (0.24.7) | unchanged, 29 a second; "60 fps is not realistic" without halving every constant | the game's own flush routine run again in a sandbox with each object's matrix part of the way (`runtime/interp.c`); pairing by the command after the matrix, 98 % paired; HUD, particles, textures at the game's rate; one game frame + a vsync of delay; taken out of one game (Xtrial) whose wheels jerked |
+| mourix/VCThunder (0.5) | unchanged, 30 a second | all of the game's memory blended halfway to the tick before, the game's own draw run on it, memory put back (`src/drawreplay.c`); words matched by address; HUD, particles, water at 30; half a tick of delay; called "especially heavy" by its author |
+| meathax/gauntletdarkleg | **changed to 60 while a level is played**: the game is delta-timed and waits for `g_minFieldsPerFrame` = 2 fields; the port writes 1 and doubles the emulated CPU clock (`runtime/game_rate.h`). Menus, demos, replays, netplay stay at 30; a governor goes back to 30 when the PC is too slow | above 60 and at 30: the scene graph read from the game's RAM, objects paired by node address, matrices blended, particles computed again from their age, HUD from the newer frame, one logic frame of delay (`runtime/scene/scene_interp.cpp`) |
+
+What it means here:
+
+- Only Gauntlet has native 60, and only because its game is delta-timed with one word that sets the rate. Cruis'n
+  USA is built the same way: `FRAMRATE` (CUSA.ASM `MWAIT0`) is the minimum of vblanks per frame, and movement is
+  scaled by `NFRAMES`. That is the withdrawn `smooth_frames` (PERFORMANCE.md, "Smooth frames"): it ran, and what broke
+  was the process dispatcher (`NEXTPRC`, MPROC.ASM) counting every `SLEEP n` per game frame - countdown, texts and
+  attract sequences twice as fast. Gauntlet names the same class of fault ("118 functions count fields") and solves
+  it by keeping 60 to the levels and by its clock words. The open question for native 57.9 here is therefore
+  narrow: make `SLEEP` and the other per-frame counters count vblanks, in the race only. World and Off Road Challenge:
+  whether their loops have such a word is not looked up.
+- Every interpolating project accepts what we tried to remove: HUD, particles and animated textures at the game's
+  rate, unpaired objects not moved, a delay of half a frame to a frame, and a few per cent of objects not paired. Our
+  `tween` is Viper's and VCThunder's method (the game's own draw routine run again); it is not behind them in kind.
+
+## To continue
+
+- The newest sources are in the worktree `F:\cruisin-usa-pc\.claude\worktrees\disable-60hz-issues-f3f288`
+  (branch `claude/disable-60hz-issues-f3f288`): commit `ed3870f` plus everything since 26 November 2026, uncommitted.
+  It was copied on 11 December 2026 from the worktree `reverent-hamilton-5d3b48`, which is one day's work behind now.
+  The main folder is on an October branch. A fresh worktree starts from an old commit: copy from the newest one.
+- Build: `cmake -S pc -B pc/build -DCRUISN_ROMS=D:/Mame/roms -DCRUISN_MODULES="4.5;world-2.4;world-2.5;offroad-1.63"`
+  (Zig 0.17.1 in `pc/third_party/zig`), then `cmake --build pc/build --config Release` (15 minutes the first time;
+  a change to `midvunit.h`, the CPU cores or the headless tool makes the four modules again, 10 minutes). The package
+  goes to `CRUISN_RELEASE_DIR`. A game program started from `pc/build/bin/Release` takes the modules of
+  `pc/build/modules`; copied anywhere else it needs a `modules` folder beside it.
+- Tests: `tools/ident/identity.sh` (translated code against the interpreters), `tools/ident/coverage.sh` (modules),
+  `tools/mamecmp/compare.sh` (the picture against MAME's). A game program for a test gets its own ini (`--ini`:
+  window, `[audio] volume = 0`, `[ffb] enabled = false`, `[game] rom_folder`).
+- Shaders: after a change to `src/video/shader_src.h` run `python pc/tools/compile_shaders.py` (glslang in
+  `F:\_ref\glslang_dl\bin`) so that Vulkan gets it too.

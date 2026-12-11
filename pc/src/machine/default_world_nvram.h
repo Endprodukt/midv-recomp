@@ -91,6 +91,7 @@ inline void fill_world_default_nvram(std::vector<uint32_t> &nv, const std::strin
 	else if (version == "world-1.9") patch(kWorldNvram19Patches);
 	else if (version == "world-1.7") patch(kWorldNvram17Patches);
 	else if (version == "world-1.3") patch(kWorldNvram13Patches);
+	nv[26 * 4 + 3] = 1;   // free play (cell 26) on by default, as in the other games: a PC has no coin slot
 	// Newly initialized World CMOS sums complete values 0..46, including the revision.
 	// The original 2.4 calibration capture carried a stale checksum.
 	uint32_t sum = 0;

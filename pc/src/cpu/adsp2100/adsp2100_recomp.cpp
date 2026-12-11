@@ -16,6 +16,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 AdspRecompSet *&set_head() { static AdspRecompSet *head = nullptr; return head; }
@@ -80,13 +81,18 @@ bool adsp21xx_device::RecompKey::operator<(const RecompKey &o) const
 void (*adsp21xx_device::recomp_find(const JitBlock &blk))(adsp21xx_device *)
 {
 	if (!set_head()) return nullptr;
+	// The ends of DO UNTIL loops: the same ones, or more of them. The recompiler knows every DO UNTIL of the program, the
+	// running game only the ones it has come to; a test at an address no loop on the stack ends at does nothing.
 	const auto range = recomp_index().equal_range(blk.pc);
+	const AdspRecompBlock *more = nullptr;
 	for (auto it = range.first; it != range.second; ++it)
 	{
 		const AdspRecompBlock *b = it->second;
-		if (b->count == blk.count && b->loopmask == blk.loopmask && std::memcmp(b->words, blk.words, size_t(blk.count) * sizeof(uint32_t)) == 0) return b->fn;
+		if (b->count != blk.count || (blk.loopmask & ~b->loopmask) != 0 || std::memcmp(b->words, blk.words, size_t(blk.count) * sizeof(uint32_t)) != 0) continue;
+		if (b->loopmask == blk.loopmask) return b->fn;
+		more = b;
 	}
-	return nullptr;
+	return more ? more->fn : nullptr;
 }
 
 // A run of a recompiled block's instructions for the block formed at blk.pc: the block that has this address in it, with
@@ -100,7 +106,7 @@ const AdspRecompBlock *adsp21xx_device::recomp_find_part(const JitBlock &blk, in
 		const AdspRecompBlock *b = it->second.first;
 		const int k = it->second.second, m = std::min(int(blk.count), int(b->count) - k);
 		const uint32_t ends = m >= 32 ? ~0u : (1u << m) - 1;
-		if ((((b->loopmask >> k) ^ blk.loopmask) & ends) != 0) continue;
+		if ((blk.loopmask & ~(b->loopmask >> k) & ends) != 0) continue;   // (the same ends of loops, or more: see recomp_find)
 		if (std::memcmp(b->words + k, blk.words, size_t(m) * sizeof(uint32_t)) != 0) continue;
 		from = k; to = k + m;
 		return b;
@@ -304,6 +310,156 @@ std::string adsp21xx_device::recomp_layout_text()
 uint32_t adsp21xx_device::recomp_layout()
 {
 	return hash32(recomp_layout_text() + std::to_string(sizeof(adsp21xx_device)));
+}
+
+// The code the run did not reach. The translator makes a block of the sound program when it is first run, so the
+// recompiler had only what its run played: the sounds of one race. Every other sound's code was translated when it was
+// first heard (30 to 140 blocks in a longer game). From every block that ran and is still in memory as it ran, the jumps,
+// the calls and the word after it are followed and made into blocks, and so on from those. A DO UNTIL found on the way
+// names a loop's end, which the blocks made before do not test for: then everything is made once more.
+// This is done at the end of the run and every 256 time slices during it: the program memory does not stay as it is (the
+// loader runs again when the game resets the sound board, another way than at power-on, and is written over).
+// A block made here is the one the run loop would make at that address, and is entered in its table.
+// Routines that are reached through a register only (a sound command's, 2E2 to 312 in Cruis'n USA) are not found by
+// following. At the end of the run the program's code is found in its memory, not from what ran (see below): in every
+// stretch of 64 words that is code, the word after each instruction that ends a block begins one too, and its jump's or
+// call's target, and what is left gets blocks of its own.
+void adsp21xx_device::recomp_follow(bool report)
+{
+	if (!m_jit_mem) return;
+	std::vector<RecompKey> ran(m_recomp_kept.begin(), m_recomp_kept.end());
+	for (size_t i = 1; i < m_jit_blocks.size(); i++)
+	{
+		const JitBlock &b = m_jit_blocks[i];
+		if (b.count == 0) continue;
+		RecompKey k{};
+		k.pc = b.pc; k.count = b.count; k.loopmask = b.loopmask;
+		std::memcpy(k.words, b.words, sizeof(k.words));
+		ran.push_back(k);
+	}
+	size_t made = 0, seeds = 0, filled = 0, ran_outside = 0;
+	constexpr uint32_t kStretch = 64;
+	std::vector<uint8_t> code(0x4000 / kStretch, 0);
+	auto pm = [&](uint32_t a) -> const uint32_t * { const uint32_t *page = m_bus->ppage[a >> PAGE_SHIFT]; return page ? page + (a & (PAGE_WORDS - 1)) : nullptr; };
+	// a jump or a call with its address (also the one on the flag input)
+	auto target = [](uint32_t op, uint32_t &t) {
+		const uint32_t top = (op >> 16) & 0xff;
+		if (top == 0x03) { t = ((op >> 4) & 0x0fff) | ((op << 10) & 0x3000); return true; }
+		if (top >= 0x18 && top <= 0x1f) { t = (op >> 4) & 0x3fff; return true; }
+		return false;
+	};
+	if (report)
+	{
+		// At the end of the run: where the program has code, found in its memory alone (as the main program's is,
+		// tms320c3x_device::recomp_follow). A stretch of 64 words is code when it has a return (RTS, RTI: 0A000Fh,
+		// 0A001Fh - the program memory also holds data, and one word in thirty of it reads as a jump, but none as these),
+		// when it holds an interrupt vector, or when a jump or a call in a stretch with a return leads to it; and so is
+		// what lies between two of them less than 512 words apart (the tables of calls a sound command jumps into through
+		// a register have no return of their own).
+		std::vector<uint8_t> has_return(code.size(), 0);
+		for (uint32_t a = 0; a < 0x4000; a++) if (const uint32_t *w = pm(a)) if (*w == 0x0a000fu || *w == 0x0a001fu) code[a / kStretch] = has_return[a / kStretch] = 1;
+		for (uint32_t v = 0; v < 0x20; v += 4) code[v / kStretch] = 1;
+		for (bool more = true; more;)
+		{
+			more = false;
+			for (uint32_t a = 0; a < 0x4000; a++)
+			{
+				const uint32_t *w = pm(a);
+				uint32_t t;
+				if (w && has_return[a / kStretch] && target(*w, t) && !code[t / kStretch]) { code[t / kStretch] = 1; more = true; }
+			}
+		}
+		constexpr size_t kGap = 8;
+		for (size_t a = 0, last = ~size_t(0); a < code.size(); a++)
+		{
+			if (code[a] != 1) continue;
+			if (last != ~size_t(0) && a - last - 1 < kGap) for (size_t g = last + 1; g < a; g++) code[g] = 2;
+			last = a;
+		}
+	}
+	for (bool again = true; again;)
+	{
+		std::vector<uint8_t> seen(0x4000, 0), covered(0x4000, 0);
+		std::vector<uint32_t> work;
+		auto add = [&](uint32_t a) { a &= 0x3fff; if (!seen[a]) { seen[a] = 1; work.push_back(a); } };
+		seeds = ran_outside = 0;
+		for (const RecompKey &k : ran)
+		{
+			const uint32_t *page = m_bus->ppage[k.pc >> PAGE_SHIFT];
+			if (!page || (k.pc & (PAGE_WORDS - 1)) + k.count > PAGE_WORDS) continue;
+			if (std::memcmp(page + (k.pc & (PAGE_WORDS - 1)), k.words, k.count * sizeof(uint32_t)) != 0) continue;   // (the boot loader's, written over since)
+			if (!seen[k.pc & 0x3fff]) { seeds++; if (report && !code[(k.pc & 0x3fff) / kStretch]) ran_outside++; }
+			add(k.pc);
+		}
+		if (report)
+			for (uint32_t a = 0; a < 0x4000; a++)
+			{
+				const uint32_t *w = pm(a);
+				if (!code[a / kStretch] || !w) continue;
+				if (a < 0x20 && (a & 3) == 0) add(a);   // (the interrupt vectors)
+				const uint32_t op = *w, top = (op >> 16) & 0xff;
+				uint32_t t;
+				if (!(top == 0x03 || top == 0x0a || top == 0x0b || (top >= 0x18 && top <= 0x1f) || (top == 0x02 && BIT(op, 15)))) continue;
+				add(a + 1);
+				if (target(op, t)) add(t);
+			}
+		const auto ends = std::count(m_jit_loopend.begin(), m_jit_loopend.end(), uint8_t(1));
+		made = filled = 0;
+		auto drain = [&]() {
+			while (!work.empty())
+			{
+				const uint32_t a = work.back();
+				work.pop_back();
+				uint32_t bi = m_jit_index[0][a];
+				if (bi != 0 && bi != kJitNone && std::memcmp(m_jit_blocks[bi].source, m_jit_blocks[bi].words, size_t(m_jit_blocks[bi].count) * sizeof(uint32_t)) != 0) bi = 0;
+				if (bi == 0)
+				{
+					bi = jit_compile(a, false);
+					if (bi != kJitNone) m_jit_index[0][a] = bi;
+					made++;
+				}
+				if (bi == kJitNone) continue;
+				const JitBlock b = m_jit_blocks[bi];
+				for (uint32_t k = 0; k < uint32_t(b.count); k++) covered[(uint32_t(b.pc) + k) & 0x3fff] = 1;
+				// where it goes on: a jump or a call with its address (also the one on the flag input), and the word after it
+				// unless it leaves for good (the unconditional jump, return and jump through a register)
+				const uint32_t op = b.words[b.count - 1], top = (op >> 16) & 0xff;
+				bool falls_through = true;
+				uint32_t t;
+				if (target(op, t)) add(t);
+				if (top >= 0x18 && top <= 0x1f) falls_through = top >= 0x1c || (op & 15) != 15;
+				else if (top == 0x0a) falls_through = (op & 15) != 15;
+				else if (top == 0x0b) falls_through = (op & 0x10) != 0;
+				if (falls_through) add(uint32_t(b.pc) + b.count);
+			}
+		};
+		drain();
+		// ...and every word of a code stretch can be entered: a block is made where none has it (a routine reached
+		// through a register that follows data, not an instruction that ends a block)
+		if (report)
+			for (uint32_t a = 0; a < 0x4000; a++)
+			{
+				if (!code[a / kStretch] || covered[a] || !pm(a)) continue;
+				const size_t before = made;
+				add(a);
+				drain();
+				filled += made - before;
+			}
+		again = std::count(m_jit_loopend.begin(), m_jit_loopend.end(), uint8_t(1)) != ends;
+	}
+	if (report)
+	{
+		std::fprintf(stderr, "recompiler: sound program: code found in memory at");
+		for (size_t a = 0; a < code.size();)
+		{
+			if (!code[a]) { a++; continue; }
+			size_t b = a;
+			while (b < code.size() && code[b]) b++;
+			std::fprintf(stderr, " %zX-%zX", a * kStretch, b * kStretch - 1);
+			a = b;
+		}
+		std::fprintf(stderr, "; %zu blocks made at the end, %zu of them where none began; of the %zu addresses that ran and are in memory, %zu lie where no code was found\n", made, filled, seeds, ran_outside);
+	}
 }
 
 bool adsp21xx_device::recomp_write(const char *path, const char *name, int parts) const

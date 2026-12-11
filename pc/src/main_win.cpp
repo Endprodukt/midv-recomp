@@ -13,11 +13,13 @@
 #include <string>
 #include <vector>
 
+#include "net/room.h"
 #include "../third_party/miniz/miniz.h"
 #include "config/settings.h"
 #include "input/controls.h"
 #include "input/devices.h"
 #include "launcher/launcher.h"
+#include <atomic>
 #include <thread>
 
 #include "perf.h"
@@ -47,6 +49,10 @@ namespace {
 bool g_keys[256];
 bool g_pressed[256];           // edge-triggered key presses
 bool g_quit = false;
+std::thread g_room_thread;             // (linked play, a host: the router's port and the lobby, beside the game)
+std::atomic<bool> g_room_stop{false};
+// (however the program ends, the thread is told to finish - it takes the room off the lobby and closes the router's port)
+struct RoomEnd { ~RoomEnd() { g_room_stop = true; if (g_room_thread.joinable()) g_room_thread.join(); } } g_room_end;
 bool g_toggle_fs = false;
 bool g_hide_mouse = true;      // no pointer over the game's picture
 bool g_menu_esc = false;       // Esc while the options menu is open: closes it
@@ -165,15 +171,33 @@ struct CpuPresenter
 	}
 };
 
+// Supersampling: with an internal resolution above 1x (at 1x the arcade's own pixels are wanted) the picture is rendered
+// finer than asked for, up to twice the window's resolution and at most twice the setting, and averaged down when it is
+// shown (the present pass of the backends): every edge and every texture is smoothed, not only what a post filter finds.
+int g_view_h = 0;   // the window's client height, once known
+int render_scale(const VideoSettings &v, int wide_margin)
+{
+	int sc = v.internal_scale;
+	if (v.supersampling > 1 && sc > 1 && g_view_h > 0)
+	{
+		const int twice_the_window = (2 * g_view_h + 399) / 400;
+		sc = std::clamp(twice_the_window, sc, std::min(16, sc * v.supersampling));
+		while (sc > v.internal_scale && (512 + 2 * wide_margin) * sc > 16384) sc--;   // (a page is one texture)
+	}
+	return sc;
+}
+
 VideoOptions make_video_options(const VideoSettings &v)
 {
 	VideoOptions o;
-	o.scale = v.internal_scale;
+	o.scale = render_scale(v, wide_margin_for(v));
+	o.look = v.look;
+	o.look_strength = float(v.look_strength) / 100.0f;
 	o.vsync = v.vsync;
 	o.filter_textures = v.texture_filter;
 	o.smooth_output = v.smooth_output;
 	o.frame_ahead_limit = v.frame_ahead_limit;
-	o.aa = v.aa;
+	o.interpolate = v.interpolate;
 	o.wide_margin = wide_margin_for(v);
 	o.integer_scale = v.integer_scale;
 	o.keep_aspect = v.aspect != AspectMode::Stretch;
@@ -298,13 +322,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (!arg_value(a, "--version").empty()) (selected == kGameOffroad ? S.version_offroad : selected == kGameWorld ? S.version_world : S.version_usa) = S.version;
 	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
+	// (tests) --preset original | modern: the launcher's presets, before the switches that follow on the command line
+	if (std::string v = arg_value(a, "--preset"); !v.empty()) S.apply_preset(v == "modern" ? Settings::kPresetModern : Settings::kPresetOriginal);
 	if (std::string v = arg_value(a, "--backend"); !v.empty())
 		S.video.renderer = (v == "vk" || v == "vulkan") ? Renderer::Vulkan : (v == "cpu" ? Renderer::Cpu : Renderer::OpenGL);
 	if (std::string v = arg_value(a, "--shadows"); !v.empty())
 		S.video.shadows = v == "off" ? ShadowMode::Off : v == "original" ? ShadowMode::Original : ShadowMode::Modern;
 	if (std::string v = arg_value(a, "--frame-unlock"); !v.empty()) S.smooth_frames = v != "0";   // experimental, breaks the game's timing
-	if (std::string v = arg_value(a, "--draw-distance"); !v.empty()) S.video.draw_distance = std::clamp(std::atoi(v.c_str()), 10, 400);
-	if (std::string v = arg_value(a, "--aa"); !v.empty()) S.video.aa = std::clamp(std::atoi(v.c_str()), 0, 3);
+	if (std::string v = arg_value(a, "--native-rate"); !v.empty()) S.native_rate = v != "0";   // (a try, 11 December 2026: MidVUnit::native_rate)
+	if (std::string v = arg_value(a, "--draw-distance"); !v.empty()) S.video.draw_distance = std::clamp(std::atoi(v.c_str()), 10, kMaxDrawDistanceSetting);
 	if (std::string v = arg_value(a, "--aspect"); !v.empty()) S.video.aspect = v == "16:9" ? AspectMode::Wide169 : v == "21:9" ? AspectMode::Wide219 : AspectMode::Native43;
 	if (std::string v = arg_value(a, "--hud"); !v.empty()) S.video.hud = v == "edges" ? HudPlacement::Edges : v == "25" ? HudPlacement::Quarter25 : v == "50" ? HudPlacement::Half50 : v == "75" ? HudPlacement::Quarter75 : HudPlacement::Centre;
 	if (a.find("--export-textures") != std::string::npos) S.video.export_textures = true;
@@ -327,9 +353,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	{
 		// The very first start (no configuration yet): create the configuration and the save file next to the program, so that
 		// both exist and point there, and ask for the one thing that cannot be shipped: the game's ROM set.
-		if (S.rom.empty() && !world_requested)
-			for (const char *guess : {"crusnusa.zip", "roms/crusnusa.zip", "roms\\crusnusa.zip"})
-				if (GetFileAttributesA(exe_relative(guess).c_str()) != INVALID_FILE_ATTRIBUTES) { S.rom = S.rom_usa = guess; break; }
+		// (a set lying beside the programs instead of in the ROM folder is found too: then that is the folder)
+		if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES &&
+		    GetFileAttributesA(exe_relative(Settings::rom_zip_name(game_of_version(S.version))).c_str()) != INVALID_FILE_ATTRIBUTES)
+		{
+			S.rom_folder = ".";
+			S.resolve_roms();
+			S.rom = game_of_version(S.version) == kGameOffroad ? S.rom_offroad : game_of_version(S.version) == kGameWorld ? S.rom_world : S.rom_usa;
+		}
 		if (first_start)
 		{
 			S.save(ini);
@@ -338,15 +369,22 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (!rom_ok && !want_launcher)
 		{
 			const int need = game_of_version(S.version);
-			const int r = MessageBoxA(nullptr,
-			    need == kGameOffroad ? "Off Road Challenge needs the offroadc.zip ROM set. Select it now, or configure it in the launcher." :
-			    need == kGameWorld ? "Cruis'n World needs the crusnwld.zip ROM set. Select it now, or configure it in the launcher."
-			                       : "Cruis'n USA needs the crusnusa.zip ROM set. Select it now, or configure it in the launcher.",
+			const std::string zip = Settings::rom_zip_name(need);
+			const std::string text = std::string(need == kGameOffroad ? "Off Road Challenge" : need == kGameWorld ? "Cruis'n World" : "Cruis'n USA") + " needs the " + zip +
+			    " ROM set, and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
+			    "(crusnusa.zip, crusnwld.zip, offroadc.zip). The folder can also be set in the launcher.";
+			const int r = MessageBoxA(nullptr, text.c_str(),
 			    need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
 			    MB_OKCANCEL | MB_ICONINFORMATION);
-			std::string pth;
-			if (r == IDOK && browse_rom(nullptr, pth)) { S.rom = pth; (need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa) = pth; S.save(ini); }
-			else want_launcher = true;
+			std::string pth = exe_relative(S.rom_folder);
+			if (r == IDOK && browse_folder(nullptr, pth, ("Choose the folder with " + zip).c_str()))
+			{
+				S.rom_folder = pth;
+				S.resolve_roms();
+				S.rom = need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa;
+				S.save(ini);
+			}
+			if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES) want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
 		if (first_start)
@@ -387,7 +425,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	const bool world = S.version.rfind("world-", 0) == 0;
 	const bool offroad = game_of_version(S.version) == kGameOffroad;
 	S.dsw = offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;
-	S.rubberband = offroad ? 100 : world ? S.rubberband_world : S.rubberband_usa;
+	S.ffb.game = game_of_version(S.version);
+	S.rubberband = offroad ? S.rubberband_offroad : world ? S.rubberband_world : S.rubberband_usa;
 	if (arg_value(a, "--nvram").empty()) S.nvram = default_nvram_for_version(S.version);
 	const char *const game_name = offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA";
 	const bool game_steady_cadence = !world && !offroad && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
@@ -404,29 +443,178 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		return 1;
 	}
 	m.rom_patches.draw_distance_pct = S.video.draw_distance;
+	if (arg_value(a, "--native") == "0") { m.native_routines = false; m.reset(); }   // (the program's own routines instead of the hand-written ones, c3x_native.ipp)
 	m.rom_patches.rubberband_pct = S.rubberband;
 	m.rom_patches.smooth_frames = S.smooth_frames;
 	m.rom_patches.cruise_leg_rate = game_steady_cadence && arg_value(a, "--steady") != "0";   // (steady_cadence = false: the machine as it is)
 	m.cpu_overclock = S.smooth_frames ? 2 : 1;   // a frame per vblank needs the frame's work done within one vblank
 	m.dcs_thread = S.dsp_thread;
-	// Both processors' programs run as code made from the user's ROMs: recompiled into this program when it was built with
-	// them (tools/recomp: the blocks register themselves), and translated to x86 code when they are loaded for everything
-	// else (tms320c3x_jit.cpp, adsp2100_jit.hxx). The interpreters are the reference of the headless test tool; this
-	// program does not offer them.
+	// Both processors' programs run recompiled: from the module of this version (tools/recomp), and from nothing else -
+	// this program neither translates code while it runs nor interprets it (11 December 2026; see where the module is
+	// loaded). The translator and the interpreters are the headless tool's: the recompiler's means and the tests'
+	// reference. (jit_enabled is the cores' block run loop, which the recompiled blocks run in.)
 	m.cpu_debug().jit_enabled = true;
 	m.blit_ns_per_pixel = world ? double(S.world_draw_ns) : 0.0;
 	m.rom_patches.world_garage_timeout = S.world_draw_ns == 0;   // (with the board's drawing time the original counter is right)
 	// The schedule: Cruis'n USA 4.4 / 4.5 (whose program the original source names) and Cruis'n World run on the native
 	// schedule (no time slices: from vblank to the game's next wait, MidVUnit::run_to_hold); the other USA revisions on the
 	// steady cadence; steady_cadence = false is the machine as it is, with its slowdowns.
-	const int game_schedule = !S.steady_cadence ? 0 : offroad ? (m.native_schedule_ready() ? 3 : 0) : world || m.usa_label("MWAIT0") ? 3 : 1;
+	// (Not together with the pictures in between: those need the game's own two refreshes a picture.)
+	const bool interpolate_arg = arg_value(a, "--interpolate").empty() ? S.video.interpolate : arg_value(a, "--interpolate") != "0";
+	const bool usa_native_rate = S.native_rate && !interpolate_arg && !world && !offroad && S.network.mode == 0 && m.usa_label("MWAIT0");
+	const int game_schedule = usa_native_rate ? 3 : !S.steady_cadence ? 0 : offroad ? (m.native_schedule_ready() ? 3 : 0) : world || m.usa_label("MWAIT0") ? 3 : 1;
 	m.steady_cadence = game_schedule;
+	// A game frame per refresh in a race (settings.h): Cruis'n USA 4.5 on the native schedule, and not with linked
+	// cabinets (they exchange their cars once a frame).
+	m.native_rate = usa_native_rate;
+	// The link to other cabinets (machine/vunit_comm.h): this game hosts a room or joins one, and its DIP switches say
+	// that it is linked and which cabinet it is. --link host|join, --link-address, --link-port, --link-cabinet,
+	// --link-cabinets, --link-framesync 1 for testing.
+	{
+		Settings::Network &n = S.network;
+		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }   // (from the launcher's waiting room)
+		if (std::string v = arg_value(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
+		if (std::string v = arg_value(a, "--link-address"); !v.empty()) n.address = v;
+		if (std::string v = arg_value(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
+		if (std::string v = arg_value(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
+		if (std::string v = arg_value(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 4);
+		if (std::string v = arg_value(a, "--link-framesync"); !v.empty()) n.framesync = v != "0";
+		if (n.mode)
+		{
+			std::string err;
+			m.link.framesync = n.framesync && !offroad;
+			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
+			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
+			{
+				// A further cabinet of a local link: the first cabinet is looked for in the network, for this game, for up
+				// to twenty seconds (it may still be starting). Without one this game runs by itself.
+				const char *const game_id = offroad ? "offroad" : world ? "world" : "usa";
+				std::string found;
+				const DWORD until = GetTickCount() + 20000;
+				while (found.empty() && GetTickCount() < until && !g_quit)
+				{
+					for (const room::Found &r : room::lan_find(n.port, 700)) if (r.game == game_id && found.empty()) found = r.address;
+					MSG msg;
+					while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+				}
+				if (found.empty())
+				{
+					if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s link: no first cabinet found in the network - this game runs by itself\n", S.version.c_str()); std::fclose(f); }
+					room::log("local network: no master's game of %s answered on UDP port %d within 20 seconds - this game runs by itself", game_id, n.port);
+					n.mode = 0;
+				}
+				else { n.address = found; room::log("local network: the master's game of %s is at %s", game_id, found.c_str()); }
+			}
+			if (n.mode == 0) {}
+			else			if (m.link.start(n.mode == 1, n.address, n.port, err))
+			{
+				// A guest gets its cabinet number and the room's size from the host, before the game starts (the games read
+				// their DIP switches at the start): waited for here for up to fifteen seconds, the window answering
+				// meanwhile. Without the host's word - the room not open yet - the numbers of the settings are used.
+				int cabinet = n.mode == 1 ? 1 : n.cabinet, cabinets = world || offroad ? n.cabinets : 2;
+				if (n.mode == 2)
+				{
+					const DWORD until = GetTickCount() + 15000;
+					while (!m.link.assigned_cabinet() && GetTickCount() < until && !g_quit)
+					{
+						m.link.poll();
+						MSG msg;
+						while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+						Sleep(30);
+					}
+					// (a room of the launcher: the host gives the number. A cabinet of a local network keeps the number set
+					// for it - the cabinets stand where they stand - and takes only the room's size from the master.)
+					if (m.link.assigned_cabinet())
+					{
+						if (n.room_mode) cabinet = m.link.assigned_cabinet();
+						cabinets = world || offroad ? m.link.assigned_cabinets() : 2;
+					}
+					else room::log("link: the host's game at %s:%d has not answered within 15 seconds - this game starts anyway and keeps trying", n.address.c_str(), n.port);
+				}
+				room::log("link: %s starts as cabinet %d of %d (%s); settings: steady_cadence %d, display_sync %d, vsync %d, draw distance %d, rubber band %d",
+				          S.version.c_str(), cabinet, cabinets, cabinet == 1 ? "master" : "slave", int(S.steady_cadence), int(S.video.display_sync), int(S.video.vsync), int(S.video.draw_distance), int(S.rubberband));
+				S.dsw = m.link_dsw(S.dsw, cabinet, cabinets);
+				m.link.reset();
+				if (n.mode == 1)
+				{
+					// The room is made known: to the question that looks on the local network, to the router (the port
+					// opened: UPnP), and to the lobby if one is set. The router and the lobby take seconds, so that runs
+					// beside the game; the result goes to recomp.log.
+					room::Found me;
+					me.game = offroad ? "offroad" : world ? "world" : "usa";
+					me.port = n.port; me.cabinets = world || offroad ? n.cabinets : 2; me.players = 1; me.name = n.name;
+					m.link.lan_question = room::kLanQuestion;
+					m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+					// (the router's port only for a room players elsewhere join: a local network's master is not opened to the internet)
+					const bool upnp = n.upnp && (n.room_mode != 0 || !arg_value(a, "--link").empty());
+					const std::string lobby = n.lobby, log = exe_relative("recomp.log"), ver = S.version;
+					g_room_thread = std::thread([me, upnp, lobby, log, ver]() {
+						std::string ext, err2, line = ver + " room: port " + std::to_string(me.port);
+						if (upnp)
+						{
+							if (room::upnp_open(me.port, ext, err2)) line += ", opened on the router" + (ext.empty() ? std::string() : " (" + ext + ", invite code " + room::invite_encode(ext, me.port) + ")");
+							else line += ", not opened on the router: " + err2;
+						}
+						const std::string lan = room::local_ip();
+						if (!lan.empty()) line += "; on the local network " + lan + " (invite code " + room::invite_encode(lan, me.port) + ")";
+						if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s\n", line.c_str()); std::fclose(f); }
+						room::log("%s", line.c_str());
+						// (the lobby keeps a room for twelve minutes: said again every five while the game runs)
+						for (int tick = 0; !lobby.empty() && !g_room_stop; tick++)
+						{
+							if (tick % 300 == 0)
+							{
+								std::string e;
+								if (!room::lobby_announce(lobby, me, e) && tick == 0)
+									if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s room: not listed in the lobby: %s\n", ver.c_str(), e.c_str()); std::fclose(f); }
+							}
+							Sleep(1000);
+						}
+						if (!lobby.empty()) { std::string e; room::lobby_remove(lobby, me, e); }
+						if (upnp) room::upnp_close(me.port);
+					});
+				}
+			}
+			else MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
+		}
+	}
 	int steady_forced = -1;   // --steady n: kept while the menu applies the settings
 	if (std::string v = arg_value(a, "--steady"); !v.empty()) m.steady_cadence = steady_forced = std::clamp(std::atoi(v.c_str()), 0, 3);   // (3: the native schedule, see MidVUnit::run_to_hold)
 	if (std::string v = arg_value(a, "--dcs-thread"); !v.empty()) m.dcs_thread = std::atoi(v.c_str());   // -1 auto, 0 off, 1 on
 	m.rom_patches.wide_margin = S.video.renderer == Renderer::Cpu ? 0 : wide_margin_for(runtime_video());
 	m.rom_patches.no_lod = S.video.no_lod;
 	m.car_depth = S.video.car_depth || a.find("--car-depth") != std::string::npos;
+	m.subpixel = S.video.subpixel && S.video.renderer != Renderer::Cpu && arg_value(a, "--subpixel") != "0";
+	m.scene_depth = S.video.scene_depth && S.video.renderer != Renderer::Cpu && arg_value(a, "--scene-depth") != "0";
+	m.perspective = S.video.perspective && arg_value(a, "--perspective") != "0";
+	// pictures in between (vunit_interp.cpp); --interpolate 0 | 1, and for tests --interp-t <0..1>: where between the two pictures
+	if (std::string v = arg_value(a, "--interpolate"); !v.empty()) S.video.interpolate = v != "0";
+	if (std::string v = arg_value(a, "--interp-t"); !v.empty()) m.interp_test_t = float(std::atof(v.c_str()));
+	if (std::string v = arg_value(a, "--interp-log"); !v.empty()) m.interp_log_from = std::strtoull(v.c_str(), nullptr, 10);
+	if (arg_value(a, "--interp-new") == "1") m.interp_log_new = true;
+	if (arg_value(a, "--interp-order") == "1") m.interp_log_order = true;
+	if (arg_value(a, "--subpixel-log") == "1") m.subpixel_log = true;
+	if (arg_value(a, "--interp-fill") == "0") m.interp_fill = false;
+	if (arg_value(a, "--interp3d") == "0") m.interp3d = false;
+	if (arg_value(a, "--interp3d-log") == "1") m.interp3d_log = true;
+	if (arg_value(a, "--tween") == "0") m.tween = false;
+	if (arg_value(a, "--tween-thread") == "0") m.tween_thread = false;
+	if (arg_value(a, "--tween-log") == "1") m.tween_log = true;
+	if (std::string v = arg_value(a, "--tween-test"); !v.empty()) m.tween_test = std::atoi(v.c_str());
+	m.distance_fade = S.video.distance_fade && arg_value(a, "--distance-fade") != "0";
+	m.rom_patches.depth_points = m.perspective || m.distance_fade;
+	// The fade must not cost any of the draw distance: with a distance above the original the game is made to draw 12 %
+	// beyond the setting, and that extra part is where things fade in. At the original distance the game stays as it is.
+	// At the largest setting (600 %) the extra part is what is left up to the patches' limit (650 %, rom_patches.h).
+	m.distance_fade_band = 0.0f;
+	if (m.distance_fade && S.video.draw_distance > 100)
+	{
+		const int drawn = faded_draw_distance(S.video.draw_distance);
+		m.rom_patches.draw_distance_pct = drawn;
+		m.distance_fade_band = 1.0f - float(S.video.draw_distance) / float(drawn);
+	}
+	if (std::string v = arg_value(a, "--look"); !v.empty()) S.video.look = std::atoi(v.c_str()) == 2 ? 2 : 0;
+	if (std::string v = arg_value(a, "--supersampling"); !v.empty()) S.video.supersampling = std::clamp(std::atoi(v.c_str()), 1, 2);
 	m.clean_cutouts = S.video.clean_cutouts && a.find("--no-clean-cutouts") == std::string::npos;
 	m.texture_mipmaps = S.video.texture_mipmaps;
 	if (const char *wl = std::getenv("WIDELOG")) m.wide_log_from = std::strtoull(wl, nullptr, 10);   // (testing: a line per picture from that frame on, see MidVUnit::wide_log_from)
@@ -503,6 +691,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 		RECT cr; GetClientRect(hwnd, &cr);
 		video->resize(cr.right, cr.bottom);
+		g_view_h = int(cr.bottom);
+		if (const int sc = render_scale(runtime_video(), vopt.wide_margin); sc != vopt.scale) { vopt.scale = sc; video->set_options(vopt); }
 		{
 			TexRepl::Config tc;
 			tc.dump = S.video.export_textures;
@@ -520,6 +710,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (!tlog.empty()) OutputDebugStringA(("textures: " + tlog).c_str());
 		}
 		m.attach_video_backend(video.get());
+		m.interpolate = vopt.interpolate;
 		m.set_shadow_mode(int(S.video.shadows));
 	}
 	else
@@ -541,6 +732,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// wait for the next "vblank" of a clock at that rate. For checking the pacing logic at rates this display does not have.)
 	const double fake_hz = arg_value(a, "--fake-refresh").empty() ? 0.0 : std::atof(arg_value(a, "--fake-refresh").c_str());
 	if (fake_hz > 0) S.video.vsync = false;
+	// (testing: --fake-swap <hz>: the buffer swap returns at that rate whatever rate Windows reports for the display - a
+	// display that runs faster than it says, a driver that does not wait as asked. The pacing has to notice.)
+	const double fake_swap = arg_value(a, "--fake-swap").empty() ? 0.0 : std::atof(arg_value(a, "--fake-swap").c_str());
+	if (fake_swap > 0) S.video.vsync = false;
 	double sync_speed = 1.0, display_hz = 60.0;
 	int sync_k = 0;   // 0 = off (the machine's own clock)
 	if (video && S.video.display_sync && !bench)
@@ -559,6 +754,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 	}
 
+	// The session's pace, written to recomp.log when the game ends: game frames, pictures and sound against the clock.
+	uint64_t pace_frames = 0, pace_presents = 0, pace_samples = 0;
+	double pace_t0 = 0, pace_t1 = 0, pace_rate = 0;
 	AudioOut audio;
 	bool audio_ok = S.audio.enabled && audio.start();
 	audio.set_volume(float(S.audio.volume) / 100.0f);
@@ -566,7 +764,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	auto hook_audio = [&](bool on) {
 		if (on && audio_ok)
 		{
-			m.on_audio = [&audio, &sync_speed](const int16_t *b, int n, double rate) { audio.push(b, n, rate * sync_speed); };
+			m.on_audio = [&audio, &sync_speed, &pace_samples, &pace_rate](const int16_t *b, int n, double rate) { pace_samples += uint64_t(n); pace_rate = rate; audio.push(b, n, rate * sync_speed); };
 			m.on_audio_enable = [&audio](bool e) { if (!e) audio.clear(); };
 		}
 		else { m.on_audio = nullptr; m.on_audio_enable = nullptr; }
@@ -575,6 +773,30 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	LARGE_INTEGER qf;
 	QueryPerformanceFrequency(&qf);
 	auto now_sec = [&]() { LARGE_INTEGER n; QueryPerformanceCounter(&n); return double(n.QuadPart) / double(qf.QuadPart); };
+	// the frame on display, as a PNG (--shot, and the F12 key)
+	auto save_picture = [&](const std::string &path) {
+		std::vector<uint32_t> px; int pw = 0, ph = 0;
+		bool ok = video ? video->read_display(px, pw, ph) : false;
+		int sc = video ? vopt.scale : 1, w = (m.screen_w() + 2 * (video ? vopt.wide_margin : 0)) * sc, h = m.screen_h() * sc;
+		if (!video) { pw = MidVUnit::FRAME_STRIDE; px.assign(m.frame_rgba(), m.frame_rgba() + size_t(MidVUnit::FRAME_STRIDE) * 512); ok = true; }
+		if (!ok) return false;
+		std::vector<uint8_t> rgb(size_t(w) * h * 3);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				uint32_t c = px[size_t(y) * pw + x];
+				uint8_t *d = &rgb[(size_t(y) * w + x) * 3];
+				if (video) { d[0] = uint8_t(c); d[1] = uint8_t(c >> 8); d[2] = uint8_t(c >> 16); }
+				else { d[0] = uint8_t(c >> 16); d[1] = uint8_t(c >> 8); d[2] = uint8_t(c); }
+			}
+		size_t len = 0;
+		void *png = tdefl_write_image_to_png_file_in_memory(rgb.data(), w, h, 3, &len);
+		if (!png) return false;
+		bool written = false;
+		if (FILE *fp = std::fopen(path.c_str(), "wb")) { written = std::fwrite(png, 1, len, fp) == len; std::fclose(fp); }
+		mz_free(png);
+		return written;
+	};
 	auto present = [&]() {
 		RECT cr; GetClientRect(hwnd, &cr);
 		if (video) m.present_gpu(); else cpu.present(m, cr.right, cr.bottom);
@@ -647,7 +869,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	auto boot_to_attract = [&]() {
 		if (!S.fast_boot) return;
 		Splash splash;
-		if (shot.empty()) splash.show(hwnd, "LOADING ...", world);
+		if (shot.empty()) splash.show(hwnd, "LOADING ...", world, offroad);
 		hook_audio(false);
 		m.gpu_hidden = true;   // (no picture per frame: the GPU is not fed what nobody sees)
 		const double boot_t0 = perf_now_ms();
@@ -671,14 +893,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	};
 	// The game's recompiled program (tools/recomp, recomp_build.cpp): the module that comes with the program is loaded.
 	// Where there is none and the compiler is beside the program, one is made from the ROMs behind the loading picture
-	// and kept. Without either the program translates the code as it always did. recomp.log beside the program says
-	// which of these happened.
+	// and kept. Without either the game does not start: this program has no other way to run the games' code (until
+	// 11 December 2026 it then translated it while it ran). recomp.log beside the program says which of these happened.
 	{
 		Splash splash;
 		RecompBuildStep step;
 		step.say = [&](const std::string &t) {
 			if (!shot.empty()) return;
-			if (!splash.shown()) splash.show(hwnd, t.c_str(), world); else splash.set_caption(t.c_str());
+			if (!splash.shown()) splash.show(hwnd, t.c_str(), world, offroad); else splash.set_caption(t.c_str());
 		};
 		step.idle = [&]() {
 			MSG mm;
@@ -688,7 +910,21 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		std::string dir = exe_dir(), rlog;
 		if (!dir.empty() && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
 		const bool made = recomp_ensure(dir, exe_relative(S.rom), S.version, game_schedule, step, rlog);
-		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", S.version.c_str(), made ? "recompiled" : "translated", rlog.c_str()); std::fclose(f); }
+		// The program is static and strict: no code is made while the game runs, and none is interpreted. The module is
+		// checked against the program in memory when the game has loaded it (recomp.log), and an address it has no code
+		// for ends the game with a message (recomp_stopped, below). The switches that translated ("--translator 1") or
+		// interpreted ("--interpret-missing 1") such code are gone since 11 December 2026: the headless tool has both.
+		m.cpu_debug().jit_static = m.cpu_debug().jit_strict = true;
+		if (m.dcs()) m.dcs()->cpu_debug().jit_static = m.dcs()->cpu_debug().jit_strict = true;
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", S.version.c_str(), made ? "recompiled, static" : "not started, no recompiled program", rlog.c_str()); std::fclose(f); }
+		if (!made)
+		{
+			splash.hide();
+			if (!g_quit && shot.empty() && !autoplay)
+				MessageBoxA(hwnd, ("The recompiled program of this version is missing or does not belong to this program:\n\n" + rlog +
+				                   "\n\nThe folder \"modules\" comes with the package and has to stay beside the programs. Unpack the package again.").c_str(), game_name, MB_ICONERROR);
+			return 1;
+		}
 	}
 	if (g_quit) return 0;
 	boot_to_attract();
@@ -706,7 +942,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
 		}
 	};
-	if (sync_k && fake_hz <= 0) { S.video.vsync = true; vopt = make_video_options(runtime_video()); if (video) video->set_options(vopt); }
+	if (sync_k && fake_hz <= 0 && fake_swap <= 0) { S.video.vsync = true; vopt = make_video_options(runtime_video()); if (video) video->set_options(vopt); }
 	int sync_fast = 0, sync_passes = 0;
 	double sync_emu_t = 0;     // when the last emulated frame of the display sync was started
 	double sync_last = 0, sync_done = 0;
@@ -744,7 +980,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		running_video.renderer = renderer_start;
 		VideoOptions o = make_video_options(running_video);
 		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
-		if (sync_k && fake_hz <= 0) o.vsync = true;
+		if (sync_k && fake_hz <= 0 && fake_swap <= 0) o.vsync = true;
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; if (video) video->set_options(vopt); else cpu.opt = vopt; }
 		m.set_shadow_mode(int(S.video.shadows));
 		m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
@@ -770,7 +1006,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			if (!video->read_display(pixels, stride, rows)) return bg;
 			bg.width = stride;
-			bg.height = std::min(rows, m.screen_h() * S.video.internal_scale);
+			bg.height = std::min(rows, m.screen_h() * vopt.scale);
 		}
 		else
 		{
@@ -791,6 +1027,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		return bg;
 	};
 	bool pause_held = false;
+	bool vchanged_size = false;   // the window's height has changed: the render scale may (supersampling)
 	while (!g_quit)
 	{
 		FrameRec rec;
@@ -805,6 +1042,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			WindowMode back = S.video.window_mode == WindowMode::Fullscreen ? WindowMode::Window : S.video.window_mode;
 			apply_window_mode(hwnd, S.video, fullscreen_now ? WindowMode::Fullscreen : back);
 		}
+		if (g_size_w > 0 && g_size_h > 0 && g_size_h != g_view_h) { g_view_h = g_size_h; if (video) vchanged_size = true; }
 		if (g_size_w > 0) { if (video) video->resize(g_size_w, g_size_h); g_size_w = 0; sync_clock = false; sync_fast = 0; }   // (another display, perhaps: look again whether the swap waits)
 
 		// ---- pause (the "pause" action, P by default): the machine stands still, no sound, no force.
@@ -892,19 +1130,47 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 
 		double t = now_sec() - t_start;
 
-		// hotkeys: F5/F6 internal resolution, F7 texture filter, F8 vsync, F9 output smoothing
+		// hotkeys: F5/F6 internal resolution, F7 texture filter, F8 vsync, F9 output smoothing (Pause, F10, F12: frame by frame, below)
 		bool vchanged = false;
-		if (g_pressed[VK_F3]) { S.video.aa = (S.video.aa + 1) % 4; vchanged = true; }
 		if (g_pressed[VK_F4]) { S.video.shadows = ShadowMode((int(S.video.shadows) + 1) % 3); m.set_shadow_mode(int(S.video.shadows)); vchanged = true; }
 		if (g_pressed[VK_F5]) { S.video.internal_scale = std::max(1, S.video.internal_scale - 1); vchanged = true; }
 		if (g_pressed[VK_F6]) { S.video.internal_scale = std::min(8, S.video.internal_scale + 1); vchanged = true; }
 		if (g_pressed[VK_F7]) { S.video.texture_filter = !S.video.texture_filter; vchanged = true; }
 		if (g_pressed[VK_F8]) { S.video.vsync = !S.video.vsync; vchanged = true; if (!S.video.vsync) { sync_k = 0; sync_speed = 1.0; next_frame = now_sec() - t_start; } }
 		if (g_pressed[VK_F9]) { S.video.smooth_output = !S.video.smooth_output; vchanged = true; }
-		if (vchanged)
+		if (vchanged || vchanged_size)
 		{
+			vchanged_size = false;
 			vopt = make_video_options(runtime_video());
 			if (video) video->set_options(vopt); else cpu.opt = vopt;
+		}
+
+		// Frame by frame, to find and show a fault that lasts one frame (the user, 28 November 2026: lines that flash up
+		// with the pictures in between - "wenn du mir eine Moeglichkeit gibst, Frame fuer Frame zu springen, kann ich das
+		// fotografieren"): Pause holds the game and lets it go on; F10 shows the next frame - a picture of the game or one
+		// in between - and holds; F12 writes the frame on display into screenshots\ beside the program, as it is rendered.
+		static bool frame_hold = false;
+		const bool frame_step = g_pressed[VK_F10];
+		if (g_pressed[VK_PAUSE] || (frame_step && !frame_hold))
+		{
+			frame_hold = frame_step || !frame_hold;
+			if (frame_hold) { audio.clear(); controls.ffb_update(0, nullptr); }
+		}
+		if (g_pressed[VK_F12])
+		{
+			static int shot_no = 0;
+			CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
+			std::string path;
+			do { char name[48]; std::snprintf(name, sizeof(name), "screenshots\\frame_%04d.png", ++shot_no); path = exe_relative(name); }
+			while (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES && shot_no < 9999);
+			save_picture(path);
+		}
+		if (frame_hold && !frame_step)
+		{
+			std::fill(std::begin(g_pressed), std::end(g_pressed), false);
+			present();
+			if (!video || !S.video.vsync) Sleep(10);
+			continue;
 		}
 
 		// emulation runs on its own clock (the machine's 57.9 Hz), independent of the display refresh
@@ -924,7 +1190,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		sync_passes++;
 		const bool sync_due = sync_k && (sync_emu_t <= 0 || sync_passes >= sync_k || sync_now - sync_emu_t >= (double(sync_k) - 0.5) * sync_T);
 		if (sync_due) { sync_emu_t = sync_now; sync_passes = 0; }
-		for (int guard = 0; (sync_k ? (sync_due && guard == 0) : t >= next_frame) && guard < (bench ? 1 : 3); guard++)
+		for (int guard = 0; (frame_step ? guard == 0 : sync_k ? (sync_due && guard == 0) : t >= next_frame) && guard < (bench ? 1 : 3); guard++)
 		{
 			const double pi0 = prof.on ? perf_now_ms() : 0.0;
 			bool focused = GetForegroundWindow() == hwnd;
@@ -966,7 +1232,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				// --track n (0..13): that race is chosen whatever the selection screen shows (testing)
 				static const int test_track = [&] { std::string v = arg_value(a, "--track"); return v.empty() ? -1 : std::atoi(v.c_str()); }();
 				static bool rolling = false;
-				if (test_track >= 0 && !rolling && !world)   // (USA addresses)
+				// (Off Road Challenge 1.63: the chosen track is RAM 0x1BECF, the transmission 0x1BED0 - 2 is automatic,
+				// which a test needs to get the truck moving; both written until the race is on)
+				if (offroad && m.ram_peek(0x1C0DC) != 3 && af > 40)
+				{
+					if (test_track >= 0) m.ram_poke(0x1BECF, uint32_t(test_track));
+					if (autopilot) m.ram_poke(0x1BED0, 2);
+				}
+				if (test_track >= 0 && !rolling && !world && !offroad)   // (USA addresses)
 				{
 					m.ram_poke(0xE664, uint32_t(test_track));   // CHOSEN_RACE
 					Telemetry t;
@@ -1011,12 +1284,63 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 						m.inputs.accel = uint8_t(std::fabs(d) > 700.0f ? 120 : 255);
 					}
 					else if (af > 2600 && (af / 6) % 30 == 0) m.inputs.in0 &= ~in0bit::START;
+					if (offroad && af > 2600) m.inputs.accel = 255;   // (no line to follow in this game's telemetry: straight on)
 				}
+				// --swerve n (testing): from that frame on the wheel is thrown hard to one side and back, 50 frames each, three
+				// times - the car slides and turns fast, which the pictures in between have to stand (the user's spin)
+				static const int swerve = [&] { std::string v = arg_value(a, "--swerve"); return v.empty() ? -1 : std::atoi(v.c_str()); }();
+				if (swerve >= 0 && af >= swerve && af < swerve + 300) m.inputs.wheel = uint8_t(((af - swerve) / 50) % 2 ? 250 : 6);
 			}
 			std::fill(std::begin(g_pressed), std::end(g_pressed), false);
 			const double pe0 = prof.on ? perf_now_ms() : 0.0;
 			const double cs0 = perf_now_ms();
-			m.run_frame();
+			// --replay <file> (testing, tools/mamecmp): no game runs - the video hardware is fed with the accesses MAME's
+			// program made, a frame of them per frame here, and --shot / --shot-seq save what the backend shows of it
+			// (with --no-fastboot the picture _000 of "--shot-frames n" is MAME's frame n - 1)
+			static FILE *replay = [&]() -> FILE * { const std::string v = arg_value(a, "--replay"); return v.empty() ? nullptr : std::fopen(v.c_str(), "rb"); }();
+			if (replay)
+			{
+				uint32_t rec[3]; bool end = false;
+				while (!end && std::fread(rec, 4, 3, replay) == 3)
+				{
+					if (rec[0] == 0xFFFFFFFFu) end = true;
+					else m.replay_access(rec[2] & 0xffff, (rec[2] >> 31) != 0, rec[0], rec[1]);
+				}
+				if (end) m.replay_frame_end(); else g_quit = true;
+			}
+			else m.run_frame();
+			pace_frames++; pace_t1 = now_sec(); if (pace_t0 <= 0) pace_t0 = pace_t1;
+			// A guest whose host is gone: the game ends and says so (the user, 27 November 2026). Without its master a
+			// slave's game has nobody to race, and Cruis'n USA's can lose its way when the master vanishes in a race.
+			static bool had_host = false;
+			if (S.network.mode == 2 && m.link.active() && !g_quit)
+			{
+				if (m.link.peers()) had_host = true;
+				else if (had_host)
+				{
+					room::log("link: the host is gone - this game ends (\"Host disconnected\")");
+					if (!autoplay) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+					g_quit = true;
+				}
+			}
+			if (g_quit) {}
+			else if (m.cpu_debug().recomp_stopped || (m.dcs() && m.dcs()->cpu_debug().recomp_stopped))
+			{
+				// (the static program met an address its module has no code for: nothing is interpreted, the game ends)
+				char text[400];
+				const bool main_cpu = m.cpu_debug().recomp_stopped;
+				std::snprintf(text, sizeof text, "The recompiled program has no code for address %06X of the %s program.\n\n"
+				              "It is noted in recomp.log. Please report it with that file: the module has to be made to hold this code.",
+				              main_cpu ? m.cpu_debug().recomp_stop_pc : m.dcs()->cpu_debug().recomp_stop_pc, main_cpu ? "game" : "sound");
+				if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+				{
+					std::fprintf(f, "%s stopped: no recompiled code for address %06X of the %s program\n", S.version.c_str(),
+					             main_cpu ? m.cpu_debug().recomp_stop_pc : m.dcs()->cpu_debug().recomp_stop_pc, main_cpu ? "game" : "sound");
+					std::fclose(f);
+				}
+				MessageBoxA(hwnd, text, game_name, MB_ICONERROR);
+				g_quit = true;
+			}
 			// (testing: --cpu-slow <factor> spends factor - 1 times the emulation's time again: a host that much slower)
 			static const double cpu_slow = arg_value(a, "--cpu-slow").empty() ? 1.0 : std::atof(arg_value(a, "--cpu-slow").c_str());
 			if (cpu_slow > 1.0) { const double until = cs0 + (perf_now_ms() - cs0) * cpu_slow; while (perf_now_ms() < until) YieldProcessor(); }
@@ -1066,9 +1390,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			pace_pillar = pillar;
 			pace_skipped = pace_show ? 0 : pace_skipped + 1;
 		}
+		pace_presents += pace_show ? 1 : 0;
 		if (pace_show) present(); else if (video) video->flush();   // (the frame's polygons start on the GPU now, not with the next swap)
 		if (pace_mode && sync_k && video) vblank_clock::wait_next();
 		if (fake_hz > 0) { const double n = now_sec(); wait_until(std::ceil(n * fake_hz + 1e-6) / fake_hz); }
+		if (fake_swap > 0) { const double n = now_sec(); wait_until(std::ceil(n * fake_swap + 1e-6) / fake_swap); }
 		if (perf.on && video) perf.gpu(video->last_gpu_ms());
 		if (perf.on) { perf.presented(perf_now_ms() - perf_p0); if (!perf.summary().empty()) SetWindowTextA(hwnd, (std::string(game_title) + " - " + perf.summary()).c_str()); }
 		const double pp1 = prof.on ? perf_now_ms() : 0.0;
@@ -1079,37 +1405,28 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			sync_fast = (sync_done > 0 && done - sync_done < sync_period * 0.75) ? sync_fast + 1 : 0;
 			sync_done = done;
 			if (sync_fast >= 8) sync_clock = true;
+			// ...or a little faster for a long time: sixty pictures in less than 97 % of sixty refreshes. The swap then
+			// follows some other rate than the one Windows reports for the display (variable refresh with the window in
+			// front, a second display, a driver setting), and the game with its music would run that much too fast -
+			// 30 % at 77 pictures a second, which the rule above does not see (27 November 2026, the user's PC).
+			static double sync_span_t0 = 0; static int sync_span_n = 0;
+			if (sync_span_n == 0) sync_span_t0 = done;
+			if (++sync_span_n > 60)
+			{
+				if (done - sync_span_t0 < 60.0 * sync_period * 0.97) sync_clock = true;
+				sync_span_n = 0;
+			}
 		}
 
 		if (ran && !shot.empty() && ++shot_count >= shot_frames && (shot_count - shot_frames) % shot_step == 0)
 		{
-			std::vector<uint32_t> px; int pw = 0, ph = 0;
-			bool ok = video ? video->read_display(px, pw, ph) : false;
-			int sc = video ? S.video.internal_scale : 1, w = (m.screen_w() + 2 * (video ? vopt.wide_margin : 0)) * sc, h = m.screen_h() * sc;
-			if (!video) { pw = MidVUnit::FRAME_STRIDE; px.assign(m.frame_rgba(), m.frame_rgba() + size_t(MidVUnit::FRAME_STRIDE) * 512); ok = true; }
-			if (ok)
+			std::string path = shot;
+			if (shot_seq > 1)
 			{
-				std::vector<uint8_t> rgb(size_t(w) * h * 3);
-				for (int y = 0; y < h; y++)
-					for (int x = 0; x < w; x++)
-					{
-						uint32_t c = px[size_t(y) * pw + x];
-						uint8_t *d = &rgb[(size_t(y) * w + x) * 3];
-						if (video) { d[0] = uint8_t(c); d[1] = uint8_t(c >> 8); d[2] = uint8_t(c >> 16); }
-						else { d[0] = uint8_t(c >> 16); d[1] = uint8_t(c >> 8); d[2] = uint8_t(c); }
-					}
-				size_t len = 0;
-				void *png = tdefl_write_image_to_png_file_in_memory(rgb.data(), w, h, 3, &len);
-				std::string path = shot;
-				if (shot_seq > 1)
-				{
-					char suf[24]; std::snprintf(suf, sizeof(suf), "_%03d.png", (shot_count - shot_frames) / shot_step);
-					path = shot.substr(0, shot.rfind('.')) + suf;
-				}
-				if (FILE *fp = std::fopen(path.c_str(), "wb")) { std::fwrite(png, 1, len, fp); std::fclose(fp); }
-				if (std::getenv("CARZLOG")) { m.car_log_frames = 3; std::fprintf(stderr, "SHOT %s at frame %llu%c", path.c_str(), (unsigned long long)m.frames(), 10); }
-				mz_free(png);
+				char suf[24]; std::snprintf(suf, sizeof(suf), "_%03d.png", (shot_count - shot_frames) / shot_step);
+				path = shot.substr(0, shot.rfind('.')) + suf;
 			}
+			if (save_picture(path) && std::getenv("CARZLOG")) { m.car_log_frames = 3; std::fprintf(stderr, "SHOT %s at frame %llu%c", path.c_str(), (unsigned long long)m.frames(), 10); }
 			if ((shot_count - shot_frames) / shot_step + 1 >= shot_seq) g_quit = true;
 		}
 
@@ -1182,6 +1499,63 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		g_calltrace.close();
 	}
 	g_menu = nullptr;
+	if (pace_frames > 1 && pace_t1 > pace_t0)
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+		{
+			const double secs = pace_t1 - pace_t0;
+			std::fprintf(f, "%s pace: %llu game frames in %.1f s = %.2f a second (the machine: %.2f), %llu pictures; sound: %llu samples at %.0f Hz = %.1f s; "
+			             "display %.2f Hz, display sync %s (1 game frame per %d refreshes, speed %.3f), %s\n", S.version.c_str(),
+			             (unsigned long long)pace_frames, secs, double(pace_frames - 1) / secs, m.refresh_hz(), (unsigned long long)pace_presents,
+			             (unsigned long long)pace_samples, pace_rate, pace_rate > 0 ? double(pace_samples) / pace_rate : 0.0,
+			             display_hz, sync_k ? "on" : "off", sync_k, sync_speed, sync_k ? (sync_clock ? "paced by the clock" : "paced by the buffer swap") : (S.video.vsync ? "vsync" : "no vsync"));
+			if (m.interpolate)
+				std::fprintf(f, "%s pictures in between: %llu drawn, %llu of the game's pictures shown without (2D screens, cuts, pauses); in %llu the game drew the 3D world itself (its drawing routine run a second time; %llu such runs failed); of the polygons looked for in the picture before - what that routine does not draw - %.1f %% found\n",
+				             S.version.c_str(), (unsigned long long)m.interp_pictures, (unsigned long long)m.interp_plain, (unsigned long long)m.tween_pictures, (unsigned long long)m.tween_failed, m.interp_quads ? 100.0 * double(m.interp_found) / double(m.interp_quads) : 0.0);
+			if (m.interpolate && m.interp_matches && m.interp_pictures)
+				std::fprintf(f, "%s pictures in between, this thread's time: finding the polygons %.2f ms a picture (longest %.1f; %llu of %llu a vblank ahead), drawing %.2f ms (longest %.1f; %llu of them a vblank ahead)%c", S.version.c_str(),
+				             m.interp_match_ms / double(m.interp_matches), m.interp_match_max, (unsigned long long)m.interp_ahead, (unsigned long long)m.interp_matches, m.interp_draw_ms / double(m.interp_pictures), m.interp_draw_max, (unsigned long long)m.interp_pre, 10);
+			std::fclose(f);
+		}
+	if (m.native_rate)
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+		{
+			std::fprintf(f, "%s full frame rate in races: %llu game frames made at one vblank each\n", S.version.c_str(), (unsigned long long)m.native_rate_frames);
+			std::fclose(f);
+		}
+	// How static the session was: the blocks of the game program the translator had to make on this PC because the
+	// module had none (0: everything that ran came from the module). Only with a module loaded.
+	if (m.cpu_debug().recomp_used_total + m.cpu_debug().recomp_used > 0)
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+		{
+			const uint64_t sound_late = m.dcs() ? (m.cpu_debug().jit_static ? m.dcs()->cpu_debug().jit_interpreted : m.dcs()->cpu_debug().jit_translated) : 0;
+			std::fprintf(f, "%s session: %llu blocks %s, %llu taken from the module; sound program: %llu %s", S.version.c_str(),
+			             (unsigned long long)m.cpu_debug().recomp_late, m.cpu_debug().jit_strict ? "missing in the module" : m.cpu_debug().jit_static ? "missing in the module (interpreted)" : "translated at run time",
+			             (unsigned long long)(m.cpu_debug().recomp_used_total + m.cpu_debug().recomp_used),
+			             (unsigned long long)sound_late, m.cpu_debug().jit_static ? "instructions interpreted" : "blocks translated at run time");
+			if (m.cpu_debug().recomp_late_pcs) std::fprintf(f, "; missing at");
+			for (uint32_t i = 0; i < m.cpu_debug().recomp_late_pcs; i++) std::fprintf(f, " %06X", m.cpu_debug().recomp_late_pc[i]);
+			std::fprintf(f, "\n");
+			if (m.link.active())
+			{
+				std::fprintf(f, "%s link: %s, cabinet %d, %d connected at the end, packets in %llu out %llu\n", S.version.c_str(), S.network.mode == 1 ? "hosted the room" : "joined a room",
+				             m.link.link_id(), m.link.peers(), (unsigned long long)m.link.frames_in, (unsigned long long)m.link.frames_out);
+				room::log("link: the game ends - %s, cabinet %d, %d connected at the end, packets in %llu out %llu", S.network.mode == 1 ? "hosted" : "joined",
+				          m.link.link_id(), m.link.peers(), (unsigned long long)m.link.frames_in, (unsigned long long)m.link.frames_out);
+			}
+			if (m.cpu_debug().jit_static)
+			{
+				std::fprintf(f, "%s module checked against the program in memory: %u words of code, %u without a block of the module", S.version.c_str(),
+				             m.cpu_debug().recomp_checked, m.cpu_debug().recomp_unbacked);
+				for (uint32_t i = 0; i < m.cpu_debug().recomp_unbacked && i < 8; i++) std::fprintf(f, " %06X", m.cpu_debug().recomp_unbacked_pc[i]);
+				if (m.cpu_debug().recomp_unbacked_patched)
+				{
+					std::fprintf(f, "; of the words the settings changed, %u (numbers in tables inside the code, or code of a setting the module was not made for):", m.cpu_debug().recomp_unbacked_patched);
+					for (uint32_t i = 0; i < m.cpu_debug().recomp_unbacked_patched && i < 8; i++) std::fprintf(f, " %06X", m.cpu_debug().recomp_unbacked_patched_pc[i]);
+				}
+				std::fprintf(f, "\n");
+			}
+			std::fclose(f);
+		}
 	if (video) video->set_overlay(nullptr);
 	menu.shutdown();
 	controls.ffb_stop();

@@ -27,7 +27,8 @@ target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp)
+target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
 target_include_directories(machine PUBLIC src)
 target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
@@ -41,7 +42,8 @@ add_library(imgui STATIC
   third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
   third_party/imgui/imgui_impl_win32.cpp third_party/imgui/imgui_impl_opengl3.cpp)
 target_include_directories(imgui PUBLIC third_party/imgui)
-target_compile_definitions(imgui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS=0 IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+# (IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS must not be defined at all - "=0" switches the clipboard off too)
+target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 set(CRUISN_GUI_SOURCES
   src/main_win.cpp
@@ -70,19 +72,27 @@ set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
 
-# Every build of the program also puts it into two folders beside the sources:
-#   release/        the program as it is played here: the three programs, the recompiled modules and the documents;
-#                   cruisn.ini, nvram/ and whatever else the program writes stay (nothing else is overwritten)
-#   release CLEAN/  only what is handed out: the three programs, the recompiled modules and the documents
+# Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
+# main checkout, also when the build runs in a worktree). It holds what is handed out - the four programs, the recompiled
+# modules and the two documents - and nothing else: whatever an earlier build or a test left there is removed
+# (bundle.cmake), except what a player's own use of it writes (cruisn.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
-set(CRUISN_RELEASE_DIRS "release" "release CLEAN")
+execute_process(COMMAND git rev-parse --path-format=absolute --git-common-dir WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE cruisn_git_dir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(cruisn_git_dir)
+  get_filename_component(cruisn_main_dir "${cruisn_git_dir}" DIRECTORY)
+else()
+  get_filename_component(cruisn_main_dir "${CMAKE_SOURCE_DIR}" DIRECTORY)
+endif()
+set(CRUISN_RELEASE_DIR "${cruisn_main_dir}/RELEASE" CACHE PATH "the folder every build puts the package into")
+set(CRUISN_RELEASE_DIRS "${CRUISN_RELEASE_DIR}")
 # CRUISN_BUNDLE_COMPILER: also what a game program needs to make a module itself (the headless machine, the cores'
 # sources, Zig: about 320 MB). Not needed with the modules beside the programs.
 option(CRUISN_BUNDLE_COMPILER "put the recompiler and Zig beside the programs (a program then makes a missing module itself)" OFF)
 if(NOT C3X_PROFILE)
   string(REPLACE ";" "|" module_list "${CRUISN_MODULE_FILES}")
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    list(APPEND bundle_cmds COMMAND ${CMAKE_COMMAND} -DDST=${CMAKE_SOURCE_DIR}/${dir} -DSRC=${CMAKE_SOURCE_DIR}/src "-DMODULE_LIST=${module_list}"
+    list(APPEND bundle_cmds COMMAND ${CMAKE_COMMAND} -DDST=${dir} -DFRESH=ON -DSRC=${CMAKE_SOURCE_DIR}/src "-DMODULE_LIST=${module_list}"
          -DCOMPILER=${CRUISN_BUNDLE_COMPILER} -DZIG=${CMAKE_SOURCE_DIR}/third_party/zig -DHEADLESS=$<TARGET_FILE:cruisn_headless>
          -P ${CMAKE_SOURCE_DIR}/tools/recomp/bundle.cmake)
   endforeach()
@@ -95,9 +105,9 @@ if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
     foreach(game IN ITEMS launcher usa world offroad)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/${dir}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${CMAKE_SOURCE_DIR}/${dir}/"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${CMAKE_SOURCE_DIR}/${dir}/"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${dir}/"
         VERBATIM)
     endforeach()
   endforeach()

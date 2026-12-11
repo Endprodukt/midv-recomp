@@ -18,6 +18,10 @@ The program contains the following third-party software.
 ------------------------------------------------------------------------------------------------------------------
 MAME  (TMS3203x and ADSP-21xx CPU cores, V-Unit video and DCS audio behaviour)
 BSD-3-Clause, Copyright (c) Aaron Giles and the MAME contributors.  https://www.mamedev.org
+
+The link between cabinets (linked play) is Ariane Fugmann's "Midway V-Unit COMM" device from her MAME branch
+github.com/SailorSat/mame, midvunit_comm_0277 (not part of MAME):
+BSD-3-Clause, Copyright (c) Ariane Fugmann.
 ------------------------------------------------------------------------------------------------------------------
 
 MAME is a registered trademark of Gregory Ember.  Other trademarks are

@@ -88,13 +88,20 @@ public:
 	uint64_t recomp_used = 0;
 	uint64_t recomp_parts = 0;      // ...and runs of a recompiled block's instructions taken (one-step blocks, the rest of a block)
 	uint64_t jit_translated = 0;    // blocks the translator made itself while a recompiled program is there
+	bool jit_static = false;        // the static program: such a block is not translated, its first instruction is interpreted (see tms320c3x.h)
+	bool jit_strict = false;        // ...and nothing is interpreted: the processor stops there (recomp_stopped, see tms320c3x.h)
+	bool recomp_stopped = false;
+	uint32_t recomp_stop_pc = 0;
+	std::vector<uint32_t> *recomp_missed = nullptr;   // (development) ...which: four words each - the address (bit 31: a one-step block), the length, the loop ends, the first instruction
 	// the recompiler's side (the headless tool): every block made is kept; recomp_write() writes them as C++, <path>_<k>.cpp
 	bool recomp_collect = false;
 	bool recomp_write(const char *path, const char *name, int parts) const;
+	void recomp_follow(bool report = true);   // (while collecting, and before recomp_write) the sound program's code that the run did not reach: found from the blocks that ran
 	static std::string recomp_layout_text();
 	static uint32_t recomp_layout();   // (the layout of this object, for a set made for it: see the registry)
 	struct RecompKey { uint32_t pc, count, loopmask; uint32_t words[32]; bool operator<(const RecompKey &o) const; };   // (32: kJitMax)
 	CRUISN_VECTOR(RecompKey) m_recomp_kept;
+	uint32_t m_recomp_tick = 0;     // (recomp_collect) time slices since the code was last followed
 
 	CRUISN_FUNCTION(void(int port, uint32_t data)) on_sport_tx;
 	CRUISN_FUNCTION(uint32_t(int port))            on_sport_rx;

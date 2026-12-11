@@ -5,6 +5,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "net/room.h"
+#include "net/waitroom.h"
 #include "machine/autosetup.h"
 #include "machine/cmos.h"
 #include <algorithm>
@@ -123,6 +125,98 @@ int main(int argc, char **argv)
 		fprintf(stderr, "REPLACE load %.0f ms: %s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), log.c_str());
 	}
 	if (const char *rb = getenv("RB")) m.rom_patches.rubberband_pct = atoi(rb);
+	// LINK=host:<port>:<cabinet>:<cabinets> or LINK=join:<address>:<port>:<cabinet>:<cabinets>: the link to other cabinets
+	// (vunit_comm.h) - e.g. two tools on this PC, LINK=host:7770:1:2 and LINK=join:127.0.0.1:7770:2:2. LINKSYNC=1: wait
+	// for the other cabinets' packets. LINKLOG=<every>: the link's state every that many frames.
+	// WAITROOM=host:<port>:<game>:<guests> or WAITROOM=join:<address>:<port>:<name>: the launcher's waiting room
+	// (net/waitroom.h) without a launcher - the host opens the room, waits for that many guests (twenty seconds at most),
+	// prints who is there and starts; a guest joins, prints the list it is given and waits for the start.
+	if (const char *wr = getenv("WAITROOM"))
+	{
+		WaitRoom room;
+		std::string err;
+		char game[16] = {}, addr[128] = {}, name[32] = {};
+		int port = 0, guests = 0;
+		const bool host = sscanf(wr, "host:%d:%15[a-z]:%d", &port, game, &guests) == 3;
+		if (!host && sscanf(wr, "join:%127[^:]:%d:%31s", addr, &port, name) != 3) { fprintf(stderr, "WAIT bad WAITROOM%c", 10); return 2; }
+		if (host ? !room.open(port, game, "Host", strcmp(game, "usa") ? 4 : 2, false, err) : !room.join(addr, port, name, err)) { fprintf(stderr, "WAIT failed: %s%c", err.c_str(), 10); return 2; }
+		const auto t0 = std::chrono::steady_clock::now();
+		auto secs = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+		size_t shown = 0;
+		bool told = false;
+		while (secs() < 20.0 && room.active())
+		{
+			room.poll();
+			if (room.members().size() != shown)
+			{
+				shown = room.members().size();
+				std::string list;
+				for (const WaitRoom::Member &m : room.members()) list += " " + std::to_string(m.cabinet) + ":" + m.name;
+				fprintf(stderr, "WAIT %s sees%s (this one is cabinet %d, game %s)%c", host ? "host" : name, list.c_str(), room.cabinet(), room.game().c_str(), 10);
+			}
+			if (host && !told && int(room.members().size()) == guests + 1 && secs() > 2.0) { room.start(); told = true; fprintf(stderr, "WAIT host starts the game%c", 10); }
+			if (room.started()) { if (!host) fprintf(stderr, "WAIT %s is told to start %s as cabinet %d, joining %s:%d%c", name, room.game().c_str(), room.cabinet(), room.address().c_str(), room.port(), 10); break; }
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		if (!room.started()) fprintf(stderr, "WAIT %s: no start (%s)%c", host ? "host" : name, room.note().c_str(), 10);
+		if (host) std::this_thread::sleep_for(std::chrono::milliseconds(300));   // (the lines to the guests go out)
+		return 0;
+	}
+	// ROOMTEST=<port>[,upnp]: what finds and reaches a room (net/room.h), without a game - this PC's address, an invite
+	// code there and back, the rooms that answer on the local network, and with ",upnp" the router's port opened and closed
+	if (const char *rt = getenv("ROOMTEST"))
+	{
+		const int port = atoi(rt);
+		const std::string lan = room::local_ip(), code = room::invite_encode(lan, port);
+		{ std::string all; for (const std::string &ip : room::local_ips()) all += " " + ip; fprintf(stderr, "ROOM this PC's addresses:%s%c", all.c_str(), 10); }
+		std::string back; int bport = 0;
+		const bool ok = room::invite_decode(code, back, bport);
+		fprintf(stderr, "ROOM local address %s, invite code %s -> %s:%d (%s)%c", lan.c_str(), code.c_str(), back.c_str(), bport, ok && back == lan && bport == port ? "the same" : "DIFFERENT", 10);
+		std::string a2; int p2 = 0;
+		std::string typo = code; if (!typo.empty()) typo[1] = typo[1] == '7' ? '8' : '7';
+		fprintf(stderr, "ROOM a mistyped code (%s) is %s; \"example.org:7000\" is %s%c", typo.c_str(), room::invite_decode(typo, a2, p2) ? "TAKEN" : "refused",
+		        room::invite_decode("example.org:7000", a2, p2) && a2 == "example.org" && p2 == 7000 ? "taken as an address" : "WRONG", 10);
+		for (const room::Found &r : room::lan_find(port, 1200))
+			fprintf(stderr, "ROOM found: %s:%d game %s, %d of %d, \"%s\"%c", r.address.c_str(), r.port, r.game.c_str(), r.players, r.cabinets, r.name.c_str(), 10);
+		if (strstr(rt, "upnp"))
+		{
+			std::string ext, err;
+			const bool up = room::upnp_open(port, ext, err);
+			fprintf(stderr, "ROOM router: %s%s%s%c", up ? "port opened, public address " : "not opened: ", up ? ext.c_str() : err.c_str(), up ? "" : "", 10);
+			if (up) { fprintf(stderr, "ROOM internet invite code %s%c", room::invite_encode(ext, port).c_str(), 10); room::upnp_close(port); }
+		}
+		if (const char *lb = getenv("ROOMLOBBY"))
+		{
+			std::string err; std::vector<room::Found> rooms;
+			room::Found me; me.game = "usa"; me.port = port; me.cabinets = 2; me.players = 1; me.name = "Test room";
+			fprintf(stderr, "ROOM lobby announce: %s%c", room::lobby_announce(lb, me, err) ? "ok" : err.c_str(), 10);
+			const bool got = room::lobby_list(lb, "usa", rooms, err);
+			fprintf(stderr, "ROOM lobby list: %s, %zu rooms%c", got ? "ok" : err.c_str(), rooms.size(), 10);
+			for (const room::Found &r : rooms) fprintf(stderr, "ROOM lobby room: %s:%d %d of %d \"%s\"%c", r.address.c_str(), r.port, r.players, r.cabinets, r.name.c_str(), 10);
+			fprintf(stderr, "ROOM lobby remove: %s%c", room::lobby_remove(lb, me, err) ? "ok" : err.c_str(), 10);
+		}
+		return 0;
+	}
+	static int link_cabinet = 0, link_cabinets = 2;
+	if (const char *lk = getenv("LINK"))
+	{
+		char mode[8] = {}, addr[128] = {}; int port = 0;
+		const bool host = sscanf(lk, "host:%d:%d:%d", &port, &link_cabinet, &link_cabinets) == 3;
+		if (host || sscanf(lk, "%7[a-z]:%127[^:]:%d:%d:%d", mode, addr, &port, &link_cabinet, &link_cabinets) == 5)
+		{
+			std::string err;
+			m.link.framesync = getenv("LINKSYNC") != nullptr;
+			if (!m.link.start(host, addr, port, err)) { fprintf(stderr, "link: %s%c", err.c_str(), 10); return 2; }
+			if (host)
+			{
+				m.link.lan_question = room::kLanQuestion;
+				m.link.lan_reply = room::lan_answer(m.is_offroad() ? "offroad" : m.is_world() ? "world" : "usa", port, link_cabinets, 1, "Test room");
+			}
+			m.inputs.dsw = m.link_dsw(m.inputs.dsw, link_cabinet, link_cabinets);
+			if (const char *d = getenv("LINKDSW")) m.inputs.dsw = uint16_t(strtoul(d, nullptr, 16));   // (testing: the switches as given)
+			m.reset();
+		}
+	}
 	if (const char *oc = getenv("OC")) m.cpu_overclock = atoi(oc);
 	if (getenv("NOGARAGEFIX") || getenv("BLITNS")) m.rom_patches.world_garage_timeout = false;
 	if (const char *bn = getenv("BLITNS")) { m.blit_ns_per_pixel = atof(bn); if (const char *c2 = strchr(bn, 44)) m.blit_ns_per_polygon = atof(c2 + 1); }   // BLITNS=<ns per pixel>[,<ns per polygon>]: the drawing hardware's time (World)
@@ -133,9 +227,19 @@ int main(int argc, char **argv)
 	if (getenv("ROUTINES")) m.debug_routines = true;
 	if (const char *ao = getenv("AUTOOC")) m.auto_overclock = atoi(ao) != 0;
 	if (getenv("SMOOTH")) m.rom_patches.smooth_frames = true;
+	// NATIVERATE=1: a game frame per vblank in a race (MidVUnit::native_rate). NRFAST=<hex,hex,...>: the wake addresses of
+	// the processes that run every frame, instead of the machine's list. NRCENSUS=1: the processes a race runs, at the end.
+	if (getenv("NATIVERATE")) m.native_rate = atoi(getenv("NATIVERATE")) != 0;
+	if (const char *nf = getenv("NRFAST"))
+	{
+		m.native_rate_fast.clear();
+		for (const char *p = nf; *p;) { char *e; const unsigned long v = strtoul(p, &e, 16); if (e == p) break; m.native_rate_fast.push_back(uint32_t(v)); p = *e ? e + 1 : e; }
+		std::sort(m.native_rate_fast.begin(), m.native_rate_fast.end());
+	}
+	m.native_rate_census = getenv("NRCENSUS") != nullptr;
 	if (const char *dt = getenv("DCSTHREAD")) m.dcs_thread = atoi(dt);
 	if (m.is_world() && m.steady_cadence != 3) m.steady_cadence = 0;
-	if (m.is_offroad()) m.steady_cadence = 0;   // (Off Road Challenge: its waits are not known, the machine runs as it is)   // (USA's steady cadence reads USA addresses; the native schedule knows both games)
+	if (m.is_offroad() && m.steady_cadence != 3) m.steady_cadence = 0;   // (Off Road Challenge: the machine as it is, or the native schedule)   // (USA's steady cadence reads USA addresses; the native schedule knows both games)
 	m.fixed_clock = getenv("REALCLOCK") == nullptr;   // test runs repeat exactly (REALCLOCK=1: the host's time, as in the game)
 	if (getenv("JIT")) m.cpu_debug().jit_enabled = atoi(getenv("JIT")) != 0;   // JIT=1: native blocks (see tms320c3x_jit.cpp)
 	if (getenv("JIT")) m.cpu_debug().jit_native = atoi(getenv("JIT")) != 2;    // JIT=2: calls of the handlers only
@@ -147,10 +251,22 @@ int main(int argc, char **argv)
 	if (getenv("JITFLOAT")) m.cpu_debug().jit_float = atoi(getenv("JITFLOAT")) != 0;   // JITFLOAT=0: the floating point routines called, not written out   // JITSTAT=1: how many of the executed instructions are x86 code of their own
 	if (getenv("LINKSTAT")) m.cpu_debug().jit_linkstat = true;
 	if (getenv("NOLINK")) m.cpu_debug().jit_link = false;   // every block returns to the run loop
+	// STATIC=1: the static program - nothing is translated while it runs; what the recompiled module has no block for is interpreted
+	if (getenv("STATIC") && atoi(getenv("STATIC"))) { m.cpu_debug().jit_static = true; if (m.dcs()) m.dcs()->cpu_debug().jit_static = true; }
+	// STATIC=2: and strict, as the game programs run - nothing is interpreted, a missing block stops the processor
+	if (getenv("STATIC") && atoi(getenv("STATIC")) >= 2) { m.cpu_debug().jit_strict = true; if (m.dcs()) m.dcs()->cpu_debug().jit_strict = true; }
+	if (const char *nr = getenv("NATIVE")) m.native_routines = atoi(nr) != 0;   // NATIVE=0: the program's own routines instead of the hand-written ones (c3x_native.ipp)
+	if (getenv("NATIVECHECK")) m.cpu_debug().native_check = true;               // NATIVECHECK=1: every call of a hand-written routine compared with the program's code
+	if (getenv("NATIVEHASH")) m.cpu_debug().native_enabled = false;
+	if (const char *dp = getenv("DEPTHPOINTS")) m.rom_patches.depth_points = atoi(dp) != 0;   // DEPTHPOINTS=0: Off Road Challenge's projection loops as they are
+	if (const char *qd = getenv("QUADDUMP")) m.quad_dump = fopen(qd, "wb");
+	if (getenv("DEPTHSTAT")) m.depth_stats = true;   // DEPTHSTAT=1: how many polygons have a depth (MidVUnit::quad_z), and how far the farthest of each picture is
 	if (getenv("NOAHEAD")) m.cpu_debug().jit_translate_ahead = false;   // blocks only as the program reaches them
 	if (getenv("RECOMP")) m.cpu_debug().recomp_enabled = atoi(getenv("RECOMP")) != 0;
 	if (getenv("RECOMP") && m.dcs()) m.dcs()->cpu_debug().recomp_enabled = atoi(getenv("RECOMP")) != 0;
 	static std::vector<uint32_t> recomp_missed;
+	static std::vector<uint32_t> dcs_missed;
+	if (getenv("RECOMPMISS") && m.dcs()) m.dcs()->cpu_debug().recomp_missed = &dcs_missed;
 	if (getenv("RECOMPMISS")) m.cpu_debug().recomp_missed = &recomp_missed;   // RECOMPMISS=1: which blocks were translated because the recompiled program had none   // RECOMP=0: the recompiled program not used (everything translated)
 	// RECOMP_OUT=<path>: the recompiler (tools/recomp). The run translates as usual and keeps every block it makes; at the end
 	// they are written as C++ to <path>_0.cpp .. <path>_<RECOMP_PARTS - 1>.cpp, named RECOMP_NAME (default: the version).
@@ -158,6 +274,7 @@ int main(int argc, char **argv)
 	if (getenv("RECOMP_OUT")) m.cpu_debug().jit_link = false;   // (every block through the run loop, which notes that it ran: what is code for certain)
 	// (the sound program too: <path>_dcs_<k>.cpp, RECOMP_DCS_PARTS files)
 	if (getenv("RECOMP_OUT") && m.dcs()) { m.dcs()->cpu_debug().jit_enabled = true; m.dcs()->cpu_debug().recomp_collect = true; m.dcs()->cpu_debug().recomp_enabled = false; }
+	if (const char *il = getenv("INTROLONG")) m.intro_long_window = atoi(il) != 0;   // INTROLONG=0: the original active window during the drive out of the garage
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
 	m.dbg_sky_log = getenv("SKYLOG") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM
@@ -192,6 +309,41 @@ int main(int argc, char **argv)
 		// translated code by the address of its block (tools: sym45.txt gives the routine)
 		prof.name_unknown = [&m](DWORD64 a) { const uint32_t pc = m.cpu_debug().jit_guest_pc(reinterpret_cast<const void *>(a)); char t[32]; std::snprintf(t, sizeof t, pc == ~0u ? "?" : "JIT %05X", pc); return std::string(t); };
 		prof.start();
+	}
+	if (const char *rp = getenv("REPLAY"))
+	{
+		// REPLAY=<file> SHOTDIR=<dir> [SHOTFROM=f]: the video hardware fed with the accesses MAME's program made
+		// (tools/mamecmp/record.lua: records of three words - address, data, time in the frame with bit 31 for a read; address
+		// 0xFFFFFFFF ends a picture), a picture per frame as f%06d.png. The CPU does not run. tools/mamecmp/README.md.
+		FILE *in = fopen(rp, "rb");
+		if (!in) { fprintf(stderr, "Cannot open %s\n", rp); return 1; }
+		const int from = getenv("SHOTFROM") ? atoi(getenv("SHOTFROM")) : 0;
+		uint32_t rec[3]; int f = 0; unsigned long long n = 0;
+		while (fread(rec, 4, 3, in) == 3)
+		{
+			if (rec[0] != 0xFFFFFFFFu) { m.replay_access(rec[2] & 0xffff, (rec[2] >> 31) != 0, rec[0], rec[1]); n++; continue; }
+			m.replay_frame_end();
+			if (f >= from && getenv("SHOTDIR"))
+			{
+				const int w = m.screen_w(), h = m.screen_h();
+				std::vector<uint8_t> rgb(size_t(w) * h * 3);
+				for (int y = 0; y < h; y++)
+					for (int x = 0; x < w; x++)
+					{
+						const uint32_t c = m.frame_rgba()[y * MidVUnit::FRAME_STRIDE + x];
+						uint8_t *d = &rgb[(size_t(y) * w + x) * 3];
+						d[0] = c >> 16; d[1] = c >> 8; d[2] = c;
+					}
+				size_t len = 0; void *png = tdefl_write_image_to_png_file_in_memory(rgb.data(), w, h, 3, &len);
+				char name[300]; std::snprintf(name, sizeof(name), "%s/f%06d.png", getenv("SHOTDIR"), f);
+				if (FILE *fp = fopen(name, "wb")) { fwrite(png, 1, len, fp); fclose(fp); }
+				mz_free(png);
+			}
+			f++;
+		}
+		fclose(in);
+		fprintf(stderr, "replayed %d frames, %llu accesses\n", f, n);
+		return 0;
 	}
 	for (int f = 0; f < frames; f++)
 	{
@@ -503,6 +655,8 @@ int main(int argc, char **argv)
 			int x = 0, y = 0, fr = 0;
 			if (sscanf(pw, "%d,%d,%d", &x, &y, &fr) == 3) { const bool on = f >= fr && f < fr + 8; m.dbg_px = on ? x : -1; m.dbg_py = on ? y : -1; }
 		}
+		if (const char *ll = getenv("LINKLOG"); ll && atoi(ll) > 0 && f % atoi(ll) == 0)
+			fprintf(stderr, "LINK f%d linked=%d peers=%d cabinet=%d packets in %llu out %llu%c", f, int(m.link.linked()), m.link.peers(), m.link.link_id(), (unsigned long long)m.link.frames_in, (unsigned long long)m.link.frames_out, 10);
 		if (const char *tl = getenv("TLOG"))
 		{   // TLOG=<every>[,<from>]: everything the force feedback reads, and what it makes of it (to compare the two games)
 			static FfbModern fx; static float osum = 0; static int on = 0;
@@ -516,6 +670,9 @@ int main(int argc, char **argv)
 				        f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, t.over_rot, fx.slip(), t.skid, t.traction, t.throttle, t.brake, t.rpm, t.gear, t.onroad, t.dist_to_center,
 				        t.road_friction, t.offroad_friction, t.air_front, t.air_rear, t.spin, t.bump, t.wreck, t.susp_yv[0], t.susp_yv[1], t.susp_yv[2], t.susp_yv[3], t.susp_yv[4], t.susp_dy[1], t.susp_dy[3],
 				        t.x_lean, t.z_lean, t.hits_light, t.hits_object, t.hits_wall, t.hits_animal, t.hits_hard, t.car_hits, osum / float(std::max(1, on)), fx.vibration(), 10);
+				if (t.game_force)   // (Off Road Challenge: the truck's own values and the ground)
+					fprintf(stderr, "TO f%d lat=%+.1f long=%+.1f latv=%+.1f contact=%d front travel %+.1f / %+.1f ground amp=%.2f hz=%.0f grain=%.2f drag=%.2f pull=%+.2f force=%+.3f%c", f, t.lat_acc, t.long_acc, t.lat_vel, t.contact, t.susp_dy[2], t.susp_dy[1],
+					        t.surf_amp, t.surf_hz, t.surf_grain, t.surf_drag, t.surf_pull, osum / float(std::max(1, on)), 10);
 				osum = 0; on = 0;
 			}
 		}
@@ -527,7 +684,7 @@ int main(int argc, char **argv)
 			sample.world = m.is_world();
 			fx.frame(sample, float(int8_t(m.in_attract() ? uint8_t(0) : m.wheel_motor)) / 126.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
 			for (int k = 0; k < 4; k++) { float o = fx.step(1.0 / 232.0); mx = std::max(mx, std::fabs(o)); sum2 += o * o; sum1 += o; n++; }
-			if (f % atoi(getenv("FFBTEST")) == 0 && (ok || m.is_world())) { fprintf(stderr, "FFB f%d valid=%d wheel=%d motor=%d spd=%.0f slip=%.3f onroad=%X mean=%+.2f max=%.2f rms=%.3f vib=%.2f\n", f, int(ok), m.inputs.wheel, int8_t(m.wheel_motor), t.speed, fx.slip(), t.onroad, sum1 / std::max(1, n), mx, std::sqrt(sum2 / std::max(1, n)), fx.vibration()); mx = 0; sum2 = 0; sum1 = 0; n = 0; }
+			if (f % atoi(getenv("FFBTEST")) == 0 && (ok || m.is_world())) { fprintf(stderr, "FFB f%d valid=%d wheel=%d motor=%d spd=%.0f slip=%.3f onroad=%X mean=%+.2f max=%.2f rms=%.3f vib=%.2f terrain=%+.2f air=%d%d spin=%d wreck=%d\n", f, int(ok), m.inputs.wheel, int8_t(m.wheel_motor), t.speed, fx.slip(), t.onroad, sum1 / std::max(1, n), mx, std::sqrt(sum2 / std::max(1, n)), fx.vibration(), fx.terrain(), t.air_front, t.air_rear, t.spin, t.wreck); mx = 0; sum2 = 0; sum1 = 0; n = 0; }
 			(void)kicks;
 		}
 		if (getenv("SWAPLOG"))
@@ -718,12 +875,55 @@ int main(int argc, char **argv)
 	if (getenv("CPUTIME") && m.cpu_debug().jit_enabled)
 		fprintf(stderr, "JIT blocks from the recompiled program: %llu, runs of their instructions %llu%s%c", (unsigned long long)(m.cpu_debug().recomp_used + m.cpu_debug().recomp_used_total),
 		        (unsigned long long)m.cpu_debug().recomp_parts, c3x_recomp_sets() ? "" : " (none in this program)", 10);
+	if (m.cpu_debug().jit_static && c3x_recomp_sets())
+	{
+		fprintf(stderr, "module checked against the program in memory: %u words of code, %u without a block of the module", m.cpu_debug().recomp_checked, m.cpu_debug().recomp_unbacked);
+		for (uint32_t i = 0; i < m.cpu_debug().recomp_unbacked && i < 8; i++) fprintf(stderr, " %06X", m.cpu_debug().recomp_unbacked_pc[i]);
+		fprintf(stderr, "; of the words the settings changed, %u", m.cpu_debug().recomp_unbacked_patched);
+		for (uint32_t i = 0; i < m.cpu_debug().recomp_unbacked_patched && i < 8; i++) fprintf(stderr, " %06X", m.cpu_debug().recomp_unbacked_patched_pc[i]);
+		fprintf(stderr, "%c", 10);
+	}
+	if (m.cpu_debug().recomp_stopped) fprintf(stderr, "STOPPED: the main program has no recompiled code at %06X%c", m.cpu_debug().recomp_stop_pc, 10);
+	if (m.dcs() && m.dcs()->cpu_debug().recomp_stopped) fprintf(stderr, "STOPPED: the sound program has no recompiled code at %04X%c", m.dcs()->cpu_debug().recomp_stop_pc, 10);
 	if (getenv("CPUTIME") && m.cpu_debug().jit_stats && c3x_recomp_sets())
 		fprintf(stderr, "JIT blocks entered that the translator made at run time: %llu of %llu (%llu instructions of %llu)%c", (unsigned long long)m.cpu_debug().jit_translated_run,
 		        (unsigned long long)m.cpu_debug().jit_blocks_run, (unsigned long long)m.cpu_debug().jit_translated_insts, (unsigned long long)m.cpu_debug().jit_insts_run, 10);
 	if (getenv("CPUTIME") && m.dcs())
 		fprintf(stderr, "DCS blocks from the recompiled program: %llu, runs of their instructions %llu, made by the translator %llu%c", (unsigned long long)m.dcs()->cpu_debug().recomp_used,
 		        (unsigned long long)m.dcs()->cpu_debug().recomp_parts, (unsigned long long)m.dcs()->cpu_debug().jit_translated, 10);
+	if (dcs_missed.size())
+	{
+		fprintf(stderr, "recompiled sound program: no block for (address, s: one-step, length, loop ends, first instruction):");
+		for (size_t i = 0; i + 3 < dcs_missed.size() && i < 800; i += 4) fprintf(stderr, " %X%s/%u/%X/%06X", dcs_missed[i] & 0xffff, dcs_missed[i] >> 31 ? "s" : "", dcs_missed[i + 1], dcs_missed[i + 2], dcs_missed[i + 3]);
+		fprintf(stderr, "%c", 10);
+	}
+	if (const char *nh = getenv("NATIVEHASH"))
+	{   // NATIVEHASH=<hex address>,<words>[;...]: the hash of a stretch of the program, as c3x_native.ipp wants it
+		for (const char *q = nh; q && *q;)
+		{
+			unsigned a = 0, n = 0;
+			if (sscanf(q, "%x,%u", &a, &n) == 2) fprintf(stderr, "NATIVEHASH %06X %u words: 0x%016llXull%c", a, n, (unsigned long long)m.cpu_debug().native_hash(a, n), 10);
+			q = strchr(q, ';'); if (q) q++;
+		}
+	}
+	if (getenv("CPUTIME") || getenv("NATIVECHECK"))
+	{
+		const uint64_t *nr = m.cpu_debug().native_runs;
+		fprintf(stderr, "hand-written routines: %d in the program; calls %llu %llu %llu %llu %llu %llu %llu; differences from the program's code %llu%s%c", m.native_routines_found,
+		        (unsigned long long)nr[1], (unsigned long long)nr[2], (unsigned long long)nr[3], (unsigned long long)nr[4], (unsigned long long)nr[5], (unsigned long long)nr[6], (unsigned long long)nr[7],
+		        (unsigned long long)m.cpu_debug().native_mismatch, m.cpu_debug().native_check ? " (every call checked)" : " (not checked: NATIVECHECK=1)", 10);
+	}
+	if (m.depth_stats)
+	{
+		std::vector<float> v;
+		for (float f : m.depth_far_seen) if (f > 0) v.push_back(f);
+		std::sort(v.begin(), v.end());
+		fprintf(stderr, "DEPTHSTAT %llu polygons of the 3D world, %llu with a depth (%.1f %%); pictures with one %zu", (unsigned long long)m.depth_quads, (unsigned long long)m.depth_hits,
+		        m.depth_quads ? 100.0 * double(m.depth_hits) / double(m.depth_quads) : 0.0, v.size());
+		fprintf(stderr, "; corners that do not belong together (one more than 3 times as far as another) in %llu", (unsigned long long)m.depth_odd);
+		if (!v.empty()) fprintf(stderr, "; their farthest polygon: median %.0f, 90 %% %.0f, 99 %% %.0f, max %.0f", v[v.size() / 2], v[v.size() * 9 / 10], v[v.size() * 99 / 100], v.back());
+		fprintf(stderr, "%c", 10);
+	}
 	static std::vector<std::vector<uint32_t>> recomp_images;
 	if (getenv("RECOMP_OUT")) { m.cpu_debug().recomp_variable = m.patch_sites(); recomp_images = m.patch_images(); m.cpu_debug().recomp_images = &recomp_images; }
 	if (recomp_missed.size())
@@ -743,6 +943,8 @@ int main(int argc, char **argv)
 	}
 	if (const char *ro = getenv("RECOMP_OUT"))
 	{
+		m.cpu_debug().recomp_follow();
+		if (m.dcs()) m.dcs()->cpu_debug().recomp_follow();
 		if (!m.cpu_debug().recomp_write(ro, getenv("RECOMP_NAME") ? getenv("RECOMP_NAME") : ver.c_str(), getenv("RECOMP_PARTS") ? atoi(getenv("RECOMP_PARTS")) : 8)) { fprintf(stderr, "recompiler: nothing written to %s%c", ro, 10); return 3; }
 		if (m.dcs() && !m.dcs()->cpu_debug().recomp_write((std::string(ro) + "_dcs").c_str(), getenv("RECOMP_NAME") ? getenv("RECOMP_NAME") : ver.c_str(), getenv("RECOMP_DCS_PARTS") ? atoi(getenv("RECOMP_DCS_PARTS")) : 2)) { fprintf(stderr, "recompiler: no sound program written to %s_dcs%c", ro, 10); return 3; }
 	}
@@ -819,5 +1021,13 @@ int main(int argc, char **argv)
 	void *png = tdefl_write_image_to_png_file_in_memory(rgb.data(), w, h, 3, &len);
 	FILE *fp = fopen(shot.c_str(), "wb"); fwrite(png, 1, len, fp); fclose(fp);
 	fprintf(stderr, "wrote %s (%dx%d)\n", shot.c_str(), w, h);
+	if (m.native_rate_census)
+		for (const auto &site : m.native_rate_sites)
+		{
+			uint32_t off = 0;
+			const char *name = m.usa_label_at(site.first, off);
+			fprintf(stderr, "NRSITE %05X %s+%X runs %llu%s\n", site.first, name ? name : "?", off, (unsigned long long)site.second,
+			        std::binary_search(m.native_rate_fast.begin(), m.native_rate_fast.end(), site.first) ? " fast" : "");
+		}
 	return 0;
 }

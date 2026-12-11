@@ -48,6 +48,7 @@ public:
 	// the front tyre slip angle used last (radians, positive = the tyres point more to the right than the car travels)
 	float slip() const { return m_slip; }
 	float effects() const { return m_fx; }
+	float terrain() const { return m_terrain; }   // (the part that follows the front wheels' suspension)
 	// 0..1 resistance against turning, for the wheel's own damper effect (standing / crawling car)
 	float damper() const { return m_damper; }
 
@@ -83,5 +84,12 @@ private:
 	Jolt m_jolts[6];
 	int m_next_jolt = 0;
 	float m_bump_cool = 0;
+	float m_rut_cool = 0, m_rut_side = 1.0f;   // Off Road Challenge: the wheel torn by the ground (frame())
+	float m_scrape_target = 0, m_scrape = 0;   // ...and held towards a wall or a truck it grinds along
+	float m_grind_cool = 0;
+	float m_pull_target = 0, m_pull = 0;       // ...and drawn to the side whose front wheel is on the heavier ground
+	float m_grain = 0, m_drag = 0;
+	float m_terrain_target = 0, m_terrain = 0; // ...and moved by the ground: the two front wheels' suspension against each other
+	float m_duck = 0;                          // seconds for which a hit stands alone: the ground's effects are held down
 	float m_fx = 0, m_vib_level = 0;
 };

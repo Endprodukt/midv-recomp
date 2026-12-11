@@ -89,7 +89,7 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 {
 	if (!m_jit_mem)
 	{
-		m_jit_mem = static_cast<uint8_t *>(VirtualAlloc(nullptr, kAdspCodeBytes, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+		m_jit_mem = static_cast<uint8_t *>(VirtualAlloc(nullptr, kAdspCodeBytes, MEM_COMMIT | MEM_RESERVE, jit_static ? PAGE_READWRITE : PAGE_EXECUTE_READWRITE));
 		if (!m_jit_mem) { jit_enabled = false; return kJitNone; }
 		m_jit_index[0].assign(0x4000, 0u);
 		m_jit_index[1].assign(0x4000, 0u);
@@ -147,6 +147,16 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 			return uint32_t(m_jit_blocks.size() - 1);
 		}
 		if (adsp_recomp_sets()) jit_translated++;
+		if (adsp_recomp_sets() && recomp_missed) { recomp_missed->push_back(pc | (single ? 0x80000000u : 0u)); recomp_missed->push_back(blk.count); recomp_missed->push_back(blk.loopmask); recomp_missed->push_back(blk.words[0]); }
+	}
+	if (jit_static)
+	{
+		// (no block of the recompiled program: a block without code, "interpret the instruction here")
+		blk.count = 1;
+		blk.loopmask &= 1;
+		m_jit_blocks.push_back(blk);
+		jit_compiled++;
+		return uint32_t(m_jit_blocks.size() - 1);
 	}
 #endif
 
@@ -517,6 +527,10 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 // the time slice as translated code (run() has set the cycle count and taken the interrupts)
 void adsp21xx_device::run_translated()
 {
+	// (the recompiler: what is in memory now is followed while it is there - the loader that runs again when the game
+	// resets the sound board is written over by the program it loads)
+	if (recomp_collect && m_jit_mem && ++m_recomp_tick >= 256) { m_recomp_tick = 0; recomp_follow(false); }
+	if (recomp_stopped) { m_icount = 0; return; }
 	do
 	{
 		while (m_pc <= 0x3fff)
@@ -540,12 +554,14 @@ void adsp21xx_device::run_translated()
 				}
 				m_jit_break = 0;
 				if (b->rpart) b->rpart(this, b->rfrom, b->rto);
-				else b->code(this);
+				else if (b->code) b->code(this);
+				else break;   // (the static program: no block for this address - the reference's step below)
 				goto next;
 			}
 			break;
 		}
 		// an address without host memory: the reference's step (not reached by the DCS program)
+		if (jit_strict) { recomp_stopped = true; recomp_stop_pc = m_pc; m_icount = 0; return; }
 		interpret_one();
 		jit_interpreted++;
 	next:;

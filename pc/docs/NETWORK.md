@@ -1,0 +1,152 @@
+# Linked play
+
+State of 27 November 2026. Cruis'n USA links two cabinets, Cruis'n World and Off Road Challenge up to four. One game
+hosts a room, the others join it - on the local network or over the internet.
+
+## The page
+
+Launcher, page **Network / Link**. Two parts:
+
+- **Online** - players elsewhere (`src/net/waitroom.cpp`). "Open a room" asks the router for the port (UPnP) and shows
+  one invite code to pass on; the others type it in and press "Join the room".
+- **Local network** - cabinets that stand together, for example two machines side by side. A lasting setting, off by
+  default (`[network] mode = 0`). On: "This cabinet is" Master (`mode = 1`) or Slave (`mode = 2`), a slave's "Cabinet
+  number" 2 to 4 (`cabinet`; the master is 1), the "Master's address" (`address`: `auto` - the slave looks for the
+  master in the network when a game starts, for its own game, up to twenty seconds - or an address) and the "Port"
+  (`port = 7770`, the same on all). From then on the cabinet's games link by themselves whenever they are started,
+  also directly without the launcher; a slave that finds no master runs by itself. No waiting room.
+
+In a room, every launcher shows the same list - cabinet 1 the host, 2 to 4 in the order they came; a full room turns a
+player away, and a player who cannot reach the host learns it here, not in the game. The host presses "Start the game
+for everyone": every launcher closes the waiting room and starts the game - the host's as the room's host, the others'
+joining it - and the games link as described below. A joining game waits up to fifteen seconds for the host's game.
+
+No server: the host's launcher is the meeting place, on the port its game uses afterwards. The waiting room speaks
+lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name", "START|game", "FULL"); the game's link is another
+connection on the same port, made when the game runs. The numbers in the game are given again by the host's game in
+the order the games connect, so a player's number in the race can differ from the one in the list.
+
+Tested in the test tool (`WAITROOM=host:<port>:<game>:<guests>` and `WAITROOM=join:<address>:<port>:<name>`): a host and
+three guests see the same list with cabinets 1 to 4, and at the start each guest is told the game, its cabinet and the
+host's address; a player who comes after the start finds no room. **Not tried in the launcher's window**: the page was
+built and not clicked through, and no game was started from it.
+
+## Settings
+
+Only in `cruisn.ini`, `[network]`: `framesync` (each game waits for the others' data: a local network only, not Off Road
+Challenge) and `upnp` (false: no room asks the router). A local network's master never does: it is not opened to the internet.
+
+**Three ways to find a room, none of which costs anything:**
+
+1. **An invite code.** Twelve characters like `K7QF-2M9A-XP3D`: the host's address and port, with a check against
+   typing errors. The host reads it on the Network page and passes it on; `recomp.log` has it too.
+2. **The local network.** The host's game answers a broadcast on the room's port (UDP); the launcher lists who answers.
+3. **A lobby.** A small web service that keeps the list of open rooms (`tools/lobby`: a Cloudflare Worker on the free
+   plan; its README says how to set it up in ten minutes). Without one - the default - there is no list.
+
+**The router's port.** A host has to be reachable from outside. The game asks the router itself (UPnP: the router is
+found by the usual search on the PC's network card and asked for a mapping of the port to this PC; taken back when the
+game ends). This does not work when UPnP is switched off in the router, and not at all on a connection without a
+public address of its own (DS-Lite, carrier NAT - the program says so): such a player can join, not host. Windows' own
+service for this (IUPnPNAT) was tried first and did not find the router here, so the router is asked directly.
+
+Command line of a game program: `--link host|join --link-address <a> --link-port <n> --link-cabinet <2..4>
+--link-cabinets <2..4> --link-framesync 1`. `recomp.log` gets a line "room: port ..., opened on the router (address,
+invite code ...)" from a host and a line "link: hosted the room / joined a room, cabinet n, packets in / out" when the
+game ends.
+
+## When a connection does not come about: network.log
+
+`network.log` beside the programs (`room::log`, `src/net/room.cpp`), written by the launcher and by the game programs,
+each line with the time and the program's name: the room opened (port, this PC's addresses) or why not, what the router
+answered (UPnP), the invite code, who connected from which address and as which cabinet, who left, the start; a join
+with its outcome; in the game the link's start as host or guest, every first and tenth failed attempt to reach the
+host, the cabinet the host gave, each ended connection with the packets counted. Failures carry Windows' socket error
+with its meaning (`room::wsa_text`): 10060 no answer - the port is not let through or nothing is there; 10061 refused -
+the PC answers, nothing listens on the port. The launcher's join message tells the two apart as well. The Network /
+Link page has "Copy the network log" (the last 16 KB, to paste into a message). The file is cut to its last 100 KB when
+it has grown above 300 KB. While cabinets are connected a game adds a line every ten seconds: packets in and out, how
+many of them were the master's frame signal, the longest pause between two arriving packets, outgoing packets dropped
+because the other side did not take them, and the link's state; the line at the link's start carries the settings that
+change a game's pace (steady_cadence, display_sync, vsync) and its draw distance and rubber band.
+
+Windows' firewall asks once for each program that listens - the launcher and each of the three games, separately; in
+fullscreen the question can lie behind the game. A host whose game was not allowed is reached by nobody.
+
+Test switch: environment `VUNITCOMM_LAG=<milliseconds>` hands every arriving packet to the game that much later (a
+stand-in for a connection over the internet).
+
+## How it works
+
+The cabinets share a bus of twelve lines (I/O 997000 the data, 997001 the output enables; MAME's midvunit.cpp has it
+as a stub). Each game bit-bangs its protocol on the bus in the processors' own timing - Cruis'n USA's is COMM.ASM of
+the original source: a master and a slave take turns, a length, the data, a checksum. Two PCs cannot share such a bus,
+so the bus is not carried: `src/machine/vunit_comm.cpp` answers the game as the other cabinets would and exchanges
+whole packets with them. That is **Ariane Fugmann's ("SailorSat") device** from her MAME branch
+`SailorSat/mame`, `midvunit_comm_0277` (1 August 2025, never merged into MAME, BSD-3-Clause): the three games' protocol
+parts are her code as it is, made into this program's file by a script (the file's head says what was changed).
+
+Ours:
+
+- **The transport.** MAME's is a ring set by MAME's options (each cabinet listens for one and connects to one). Here a
+  host listens and passes every guest's packets on to the other guests; a packet is 0x300 bytes. Everything is polled
+  from the game's own accesses to the link, without a thread. A game reads only while it talks to the link (not while
+  it loads a track), so packets to it wait in a queue, and beyond 64 the oldest are dropped: each is a cabinet's state
+  at that moment.
+- **The DIP switches** (`MidVUnit::link_dsw`): a linked game needs them set - Cruis'n USA bit 0 master / slave and bit 2
+  linking, Cruis'n World the cabinet's number, linking and the number of cabinets, Off Road Challenge link and machine.
+  The settings above set them when the game starts.
+- **The switches' place.** The games read the switches from the upper half of the word at 992000 (CUSA.ASM shifts it
+  down by 16 into DIPRAM). The Cruis'n games got them in the lower half only until this work: Cruis'n USA saw every
+  switch as 0. It was found here because two linked games both took themselves for the master. So Cruis'n USA's DIP
+  switches (coinage, cabinet type) take effect only since 27 November 2026.
+
+## Tested
+
+**The game programs, two of each on this PC** (windows, one hosting and one joining 127.0.0.1, both driven by the
+start-and-full-throttle test input, a picture of each after 3300 frames):
+
+- Cruis'n USA 4.5: cabinets 1 and 2; the host's picture has the other player's car ahead with the game's "P2" mark and
+  both on the course map, the guest's has the host's car with "P1". Packets 1774 / 5964 and 5058 / 1781 (in / out).
+- Cruis'n World 2.4: cabinets 1 and 2; the pictures show the linked ranks "2/2" and "1/2". 1600 packets each way.
+- Off Road Challenge 1.63: cabinets 1 and 2; "P2" over the other truck on the host's picture, "P1" on the guest's, both
+  on the course map, the rank as ".../2". 1800 packets each way.
+
+**Finding and reaching a room** (`ROOMTEST=<port>,upnp` of the test tool, and a hosting game program):
+
+- the invite code of this PC's address comes back as the same address and port; a code with one character changed is
+  refused; `example.org:7000` is taken as an address;
+- a hosting game program is found by the search on the local network, with its game, name and "1 of 2";
+- the router here opened the port when asked directly and told its public address (Windows' own service did not find
+  the router); the game program's `recomp.log` has the line with both invite codes. Whether the port is closed again
+  when the game ends was not checked on the router, and nobody connected from outside.
+
+In the test tool (`LINK=host:<port>:1:2` and `LINK=join:127.0.0.1:<port>:2:2`, `LINKLOG=<every>`) the same three pairs:
+cabinets 1 and 2, packets both ways.
+
+## Not done, plainly
+
+- **Open, 27 November 2026: no start over the internet in Cruis'n USA.** The user and a friend, joined by invite code:
+  both cars at the starting line, each saw the other's wheels turn, no "Ready, Set, Go" (three attempts; the host's
+  log: connected, 3807 packets in, 9745 out in 98 seconds). Not reproduced here with two game programs on one PC:
+  the linked race starts with 40 / 50 / 60 ms of `VUNITCOMM_LAG`, with the user's settings on the host against the
+  defaults on the guest, with the host at 60 and the guest at 57.93 frames a second, and with all three together. The
+  ten-second lines in `network.log` were added to see the next attempt. Cruis'n World and Off Road Challenge were not
+  tried over the internet.
+- **A guest whose host is gone ends** (27 November 2026, the user's wish): the game closes with the message "Host
+  disconnected." (`main_win.cpp`, after each frame: a game that joined, had its host and has it no more). Before, a
+  guest's Cruis'n USA could lose its way at that moment ("no recompiled code for address 80000000", seen once with
+  `VUNITCOMM_LAG=40`). Tested with two game programs: the host's ends in a race, the guest's ends in the same second,
+  `network.log` says why. The message box itself was not looked at (test games do not show it). A host whose guest
+  leaves plays on.
+- Nothing was played by people: not over a network between two PCs, not over the internet, not three or four
+  cabinets, no race to its finish. Whether a race stays together over a slow connection is not known.
+- In the Off Road Challenge pictures both games show "1st / 2"; whether that is the moment or a fault was not looked
+  into.
+- "Wait for the other cabinets" (framesync) was tried in the test tool only.
+- A guest that takes a number already taken, or a room with fewer cabinets than set, was not tried.
+- No relay server and no encryption: a direct TCP connection to the host. A host without a public address cannot be
+  reached; a relay would need a server that is always on.
+- The lobby's service (`tools/lobby/worker.js`) was written and not run: there is no account to run it on yet. The
+  program's side of it (`room::lobby_*`) was therefore not tried against it.
+- The Network / Link page was built and not looked at in the launcher.

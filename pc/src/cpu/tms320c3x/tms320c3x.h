@@ -80,9 +80,39 @@ public:
 	// After changing hook_pc call refresh_hooks(): the run loop first looks the low 12 bits of the PC up in a table, so the cost
 	// per instruction stays one byte load however many hooks there are. (12 bits, not 8: with 14 hooks one instruction in 18
 	// passed an 8-bit filter and went through the comparison of all hooks, 3.5 % of the interpreter's time in the profile.)
-	static constexpr int kHooks = 32;
+	static constexpr int kHooks = 80;
 	uint32_t hook_pc[kHooks] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
-	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+	// The processor's state at an instruction's boundary, to put it back later (the machine runs the game's drawing a
+	// second time for a picture in between and must leave no trace of it: MidVUnit::tween_run). Not the memory.
+	struct State { tmsreg r[36]; uint32_t pc = 0, bkmask = 0; uint16_t irq_state = 0; bool delayed = false, irq_pending = false, idling = false, lopower = false; int icount = 0; };
+	void save_state(State &s) const
+	{
+		for (int i = 0; i < 36; i++) s.r[i] = m_r[i];
+		s.pc = m_pc; s.bkmask = m_bkmask; s.irq_state = m_irq_state; s.delayed = m_delayed; s.irq_pending = m_irq_pending; s.idling = m_is_idling; s.lopower = m_is_lopower; s.icount = m_icount;
+	}
+	// quiet: with every interrupt masked (register IE), for a run that nothing may interrupt
+	void load_state(const State &s, bool quiet = false)
+	{
+		for (int i = 0; i < 36; i++) m_r[i] = s.r[i];
+		m_pc = s.pc; m_bkmask = s.bkmask; m_irq_state = s.irq_state; m_delayed = s.delayed; m_irq_pending = s.irq_pending; m_is_idling = s.idling; m_is_lopower = s.lopower; m_icount = s.icount;
+		if (quiet) { m_r[22].i32[0] = 0; m_irq_pending = false; m_is_idling = false; }
+	}
+	// Hand-written routines (c3x_native.ipp): C++ in place of routines of the game's program, found in it by a hash of
+	// their words. They take the hooks from kNativeFirst on (native_kind: which routine a hook stands for, 0 the
+	// machine's on_hook); native_install() looks for them, after the machine has set its hooks.
+	static constexpr int kNativeFirst = 72;
+	uint8_t native_kind[kHooks] = {};
+	bool native_enabled = true;
+	bool native_check = false;                 // every call compared with the program's own code (see c3x_native.ipp)
+	uint64_t native_runs[8] = {}, native_mismatch = 0;
+	int native_install();
+	uint64_t native_hash(uint32_t at, uint32_t words);
 	static constexpr uint32_t kHookMask = 4095;
 	uint8_t hook_filter[kHookMask + 1] = {};
 	void refresh_hooks()
@@ -116,6 +146,26 @@ public:
 	// translated at run time, as before). recomp_used counts the blocks taken from it since the last flush of the blocks.
 	bool recomp_enabled = true;
 	uint64_t recomp_used = 0, recomp_used_total = 0;
+	// The static program: no code is made while the game runs. A block the recompiled program has none for is not
+	// translated; its first instruction is interpreted (and counted in recomp_late, its address kept), then the
+	// recompiled program is asked again at the next address. Set before the first run, with a module loaded.
+	bool jit_static = false;
+	// ...and strict (the game programs): nothing is interpreted either. An address the module has no block for, or one of
+	// the cases only the interpreter served (no memory at the program counter, the low-power mode), stops the processor:
+	// recomp_stopped, with the address. The program that runs the machine says so and ends.
+	bool jit_strict = false;
+	bool recomp_stopped = false;
+	uint32_t recomp_stop_pc = 0;
+	// (the static program) the module checked against the program in memory when it has been loaded (recomp_verify): the
+	// words of code found there, and those no block of the module can be entered at (the first eight addresses) - apart
+	// the words the settings' patches have changed (recomp_pristine: the program as the ROM has it, set by the machine):
+	// a table of numbers inside the code that a setting rewrites has no block and needs none.
+	uint32_t recomp_checked = 0, recomp_unbacked = 0, recomp_unbacked_patched = 0;
+	uint32_t recomp_unbacked_pc[8] = {}, recomp_unbacked_patched_pc[8] = {};
+	const uint32_t *recomp_pristine = nullptr;
+	uint32_t recomp_late_pc[16] = {};   // ...the first addresses that happened at (recomp_late_pcs of them)
+	uint32_t recomp_late_pcs = 0;
+	uint64_t recomp_late = 0;   // blocks the translator made while the program ran, for want of a recompiled one (not the search ahead's)
 	uint64_t jit_translated_run = 0, jit_translated_insts = 0;   // (jit_stats) blocks the run loop entered that are the translator's, not the recompiled program's, and their instructions
 	uint64_t recomp_parts = 0;   // ...and the runs of a recompiled block's instructions taken (one-step blocks, the rest of a block, cut blocks)
 	std::vector<uint32_t> *recomp_missed = nullptr;   // (development) the addresses of blocks in the program RAM the recompiled program had none for (bit 31: a one-step block), and with bit 30 each entry of the run loop into one of them (jit_stats)
@@ -125,13 +175,17 @@ public:
 	CRUISN_VECTOR(std::pair<uint32_t, uint32_t>) recomp_variable;   // (the recompiler) the words the settings' patches put at an address, sorted: MidVUnit::patch_sites()
 	std::vector<std::vector<uint32_t>> *recomp_images = nullptr;   // (the recompiler) the program as other settings patch it: MidVUnit::patch_images()
 	bool recomp_write(const char *path, const char *name, int parts) const;
+	void recomp_follow();   // (before recomp_write) where the program has code, found in memory alone; every word of it gets a block
+	void recomp_verify();
 	static std::string recomp_layout_text();
 	static uint32_t recomp_layout();   // (the layout of this object, for a set made for it: see the registry)
 	struct RecompKey { uint32_t pc, count; uint32_t words[24]; bool operator<(const RecompKey &o) const; };   // (24: kJitMax)
 	CRUISN_VECTOR(RecompKey) m_recomp_kept;
+	std::vector<uint8_t> recomp_code_map(const std::vector<RecompKey> &have, std::vector<uint32_t> *far) const;
 	// ...and which words of the program RAM ran as part of a block (one byte per word of the first 128K): what is code for
 	// certain. recomp_write() leaves out the blocks of places nothing shows to be code (data the search ahead took for it).
 	CRUISN_VECTOR(uint8_t) m_recomp_ran;
+	CRUISN_VECTOR(uint8_t) m_recomp_code;   // (recomp_follow) per stretch of the program RAM: 0 data, 1 code, 2 taken as lying between code
 	bool jit_translate_ahead = true; // translate the whole program when it is in memory (false: block by block as it runs)
 	CRUISN_FUNCTION(bool()) on_hook;
 	// Diagnostics (headless tool): with trace_jumps every change of the program flow is kept in a ring (from, to); trace_dump prints
@@ -791,6 +845,7 @@ protected:
 		C3xRecompFn rfn = nullptr;                        // the recompiled program's function instead of `code` (recomp_find)
 		C3xRecompPartFn rpart = nullptr;                  // ...or a run of a recompiled block's instructions, rfrom .. rto (recomp_find_part)
 		uint8_t rfrom = 0, rto = 0;
+		bool interp = false;                              // (jit_static) no code: the instruction at pc is interpreted
 		uint32_t words[kJitMax] = {};                     // ...and what they were when it was compiled
 	};
 	CRUISN_VECTOR(JitBlock) m_jit_blocks;
@@ -822,6 +877,14 @@ protected:
 	const C3xRecompBlock *recomp_find(const JitBlock &blk, int n);
 	const C3xRecompBlock *recomp_find_part(const JitBlock &blk, int n, bool single, int &from, int &to);
 	void recomp_keep();   // (recomp_collect: the blocks made so far, before they are thrown away)
+	bool native_run(int kind);
+	void native_initmat();
+	void native_cpymat(uint32_t entry);
+	void native_cpyimat();
+	void native_matrix_mul();
+	int native_or_spawn(uint32_t entry);
+	int native_or_sleep(uint32_t entry, uint32_t slot);
+	static int recomp_exits(uint32_t pc, uint32_t count, const uint32_t *words, uint32_t out[2]);   // where a block goes on (fixed addresses)
 	enum { kPure, kMemory, kSpecial, kFlow };
 	static int jit_class(uint32_t op);
 	static const uint32_t *jit_conditions();              // the condition table (flags -> conditions that hold)

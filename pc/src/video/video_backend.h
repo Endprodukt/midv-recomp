@@ -23,21 +23,24 @@ struct GpuQuad
 	float t[8];              // u0 v0 .. u3 v3: texel coordinates at the vertices (texel centre = +0.5)
 	uint32_t flags;          // DMA word 0 (mode bits)
 	uint32_t pixdata;        // DMA word 1 (palette base)
-	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows)
+	uint32_t texbase;        // DMA word 14 (texture base in 256-byte rows); bits 16 to 25: a picture with a checkerboard of its own,
+	                         // which draw() blends (the board at half strength, kQuadFrag)
 	uint32_t edge;           // texture replacement (TexRepl), 0 = none: layer + 1 (8 bits), bit 31: key by the original texels (an opaque export), and the row offset of the picture's
 	                         // run in the layer + 16384 (15 bits); the top two bits of texbase hold the pack's scale as a power of two
-	float zp[4];             // draw_depth only: the quad's depth as a plane over the page, a * (x - x0) + b * (y - y0) + c
-	                         // (0..1, larger = nearer); 0 otherwise
+	float zp[4];             // draw_depth: the quad's depth as a plane over the page, a * (x - x0) + b * (y - y0) + c
+	                         // (0..1, larger = nearer). draw: nearest depth / depth of each corner, all four times the
+	                         // fade at the end of the draw distance (0..1] - the texture's perspective; 0: no depth known
 };
 static_assert(sizeof(GpuQuad) == 96, "GpuQuad layout");
 
 struct VideoOptions
 {
-	int  scale = 2;              // internal resolution multiplier, 1..8
+	int  scale = 2;              // internal resolution multiplier, 1..16 (above 8: supersampling, see main_win.cpp)
 	bool vsync = true;
 	bool filter_textures = false;   // bilinear texture filtering (off = authentic point sampling)
 	int wide_margin = 0;            // extra arcade pixels on each side of the 512 px wide page (widescreen)
-	int aa = 0;                     // post anti-aliasing on the scaled output: 0 off, 1..3 FXAA light/normal/strong
+	int look = 0;                   // the finished picture: 0 as rendered, 1 modern (a glow around what is bright, fuller colours), 2 picture tube (scanlines, mask)
+	float look_strength = 0.5f;     // ...how much of it, 0..1
 	bool smooth_output = true;      // linear filtering when scaling the final image to the window
 	bool integer_scale = false;
 	bool keep_aspect = true;
@@ -45,6 +48,7 @@ struct VideoOptions
 	float shadow_strength = 0.55f;  // darkness of modern shadows (0..1)
 	float shadow_soft = 3.0f;       // penumbra radius in arcade (1x) pixels
 	bool frame_ahead_limit = true;  // the GPU must have finished the frame before this one before this one is swapped (OpenGL)
+	bool interpolate = false;       // a third page (2) for the pictures in between (MidVUnit::interpolate)
 };
 
 class IVideoBackend
@@ -78,15 +82,36 @@ public:
 	// The quads of ONE object (a car) whose parts are to hide each other by their depth (GpuQuad::zp) instead of by the
 	// order they come in; among quads of equal depth the later one wins. Against everything else on the page they are
 	// painted like any other quads, at this place in the order.
-	virtual void draw_depth(int page, const GpuQuad *quads, int count) = 0;
+	// With occluders (MidVUnit::scene_depth): quads painted earlier that lie in front of part of the object - their
+	// depth as a plane on the object's own scale, like the object's quads. They are not painted again: where one of
+	// them is nearer than the object, the object is not painted. own_depth false: the object's parts do not hide each
+	// other, they are painted in the order they come in (and only tested against the occluders). announced: how many
+	// of the quads announced with occlude() the object's quads are (their places are passed over).
+	virtual void draw_depth(int page, const GpuQuad *quads, int count, const GpuQuad *occluders = nullptr, int occluder_count = 0,
+	                        bool own_depth = true, int announced = 0) = 0;
 	// announces the quads of the draw calls that follow (in this order, in one or several calls, shadow passes in between):
 	// a backend can use it to find what the later ones hide before the earlier ones are painted
 	virtual void occlude(int page, const GpuQuad *quads, int count) { (void)page; (void)quads; (void)count; }
+	// `quads` painted like draw(), but only where one of `mask` covers the page (its outline) and none of `cover` does
+	// for certain (as in occlude: large opaque quads, a little inside their outline). Between two batches: no quads may
+	// be announced (occlude) and not drawn yet.
+	// For the pictures in between (MidVUnit::interp_draw): what the new picture has where the picture before had
+	// something too, laid under the moved polygons, so that a gap between them does not show the backdrop. `cover` is
+	// those moved polygons: what they hide anyway is not shaded.
+	// `quads` painted like draw(), over what is on the page, in the middle of a batch: the places announced for the batch
+	// (occlude) stay as they are. For the pictures in between: a piece of ground painted before the car that stands on it.
+	virtual void draw_over(int page, const GpuQuad *quads, int count) { draw(page, quads, count); }
+	virtual void draw_where(int page, const GpuQuad *mask, int mask_count, const GpuQuad *cover, int cover_count, const GpuQuad *quads, int count)
+	{ (void)page; (void)mask; (void)mask_count; (void)cover; (void)cover_count; (void)quads; (void)count; }
 	// the game's shadow quads (flat dithered triangles): rendered as a soft blended shadow instead
 	virtual void draw_shadows(int page, const GpuQuad *quads, int count) = 0;
 	// freeze the given page as the displayed image (what the monitor shows at vblank); draws recorded
 	// afterwards (the game already renders the next frame) must not show up
 	virtual void latch(int page, int visible_rows) = 0;   // freeze the picture of a page (only the rows the monitor shows are copied)
+	// Pictures in between (VideoOptions::interpolate): page 2 takes every draw call like pages 0 and 1 and can be latched.
+	virtual void copy_page(int from, int to) { (void)from; (void)to; }   // the whole picture of a page onto another
+	// the CPU-drawn layer as it was before upload_overlay calls for page 2: the texture only, nothing is drawn
+	virtual void restore_overlay(const uint16_t *layer512) { (void)layer512; }
 	virtual void present(int vis_w, int vis_h) = 0;      // draw the latched image to the window
 
 	// grab the latched (displayed) image at internal resolution (RGBA8, top-down)

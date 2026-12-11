@@ -8,6 +8,7 @@ struct Telemetry
 {
 	bool valid = false;          // in a race with a player car
 	bool world = false;          // World telemetry uses a different car layout
+	bool game_force = false;     // the steering force is the game's own (its wheel motor signal): the car's slip is not known (Off Road Challenge)
 	float speed = 0;             // CARSPEED, game units (pix / 16 ms)
 	float skid = 0;              // 0..1
 	float throttle = 0;          // 0..1
@@ -40,6 +41,16 @@ struct Telemetry
 	float car_hit_long = 0;      //   where the other car was: +1 straight ahead .. -1 straight behind,
 	float car_hit_lat = 0;       //   and how far to the side (0 in line .. 1 beside)
 	int wreck = 0;               // the player's car is somersaulting through the air (WRECKFLG)
+	// Off Road Challenge (game_force): what the game itself keeps of the truck's motion and of the ground
+	float lat_acc = 0;           // the truck's acceleration sideways, positive to its right (below 1 in a drive, 15 to 35 when it is hit or meets a wall)
+	float long_acc = 0;          // ...and along its length (about +0.9 at full throttle, -4 to -9 in a hit from the front)
+	float lat_vel = 0;           // its speed sideways, positive to the right
+	int contact = 0;             // 1 while the game has the truck against a wall or another truck
+	float surf_amp = -1;         // the ground under the front wheels as a vibration: its strength at full speed (0..1); below 0 = not given
+	float surf_hz = 0;           // ...its pitch at full speed,
+	float surf_grain = 0;        // ...how hard it is: 0 a soft swell (water, grass) .. 1 a clatter (planks),
+	float surf_drag = 0;         // ...how much it holds the wheel (0..1: loose sand and water make the wheel heavy),
+	float surf_pull = 0;         // ...and the difference between the two front wheels: +1 the right one on the heavier ground
 };
 
 double c3x_to_double(uint32_t w);   // TMS320C3x 32-bit short float

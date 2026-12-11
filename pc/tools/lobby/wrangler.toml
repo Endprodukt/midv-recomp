@@ -1,0 +1,8 @@
+# The lobby (worker.js): `npx wrangler deploy` in this folder, after the KV namespace has been made (README.md).
+name = "midv-lobby"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[[kv_namespaces]]
+binding = "ROOMS"
+id = "PUT-THE-ID-OF-YOUR-KV-NAMESPACE-HERE"

@@ -1,0 +1,378 @@
+// Hand-written routines: C++ in place of routines of the game's program.
+//
+// Four routines of the games' matrix arithmetic (MATH.ASM in the original source of Cruis'n USA: INITMAT, CPYMAT,
+// CPYIMAT, MATRIX_MUL) are written here as C++ and run instead of their recompiled blocks. They are found in the
+// program by a hash of their words (native_install; no word of the game is in this file), so they are used in every
+// game and revision whose program has the routine unchanged, and nowhere else.
+//
+// A routine here does what its instructions do, to the bit: the same reads and writes of memory in the same order (also
+// the words it leaves on the stack), the same registers afterwards including the repeat registers and the status, the
+// same number of instruction cycles. The arithmetic is the core's own (mpyf, addf), called in the instructions' order, so
+// that the result and the latched flags are the instructions'. A routine runs here only when all of it fits into what is
+// left of the time slice; otherwise the program's own code runs, as before.
+//
+// native_check: every call is run twice - the program's code first, through the interpreter, then the routine here from
+// the same state - and the registers, the cycle count and the memory both wrote are compared (native_mismatch counts
+// differences, the first ones are printed). The headless tool: NATIVECHECK=1; NATIVE=0 turns the routines off.
+//
+// (Included at the end of tms320c3x.cpp, where the handlers' macros are defined; not part of the recompiled program's
+// copy of the core.)
+
+#define C3X_NATIVE_HASH_INITMAT 0x3A4571AECC111E35ull
+#define C3X_NATIVE_HASH_CPYMAT 0xE497D7538ACC9C03ull
+#define C3X_NATIVE_HASH_CPYIMAT 0x5AF60F0B8499CDC1ull
+#define C3X_NATIVE_HASH_MATRIX_MUL 0x1B58017E4D970F60ull
+#define C3X_NATIVE_HASH_OR_SPAWN 0x59EE00EFF418EC6Dull
+#define C3X_NATIVE_HASH_OR_SLEEP2 0x1DFF492D773AFFB2ull
+#define C3X_NATIVE_HASH_OR_SLEEP1 0x3E53571474D3B561ull
+
+namespace {
+struct C3xNativeRoutine { const char *name; uint32_t words; uint64_t hash; int cycles; };
+// (kind 1..: the words of the routine from its first instruction and their FNV-1a hash; the cycles it takes)
+const C3xNativeRoutine kNativeRoutines[] = {
+	{nullptr, 0, 0, 0},
+	{"INITMAT", 17, C3X_NATIVE_HASH_INITMAT, 17},
+	{"CPYMAT", 12, C3X_NATIVE_HASH_CPYMAT, 25},
+	{"CPYIMAT", 23, C3X_NATIVE_HASH_CPYIMAT, 26},
+	{"MATRIX_MUL", 29, C3X_NATIVE_HASH_MATRIX_MUL, 32},
+	// Off Road Challenge (1.63): three routines of its process system - a new process taken from the free list, and the
+	// two that put the running process to sleep with its place to go on at (the cycles: the most the routine can take)
+	{"process: new", 31, C3X_NATIVE_HASH_OR_SPAWN, 32},
+	{"process: sleep", 5, C3X_NATIVE_HASH_OR_SLEEP2, 5},
+	{"process: sleep (first)", 5, C3X_NATIVE_HASH_OR_SLEEP1, 5},
+};
+constexpr int kNativeKinds = int(sizeof(kNativeRoutines) / sizeof(kNativeRoutines[0]));
+}
+
+#define NPUSH(v)    WMEM(++IREG(TMR_SP), (v))
+#define NPOP()      RMEM(IREG(TMR_SP)--)
+
+uint64_t tms320c3x_device::native_hash(uint32_t at, uint32_t words)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (uint32_t i = 0; i < words; i++)
+	{
+		const uint32_t *page = m_bus->rpage[(at + i) >> PAGE_SHIFT];
+		if (!page) return 0;
+		uint32_t w = page[(at + i) & (PAGE_WORDS - 1)];
+		for (int b = 0; b < 4; b++) { h ^= w & 0xff; h *= 1099511628211ull; w >>= 8; }
+	}
+	return h;
+}
+
+// Looks for the routines in the program RAM and puts each one found on a hook of its own (from kNativeFirst on; the
+// machine's hooks are below). Called by the machine after it has set its hooks, before refresh_hooks().
+int tms320c3x_device::native_install()
+{
+	int found = 0;
+	for (int i = kNativeFirst; i < kHooks; i++) { hook_pc[i] = ~0u; native_kind[i] = 0; }
+	if (!native_enabled) return 0;
+	for (int kind = 1; kind < kNativeKinds && kNativeFirst + found < kHooks; kind++)
+	{
+		const C3xNativeRoutine &r = kNativeRoutines[kind];
+		for (uint32_t a = 0x40; a + r.words < kJitSpan; a++)
+		{
+			if (native_hash(a, r.words) != r.hash) continue;
+			bool hooked = false;
+			for (uint32_t h : hook_pc) hooked |= h == a;
+			if (hooked) break;   // (the machine has a hook of its own there: its hook stays)
+			hook_pc[kNativeFirst + found] = a;
+			native_kind[kNativeFirst + found] = uint8_t(kind);
+			found++;
+			break;
+		}
+	}
+	return found;
+}
+
+// INITMAT: the matrix at AR0 becomes the identity. (POP BK / PUSH R0 / PUSHF R0 / LDF 1.0,R0 / STF R0 to 0, 4, 8 /
+// LDF 0,R0 / STF R0 to 1, 2, 3, 5, 6 / BUD BK / STF R0 to 7 / POPF R0 / POP R0)
+void tms320c3x_device::native_initmat()
+{
+	const uint32_t back = NPOP();
+	IREG(TMR_BK) = back;
+	update_special(TMR_BK);
+	NPUSH(IREG(TMR_R0));
+	NPUSH(FP2LONG(TMR_R0));
+	const uint32_t m = IREG(TMR_AR0);
+	const uint32_t one = 0x00000000u, zero = 0x80000000u;   // (1.0 and 0.0 as a float in memory: exponent 0 and -128)
+	WMEM(m, one); WMEM(m + 4, one); WMEM(m + 8, one);
+	WMEM(m + 1, zero); WMEM(m + 2, zero); WMEM(m + 3, zero); WMEM(m + 5, zero); WMEM(m + 6, zero); WMEM(m + 7, zero);
+	const uint32_t f = NPOP();
+	LONG2FP(TMR_R0, f);
+	const uint32_t i = NPOP();
+	IREG(TMR_R0) = i;
+	CLR_NZVUF();
+	OR_NZ(i);
+	m_pc = back;
+}
+
+// CPYMAT: the matrix at R2 copied to AR2. (PUSH AR0 / PUSH R0 / PUSHF R0 / LDI R2,AR0 / LDF *AR0++,R0 / RPTS 7 /
+// LDF *AR0++,R0 || STF R0,*AR2++ / STF R0,*AR2--(8) / POPF R0 / POP R0 / POP AR0 / RETS)
+void tms320c3x_device::native_cpymat(uint32_t entry)
+{
+	NPUSH(IREG(TMR_AR0));
+	NPUSH(IREG(TMR_R0));
+	NPUSH(FP2LONG(TMR_R0));
+	const uint32_t s = IREG(TMR_R2), d = IREG(TMR_AR2);
+	uint32_t w = RMEM(s);
+	for (uint32_t k = 0; k < 8; k++)
+	{
+		const uint32_t before = w;
+		w = RMEM(s + 1 + k);
+		WMEM(d + k, before);
+	}
+	WMEM(d + 8, w);
+	// (what the repeat leaves: its counter run out, its block the one instruction)
+	IREG(TMR_RS) = IREG(TMR_RE) = entry + 6;
+	IREG(TMR_RC) = 0xffffffffu;
+	const uint32_t f = NPOP();
+	LONG2FP(TMR_R0, f);
+	const uint32_t i = NPOP();
+	IREG(TMR_R0) = i;
+	CLR_NZVUF();
+	OR_NZ(i);
+	IREG(TMR_AR0) = NPOP();
+	m_pc = NPOP();
+}
+
+// CPYIMAT: the matrix at R2 copied to AR2 with rows and columns exchanged. (PUSH R0 / PUSHF R0 / PUSH AR0 / LDI R2,AR0 /
+// thirteen loads and stores in the routine's own order / POP AR0 / POPF R0 / POP R0 / RETS)
+void tms320c3x_device::native_cpyimat()
+{
+	NPUSH(IREG(TMR_R0));
+	NPUSH(FP2LONG(TMR_R0));
+	NPUSH(IREG(TMR_AR0));
+	const uint32_t s = IREG(TMR_R2), d = IREG(TMR_AR2);
+	uint32_t w = RMEM(s), before;
+	before = w; w = RMEM(s + 3); WMEM(d, before);
+	WMEM(d + 1, w);
+	w = RMEM(s + 6);
+	before = w; w = RMEM(s + 1); WMEM(d + 2, before);
+	WMEM(d + 3, w);
+	w = RMEM(s + 4); WMEM(d + 4, w);
+	w = RMEM(s + 7);
+	before = w; w = RMEM(s + 2); WMEM(d + 5, before);
+	WMEM(d + 6, w);
+	w = RMEM(s + 5); WMEM(d + 7, w);
+	w = RMEM(s + 8); WMEM(d + 8, w);
+	IREG(TMR_AR0) = NPOP();
+	const uint32_t f = NPOP();
+	LONG2FP(TMR_R0, f);
+	const uint32_t i = NPOP();
+	IREG(TMR_R0) = i;
+	CLR_NZVUF();
+	OR_NZ(i);
+	m_pc = NPOP();
+}
+
+// MATRIX_MUL: the vector at AR2 times the 3 x 3 matrix at R2, to the vector at R3 (which may be the source). The
+// products and sums in the routine's order, each with the core's arithmetic.
+void tms320c3x_device::native_matrix_mul()
+{
+	NPUSH(IREG(TMR_R0));
+	NPUSH(FP2LONG(TMR_R0));
+	NPUSH(IREG(TMR_AR1));
+	const uint32_t m = IREG(TMR_R2), v = IREG(TMR_AR2);
+	NPUSH(IREG(TMR_R2));
+	NPUSH(FP2LONG(TMR_R2));
+	// a product of two floats in memory into a register (MPYF3 with two memory operands)
+	auto product = [&](int dreg, uint32_t a, uint32_t b) {
+		const uint32_t x = RMEM(a), y = RMEM(b);
+		LONG2FP(TMR_TEMP1, x);
+		LONG2FP(TMR_TEMP2, y);
+		mpyf(m_r[dreg], m_r[TMR_TEMP1], m_r[TMR_TEMP2]);
+	};
+	// MPYF3 a,b,R0 || ADDF3 R2,R0,R2: the product next to the sum of what the registers held before
+	auto product_and_sum = [&](uint32_t a, uint32_t b) {
+		product(TMR_TEMP3, a, b);
+		addf(m_r[TMR_R2], m_r[TMR_R2], m_r[TMR_R0]);
+		m_r[TMR_R0] = m_r[TMR_TEMP3];
+	};
+	product(TMR_R0, m, v);
+	product(TMR_R2, m + 1, v + 1);
+	product_and_sum(m + 2, v + 2);
+	product_and_sum(m + 3, v);
+	NPUSH(FP2LONG(TMR_R2));
+	product(TMR_R2, m + 4, v + 1);
+	product_and_sum(m + 5, v + 2);
+	product_and_sum(m + 6, v);
+	NPUSH(FP2LONG(TMR_R2));
+	product(TMR_R2, m + 8, v + 2);
+	product_and_sum(m + 7, v + 1);
+	const uint32_t d = IREG(TMR_R3);
+	addf(m_r[TMR_R0], m_r[TMR_R0], m_r[TMR_R2]);
+	uint32_t f = NPOP();
+	LONG2FP(TMR_R2, f);
+	WMEM(d + 2, FP2LONG(TMR_R0));
+	f = NPOP();
+	LONG2FP(TMR_R0, f);
+	WMEM(d + 1, FP2LONG(TMR_R2));
+	WMEM(d, FP2LONG(TMR_R0));
+	f = NPOP();
+	LONG2FP(TMR_R2, f);
+	IREG(TMR_R2) = NPOP();
+	IREG(TMR_AR1) = NPOP();
+	f = NPOP();
+	LONG2FP(TMR_R0, f);
+	const uint32_t i = NPOP();
+	IREG(TMR_R0) = i;
+	CLR_NZVUF();
+	OR_NZ(i);
+	m_pc = NPOP();
+}
+
+// Off Road Challenge: a new process. The free list's first block (its head is a variable the routine's first instruction
+// names) is taken off it and put in front of the list of running ones, and its words are set: where it starts (AR2),
+// its argument (R2), the rest zero, four of them as floats. R0 is the block and the carry is clear - or there is no
+// free block: carry set. (LDI (free),R0 / BEQ none / LDI R0,AR0 / LDI *AR0,R0 / STI R0,(free) / LDI (running),R0 /
+// STI R0,*AR0 / STI AR0,(running) / LDI 0,R0 / thirteen STI / LDF 0,R0 / four STF / LDI AR0,R0 / ANDN 1,ST / RETS;
+// none: OR 1,ST / RETS.) Returns the cycles taken. The variables' addresses are read from the instructions.
+int tms320c3x_device::native_or_spawn(uint32_t entry)
+{
+	const uint32_t dp = (IREG(TMR_DP) & 0xff) << 16;
+	const uint32_t free_list = dp | (RMEM(entry) & 0xffff), running = dp | (RMEM(entry + 5) & 0xffff);
+	uint32_t v = RMEM(free_list);
+	IREG(TMR_R0) = v;
+	CLR_NZVUF();
+	OR_NZ(v);
+	if (v == 0)
+	{
+		IREG(TMR_ST) |= 1;
+		update_special(TMR_ST);
+		m_pc = NPOP();
+		return 10;
+	}
+	const uint32_t p = v;
+	IREG(TMR_AR0) = p;
+	v = RMEM(p);
+	WMEM(free_list, v);
+	v = RMEM(running);
+	WMEM(p, v);
+	WMEM(running, p);
+	WMEM(p + 4, 0);
+	WMEM(p + 1, IREG(TMR_AR2));
+	WMEM(p + 5, IREG(TMR_AR2));
+	WMEM(p + 3, IREG(TMR_R2));
+	for (uint32_t k : {0xEu, 0xFu, 0x10u, 0x11u, 6u, 7u, 8u, 9u}) WMEM(p + k, 0);
+	m_r[TMR_R0].set_mantissa(0);
+	m_r[TMR_R0].set_exponent(-128);
+	for (uint32_t k = 0xA; k <= 0xD; k++) WMEM(p + k, FP2LONG(TMR_R0));
+	IREG(TMR_R0) = p;
+	CLR_NZVUF();
+	OR_NZ(p);
+	IREG(TMR_ST) &= ~1;
+	update_special(TMR_ST);
+	m_pc = NPOP();
+	return 32;
+}
+
+// Off Road Challenge: the running process sleeps. (POP R0 / BUD R0 / LDI (process),AR0 / STI R2,*+AR0(4) /
+// STI AR2,*+AR0(slot).) The caller's return address is where the caller's caller goes on - the routine leaves by it -
+// and the process block gets the time to sleep (R2) and the place to go on at (AR2), in word 2 or word 1.
+int tms320c3x_device::native_or_sleep(uint32_t entry, uint32_t slot)
+{
+	const uint32_t dp = (IREG(TMR_DP) & 0xff) << 16;
+	const uint32_t back = NPOP();
+	IREG(TMR_R0) = back;
+	CLR_NZVUF();
+	OR_NZ(back);
+	const uint32_t p = RMEM(dp | (RMEM(entry + 2) & 0xffff));
+	IREG(TMR_AR0) = p;
+	WMEM(p + 4, IREG(TMR_R2));
+	WMEM(p + slot, IREG(TMR_AR2));
+	m_pc = back;
+	return 5;
+}
+
+// The routine at the hooked address the program counter is at. false: not run here (it does not fit into the time
+// slice, or the processor is in a state the routines here do not expect) - the program's code runs.
+bool tms320c3x_device::native_run(int kind)
+{
+	const C3xNativeRoutine &r = kNativeRoutines[kind];
+	if (m_icount < r.cycles || m_delayed || m_is_lopower || (IREG(TMR_ST) & RMFLAG)) return false;
+	const uint32_t entry = m_pc;
+	auto run = [&]() {
+		int used = r.cycles;
+		switch (kind)
+		{
+		case 1: native_initmat(); break;
+		case 2: native_cpymat(entry); break;
+		case 3: native_cpyimat(); break;
+		case 4: native_matrix_mul(); break;
+		case 5: used = native_or_spawn(entry); break;
+		case 6: used = native_or_sleep(entry, 2); break;
+		case 7: used = native_or_sleep(entry, 1); break;
+		}
+		m_icount -= used;
+	};
+	native_runs[kind]++;
+	if (!native_check) { run(); return true; }
+
+	// the check: the program's code from this state, then the routine here from the same state
+	constexpr int kStack = 12;
+	const uint32_t sp = IREG(TMR_SP);
+	// (the memory the routine may write besides the stack: the matrix or vector, the process block and the lists' heads)
+	uint32_t addr[40];
+	int nd = 0;
+	auto range = [&](uint32_t a, int n) { for (int k = 0; k < n && nd < 40; k++) addr[nd++] = a + uint32_t(k); };
+	const uint32_t dp0 = (IREG(TMR_DP) & 0xff) << 16;
+	if (kind == 1) range(IREG(TMR_AR0), 9);
+	else if (kind == 4) range(IREG(TMR_R3), 9);
+	else if (kind == 5) { const uint32_t fl = dp0 | (RMEM(entry) & 0xffff), ru = dp0 | (RMEM(entry + 5) & 0xffff); range(RMEM(fl), 18); range(fl, 1); range(ru, 1); }
+	else if (kind == 6 || kind == 7) range(RMEM(dp0 | (RMEM(entry + 2) & 0xffff)), 6);
+	else range(IREG(TMR_AR2), 9);
+	tmsreg regs0[36], regs1[36];
+	uint32_t stack0[kStack], data0[40], stack1[kStack], data1[40];
+	std::copy(std::begin(m_r), std::end(m_r), regs0);
+	for (int k = 0; k < kStack; k++) stack0[k] = RMEM(sp - 2 + uint32_t(k));
+	for (int k = 0; k < nd; k++) data0[k] = RMEM(addr[k]);
+	const int icount0 = m_icount;
+	const uint32_t back = RMEM(sp);
+	const uint32_t bkmask0 = m_bkmask;
+	const uint64_t delay_slots0 = jit_interp[5];   // (the check's own interpreting is not the game's)
+	int steps = 0;
+	for (; steps < 200 && !(m_pc == back && IREG(TMR_SP) == sp - 1); steps++)
+	{
+		if ((IREG(TMR_ST) & RMFLAG) && m_pc == IREG(TMR_RE) + 1)
+		{
+			if (int32_t(--IREG(TMR_RC)) >= 0) m_pc = IREG(TMR_RS);
+			else { IREG(TMR_ST) &= ~RMFLAG; m_delayed = false; }
+			continue;
+		}
+		execute_one();
+	}
+	// (a delayed branch's three instructions and a repeat that has just run out: let the interpreter's loop finish them)
+	if ((IREG(TMR_ST) & RMFLAG) && m_pc == IREG(TMR_RE) + 1 && int32_t(--IREG(TMR_RC)) < 0) { IREG(TMR_ST) &= ~RMFLAG; m_delayed = false; }
+	jit_interp[5] = delay_slots0;
+	std::copy(std::begin(m_r), std::end(m_r), regs1);
+	for (int k = 0; k < kStack; k++) stack1[k] = RMEM(sp - 2 + uint32_t(k));
+	for (int k = 0; k < nd; k++) data1[k] = RMEM(addr[k]);
+	const int icount1 = m_icount;
+	const uint32_t pc1 = m_pc;
+	std::copy(regs0, regs0 + 36, std::begin(m_r));
+	for (int k = 0; k < kStack; k++) WMEM(sp - 2 + uint32_t(k), stack0[k]);
+	for (int k = 0; k < nd; k++) WMEM(addr[k], data0[k]);
+	m_icount = icount0;
+	m_pc = entry;
+	m_bkmask = bkmask0;
+	m_delayed = false;
+	run();
+	bool same = m_pc == pc1 && m_icount == icount1;
+	for (int k = 0; k < TMR_R8 && same; k++) same = m_r[k].i32[0] == regs1[k].i32[0] && (k >= 8 || m_r[k].i32[1] == regs1[k].i32[1]);
+	for (int k = 0; k < kStack && same; k++) same = RMEM(sp - 2 + uint32_t(k)) == stack1[k];
+	for (int k = 0; k < nd && same; k++) same = RMEM(addr[k]) == data1[k];
+	if (!same && native_mismatch++ < 8)
+	{
+		std::fprintf(stderr, "NATIVE %s at %06X differs from the program's code (%d steps): pc %06X / %06X, cycles %d / %d\n", r.name, entry, steps, m_pc, pc1, icount0 - m_icount, icount0 - icount1);
+		for (int k = 0; k < TMR_R8; k++)
+			if (m_r[k].i32[0] != regs1[k].i32[0] || (k < 8 && m_r[k].i32[1] != regs1[k].i32[1]))
+				std::fprintf(stderr, "  register %d: %08X.%02X here, %08X.%02X the program's\n", k, m_r[k].i32[0], m_r[k].i32[1] & 0xff, regs1[k].i32[0], regs1[k].i32[1] & 0xff);
+		for (int k = 0; k < kStack; k++) if (RMEM(sp - 2 + uint32_t(k)) != stack1[k]) std::fprintf(stderr, "  stack %+d: %08X here, %08X the program's\n", k - 2, RMEM(sp - 2 + uint32_t(k)), stack1[k]);
+		for (int k = 0; k < nd; k++) if (RMEM(addr[k]) != data1[k]) std::fprintf(stderr, "  data %d: %08X here, %08X the program's\n", k, RMEM(addr[k]), data1[k]);
+	}
+	return true;
+}
+
+#undef NPUSH
+#undef NPOP

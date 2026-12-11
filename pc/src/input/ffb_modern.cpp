@@ -33,7 +33,7 @@ void FfbModern::add_jolt(float amp, float hz, float decay)
 	Jolt &j = m_jolts[m_next_jolt];
 	m_next_jolt = (m_next_jolt + 1) % 6;
 	j.amp = std::min(amp, 1.0f);
-	j.hz = hz;
+	j.hz = hz * (0.55f + 0.45f * std::min(m_speed_n, 1.0f));   // (hit slowly, the same thing is a duller knock)
 	j.decay = decay;
 	j.phase = 0;
 }
@@ -58,6 +58,8 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 	// below were tuned at.
 	m_steps++;
 	m_bump_cool -= 1.0f / 58.0f;
+	m_rut_cool -= 1.0f / 58.0f;
+	m_grind_cool -= 1.0f / 58.0f;
 	m_wall_cool -= 1.0f / 58.0f;
 	m_car_cool -= 1.0f / 58.0f;
 	if (m_have_prev && t.speed == m_prev.speed && t.y_rot == m_prev.y_rot && t.v_rot == m_prev.v_rot && t.susp_yv[1] == m_prev.susp_yv[1] &&
@@ -69,6 +71,11 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 	m_t = t;
 	m_speed_n = std::clamp(t.speed / TOP_SPEED, 0.0f, 1.2f);
 	const float v = m_speed_n;
+	// What the car drives over or into is felt by how fast it does: `sv` scales every such effect, from 15 % at walking
+	// pace to all of it at full speed. (Before, they kept 30 to 55 % of their strength at a crawl - the user, 27 November
+	// 2026: "wenn man nicht so schnell ist, muss das entsprechend reagieren".) Hits by other cars go by the closing speed
+	// the game gives, landings by the fall, Off Road Challenge's hits by the truck's acceleration.
+	const float sv = 0.15f + 0.85f * std::min(v, 1.0f);
 
 	// ---- front tyre slip angle ----------------------------------------------------------------------------------
 	// The game's angles grow to the left. The front wheels point at (heading + wheel angle); the car travels along vrot.
@@ -99,6 +106,9 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 	if (t.spin || t.wreck) m_sat_target = 0;
 	if (t.wreck) m_spin_target = 0;      // a somersault is felt as the wheel being torn to and fro (step), not as a held throw
 	if (known_surface(t.onroad)) m_off_road = !is_road(t.onroad);
+	if (!t.game_force || !t.contact) m_scrape_target = 0;
+	if (!t.valid) m_terrain_target = 0;
+	m_pull_target = t.surf_amp >= 0 ? t.surf_pull : 0.0f;
 
 	if (m_have_prev)
 	{
@@ -109,7 +119,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		float dslip = wrap(m_slip - m_prev_slip);
 		if (std::fabs(dslip) * per2 > 0.06f && t.speed > 15.0f && !t.spin && !p.spin)
 		{
-			float amp = std::min(0.9f, (std::fabs(dslip) - 0.04f) * 3.0f) * (0.4f + 0.6f * v) * m_c.impact;
+			float amp = std::min(0.9f, (std::fabs(dslip) - 0.04f) * 3.0f) * sv * m_c.impact;
 			m_impact = (dslip > 0 ? -1.0f : 1.0f) * amp;   // slip grew to the right -> wheel jerked left
 			m_impact_decay = 8.0f / m_c.len_impact;
 		}
@@ -119,7 +129,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		{
 			// dist_to_center is positive to the left of the road centre in the game's convention (like its angles)
 			float side = t.dist_to_center >= 0 ? -1.0f : 1.0f;
-			m_kick = side * m_c.kerb * (0.10f + 0.22f * v);
+			m_kick = side * m_c.kerb * 0.32f * sv;
 			m_kick_decay = 9.0f / m_c.len_kerb;
 		}
 
@@ -142,14 +152,14 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		}
 
 		// bump reported by the game (rails, and the "big collision" flag of a car hit, which is felt above already)
-		if (t.bump > p.bump && !hit_car) add_jolt(m_c.bump * (0.08f + 0.04f * std::min(t.bump, 10)) * (0.3f + 0.7f * v), 28.0f, 9.0f / m_c.len_bump);
+		if (t.bump > p.bump && !hit_car) add_jolt(m_c.bump * (0.08f + 0.04f * std::min(t.bump, 10)) * sv, 28.0f, 9.0f / m_c.len_bump);
 
 		// vertical suspension speed spikes (potholes, road seams, jumps)
 		float worst = 0;
 		for (int i = 1; i < 5; i++) worst = std::max(worst, std::fabs(t.susp_yv[i] - p.susp_yv[i]) * per2);
 		if (worst > 6.0f && t.air_front == 0 && t.air_rear == 0 && m_bump_cool <= 0 && !t.wreck)
 		{
-			add_jolt(m_c.bump * std::min(0.35f, worst / 80.0f) * (0.3f + 0.7f * v), 34.0f, 12.0f / m_c.len_bump);
+			add_jolt(m_c.bump * std::min(0.35f, worst / 80.0f) * sv, 34.0f, 12.0f / m_c.len_bump);
 			m_bump_cool = 0.15f;
 		}
 
@@ -162,29 +172,107 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		const bool hit_animal = t.hits_animal != p.hits_animal, hit_hard = t.hits_hard != p.hits_hard;
 		if (hit_animal)   // a cow or a deer: heavier than a sign
 		{
-			m_thud += side * m_c.object * (0.50f + 0.30f * v); m_thud_decay = 16.0f / m_c.len_object;
-			add_jolt(m_c.object * (0.40f + 0.25f * v), 11.0f, 12.0f / m_c.len_object);
+			m_thud += side * m_c.object * 0.80f * sv; m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * 0.65f * sv, 11.0f, 12.0f / m_c.len_object);
 		}
 		if (hit_hard)     // a tree or a pole stops the car: a hard knock (the loss of speed itself is not added on top)
 		{
-			m_thud += side * m_c.collision * (0.45f + 0.35f * v); m_thud_decay = 16.0f / m_c.len_collision;
-			add_jolt(m_c.collision * (0.35f + 0.30f * v), 12.0f, 11.0f / m_c.len_collision);
+			m_thud += side * m_c.collision * 0.80f * sv; m_thud_decay = 16.0f / m_c.len_collision;
+			add_jolt(m_c.collision * 0.65f * sv, 12.0f, 11.0f / m_c.len_collision);
 		}
 		if (hit_obj)      // signs, posts, lamps, barrels, barriers, cones
 		{
-			m_thud += side * m_c.object * (0.40f + 0.30f * v); m_thud_decay = 16.0f / m_c.len_object;
-			add_jolt(m_c.object * (0.30f + 0.22f * v), 14.0f, 15.0f / m_c.len_object);
+			m_thud += side * m_c.object * 0.70f * sv; m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * 0.52f * sv, 14.0f, 15.0f / m_c.len_object);
 		}
 		if (hit_bush)     // sage brush, flying parts
 		{
-			m_thud += side * m_c.object * (0.14f + 0.12f * v); m_thud_decay = 16.0f / m_c.len_object;
-			add_jolt(m_c.object * (0.16f + 0.14f * v), 18.0f, 16.0f / m_c.len_object);
+			m_thud += side * m_c.object * 0.26f * sv; m_thud_decay = 16.0f / m_c.len_object;
+			add_jolt(m_c.object * 0.30f * sv, 18.0f, 16.0f / m_c.len_object);
 		}
 		if (hit_wall)
 		{
-			m_thud += side * m_c.collision * (0.35f + 0.3f * v); m_thud_decay = 16.0f / m_c.len_collision;
-			add_jolt(m_c.collision * (0.25f + 0.2f * v), 12.0f, 14.0f / m_c.len_collision);
+			m_thud += side * m_c.collision * 0.65f * sv; m_thud_decay = 16.0f / m_c.len_collision;
+			add_jolt(m_c.collision * 0.45f * sv, 12.0f, 14.0f / m_c.len_collision);
 			m_wall_cool = 0.3f;
+		}
+
+		// Cruis'n USA and Cruis'n World: the front axle moves the wheel as well (the user, 27 November 2026, after Off Road
+		// Challenge got it: "die Reaktion der Vorderachse auf das Lenkrad auch in World und USA"). The same rule - to the
+		// side of the front wheel that is pressed in faster - from the two front points' height above the road, milder
+		// than in the dirt: roads are smooth, and it must not fight the aligning torque.
+		if (!t.game_force)
+		{
+			m_terrain_target = 0;
+			if (!t.air_front && !t.spin && !t.wreck && !p.air_front)
+			{
+				const float dl = (t.susp_dy[2] - p.susp_dy[2]) * per2, dr = (t.susp_dy[1] - p.susp_dy[1]) * per2;
+				m_terrain_target = std::clamp(m_c.bump * 1.5f * std::clamp((dl - dr) / 4.0f, -1.0f, 1.0f) * (0.30f + 0.70f * std::min(v, 1.0f)), -0.50f, 0.50f);
+			}
+		}
+
+		// Off Road Challenge (the steering force is the game's own; of the truck only speed, grip and the wheels are known).
+		// Dirt, ruts and jumps: the wheel is torn to the side of the front wheel that is hit harder, as far as the
+		// suspension moved in this picture; when both move alike, to one side and then the other. And what the truck runs
+		// into - other trucks, rocks, walls, the things beside the track - shows as a jump of its sideways speed or its turn
+		// rate, or as speed lost at once: a knock, and a push to the side the truck is thrown to.
+		if (t.game_force)
+		{
+			const float dl = (t.susp_dy[2] - p.susp_dy[2]) * per2, dr = (t.susp_dy[1] - p.susp_dy[1]) * per2;
+			const float worst_front = std::max(std::fabs(dl), std::fabs(dr));
+			// The ground moves the wheel - a truck in the dirt has no power steering (the user, 27 November 2026: bumps
+			// and waves must really take the wheel along, not only shake it). The front wheel that is pressed in faster
+			// is the one the ground pushes back, and the wheel turns to its side; a little also to the side of the wheel
+			// that stands deeper (a slope across the track). A force that follows the ground from picture to picture
+			// (smoothed in step()), on top of the knocks below. Kerbs' and bumps' strength (`bump`) sets it; in this game
+			// it is two and a half times what the setting gives the Cruis'n games, where bumps are a detail.
+			m_terrain_target = 0;
+			if (!(t.air_front && t.air_rear) && !t.wreck)
+			{
+				const float push = std::clamp((dl - dr) / 9.0f, -1.0f, 1.0f);                           // (pressed in = the travel falls)
+				const float lean = std::clamp((t.susp_dy[2] - t.susp_dy[1]) / 26.0f, -1.0f, 1.0f);
+				m_terrain_target = std::clamp(m_c.bump * 2.5f * (0.80f * push + 0.20f * lean) * (0.30f + 0.70f * std::min(v, 1.0f)), -0.85f, 0.85f);
+			}
+			const float rear = std::max(std::fabs(t.susp_dy[3] - p.susp_dy[3]), std::fabs(t.susp_dy[4] - p.susp_dy[4])) * per2;
+			if (worst_front > 2.2f && m_rut_cool <= 0)
+			{
+				float dir = std::fabs(dr) - std::fabs(dl);
+				if (std::fabs(dir) < 0.6f) { m_rut_side = -m_rut_side; dir = m_rut_side; }
+				const float amp = std::min(0.9f, m_c.bump * 2.0f * std::clamp(worst_front / 12.0f, 0.18f, 0.85f) * sv);
+				if (amp > std::fabs(m_impact)) { m_impact = (dir > 0 ? 1.0f : -1.0f) * amp; m_impact_decay = 13.0f / m_c.len_bump; }
+				add_jolt(amp * 0.6f, 22.0f, 11.0f / m_c.len_bump);
+				m_rut_cool = 0.07f;
+			}
+			else if (rear > 4.0f && m_rut_cool <= 0) { add_jolt(m_c.bump * std::clamp(rear / 30.0f, 0.1f, 0.5f) * sv, 26.0f, 12.0f / m_c.len_bump); m_rut_cool = 0.07f; }
+			// Hits. The game keeps the truck's acceleration sideways (below 1 in a drive, 15 to 35 when a wall or a truck
+			// meets it) and along its length (-4 to -9 in a hit from the front). The wheel is torn to the side the truck
+			// was hit on: pushed to the right means the wall or the other truck is on the left, and the left front wheel
+			// is what it caught.
+			const float side = t.lat_acc, was = p.lat_acc;
+			const float to = side > 0 ? -1.0f : 1.0f;   // (towards what was hit; positive = the wheel to the right)
+			const bool fresh = std::fabs(side) > 3.5f && std::fabs(side) - std::fabs(was) > 2.0f;
+			const bool front = t.long_acc < -3.5f && t.long_acc - p.long_acc < -2.5f;
+			if ((fresh || front) && m_car_cool <= 0)
+			{
+				const float hard = std::max(std::fabs(side) / 30.0f, front ? -t.long_acc / 10.0f : 0.0f);
+				// (A hit has to stand out from the ground, which is strong in this game - the user, 27 November 2026: hits
+				// "gehen noch unter". So: 1.6 times what the setting gives the Cruis'n games, a longer pull to the side,
+				// and for a third of a second the ground's effects are held down. A second, slow knock was tried and
+				// taken out: its first swing went against the pull and halved it.)
+				const float amp = std::min(0.95f, m_c.collision * 1.6f * std::clamp(0.45f + 0.55f * hard, 0.0f, 1.0f));
+				add_jolt(amp * 0.5f, 16.0f, 10.0f / m_c.len_collision);
+				if (std::fabs(side) > 2.0f) { m_impact = to * amp; m_impact_decay = 4.0f / m_c.len_collision; }
+				else add_jolt(amp * 0.5f, 9.0f, 7.0f / m_c.len_collision);   // (from the front: no side, a heavier knock)
+				m_duck = 0.33f;
+				m_car_cool = 0.18f;
+			}
+			// ...and while it grinds along the wall or the truck, the wheel is held that way and shakes
+			m_scrape_target = 0;
+			if (t.contact && std::fabs(side) > 3.0f)
+			{
+				m_scrape_target = to * m_c.collision * std::clamp(std::fabs(side) / 45.0f, 0.08f, 0.40f);
+				if (m_grind_cool <= 0) { add_jolt(m_c.collision * std::clamp(0.10f + std::fabs(side) / 80.0f, 0.0f, 0.35f) * sv, 31.0f, 16.0f); m_grind_cool = 0.09f; }
+			}
 		}
 
 		// collision: a big loss of speed in one frame (one knock, not a rattle). Skipped when one of the hits above explains it.
@@ -265,11 +353,35 @@ float FfbModern::step(double dt)
 		out += m_c.master * std::clamp(m_thud, -0.7f, 0.7f);
 
 		// continuous vibration targets
-		// off the road: a coarse, uneven rumble that gets faster and stronger with speed (felt from walking pace on)
-		float surf = 0, hz = 9.0f + 26.0f * v;
-		if (m_off_road && !t.wreck && !(t.air_front && t.air_rear))
-			surf = (t.onroad == 0x320 ? 0.16f + 0.26f * v : 0.11f + 0.22f * v) * std::clamp(v / 0.04f, 0.0f, 1.0f);
+		// off the road (grass, dirt, gravel): a soft, uneven swell that gets quicker and stronger with speed. It was 9 to
+		// 35 Hz with a second, higher tone in it and half its strength already at a crawl - too quick and too sharp for
+		// grass (the user, 27 November 2026). Now 5 to 17 Hz, the one tone with a slow unevenness, and by speed.
+		const float sv = 0.15f + 0.85f * std::min(v, 1.0f);
+		float surf = 0, hz = 5.0f + 12.0f * v, grain = 0, drag = 0;
+		if (t.surf_amp >= 0)
+		{
+			// (Off Road Challenge: the ground the game has under the front wheels - asphalt, dirt, sand, water, grass,
+			// planks, gravel - each with its own strength, pitch and hardness: MidVUnit::offroad_telemetry)
+			if (!t.wreck) surf = t.surf_amp * sv * std::clamp(v / 0.04f, 0.0f, 1.0f) * 1.6f;
+			hz = std::max(5.0f, t.surf_hz * (0.30f + 0.70f * v));
+			grain = t.surf_grain;
+			drag = t.surf_drag;
+		}
+		else if (m_off_road && !t.wreck && !(t.air_front && t.air_rear))
+			surf = (t.onroad == 0x320 ? 0.42f : 0.33f) * sv * std::clamp(v / 0.04f, 0.0f, 1.0f);
 		surf *= m_c.surface;
+		m_grain = smooth(m_grain, grain, fdt, 0.08f);
+		m_drag = smooth(m_drag, drag, fdt, 0.15f);
+		// held towards the wall it grinds along; drawn to the side whose wheel is on the heavier ground (one wheel in
+		// the sand beside the track); and on loose ground or in water the wheel is heavier to turn
+		m_scrape = smooth(m_scrape, m_scrape_target, fdt, 0.05f);
+		m_pull = smooth(m_pull, m_pull_target * 0.16f * std::clamp(v / 0.15f, 0.0f, 1.0f) * m_c.surface, fdt, 0.12f);
+		m_terrain = smooth(m_terrain, m_terrain_target, fdt, 0.035f);
+		m_duck = std::max(0.0f, m_duck - fdt);
+		const float under = m_duck > 0 ? 0.20f : 1.0f;   // (a hit stands alone)
+		surf *= under;
+		out += m_c.master * (m_scrape + m_pull + m_terrain * under);
+		m_damper = std::max(m_damper, m_drag * 0.5f * std::clamp(v / 0.1f, 0.0f, 1.0f) * m_c.surface);
 		m_surface_amp = smooth(m_surface_amp, surf, fdt, 0.06f);
 		m_surface_hz = hz;
 
@@ -286,7 +398,15 @@ float FfbModern::step(double dt)
 		const float rev = std::clamp(t.rpm / 50.0f, 0.0f, 1.0f);
 		const double eng_ms = std::clamp(double(m_c.engine_ms_idle + (m_c.engine_ms_max - m_c.engine_ms_idle) * rev), 2.0, 500.0);
 		m_ph_engine += TWO_PI * (1000.0 / eng_ms) * dt;
-		float s = m_surface_amp * (0.65f * float(std::sin(m_ph_surface)) + 0.35f * float(std::sin(m_ph_surface * 2.31 + 1.0)));
+		// (one tone, its strength wandering slowly between 70 and 100 %: uneven ground, no edge in it)
+		float s = m_surface_amp * float(std::sin(m_ph_surface)) * (0.85f + 0.15f * float(std::sin(m_ph_surface * 0.29 + 0.7)));
+		if (m_grain > 0.01f)
+		{
+			// (hard ground: the swell becomes knocks - one per board, per stone)
+			const float w = float(std::sin(m_ph_surface));
+			const float knock = (w > 0 ? 1.0f : -1.0f) * std::pow(std::fabs(w), 0.25f);
+			s = s * (1.0f - m_grain) + m_surface_amp * knock * m_grain;
+		}
 		float k = m_skid_amp * float(std::sin(m_ph_skid));
 		float e = m_engine_amp * float(std::sin(m_ph_engine));
 		out += m_c.master * (s + k + e) * (t.spin == 1 ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
@@ -314,12 +434,27 @@ float FfbModern::step(double dt)
 	{
 		m_sat = m_surface_amp = m_skid_amp = m_engine_amp = m_air = m_light = 0;
 		m_kick = m_impact = m_thud = m_wreck_force = m_damper = 0;
+		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = 0;
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
 		out = m_c.menu * m_arcade;
 	}
 
+	// (Off Road Challenge: no slip to compute an aligning torque from; the game's own wheel force is the steering feel,
+	// and the effects above come on top of it)
+	// Its strength is the "Self-aligning torque" setting, as that is what steers in the other two games (it had no
+	// setting at all: with that one and "Self-centring" at 0 the wheel still centred with the game's full force - a
+	// tester with a direct-drive wheel, 27 November 2026). And it leaves room: the game's signal goes up to the wheel's
+	// whole force, and then a hit on top of it was cut off at the limit and not felt. Above 60 % it is pressed together
+	// to end at 80 %.
+	if (m_t.valid && m_t.game_force)
+	{
+		float a = m_arcade * m_c.aligning;
+		const float mag = std::fabs(a);
+		if (mag > 0.6f) a = (a > 0 ? 1.0f : -1.0f) * (0.6f + 0.2f * std::tanh((mag - 0.6f) / 0.2f));
+		out += m_c.master * a;
+	}
 	m_fx = out - m_arcade;
 	m_vib_level = std::clamp(vib, 0.0f, 1.0f);
 	return std::clamp(out, -1.0f, 1.0f);

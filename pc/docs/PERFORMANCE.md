@@ -42,6 +42,79 @@ Same autoplay start, speed after 100/200/300/400/500 frames: 33.9/110.2/175.1/22
 smooth (the remaining difference is the coarser original step). Cost: +0.75 ms CPU per frame. The modern force feedback skips calls
 in which the game state did not change and normalises its per-frame thresholds to two vblanks, so it feels the same at either rate.
 
+## A game frame per vblank in races (`MidVUnit::native_rate`, a try of 11 December 2026)
+
+The way meathax/gauntletdarkleg gets its 60 (STATUS.md, "How four other projects ..."): the game's own rate is raised
+where the game is timed by the time a frame took, and nothing is drawn in between. Cruis'n USA 4.5 only so far;
+`[game] native_rate`, the Game page's "Full frame rate in races", `--native-rate 1`; off in both presets until it has
+been played. It needs the native schedule (`steady_cadence` 3), which the game program then uses.
+
+What is done, all in the machine (no patch of the program):
+
+- **The governor** (`sync_governor`): in a race (`_MODE`'s main mode MGAME, FRAMRATE 1 to 4) the game is let past
+  `MWAIT0` at once, over its own comparison with FRAMRATE. The page swap that follows takes the next vblank: one
+  vblank a frame instead of FRAMRATE + 1, and NFRAMES is 1.
+- **The processes** (what broke "Smooth frames" above): hooks at `PRC_SLEEP`, `EXEC` and `DISPPRCX` of MPROC.ASM put
+  the processes into two kinds by the address they wake at.
+  - Fast: the "SLEEP 1" loops that move what is on the road - the player's car, the opponents, the traffic of all
+    kinds, a car's body and wheels, what a collision sends flying, smoke and sparks, the helicopter, the animals, the
+    train (53 wake addresses of PLYR, RACER, DRONES, SIGMA, RHO, COMMDRNE, UTIL, COLLA, SMOKE, CHOPPER, ROADKILL and
+    RROAD.ASM; the list is in `setup_idle_hooks`). They run every frame and see NFRAMES = 1.
+  - All others - 224 of the program's 277 SLEEP calls: texts, timers, the HUD, sequences, the scenery's watcher - are
+    held to the game's own pace: a SLEEP of n lasts n x (FRAMRATE + 1) frames, and the process sees
+    NFRAMES = FRAMRATE + 1 when it runs. The same vblanks and the same steps as in the original; they move at 29 a
+    second as before.
+  The default is "slow", so a process nobody looked at keeps its pace instead of running twice as fast.
+- The interrupt's own counters (the race clock, the countdown) count vblanks anyway.
+
+Measured with the headless tool (`NATIVERATE=1`, `STATELOG`, `SHOTEVERY=1`; autopilot, San Francisco and two more
+tracks):
+
+- pictures: in the original every second vblank's picture is the one before (0 pixels changed), with the option
+  every picture is new (about 50 % of the pixels changed at each vblank, 24 in a row); the player's car's position
+  changes in 300 of 300 vblanks instead of 150;
+- the pace: race clock and countdown equal at every compared vblank of 6500 (the checkpoints fall on the same
+  vblanks while the drive is the same); the player's speed and way within 2 to 4 % of the original's over the first
+  700 vblanks (the race starts about 4 vblanks earlier), after that the two drives are different drives (the
+  autopilot meets the traffic differently). A race's end and the screens after it come as in the original (US 101:
+  finish at vblank 9780 / 9880).
+- the game program: static, 0 blocks missing, with the hooks in the modules.
+
+Found by the user on the first drive (11 December 2026): "SAFETY MAT ACTIVATED" flashed twice a second. PLMOTION
+(MOTION.ASM, called by the player's process, a fast one) asks the motion platform's controller every 30th frame; the
+board's stand-in answers "V$00", on which the game sets WAITTIK to 2 and MOTION_SAFETY_ON, and clears both when
+WAITTIK - NFRAMES is 0 - in the same call at two vblanks a frame, one frame later at one, and HUD.ASM shows the
+message in between. With the option the stand-in answers "V$06" (nothing stopped) and the game does not start the
+wait. Seen with the headless tool and the user's save file: the message in every 30th of 64 pictures before, in none
+of 600 after. This is the kind of fault the next paragraph warns of.
+
+The others of its kind, from a reading of the source the same day (read, not measured; about 30 places, the list
+is not complete - COLLA.ASM's car against car, parts of SMOKE, CHOPPER, ROADKILL, RACER, DRONES and RHO.ASM were not
+read). Each does something once a call that the original does once every two vblanks:
+
+- the cars: CAR_ROAD_COLL (COLLA.ASM 288) and GETSPD in the air (PLYR.ASM 1955) add the fall's speed to the height
+  once a call - twice the gravity, shorter jumps; GETDIR (PLYR.ASM 1773, 1784) turns the way of travel towards the
+  body by a fixed share a call - less slide; CARSPIN's timed spin (1811) adds its angle once a call - twice the
+  turn; SOFTCURB's clamps (2935, 2972), the upshift's jolt (682), the drones' wall loss (2722);
+- opponents and traffic: RACER_LP's steering clamp (RACER.ASM 511), GETRDOFFSET (1521), GETPOWER's CATCHTIME and
+  SURGETIME counted in calls (1024, 1098); the traffic's throttle and weaving (RHO.ASM 355, 591, SIGMA.ASM 242,
+  443); the train's speed (RROAD.ASM 279); the helicopter (CHOPPER.ASM 186, 1024, 1211);
+- the camera: its smoothing (PLYR.ASM 927, 1248, 3552), ZOOMUP (2477);
+- effects and sounds: smoke, sparks, explosions an animation step a call (SMOKE.ASM 79, 610, DRONES.ASM 1053,
+  1447), falling signs and coconuts (COLLA.ASM 1846, DRONES.ASM 1600), lock-out times of sounds (PLYR.ASM 3204,
+  RACER.ASM 1903), the wheel's curb kick (3073).
+
+So the option as it stands changes how the game drives; it is not the original at twice the pictures. Two ways on:
+correct these places one by one in the machine (each a hook, each to be measured against the original), or give the
+try up for pictures in between at matrix level.
+
+Not shown, plainly: that every fast process scales all it does by NFRAMES - they do for what was measured (the
+cars' ways), but a counter inside one of them that counts frames would run twice as fast (an animation, a delay);
+none was looked for one by one. The opponents' pace against the player's is not measured. Things of the slow kind
+that move in the world (none found in the 24 pictures looked at) would be seen stepping against a camera that moves
+every vblank. Nothing was played by hand. Cruis'n World and Off Road Challenge: not looked at; linked play: the
+option is off there.
+
 ## Game cadence with a longer draw distance (`MidVUnit::update_clock`)
 
 A longer draw distance keeps several times more scenery alive; the emulated CPU then needs 4 vblanks per game frame instead of 2
@@ -1284,3 +1357,92 @@ one-step blocks) and repeat blocks whose first pass finds a block that was not c
 **Translation time.** The game program: 33,016 blocks in 30 ms when the program is in memory. The sound program:
 about 5,500 blocks over the first seconds (8,300 in 6000 frames: the DCS program loads code and tables into the same
 memory, and a block that finds its words changed is made again).
+
+## A tester's report: "scenery stutters in Cruis'n USA, not in Off Road Challenge" - 28 November 2026
+
+The report: the car is fine, the scenery moves in steps, a headache; perspective-correct textures on or off makes no
+difference; not in Off Road Challenge. The tester's display rate and settings are not known.
+
+Measured here (60 Hz display, package of 27 November, defaults, autopilot race), **no fault found**:
+
+- Pictures per display frame (`--perf`): Cruis'n USA in the race 1714 of 1715 pictures after 2 display frames; Off Road
+  Challenge 2066 of 2071. With `--fake-refresh 144` both games alike: a picture every 5 refreshes, now and then 4 (no
+  display sync at 144 Hz, see "Other display rates").
+- The game's own time step (headless, `NFLOG=1 STEADY=3`): NFRAMES 2 in every race frame.
+- 80 consecutive frames of each game (`--shot-seq 80`), mean change from one picture to the next: Cruis'n USA 10 to 16
+  grey levels, evenly, no alternation of large and small steps, the same with `--steady 0`; Off Road Challenge 2 to 7.
+
+So the pacing is even, and what differs is how far the scenery moves between two pictures: both games draw 28.5 to 30
+pictures a second, and Cruis'n USA's roadside moves three to four times as far per picture as Off Road Challenge's.
+That is the arcade game; on a large or fast display it reads as steps. My reading, not confirmed with the tester.
+What would change it is more pictures: the game at one picture per vblank ("Smooth frames" above, withdrawn because the
+game's sequences then run twice as fast) or pictures between the game's. The latter was built the same day at the
+user's request: GRAPHICS.md, "Pictures in between" (`[video] interpolate`, on by default, all three games).
+
+**Its cost, and the schedule** (28 November 2026, after the user's report of 48.7 frames a second in Cruis'n World in
+fullscreen at 8x, 21:9, 600 %). In the first version the frame that showed a picture in between had, one after the
+other on this thread and then on the renderer: the game's own work for the next picture (8 ms), the matching
+(4.9 ms), the picture in between (a whole scene) and, because any write to the video RAM or palette hands pending
+polygons to the renderer, the game's next scene as well - and the frame after had nothing. Now the matching and the
+picture in between are done a vblank ahead, at the line the picture is taken at and before the game works
+(`MidVUnit::run_frame`, `interp_match`): one scene for the renderer per refresh, and it works while the game does.
+Numbers: GRAPHICS.md, "Pictures in between". `recomp.log` has this thread's time for both after every session.
+Still to ask the tester: the display's rate (50 / 75 / 100 / 144 Hz get no display sync and uneven pictures) and the
+"pace:" line of `recomp.log`.
+
+**The evening's changes and their cost** (28 November 2026). Three things came on top: under the moved polygons of a
+picture in between the new picture's solid polygons are laid, so that a gap shows no backdrop (two depth-only passes
+and one pass that is shaded in the gaps only, GRAPHICS.md); Off Road Challenge has its scenery up to the draw
+distance (four to ten times the polygons at 600 %: 4,000 to 7,400 a picture in El Paso); Cruis'n USA keeps the verge
+beside the road in the margins. Same measurement as above (8x with supersampling, the user's settings, a window, 27
+seconds of a race): a new frame at every refresh in all three games (Cruis'n World 2,457 of 2,457, Cruis'n USA 2,458
+of 2,458, Off Road Challenge 2,449 of 2,449 in El Paso); frames over 1.25 x the median time: Cruis'n World 248 of
+1,598 with 99 % below 24.5 ms - as before these changes - and none in the other two. Fullscreen is still not measured.
+
+## A new option that cost the frame rate: the shadows' depth test - 29 November 2026
+
+Reported by the user for the package of 10:17: the whole surroundings moved "ruckelig, in größeren Abständen".
+Not what I looked at first (the sky's place between whole pixels, the evenness of saved pictures - all even): the
+pictures were right and did not reach the display in time. `scene_depth` (docs/GRAPHICS.md, "Cars behind the
+ground and the scenery") tested every piece of shadow against every painted polygon.
+
+| Cruis'n World, Hawaii, the user's settings (8x, 21:9, 600 %, pictures in between), 110 s | main thread per displayed frame | gpu feed | a picture in between, drawing | refreshes per presented frame: 0 / 2 / 3 / 4+ |
+|---|---|---|---|---|
+| without the option (two runs) | 9.0 ms | 0.4 ms | 1.0 ms | 2 to 4 / 3 to 4 / 0 to 1 / 0 to 3 |
+| the first version | 14.5 ms | 3.2 ms | 5.7 ms | 13 / 13 / 2 / 2 |
+| with the cells (`painted_index`; three runs, the last from the package) | 9.5 ms | 0.7 ms | 1.5 ms | 2 to 5 / 1 to 3 / 1 to 2 / 1 to 2 |
+
+How it was found: the user's own `recomp.log` (55.58 game frames a second in World, "drawing 3.00 ms a picture"
+where the session before had 0.47), then `--perf` with and without `--scene-depth 0`, then counters around
+`car_draw` and `shadow_hidden` (570,000 calls of the latter in 1,000 frames, 5 s).
+
+For the next option: `perf_spikes.log`'s line "on the display: refreshes per presented frame" is the measure. The
+loop's own frame times alternate between a game picture (about 20 ms: the program, the matching) and a picture in
+between (1.5 ms) and say little by themselves; "1 % low" in `perf.log` was 44 fps in a run that missed 2 refreshes
+of 6,353. What remains in World at these settings without the option: three or four loop iterations of 25 to 28 ms
+in a minute of racing (the game's picture and the matching together; "finding the polygons", longest 18 to 23 ms).
+Not looked into.
+
+## The HUD's blended panels, and a slow run found beside them - 29 November 2026 (evening)
+
+The package of 20:21 draws Off Road Challenge's speed and gear panels blended (OFFROAD_STATUS.md, "The speed and gear
+displays"). Cost, from a copy of `RELEASE`, 90 s each, the user's rendering settings (6x, supersampling 2, texture
+filter, pictures in between, OpenGL; FFB off), `perf_spikes.log`, refreshes off the pace:
+
+| | settings file | off the pace |
+|---|---|---|
+| Off Road Challenge, El Paso | test file with the user's `[video]` | 0 of 5,148 |
+| Cruis'n World | the same | 4 of 5,156 |
+| Cruis'n USA | the user's own (window) | 0 of 5,158 |
+| Cruis'n USA, `--track 1` | the user's own | 4 of 5,157 |
+| Cruis'n USA, `--track 1` | the user's own, `steady_cadence = true` | 4 of 5,159 |
+
+All three: 0 blocks missing in the module.
+
+**Open, found on the way, not caused by this change** (the package of 19:25 does exactly the same): Cruis'n USA with
+`--track 1` and the *test* settings file (the user's `[video]` section, everything else on its defaults - no
+`dsp_thread = 0`, no `fast_boot`, no `[controls]`) was far off the pace: refreshes per presented frame 0:798 1:2837
+2:802 3:108 4+:110, `perf.log` 44 to 55 frames a second, "emu" 17 to 21 ms a frame of which "cpu" 10 to 12 ms,
+7,300 to 9,500 polygons a frame. With the user's own file the same track has 5,680 polygons a frame and "cpu" 7 ms.
+`steady_cadence` and the draw distance (500 / 600 %) were ruled out as the difference. Not looked into further:
+which default it is, where on the track the 9,500 polygons are, and whether a player meets that place.

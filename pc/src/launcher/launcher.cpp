@@ -1,8 +1,14 @@
+#include "net/room.h"
+#include "net/waitroom.h"
 #include "launcher.h"
 
+#include <atomic>
+#include <thread>
+#include <mutex>
 #include <windows.h>
 #include <shellapi.h>
 #include <commdlg.h>
+#include <shlobj.h>
 #include <GL/gl.h>
 
 #include <algorithm>
@@ -33,7 +39,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 namespace {
 
 enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_NETWORK, P_ABOUT, P_COUNT };
-const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Network (NOT IMPLEMENTED YET)", "About"};
+const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Network / Link", "About"};
 
 struct Launcher
 {
@@ -130,7 +136,14 @@ void help(const char *text)
 {
 	ImGui::SameLine();
 	ImGui::TextDisabled("(?)");
-	if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+	// (wrapped: a text of a sentence or two stands in two or three lines, not in one across the window)
+	if (ImGui::IsItemHovered() && ImGui::BeginTooltip())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+		ImGui::TextUnformatted(text);
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
 }
 
 double now_sec()
@@ -153,45 +166,72 @@ void page_home(Launcher &L)
 	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), recompiled from the ROMs. "
 	                   "Everything configured here is written to cruisn.ini next to the program.");
 	ImGui::Spacing();
-	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4. The machine still loads the older
-	// revisions of both ROM sets (the test tool runs them); they are not offered here.
-	static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)"};
-	static const char *const world_ids[] = {"world-2.5", "world-2.4"};
-	for (int game = 0; game < 3; game++)
+	// One folder for the ROM sets of all three games: "roms" beside the programs, or any other one.
+	ImGui::SeparatorText("ROMs");
 	{
-		const bool world = game == 1, offroad = game == 2;
-		std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
-		std::string &version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
-		ImGui::PushID(game);
-		ImGui::SeparatorText(offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA");
-		char rom[512];
-		std::snprintf(rom, sizeof(rom), "%s", path.c_str());
+		char folder[512];
+		std::snprintf(folder, sizeof(folder), "%s", L.s.rom_folder.c_str());
 		ImGui::SetNextItemWidth(-220);
-		if (edited(L, ImGui::InputText("ROM zip", rom, sizeof(rom)))) path = rom;
+		if (edited(L, ImGui::InputText("ROM folder", folder, sizeof(folder)))) { L.s.rom_folder = folder; L.s.resolve_roms(); }
 		ImGui::SameLine();
-		if (ImGui::Button("Browse...")) { std::string pth = path; if (browse_rom(GetActiveWindow(), pth)) { path = pth; L.dirty = true; } }
-		if (path.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Choose the %s ROM zip.", offroad ? "Off Road Challenge (offroadc.zip)" : world ? "World" : "USA");
-		else if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
-			ImGui::TextColored(ImVec4(1, 0.5f, 0.3f, 1), "This ROM zip does not exist.");
-		if (world)
+		if (ImGui::Button("Browse..."))
 		{
-			int vi = version == world_ids[0] ? 0 : 1;
-			if (combo(L, "Version", vi, world_versions)) { nv_save(L); version = world_ids[vi]; L.nv_loaded = false; L.settings_world = true; L.settings_offroad = false; prepare_selected_nvram(L); }
+			std::string pth = exe_relative(L.s.rom_folder);
+			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip and offroadc.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		else ImGui::TextDisabled(offroad ? "Version 1.63" : "Version 4.5");
-		ImGui::PopID();
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip (merged, non-merged or split sets). "
+		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
+		static const char *const game_names[] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge"};
+		for (int game = 0; game < 3; game++)
+		{
+			const std::string &path = game == 2 ? L.s.rom_offroad : game == 1 ? L.s.rom_world : L.s.rom_usa;
+			const bool there = GetFileAttributesA(exe_relative(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+			const char *zip = Settings::rom_zip_name(game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa);
+			if (there) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", game_names[game], zip);
+			else ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", game_names[game], zip);
+		}
 	}
 	ImGui::SeparatorText("Startup");
 	edited(L, ImGui::Checkbox("Hide the power-up tests (loading picture, about two seconds)", &L.s.fast_boot));
 	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. Both games start with pre-calibrated controls.");
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
-	help("MidV Recomp Launcher always opens here. The game executables start directly when this is off; hold Shift to open the launcher.");
+	help("Off by default: the game programs start their game. MidV Recomp Launcher always opens here. The game executables start directly when this is off; hold Shift to open the launcher.");
 
 }
 
 void page_video(Launcher &L)
 {
 	VideoSettings &v = L.s.video;
+	ImGui::SeparatorText("Presets");
+	{
+		// (the one the configuration is at the moment is marked)
+		Settings shown = L.s;
+		if (L.in_game) shown.video.renderer = L.pending_renderer;
+		const bool original = shown.is_preset(Settings::kPresetOriginal), modern = shown.is_preset(Settings::kPresetModern);
+		const ImVec4 on = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+		if (original) ImGui::PushStyleColor(ImGuiCol_Button, on);
+		// (the renderer cannot change while the game runs: there it is the pending one, as in the list below)
+		auto preset = [&](int which) {
+			const Renderer running = v.renderer;
+			if (L.in_game) v.renderer = L.pending_renderer;
+			L.s.apply_preset(which);
+			if (L.in_game) { L.pending_renderer = v.renderer; v.renderer = running; }
+			L.dirty = true;
+		};
+		if (ImGui::Button("Original", ImVec2(180, 34))) preset(Settings::kPresetOriginal);
+		if (original) ImGui::PopStyleColor();
+		ImGui::SameLine();
+		if (modern) ImGui::PushStyleColor(ImGuiCol_Button, on);
+		if (ImGui::Button("Modern", ImVec2(180, 34))) preset(Settings::kPresetModern);
+		if (modern) ImGui::PopStyleColor();
+		help("Original: the cabinet's picture and pace - 4:3 at 512x400 from the software renderer, the game's own draw distance, models, "
+		     "shadows and textures, no corrections, 57.9 pictures a second with the game's slowdowns, the opponents "
+		     "as the game sets them. "
+		     "Modern: every enhancement on - widescreen content on a wide aspect, the longest draw distance, full models, perspective-correct "
+		     "textures, exact polygon corners, depth-tested cars, soft shadows, the corrections. "
+		     "Both set the switches below (and game timing and rubber band on the Game page); each can still be changed afterwards. "
+		     "Window, monitor and the picture-tube look are left alone. Applies when the game is started.");
+	}
 	ImGui::SeparatorText("Renderer");
 	static const char *const rend[] = {"CPU (software rasterizer)", "OpenGL 4.5", "Vulkan 1.1"};
 	int r = int(L.in_game ? L.pending_renderer : v.renderer);
@@ -284,13 +324,32 @@ void page_video(Launcher &L)
 	help("Multiple of the arcade's 512x400. Geometry is rendered smoothly at this size; textures stay point-sampled unless filtering is on.");
 	edited(L, ImGui::Checkbox("Texture filtering (bilinear)", &v.texture_filter));
 	ImGui::EndDisabled();
-	static const char *const aas[] = {"Off", "FXAA light", "FXAA normal", "FXAA strong"};
-	int aa = v.aa;
+	bool ss = v.supersampling > 1;
 	ImGui::BeginDisabled(!gpu);
-	if (combo(L, "Anti-aliasing", aa, aas)) v.aa = aa;
+	if (edited(L, ImGui::Checkbox("Supersampling", &ss))) v.supersampling = ss ? 2 : 1;
+	help("With an internal resolution above 1x the picture is rendered finer than set - up to twice the window's resolution - and averaged down. "
+	     "Smooths every edge and every texture, and stops the flicker of fine detail in the distance. Costs graphics memory and fill rate; "
+	     "at 1x (the arcade's own pixels) it does nothing.");
+	edited(L, ImGui::Checkbox("Perspective-correct textures", &v.perspective));
+	help("The arcade board steps through a texture evenly along the screen, so the texture bends and swims on polygons that lead away from "
+	     "the camera (road, walls, large signs). With the game's own depth of each polygon the texture is laid on it as it lies in the world. "
+	     "Applies when the game is started.");
+	edited(L, ImGui::Checkbox("Exact polygon corners (no pixel grid)", &v.subpixel));
+	help("The cabinet puts every corner of a polygon on a whole pixel of its 512x400 picture. At a higher internal resolution each "
+	     "corner then still jumps by a whole arcade pixel - four or eight pixels of the picture: edges tremble, and what stands at the "
+	     "roadside wobbles as it comes nearer. On: the corners lie where the game computed them, before it rounded. All three games; "
+	     "at 1x and with the software renderer it does nothing. Applies when the game is started.");
+	edited(L, ImGui::Checkbox("Fade in at the draw distance", &v.distance_fade));
+	help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started.");
+	static const char *const looks[] = {"As rendered", "Picture tube (scanlines, mask)"};
+	int look = v.look == 2 ? 1 : 0;
+	if (combo(L, "Picture", look, looks)) v.look = look ? 2 : 0;
+	ImGui::BeginDisabled(v.look == 0);
+	edited(L, ImGui::SliderInt("Picture strength", &v.look_strength, 0, 100, "%d%%"));
 	ImGui::EndDisabled();
-	help("Post-process smoothing of jagged edges. The internal resolution above is true supersampling and works together with it. "
-	     "F3 cycles the mode in game.");
+	help("What is done to the finished picture. "
+	     "Picture tube: the look of the cabinet's monitor - scanlines between the rows, a colour mask, darker corners; best at 4x or more.");
+	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Frame pacing");
 	edited(L, ImGui::Checkbox("Display sync (smoothest)", &v.display_sync));
@@ -307,10 +366,10 @@ void page_video(Launcher &L)
 
 	ImGui::SeparatorText("Detail in the distance");
 	{
-		static const int steps[] = {25, 50, 75, 100, 150, 200, 300, 400};
-		static const char *const names[] = {"25% (fastest, objects vanish early)", "50%", "75%", "100% (original)", "150%", "200%", "300%", "400% (maximum)"};
+		static const int steps[] = {25, 50, 75, 100, 150, 200, 300, 400, 500, 600};
+		static const char *const names[] = {"25% (fastest, objects vanish early)", "50%", "75%", "100% (original)", "150%", "200%", "300%", "400%", "500%", "600% (maximum)"};
 		int cur = 3;
-		for (int i = 0; i < 8; i++) if (steps[i] == v.draw_distance) cur = i;
+		for (int i = 0; i < 10; i++) if (steps[i] == v.draw_distance) cur = i;
 		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
 		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
 		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");
@@ -349,7 +408,12 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
 	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
 	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "
-	     "hide each other by the depth the game itself computes. Both games; not with the software renderer.");
+	     "hide each other by the depth the game itself computes. Cruis'n USA and Cruis'n World; not with the software renderer.");
+	edited(L, ImGui::Checkbox("Hide cars behind ground and scenery (depth test)", &v.scene_depth));
+	help("The games paint the scene back to front, object by object, and a car goes in after the piece of ground it stands on: just "
+	     "behind a crest its wheels show over the hill for a few pictures, and a car can show over a wall or a sign it is behind. On: every "
+	     "pixel of a car is compared with the depth of the ground and scenery painted before it, and is left out where those are nearer. "
+	     "Not the car right in front of the camera. All three games; not with the software renderer. Applies when the game is started.");
 	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Textures");
@@ -718,11 +782,16 @@ void controls_ffb(Launcher &L)
 	}
 	int tgt = L.ctl.ffb_target_device();
 	ImGui::TextDisabled("Will use: %s", tgt >= 0 ? L.hub.info(tgt).name.c_str() : "no wheel with a motor found");
+	// (one strength per game: the three games' forces are not equally strong. The overall strength that stood above
+	// them and the device gain were two more sliders for the same thing; both are fixed at 100 % now, settings.cpp)
+	ImGui::SeparatorText("Strength");
 	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Strength", &f.strength, 0, 200, "%d%%"));
-	help("Overall strength of everything sent to the wheel: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
+	edited(L, ImGui::SliderInt("Cruis'n USA", &f.strength_usa, 0, 300, "%d%%"));
 	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Device gain", &f.device_gain, 0, 100, "%d%%"));
+	edited(L, ImGui::SliderInt("Cruis'n World", &f.strength_world, 0, 300, "%d%%"));
+	ImGui::SetNextItemWidth(300);
+	edited(L, ImGui::SliderInt("Off Road Challenge", &f.strength_offroad, 0, 300, "%d%%"));
+	help("Strength of everything sent to the wheel in that game: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
 	edited(L, ImGui::Checkbox("Invert direction", &f.invert));
 	ImGui::SameLine();
 	if (ImGui::Button("Detect direction"))
@@ -759,7 +828,8 @@ void controls_ffb(Launcher &L)
 				ImGui::PopID();
 			};
 			fx("Self-aligning torque", f.fx_aligning, "The core of the model: the front tyres' force from the game's physics. Resists you in corners, "
-			                                       "gets light when the tyres give up, and throws the wheel into counter-steer in slides, spins and after hits.");
+			                                       "gets light when the tyres give up, and throws the wheel into counter-steer in slides, spins and after hits. "
+			                                       "In Off Road Challenge: the game's own steering force, which centres the wheel there.");
 			fx("Self-centring", f.fx_centering, "A light centring force that grows with speed (the aligning torque already centres the wheel while the car grips).");
 			fx("Menu effects", f.fx_menu, "Strength of the arcade's own force outside a race (selection screens, results). In a race the force comes from the car state only; the attract mode has no force.");
 			fxl("Impact kick", f.fx_impact, f.ms_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
@@ -929,18 +999,43 @@ void nv_save(Launcher &L)
 void page_game(Launcher &L)
 {
 	game_selector(L);
+	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4, Off Road Challenge 1.63. The
+	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
+	if (L.settings_world)
+	{
+		static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)"};
+		static const char *const world_ids[] = {"world-2.5", "world-2.4"};
+		ImGui::SeparatorText("ROM version");
+		int vi = L.s.version_world == world_ids[0] ? 0 : 1;
+		if (combo(L, "Version", vi, world_versions)) { nv_save(L); L.s.version_world = world_ids[vi]; L.nv_loaded = false; prepare_selected_nvram(L); }
+		help("Which program of the Cruis'n World ROM set is run: 2.5 (the last one) or 2.4. Each has its own save file.");
+	}
+	else ImGui::TextDisabled(L.settings_offroad ? "ROM version 1.63" : "ROM version 4.5");
 	if (!L.nv_loaded) nv_load(L);
-	if (!L.settings_offroad)
 	{
 		ImGui::SeparatorText("Opponents");
 		static const int steps[] = {0, 25, 50, 100, 150};
 		static const char *const names[] = {"None (no rubber banding)", "25%", "Reduced (50%)", "Original (100%)", "Stronger (150%)"};
 		int cur = 3;
-		int &rubberband = L.settings_world ? L.s.rubberband_world : L.s.rubberband_usa;
+		int &rubberband = L.settings_offroad ? L.s.rubberband_offroad : L.settings_world ? L.s.rubberband_world : L.s.rubberband_usa;
 		for (int i = 0; i < 5; i++) if (steps[i] == rubberband) cur = i;
 		if (combo(L, "Rubber banding", cur, names)) rubberband = steps[cur];
+		if (L.settings_offroad)
+			help("The game gives all opponents less throttle the farther back in the field you are (78 % when you are last, less still when you fall "
+			     "behind the field) and a little more when you lead (102 %). This scales that; at None they drive as they do with you in the middle "
+			     "of the field. The driving AI stays as it is. Takes effect at the next start.");
+		else
 		help("The game gives the opponents more engine power when they are behind you (at least +20 %, up to +40 %, more the longer you lead) and "
 		     "less when they are ahead. This scales that boost; the random power surges and the driving AI stay as they are. Takes effect at the next start.");
+	}
+	{
+		ImGui::SeparatorText("Timing");
+		static const char *const names[] = {"Arcade (the machine's own timing)", "Steady (no slowdowns)"};
+		int cur = L.s.steady_cadence ? 1 : 0;
+		if (combo(L, "Game timing", cur, names)) L.s.steady_cadence = cur != 0;
+		help("Arcade: the machine as it was - a picture takes as many refreshes as the board needed, so busy scenes and the selection screens "
+		     "run slower, as on the cabinet. Steady: every picture in the same time, without the machine's slowdowns; the game feels faster. "
+		     "Takes effect at the next start.");
 	}
 	ImGui::SeparatorText("Operator adjustments");
 	ImGui::TextWrapped("The operator adjustments the game's service menu offers, edited directly in the save file so you never need the "
@@ -1164,17 +1259,148 @@ void page_outputs(Launcher &L)
 	ImGui::TextDisabled("Lamps are 0/1. WHEEL MOTOR is the signed force byte the game sends (-126..126).");
 }
 
+// The waiting room (net/waitroom.h): the players meet in the launcher, see who is there, and the host starts the game
+// for all of them. One for the program; polled every frame whatever page is shown (draw_ui).
+WaitRoom g_room;
+const char *const kRoomGames[3] = {"usa", "world", "offroad"};
+const char *const kRoomGameNames[3] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge"};
+int room_game_index(const std::string &id) { return id == "offroad" ? 2 : id == "world" ? 1 : 0; }
+
+void choose_game(Launcher &L, int game, HWND hwnd);
+
+// every frame: the room's messages, and when the host has started, this launcher's game
+void room_tick(Launcher &L, HWND hwnd)
+{
+	if (!g_room.active()) return;
+	g_room.poll();
+	if (!g_room.started()) return;
+	const int game = room_game_index(g_room.game());
+	Settings::Network &n = L.s.network;
+	n.room_mode = g_room.hosting() ? 1 : 2;
+	n.room_address = g_room.address();
+	n.port = g_room.port();
+	g_room.close(true);   // (the router's port stays open: the game needs it now)
+	choose_game(L, game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
+	if (!L.play) { n.room_mode = 0; L.page = P_HOME; }   // (the game's ROM set is missing here: choose_game has said so)
+}
+
 void page_network(Launcher &L)
 {
-	ImGui::TextWrapped("Link play (two cabinets, the game's own 'Head 2 Head' mode) is part of the game and is configured through the DIP "
-	                   "switches; the network transport for it is not implemented yet.");
-	ImGui::BeginDisabled(true);
-	bool off = true;
-	ImGui::Checkbox("Enable link play", &off);
-	ImGui::EndDisabled();
+	Settings::Network &n = L.s.network;
+	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World and "
+	                   "Off Road Challenge.");
+	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
+	ImGui::TextWrapped("Work in progress: online play is switched off in this version. Linked play in the local network is unfinished too: "
+	                   "expect games that do not find each other, lose the connection or run out of step.");
+	ImGui::PopStyleColor();
 	ImGui::Spacing();
-	ImGui::TextDisabled("Output network settings (lamps over TCP) are on the Outputs page.");
-	(void)L;
+	static char name[32]; static bool name_init = false;
+	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
+	static int game = 0;
+	static char code[128] = "";
+	static std::string room_error;
+
+	// ---- Online: players elsewhere meet in a room; the host starts the game for everyone
+	ImGui::SeparatorText("Online");
+	// (Greyed out, 11 December 2026 - the user: not to be clicked until they have tested it themselves. A room that
+	// is somehow open keeps running: room_tick does not depend on this page.)
+	ImGui::BeginDisabled(true);
+	if (!g_room.active())
+	{
+		ImGui::TextDisabled("Players elsewhere. One opens a room and passes on its invite code; the others join; the host starts the game for all.");
+		ImGui::SetNextItemWidth(300);
+		if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
+		ImGui::SetNextItemWidth(300);
+		ImGui::Combo("Game", &game, kRoomGameNames, 3);
+		if (ImGui::Button("Open a room", ImVec2(220, 0)))
+		{
+			room_error.clear();
+			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, true, room_error)) room_error = "The room could not be opened: " + room_error + ".";
+		}
+		help("You are the host. Your launcher asks the router to let the others in and shows the invite code to pass on.");
+		ImGui::Spacing();
+		ImGui::SetNextItemWidth(300);
+		ImGui::InputText("Invite code", code, sizeof code);
+		help("The code the host gives you (like K7QF-2M9A-XP3D).");
+		if (ImGui::Button("Join the room", ImVec2(220, 0)))
+		{
+			room_error.clear();
+			std::string a; int p = n.port;
+			if (!room::invite_decode(code, a, p)) room_error = "That is not an invite code.";
+			else if (!g_room.join(a, p, n.name, room_error)) room_error = "Not joined: " + room_error + ".";
+		}
+		if (!room_error.empty()) ImGui::TextWrapped("%s", room_error.c_str());
+		if (!g_room.note().empty()) ImGui::TextDisabled("%s", g_room.note().c_str());
+	}
+	else
+	{
+		ImGui::Text("%s  -  %s", g_room.hosting() ? "Your room" : "In the room", kRoomGameNames[room_game_index(g_room.game())]);
+		for (const WaitRoom::Member &m : g_room.members())
+			ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
+		ImGui::Spacing();
+		if (g_room.hosting())
+		{
+			if (!g_room.internet_code().empty())
+			{
+				ImGui::Text("Invite code:  %s", g_room.internet_code().c_str());
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(g_room.internet_code().c_str());
+			}
+			else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
+			if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+			ImGui::Spacing();
+			if (ImGui::Button("Start the game for everyone", ImVec2(260, 0))) g_room.start();
+			help("Every launcher in the room starts the game now, yours as the host. In the game everyone puts in a coin and presses start.");
+			ImGui::SameLine();
+		}
+		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+		if (ImGui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ImVec2(180, 0))) g_room.close();
+	}
+
+	// ---- Local network: cabinets that stand together. A lasting setting, off by default: with it on, this cabinet's
+	// games link by themselves whenever they are started (also directly, without the launcher).
+	ImGui::Spacing();
+	ImGui::EndDisabled();
+	ImGui::SeparatorText("Local network");
+	bool on = n.mode != 0;
+	if (edited(L, ImGui::Checkbox("Local network", &on))) n.mode = on ? (n.mode ? n.mode : 1) : 0;
+	help("For cabinets that stand together in one network, for example two machines side by side. Off: every game runs by itself. "
+	     "On: this cabinet's games link with the other cabinets every time they start, without anything to do here again.");
+	if (n.mode)
+	{
+		static const char *const roles[] = {"Master", "Slave"};
+		int role = n.mode == 2 ? 1 : 0;
+		ImGui::SetNextItemWidth(300);
+		if (combo(L, "This cabinet is", role, roles)) n.mode = role ? 2 : 1;
+		help("One cabinet is the master, every other one a slave. Start the master's game first.");
+		if (n.mode == 2)
+		{
+			static const char *const numbers[] = {"2", "3", "4"};
+			int c = std::clamp(n.cabinet, 2, 4) - 2;
+			ImGui::SetNextItemWidth(300);
+			if (combo(L, "Cabinet number", c, numbers)) n.cabinet = c + 2;
+			help("The master is cabinet 1; each slave has another number. Cruis'n USA links two cabinets: its slave is 2.");
+			static char addr[128]; static bool addr_init = false;
+			if (!addr_init) { std::snprintf(addr, sizeof addr, "%s", n.address.empty() ? "auto" : n.address.c_str()); addr_init = true; }
+			ImGui::SetNextItemWidth(300);
+			if (edited(L, ImGui::InputText("Master's address", addr, sizeof addr))) n.address = addr[0] ? addr : "auto";
+			help("\"auto\": the slave finds the master in the network by itself when a game starts. Or the master's address, for example 192.168.1.20.");
+		}
+		else ImGui::TextDisabled("Cabinet number 1.  This cabinet's address: %s", room::local_ip().c_str());
+		ImGui::SetNextItemWidth(300);
+		edited(L, ImGui::InputInt("Port", &n.port, 0, 0));
+		n.port = std::clamp(n.port, 1, 65535);
+		help("The same on all cabinets (TCP and UDP).");
+	}
+
+	// ---- when a connection does not come about: what happened, to pass on
+	ImGui::Spacing();
+	ImGui::SeparatorText("Trouble");
+	static double copied = -10;
+	if (ImGui::Button("Copy the network log", ImVec2(220, 0))) { ImGui::SetClipboardText(room::log_tail().c_str()); copied = ImGui::GetTime(); }
+	help("network.log beside the programs: every step of opening, finding and joining a room and of the link in the game, with the time and "
+	     "Windows' error. Paste it into a message when a connection does not work.");
+	if (ImGui::GetTime() - copied < 3.0) { ImGui::SameLine(); ImGui::TextDisabled("Copied."); }
 }
 
 void page_about(Launcher &)
@@ -1328,10 +1554,16 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 	std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
-		std::string pth = path;
-		if (!browse_rom(hwnd, pth)) { L.page = P_HOME; L.status = offroad ? "Set the Off Road Challenge ROM zip first." : world ? "Set the World ROM zip first." : "Set the USA ROM zip first."; return; }
-		path = pth;
-		L.dirty = true;
+		// (the game's set is not in the ROM folder: another folder, or back to the Home page)
+		std::string pth = exe_relative(L.s.rom_folder);
+		const std::string title = std::string("Choose the folder with ") + Settings::rom_zip_name(game);
+		if (browse_folder(hwnd, pth, title.c_str())) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
+		if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
+		{
+			L.page = P_HOME;
+			L.status = std::string(Settings::rom_zip_name(game)) + " is not in the ROM folder.";
+			return;
+		}
 	}
 	L.s.rom = path;
 	L.s.version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
@@ -1347,17 +1579,28 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 // the navigation column and the page beside it: the launcher's window and the game's pause menu
 void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND hwnd)
 {
+	if (!L.in_game) room_tick(L, hwnd);
+	// The launcher's logo stands above the list of pages, on the backdrop itself (a picture with transparency: no panel
+	// behind it). In the game's menu it stays inside the list's panel.
+	const bool logo_above = logo && !L.in_game;
+	ImGui::BeginGroup();
+	if (logo_above)
+	{
+		const float lw = 250 * scale, lh = lw * float(logo_h) / float(logo_w);
+		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
+	}
 	ImGui::BeginChild("nav", ImVec2(250 * scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
 	if (L.focus_req == 1) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
 	L.nav_focused = ImGui::IsWindowFocused();
-	if (logo)
+	if (logo_above) {}
+	else if (logo)
 	{
 		const float lw = ImGui::GetContentRegionAvail().x * 0.86f, lh = lw * float(logo_h) / float(logo_w);
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
 	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
-	ImGui::Separator();
+	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
 		if (L.in_game && (i == P_HOME || i == P_GAME || i == P_NETWORK)) continue;
@@ -1401,6 +1644,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	else if (ImGui::Button("QUIT", ImVec2(-1, bh))) L.quit = true;
 	ImGui::EndChild();
+	ImGui::EndGroup();
 	ImGui::SameLine();
 	ImGui::BeginChild("page", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
 	if (L.focus_req == 2) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
@@ -1564,6 +1808,29 @@ bool browse_rom(void *owner_hwnd, std::string &path)
 	return true;
 }
 
+bool browse_folder(void *owner_hwnd, std::string &path, const char *title)
+{
+	// (the shell's folder dialog; a path it is given is where it opens)
+	struct Start { static int CALLBACK at(HWND h, UINT msg, LPARAM, LPARAM data) { if (msg == BFFM_INITIALIZED && data) SendMessageA(h, BFFM_SETSELECTIONA, TRUE, data); return 0; } };
+	char start[MAX_PATH] = {};
+	std::snprintf(start, sizeof(start), "%s", path.c_str());
+	for (char &ch : start) if (ch == '/') ch = '\\';
+	BROWSEINFOA bi{};
+	bi.hwndOwner = static_cast<HWND>(owner_hwnd);
+	bi.lpszTitle = title;
+	bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON;
+	bi.lpfn = &Start::at;
+	bi.lParam = GetFileAttributesA(start) != INVALID_FILE_ATTRIBUTES ? reinterpret_cast<LPARAM>(start) : 0;
+	PIDLIST_ABSOLUTE chosen = SHBrowseForFolderA(&bi);
+	if (!chosen) return false;
+	char folder[MAX_PATH] = {};
+	const bool ok = SHGetPathFromIDListA(chosen, folder) != FALSE;
+	CoTaskMemFree(chosen);
+	if (!ok || !folder[0]) return false;
+	path = folder;
+	return true;
+}
+
 static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
 	const std::string &test_action = {}, HWND owner = nullptr, const std::string &test_shot = {},
 	const PauseBackdrop *game_backdrop = nullptr)
@@ -1623,7 +1890,9 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	const GLuint logo = (in_game && game_of_version(settings.version) != kGameUsa) ? 0 : load_picture("LOGO", logo_w, logo_h);
-	const GLuint backdrop = in_game ? 0 : load_picture("BACKGROUND", bg_w, bg_h);
+	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
+	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);
+	if (!in_game && !backdrop) backdrop = load_picture("BACKGROUND", bg_w, bg_h);
 	GLuint game_tex = 0;
 	if (in_game && game_backdrop && game_backdrop->width > 0 && game_backdrop->height > 0 && !game_backdrop->rgba.empty())
 	{

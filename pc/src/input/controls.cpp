@@ -544,7 +544,7 @@ void Controls::fx_thread_start()
 	fx_thread_stop();
 	if (!m_fx) m_fx = new FxState();
 	m_fx->run = true;
-	m_fx->invert = m_s.ffb.invert ? -1.0f : 1.0f;
+	m_fx->invert = m_s.ffb.invert ? 1.0f : -1.0f;   // (the game's force is negated by default; "invert" takes that back)
 	m_fx->th = std::thread([this] {
 		LARGE_INTEGER f, t0, t1;
 		QueryPerformanceFrequency(&f);
@@ -561,8 +561,8 @@ void Controls::fx_thread_start()
 				damp = m_fx->synth.damper();
 				m_fx->vibration = m_fx->synth.vibration();
 			}
-			if (m_s.ffb.enabled && m_hub.ffb_active()) m_hub.ffb_set_damper(damp * std::min(1.0f, float(m_s.ffb.strength) / 100.0f));
-			if (m_s.ffb.enabled && m_hub.ffb_active()) m_hub.ffb_set(std::clamp(out * m_fx->invert * float(m_s.ffb.strength) / 100.0f, -1.0f, 1.0f));
+			if (m_s.ffb.enabled && m_hub.ffb_active()) m_hub.ffb_set_damper(damp * std::min(1.0f, float(m_s.ffb.game_strength()) / 100.0f));
+			if (m_s.ffb.enabled && m_hub.ffb_active()) m_hub.ffb_set(std::clamp(out * m_fx->invert * float(m_s.ffb.game_strength()) / 100.0f, -1.0f, 1.0f));
 			Sleep(4);
 		}
 	});
@@ -603,7 +603,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		cfg.len_impact = len(c.ms_impact, kDef.ms_impact); cfg.len_kerb = len(c.ms_kerb, kDef.ms_kerb); cfg.len_bump = len(c.ms_bump, kDef.ms_bump);
 		cfg.len_collision = len(c.ms_collision, kDef.ms_collision); cfg.len_object = len(c.ms_object, kDef.ms_object); cfg.len_landing = len(c.ms_landing, kDef.ms_landing);
 		std::lock_guard<std::mutex> lk(m_fx->mtx);
-		m_fx->invert = c.invert ? -1.0f : 1.0f;
+		m_fx->invert = c.invert ? 1.0f : -1.0f;
 		m_fx->synth.configure(cfg);
 		Telemetry sample = telemetry ? *telemetry : Telemetry{};
 		sample.world = world;
@@ -612,7 +612,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 	}
 	else
 	{
-		f = std::clamp(f * float(m_s.ffb.strength) / 100.0f * (m_s.ffb.invert ? -1.0f : 1.0f), -1.0f, 1.0f);
+		f = std::clamp(f * float(m_s.ffb.game_strength()) / 100.0f * (m_s.ffb.invert ? 1.0f : -1.0f), -1.0f, 1.0f);
 		if (m_s.ffb.enabled && m_hub.ffb_active()) m_hub.ffb_set(f);
 	}
 	if (m_s.ffb.enabled && m_s.ffb.rumble)
@@ -661,7 +661,7 @@ bool Controls::ffb_detect_direction(HWND owner, bool &invert_out, std::string &m
 	// direction of +force on the axis, against the direction that means 'steer right'
 	bool force_moves_positive = best > 0;
 	bool right_is_positive = !sb.inverted;
-	invert_out = force_moves_positive != right_is_positive;
+	invert_out = force_moves_positive == right_is_positive;   // (unticked already negates the force)
 	msg = std::string("Detected: positive force moves the axis ") + (force_moves_positive ? "up" : "down") + "; direction " +
 	      (invert_out ? "inverted" : "normal") + ".";
 	return true;

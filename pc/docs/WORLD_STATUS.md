@@ -5,8 +5,8 @@ Background: [WORLD_BOOT.md](WORLD_BOOT.md), [WORLD_DISTANCE.md](WORLD_DISTANCE.m
 
 ## State (4 October 2026)
 
-Where the program is: every build copies the three programs and the documents to `pc/release/` (played here: cruisn.ini,
-nvram/ and textures/ stay) and to `pc/release CLEAN/` (only what is handed out). `pc/build/bin/Release/` keeps the
+Where the program is: every build puts the package (the four programs, the modules, the documents) into `RELEASE/` in
+the repository's main folder, fresh - see the comment in `pc/CMakeLists.txt`. `pc/build/bin/Release/` keeps the
 development tools and test output. Both folders are ignored by git.
 
 Works: all seven revisions boot; 2.4 plays (CPU, OpenGL, Vulkan), sound, per-version saves, launcher with separate
@@ -225,12 +225,24 @@ That is real work of the game, not waiting. What could be done, in order of effo
 World does above 100 % (about a tenth); a faster interpreter dispatch (PERFORMANCE.md, third pass: 36 % of the
 interpreter's time is dispatch); the display routine in native code (half of everything, a project of its own).
 
+## Defaults changed (26 November 2026)
+
+- Free play is on by default (cell 26 of the CMOS template, and a save without a setting of the launcher's Game page
+  follows): `default_world_nvram.h`, `nvram_manager.cpp`.
+- All games: the force feedback's direction is the other way round by default; "Invert direction" stays unticked and
+  turns it back (`controls.cpp`). A configuration that had the box ticked to correct the old default has to untick it.
+- All games: the texture export options are off by default (`export_variants` was on).
+
 ## Known problems
 
 | Problem | What is known |
 | --- | --- |
+| Pictures in between: the wheels of every car stepped 30 times a second under a body that moved 60 times | Done 30 November 2026: the tween took the wheels' loop (580) wrongly - four points a run, the 1/z table in AR0 (GRAPHICS.md, "Reported on 30 November 2026, morning"). |
 | Landscape cut off in the widescreen margins | Hills end with a vertical edge 80 to 110 pixels left of the 4:3 picture (Japan); sub-objects of the terrain are rejected there. The object rejection hook adds the margin for one routine only. |
 | Stutter when the initials roller comes down and when the next tour stage starts | Found in a `--perf` recording of the user (fullscreen, 8x, 21:9): the polygon pass took 20 to 23 ms there. The graphics card clocks down at our small load, and these scenes shaded several pages of hidden and unseen pixels. The OpenGL backend now shades only what is seen (PERFORMANCE.md, last chapter): initials and logo at most 8 ms in the test run. Still up to 20 ms: the first pictures of the countdown over the new track. To be confirmed by the user. |
+| Hawaii, the tunnel under the sea, with a long draw distance | Done 29 November 2026: the added look-ahead ends where the game switches between the world above the water and the one below, and the wide picture's strip of ground below the backdrop is not laid under water (WORLD_DISTANCE.md, last section). Checked on 2.4 by pictures; the patterns are found in all seven versions, but only 2.4 was looked at. |
+| The sky moved in whole arcade pixels | Done 29 November 2026, part of "Exact polygon corners" (GRAPHICS.md, "The sky between its whole pixels"). With the camera rolled each corner's own fraction, up to half a pixel, is not followed. |
+| Wide picture: a car taken for the ground | The strip laid below the sky takes the largest coloured polygon low beside the road as the ground's texture; where nothing coloured is beside the road a car alongside can win after half a second (seen in Hawaii's tunnel, where the strip is now off). Not looked for on other tracks. |
 | A dark dot in Hawaii's sky | One texel at game x = 336 in a frame at 8x although the sky clean-up is on; not looked into. |
 | World: wide / 4:3 changes | Wide in mode 4 with the countdown or race flag, in demo races, and at the finish (mode 5, flag 2) as long as the race scene is drawn, as in USA; 4:3 once the tour map is open (the game then draws the map alone; the sign is the backdrop routine, `m_bd_frame`). The HUD stays at the edges through the finish. The result texts slide in from the page edges while the map unfolds and stand in the map afterwards. |
 | Texture packs | One file per game (`pack.ctp`, BC7, with mipmaps since 6 October; sampled trilinear with the 16x anisotropic filter). Graphics memory at 4x: World 651 MB, USA 291 MB. Open: a few rectangles no exported picture covers (World 2, USA 6, Hawaii 6); dots right at the outline of a wing mirror; OpenGL and Vulkan differ slightly where a pack's texture is shown smaller. See docs/TEXTURES.md. |

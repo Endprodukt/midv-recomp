@@ -1,6 +1,7 @@
 #include "telemetry.h"
 #include "midvunit.h"
 
+#include <algorithm>
 #include <cmath>
 
 double c3x_to_double(uint32_t w)
@@ -138,9 +139,108 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 	return true;
 }
 
-// Off Road Challenge.
+// Off Road Challenge 1.63. A truck is a record of 0xBC words, the player's at 1C0E1 (docs/OFFROAD_STATUS.md; found by
+// logging them over drives, into walls and with the wheel turned):
+//   +00 (1C0E1)        flags: 0x40000 the truck is against a wall or another truck, 0x10000 it has run into something
+//   +1C..+1E           position in the world, +1F..+21 its speed there (not the truck's own directions)
+//   +22 (1C103)        acceleration sideways, positive to the right: below 1 in a drive, 15 to 35 when it is hit
+//   +25..+27 (1C106)   its angles - nod, turn, roll - as 2^32 to a full turn; the turn falls when it turns left
+//   +38 (1C119)        acceleration along its length
+//   +3A (1C11B)        speed forwards, +3B sideways (positive to the right), +3C (1C11D) the speed itself
+//   +40 (1C121)        grip, 1 = all of it, down to 0.3 while the truck slides
+//   +47 (1C128) + 26 * wheel   a record per wheel (front left, front right, rear left, rear right):
+//     +1   the suspension's travel: about -12 at rest, -32 pressed in all the way (a landing), +10 hanging out (in the air)
+//     +17  the ground under the wheel, from the polygon it stands on (2BFD): seven kinds on the six tracks -
+//          0 asphalt (Pikes Peak's and Las Vegas' roads), 3 the dirt of a track, 6 the loose ground beside it, 8 grass;
+//          7, 10 and 11 were not seen in a picture: by the game's own tables (the dust it throws up and the sound it
+//          plays per kind, 1993A and 1CB8F) 7 is taken as water, 10 as planks and 11 as gravel.
+// The steering force is the game's own; the effects come from these.
+namespace {
+struct OffroadGround { float amp, hz, grain, drag; };
+// (the vibration at full speed, its pitch, how hard it is, how much it holds the wheel)
+OffroadGround offroad_ground(int kind)
+{
+	switch (kind)
+	{
+	case 0:  return {0.03f, 46.0f, 0.00f, 0.00f};   // asphalt: almost nothing
+	case 3:  return {0.13f, 30.0f, 0.15f, 0.15f};   // the track's dirt
+	case 6:  return {0.27f, 19.0f, 0.30f, 0.60f};   // loose ground, sand: coarse and heavy
+	case 7:  return {0.17f, 8.0f, 0.00f, 0.85f};    // water: a slow swell, the wheel heavy
+	case 8:  return {0.15f, 15.0f, 0.05f, 0.40f};   // grass: soft
+	case 10: return {0.30f, 44.0f, 1.00f, 0.05f};   // planks: a hard, even clatter
+	case 11: return {0.22f, 38.0f, 0.60f, 0.25f};   // gravel: a sharp rattle
+	default: return {0.13f, 30.0f, 0.15f, 0.15f};
+	}
+}
+}
+
 bool MidVUnit::offroad_telemetry(Telemetry &t) const
 {
-	(void)t;
-	return false;
+	if (m_rom_version != "offroad-1.63" || offroad_mode() != 3 || !offroad_race_scene()) return false;
+	constexpr uint32_t kTruck = 0x1C100, kWheel = 0x1C128, kWheelWords = 26;
+	constexpr float kRough = 1.6f;
+	t.valid = true;
+	t.game_force = true;
+	t.speed = float(std::fabs(c3x_to_double(m_ram0[kTruck + 0x1D]))) * (290.0f / 152.0f);
+	t.skid = std::clamp(1.0f - float(c3x_to_double(m_ram0[kTruck + 0x21])), 0.0f, 1.0f);
+	t.throttle = float(inputs.accel) / 255.0f;
+	t.brake = float(inputs.brake) / 255.0f;
+	t.lat_acc = float(c3x_to_double(m_ram0[kTruck + 3]));
+	t.long_acc = float(c3x_to_double(m_ram0[kTruck + 0x19]));
+	t.lat_vel = float(c3x_to_double(m_ram0[kTruck + 0x1C]));
+	t.contact = (m_ram0[kTruck - 0x1F] & 0x40000u) != 0;
+	// The truck's angles and how far they went in the last picture of the game (the game makes one every two vblanks:
+	// the change is kept for the vblanks between). Used below for the truck turning in the air.
+	{
+		constexpr double kTurn = 6.283185307179586 / 4294967296.0;
+		float ang[3];
+		for (int i = 0; i < 3; i++) ang[i] = float(std::remainder(c3x_to_double(m_ram0[kTruck + 6 + i]) * kTurn, 6.283185307179586));
+		if (m_frame_count != m_or_ang_frame)
+		{
+			const bool fresh = m_or_ang_frame != ~0ull && m_frame_count - m_or_ang_frame < 8;
+			if (ang[0] != m_or_ang[0] || ang[1] != m_or_ang[1] || ang[2] != m_or_ang[2])
+			{
+				for (int i = 0; i < 3; i++) m_or_rate[i] = fresh ? float(std::remainder(double(ang[i]) - double(m_or_ang[i]), 6.283185307179586)) : 0.0f;
+				for (int i = 0; i < 3; i++) m_or_ang[i] = ang[i];
+				m_or_ang_age = 0;
+			}
+			else if (++m_or_ang_age > 4) m_or_rate[0] = m_or_rate[1] = m_or_rate[2] = 0;
+			m_or_ang_frame = m_frame_count;
+		}
+		t.y_rot = -ang[1];   // (Telemetry's angles grow to the left)
+	}
+	float travel[4]; int ground[4];
+	for (uint32_t w = 0; w < 4; w++)
+	{
+		travel[w] = float(c3x_to_double(m_ram0[kWheel + w * kWheelWords + 1]));
+		ground[w] = int(m_ram0[kWheel + w * kWheelWords + 17]);
+	}
+	// (Telemetry's order: centre, right front, left front, left rear, right rear)
+	static const int order[5] = {0, 1, 0, 2, 3};
+	for (int i = 1; i < 5; i++) { t.susp_dy[i] = travel[order[i]]; t.susp_yv[i] = travel[order[i]] * kRough; }
+	t.susp_dy[0] = (travel[0] + travel[1] + travel[2] + travel[3]) * 0.25f;
+	t.susp_yv[0] = t.susp_dy[0] * kRough;
+	t.air_front = travel[0] > 9.0f && travel[1] > 9.0f;
+	t.air_rear = travel[2] > 9.0f && travel[3] > 9.0f;
+	// In the air: turning about its upright axis faster than about 50 degrees a second is given as a spin (the wheel is
+	// thrown against the turn and held), rolling or nodding faster than about 100 degrees a second as the somersault
+	// (the wheel is torn from side to side). On the ground the turn is steering, and the game's own force has it.
+	if (t.air_front && t.air_rear)
+	{
+		t.d_rot = -m_or_rate[1];
+		t.spin = std::fabs(m_or_rate[1]) > 0.030f;
+		t.wreck = std::fabs(m_or_rate[0]) + std::fabs(m_or_rate[2]) > 0.060f;
+	}
+	bool beside = false;
+	for (int g : ground) beside |= g != 3;
+	t.onroad = beside ? 0x320 : 0x310;
+	// the ground under the two front wheels (a wheel in the air has none)
+	const OffroadGround gl = offroad_ground(ground[0]), gr = offroad_ground(ground[1]);
+	const float wl = travel[0] > 9.0f ? 0.0f : 1.0f, wr = travel[1] > 9.0f ? 0.0f : 1.0f;
+	t.surf_amp = (gl.amp * wl + gr.amp * wr) * 0.5f;
+	t.surf_hz = gl.amp * wl + gr.amp * wr > 0 ? (gl.hz * gl.amp * wl + gr.hz * gr.amp * wr) / (gl.amp * wl + gr.amp * wr) : 30.0f;
+	t.surf_grain = std::max(gl.grain * wl, gr.grain * wr);
+	t.surf_drag = (gl.drag * wl + gr.drag * wr) * 0.5f;
+	t.surf_pull = gr.drag * wr - gl.drag * wl;
+	return true;
 }

@@ -169,6 +169,65 @@ const std::vector<ActionInfo> &action_table()
 
 Settings::Settings() { reset_controls_to_defaults(); }
 
+// The two presets. One list for setting and for telling whether a configuration is the preset (the launcher marks it).
+namespace {
+template <typename F> void preset_fields(Settings &s, int which, F &&field)
+{
+	const bool modern = which == Settings::kPresetModern;
+	VideoSettings &v = s.video;
+	// (Modern keeps a wide aspect and a resolution the user has chosen; Original is the cabinet's 4:3 at its own pixels,
+	// drawn by the software renderer - the reference: a graphics card decides some pixels at a polygon's edge
+	// differently, 0.3 to 0.9 % of a race picture at 1x)
+	if (!modern) { field(v.aspect, AspectMode::Native43); field(v.internal_scale, 1); field(v.renderer, Renderer::Cpu); }
+	else
+	{
+		if (v.internal_scale < 2) field(v.internal_scale, 4);
+		if (v.renderer == Renderer::Cpu) field(v.renderer, Renderer::OpenGL);
+	}
+	field(v.hud, modern ? HudPlacement::Edges : HudPlacement::Centre);
+	field(v.widescreen_hack, modern);
+	field(v.supersampling, modern ? 2 : 1);
+	field(v.texture_filter, false);
+	field(v.perspective, modern);
+	field(v.distance_fade, modern);
+	field(v.interpolate, modern && VideoSettings::kInterpolateAvailable);
+	field(v.subpixel, modern);
+	field(v.scene_depth, modern);
+	field(v.draw_distance, modern ? 600 : 100);
+	field(v.no_lod, modern);
+	field(v.shadows, modern ? ShadowMode::Modern : ShadowMode::Original);
+	field(v.clean_sky, modern);
+	field(v.clean_cutouts, modern);
+	field(v.car_depth, modern);
+	// The pace. Original: the cabinet's, 57.9 pictures a second with its slowdowns. Modern: one game frame per refresh
+	// and no slowdowns - both, set and not left as they are: after "Original" and then "Modern" the display sync stayed
+	// off with the pictures in between on, and every thirteenth game picture stood for three refreshes instead of two
+	// (the user, 29 November 2026, Off Road Challenge: "der Hintergrund ist NULL smooth").
+	field(v.display_sync, modern);
+	field(s.steady_cadence, modern);
+	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
+	if (!modern)
+	{
+		// the opponents as the game sets them, its own textures
+		field(v.replace_textures, false);
+		field(s.rubberband_usa, 100); field(s.rubberband_world, 100); field(s.rubberband_offroad, 100);
+	}
+}
+}
+
+void Settings::apply_preset(int which)
+{
+	preset_fields(*this, which, [](auto &f, auto value) { f = value; });
+}
+
+bool Settings::is_preset(int which) const
+{
+	Settings copy = *this;
+	bool same = true;
+	preset_fields(copy, which, [&](auto &f, auto value) { same = same && f == value; });
+	return same;
+}
+
 void Settings::reset_controls_to_defaults()
 {
 	controls = ControlSettings{};
@@ -177,6 +236,21 @@ void Settings::reset_controls_to_defaults()
 		controls.key[a.id] = a.def_key;
 		controls.pad[a.id] = a.def_pad;
 	}
+}
+
+const char *Settings::rom_zip_name(int game)
+{
+	return game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
+}
+
+void Settings::resolve_roms()
+{
+	std::string folder = rom_folder.empty() ? std::string("roms") : rom_folder;
+	while (folder.size() > 1 && (folder.back() == '/' || folder.back() == '\\') && !(folder.size() == 3 && folder[1] == ':')) folder.pop_back();
+	const std::string sep = (folder.back() == '/' || folder.back() == '\\') ? "" : "/";
+	rom_usa = folder + sep + rom_zip_name(kGameUsa);
+	rom_world = folder + sep + rom_zip_name(kGameWorld);
+	rom_offroad = folder + sep + rom_zip_name(kGameOffroad);
 }
 
 bool Settings::load(const std::string &path)
@@ -190,20 +264,34 @@ bool Settings::load(const std::string &path)
 
 	r.str("game", "rom", rom);
 	r.str("game", "version", version);
-	r.str("game", "rom_usa", rom_usa);
-	r.str("game", "rom_world", rom_world);
+	// (the three zips, as older configurations name them: the folder is taken from them when none is given)
+	std::string old_usa, old_world, old_offroad;
+	r.str("game", "rom_usa", old_usa);
+	r.str("game", "rom_world", old_world);
 	r.str("game", "version_usa", version_usa);
 	r.str("game", "version_world", version_world);
-	r.str("game", "rom_offroad", rom_offroad);
+	r.str("game", "rom_offroad", old_offroad);
+	if (old_usa.empty() && old_world.empty() && old_offroad.empty() && !rom.empty()) old_usa = rom;
+	if (!r.get("game", "rom_folder"))
+	{
+		for (const std::string *old : {&old_usa, &old_world, &old_offroad})
+			if (!old->empty())
+			{
+				const size_t cut = old->find_last_of("/\\");
+				rom_folder = cut == std::string::npos ? "." : old->substr(0, cut);
+				break;
+			}
+	}
+	else r.str("game", "rom_folder", rom_folder);
+	if (rom_folder.empty()) rom_folder = "roms";
+	resolve_roms();
 	if (version.rfind("offroad-", 0) == 0) {}
 	else if (version.rfind("world-", 0) == 0)
 	{
-		if (!r.get("game", "rom_world")) rom_world = rom;
 		if (!r.get("game", "version_world")) version_world = version;
 	}
 	else
 	{
-		if (!r.get("game", "rom_usa")) rom_usa = rom;
 		if (!r.get("game", "version_usa")) version_usa = version;
 	}
 	// The versions the program offers (the launcher's Home page): Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5. A
@@ -212,6 +300,7 @@ bool Settings::load(const std::string &path)
 	if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
 	version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
 	if (version.rfind("world-", 0) == 0) version = version_world; else if (version.rfind("offroad-", 0) == 0) version = version_offroad; else version = version_usa;
+	rom = version.rfind("world-", 0) == 0 ? rom_world : version.rfind("offroad-", 0) == 0 ? rom_offroad : rom_usa;
 	r.str("game", "nvram", nvram);
 	r.boolean("game", "show_launcher", show_launcher);
 	r.boolean("game", "fast_boot", fast_boot);
@@ -219,6 +308,7 @@ bool Settings::load(const std::string &path)
 	rubberband_usa = rubberband_world = rubberband;
 	r.integer("game", "rubberband_usa", rubberband_usa, 0, 300);
 	r.integer("game", "rubberband_world", rubberband_world, 0, 300);
+	r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
 	r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 	r.boolean("game", "steady_cadence", steady_cadence);
 	r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
@@ -237,9 +327,16 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "texture_filter", video.texture_filter);
 	r.boolean("video", "smooth_output", video.smooth_output);
 	r.boolean("video", "frame_ahead_limit", video.frame_ahead_limit);
+	r.boolean("video", "interpolate", video.interpolate);
+	if (!VideoSettings::kInterpolateAvailable) video.interpolate = false; // switched off for now (settings.h)
 	r.boolean("video", "hide_mouse", video.hide_mouse);
 	r.boolean("video", "clean_sky", video.clean_sky);
-	r.integer("video", "aa", video.aa, 0, 3);
+	r.integer("video", "supersampling", video.supersampling, 1, 2);
+	r.boolean("video", "perspective", video.perspective);
+	r.boolean("video", "distance_fade", video.distance_fade);
+	r.integer("video", "look", video.look, 0, 2);
+	if (video.look == 1) video.look = 0;   // ("modern", the glow: taken out on 27 November 2026)
+	r.integer("video", "look_strength", video.look_strength, 0, 100);
 	r.boolean("video", "export_textures", video.export_textures);
 	r.boolean("video", "export_variants", video.export_variants);
 	r.boolean("video", "replace_textures", video.replace_textures);
@@ -248,9 +345,11 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
 	r.boolean("video", "no_lod", video.no_lod);
 	r.boolean("video", "car_depth", video.car_depth);
+	r.boolean("video", "subpixel", video.subpixel);
+	r.boolean("video", "scene_depth", video.scene_depth);
 	r.boolean("video", "clean_cutouts", video.clean_cutouts);
 	r.choice("video", "hud", video.hud, kHud);
-	r.integer("video", "draw_distance", video.draw_distance, 25, 400);
+	r.integer("video", "draw_distance", video.draw_distance, 25, 600);
 	r.choice("video", "shadows", video.shadows, kShadow);
 	r.integer("video", "shadow_strength", video.shadow_strength, 0, 100);
 	r.integer("video", "shadow_softness", video.shadow_softness, 0, 100);
@@ -286,8 +385,27 @@ bool Settings::load(const std::string &path)
 
 	r.boolean("ffb", "enabled", ffb.enabled);
 	r.str("ffb", "device", ffb.device);
+	r.integer("network", "mode", network.mode, 0, 2);
+	r.str("network", "address", network.address);
+	r.integer("network", "port", network.port, 1, 65535);
+	r.integer("network", "cabinet", network.cabinet, 2, 4);
+	r.boolean("network", "framesync", network.framesync);
+	r.boolean("network", "upnp", network.upnp);
+	r.str("network", "name", network.name);
+	r.str("network", "lobby", network.lobby);
 	r.integer("ffb", "strength", ffb.strength, 0, 200);
+	r.integer("ffb", "strength_usa", ffb.strength_usa, 0, 300);
+	r.integer("ffb", "strength_world", ffb.strength_world, 0, 300);
+	r.integer("ffb", "strength_offroad", ffb.strength_offroad, 0, 300);
 	r.integer("ffb", "device_gain", ffb.device_gain, 0, 100);
+	// One strength per game (27 November 2026): what an older file has as the overall strength and as the device's gain
+	// goes into the three, and both stay at 100 %.
+	if (ffb.strength != 100 || ffb.device_gain != 100)
+	{
+		for (int *g : {&ffb.strength_usa, &ffb.strength_world, &ffb.strength_offroad})
+			*g = std::clamp(int(int64_t(*g) * ffb.strength * ffb.device_gain / 10000), 0, 300);
+		ffb.strength = ffb.device_gain = 100;
+	}
 	r.boolean("ffb", "invert", ffb.invert);
 	r.boolean("ffb", "rumble", ffb.rumble);
 	r.integer("ffb", "rumble_strength", ffb.rumble_strength, 0, 200);
@@ -364,10 +482,11 @@ bool Settings::save(const std::string &path) const
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
 	o << "; MidV Recomp -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\nrom = " << rom << "\nversion = " << version << "\nrom_usa = " << rom_usa << "\nrom_world = " << rom_world << "\nrom_offroad = " << rom_offroad
+	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip and offroadc.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
+	  << "\nversion = " << version
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
-	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world
+	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
@@ -378,7 +497,10 @@ bool Settings::save(const std::string &path) const
 	  << "\n; internal_scale 1..8 x the arcade's 512x400\ninternal_scale = " << video.internal_scale
 	  << "\n; aspect: 4:3 | 16:9 | 21:9 | stretch\naspect = " << to_string(video.aspect)
 	  << "\ninteger_scale = " << b(video.integer_scale) << "\nvsync = " << b(video.vsync) << "\n; one game frame per display refresh: smoothest picture, the game runs at the display's pace (60 Hz: 3.6 % faster than the arcade's 57.9 Hz)\ndisplay_sync = " << b(video.display_sync)
-	  << "\n; aa: 0 off | 1..3 FXAA light/normal/strong (post filter; internal_scale above 1 is supersampling)\naa = " << video.aa << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures)
+	  << ""
+	  << "\n; supersampling 2: with internal_scale above 1 the picture is rendered at up to twice the window's resolution and averaged down (1: off)\nsupersampling = " << video.supersampling
+	  << "\n; perspective: textures follow the polygons' depth. distance_fade: objects fade in at the end of the draw distance\nperspective = " << b(video.perspective) << "\ndistance_fade = " << b(video.distance_fade)
+	  << "\n; look: 0 as rendered | 2 picture tube (scanlines, mask); look_strength in percent\nlook = " << video.look << "\nlook_strength = " << video.look_strength << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures)
 	  << "\n; texture_pack_mb: graphics memory for the replacement textures; a pack that needs more is loaded at half its scale\ntexture_pack_mb = " << video.texture_pack_mb
 	  << "\n; texture_mipmaps: replacement textures far away are averaged (smaller levels, 16x anisotropic filter); false = the full level alone, sharper in a still picture, flickering in motion\ntexture_mipmaps = " << b(video.texture_mipmaps)
 	  << "\ntexture_filter = " << b(video.texture_filter) << "\nsmooth_output = " << b(video.smooth_output)
@@ -388,6 +510,8 @@ bool Settings::save(const std::string &path) const
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
 	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
+	  << "\n; subpixel: polygon corners where the game computed them (the cabinet puts each on a whole pixel of its 512x400: edges tremble at a higher resolution)\nsubpixel = " << b(video.subpixel)
+	  << "\n; scene_depth: a car is hidden by ground and scenery that lie in front of it (the games paint it over them where their order of painting says so)\nscene_depth = " << b(video.scene_depth)
 	  << "\n; clean_cutouts: cars' cut-out parts (wing mirrors) without the stray texels of the parts next to them on the texture sheet\nclean_cutouts = " << b(video.clean_cutouts)
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)
@@ -421,7 +545,16 @@ bool Settings::save(const std::string &path) const
 		o << e.p << "_sensitivity = " << e.k->sensitivity << "\n" << e.p << "_key_delta = " << e.k->key_delta
 		  << "\n" << e.p << "_center_delta = " << e.k->center_delta << "\n";
 
+	o << "\n[network]\n; linked play: 0 off, 1 host a room (this game is cabinet 1, the master), 2 join the room at address:port"
+	  << "\nmode = " << network.mode << "\naddress = " << network.address << "\nport = " << network.port
+	  << "\n; cabinet: (join) this game's number if the host does not answer when the game starts (the host gives the numbers)"
+	  << "\ncabinet = " << network.cabinet
+	  << "\n; wait for the other cabinets' packets: the same picture on all of them (a local network only; not Off Road Challenge)"
+	  << "\nframesync = " << b(network.framesync)
+	  << "\n; host: ask the router to open the port (UPnP); the room's name in the lists; lobby: the web address of a room list (docs/NETWORK.md)"
+	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
+	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)
 	  << "\nrumble_strength = " << ffb.rumble_strength
 	  << "\n; mode: vanilla (the game's own force only) | modern (adds effects from the game's car state, see [ffb_modern])"

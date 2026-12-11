@@ -13,6 +13,7 @@ enum class LauncherResult { Play, Quit };
 
 // "Open" dialog for crusnusa.zip; false when cancelled
 bool browse_rom(void *owner_hwnd, std::string &path);
+bool browse_folder(void *owner_hwnd, std::string &path, const char *title);   // a folder picker; false: cancelled
 // writes the factory save file (CMOS) when there is none at `path`
 
 // The same pages inside the running game (the pause menu): drawn over the game's picture with the game's OpenGL context,

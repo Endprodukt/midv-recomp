@@ -162,7 +162,7 @@ public:
 	{
 		m_hwnd = hwnd;
 		m_opt = opt;
-		m_opt.scale = std::clamp(m_opt.scale, 1, 8);
+		m_opt.scale = std::clamp(m_opt.scale, 1, 16);
 		m_dc = GetDC(hwnd);
 
 		PIXELFORMATDESCRIPTOR pfd{};
@@ -209,9 +209,9 @@ public:
 	void set_options(const VideoOptions &o) override
 	{
 		CallPhase ph("options");
-		bool rescale = o.scale != m_opt.scale || o.wide_margin != m_opt.wide_margin || mask_scale(o) != mask_scale(m_opt);
+		bool rescale = o.scale != m_opt.scale || o.wide_margin != m_opt.wide_margin || mask_scale(o) != mask_scale(m_opt) || o.interpolate != m_opt.interpolate;
 		m_opt = o;
-		m_opt.scale = std::clamp(m_opt.scale, 1, 8);
+		m_opt.scale = std::clamp(m_opt.scale, 1, 16);
 		if (m_swap_interval) m_swap_interval(m_opt.vsync ? 1 : 0);
 		if (rescale) create_pages();
 		apply_page_filter();
@@ -350,16 +350,16 @@ public:
 	// what draw() leaves out: the margins of a page drawn for the 4:3 picture, and the rows below the picture. A few arcade
 	// pixels beyond the picture are drawn all the same, for the output filters that read past its edge
 	static constexpr int kCropSlack = 8;
-	bool m_page_cropped[2] = {false, false}, m_disp_cropped = false;
+	bool m_page_cropped[3] = {false, false, false}, m_disp_cropped = false;
 	int m_vis_rows = 512;
 	// depth = place in the drawing order (see draw): 2^22 steps of the 24 bit depth buffer, then the buffer starts over
 	static constexpr unsigned kDepthSteps = 1u << 22;
 	static constexpr float kDepthStep = 2.0f / float(kDepthSteps);
-	unsigned m_occ_base[2] = {0, 0};
-	int m_occ_left[2] = {0, 0};            // announced quads (occlude) not drawn yet
+	unsigned m_occ_base[3] = {0, 0, 0};
+	int m_occ_left[3] = {0, 0, 0};         // announced quads (occlude) not drawn yet
 	static constexpr float kOccluderArea = 4096.0f;   // bounding box, in arcade pixels: smaller quads are not worth a draw of their own
-	GLuint m_depth_tex[2] = {0, 0}, m_prog_occ = 0, m_prog_quad_late = 0;
-	unsigned m_depth_next[2] = {1, 1};
+	GLuint m_depth_tex[3] = {0, 0, 0}, m_prog_occ = 0, m_prog_quad_late = 0;
+	unsigned m_depth_next[3] = {1, 1, 1};
 	std::vector<GpuQuad> m_occ;
 
 	struct V4 { float x, y, z, w; };
@@ -377,7 +377,7 @@ public:
 		const bool crop = m_pillar && m_opt.keep_aspect && m_opt.wide_margin > kCropSlack;
 		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
 		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
-		m_page_cropped[page & 1] = crop;
+		m_page_cropped[pidx(page)] = crop;
 		glEnable(GL_SCISSOR_TEST);
 		glScissor(cx, 0, page_w() - 2 * cx, ch);
 		glEnable(GL_DEPTH_TEST);
@@ -421,7 +421,7 @@ public:
 		// such quad with a later place lies: the picture is the same, the hidden pixels are never shaded.
 		// (The quads arrive here before they are drawn, all of a picture at once: the masks come last, after the scene, the
 		// shadows and the cars, which are separate draw calls.)
-		const int p = page & 1;
+		const int p = pidx(page);
 		const unsigned base = depth_take(p, count);
 		m_occ_base[p] = base;
 		m_occ_left[p] = count;
@@ -471,7 +471,7 @@ public:
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
 		glActiveTexture(GL_TEXTURE0);
 		// the quads' places in the order: as announced (occlude), or the next ones
-		const int p = page & 1;
+		const int p = pidx(page);
 		unsigned base;
 		if (m_occ_left[p] >= count) { base = m_occ_base[p]; m_occ_base[p] += unsigned(count); m_occ_left[p] -= count; }
 		else { m_occ_left[p] = 0; base = depth_take(p, count); }
@@ -480,9 +480,90 @@ public:
 		glDepthMask(GL_FALSE);
 		for (int done = 0; done < count;)
 		{
-			int n = std::min(count - done, MAX_BATCH);
+			// (A run of pictures with a checkerboard of their own - bit 16 of the texture base, MidVUnit::gpu_add_quad - is
+			// blended: the shader gives the board half strength. Everything else as before, without.)
+			const bool blend = (q[done].texbase & 0x10000u) != 0;
+			int n = 1;
+			while (done + n < count && n < MAX_BATCH && ((q[done + n].texbase & 0x10000u) != 0) == blend) n++;
+			if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
 			// (half a step above the quad's own place: its own entry in the depth buffer must not hide it)
 			set_params(pa, {float(base + unsigned(done)) + 0.5f, kDepthStep, -1.0f, 0});
+			glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), q + done, GL_DYNAMIC_DRAW);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
+			if (blend) glDisable(GL_BLEND);
+			done += n;
+		}
+		glDepthMask(GL_TRUE);
+		quad_end();
+	}
+
+	void draw_over(int page, const GpuQuad *q, int count) override
+	{
+		// (draw() takes fresh places, later than all on the page, when none are announced)
+		const int p = pidx(page);
+		const int left = m_occ_left[p];
+		const unsigned base = m_occ_base[p];
+		m_occ_left[p] = 0;
+		draw(page, q, count);
+		m_occ_left[p] = left;
+		m_occ_base[p] = base;
+	}
+
+	void draw_where(int page, const GpuQuad *mask, int mask_count, const GpuQuad *cover, int cover_count, const GpuQuad *q, int count) override
+	{
+		CallPhase ph("polygons under", page, (long long)(count + mask_count + cover_count) * (long long)sizeof(GpuQuad));
+		GpuScope gq(*this, GpuPolygons);
+		if (count <= 0 || mask_count <= 0) return;
+		const V4 pa = quad_begin(page);
+		// The depth buffer holds places in the drawing order (occlude); what is on the page has places before `base`.
+		//   1. the mask writes the last of the places taken here, over its whole outline (the quads' own vertex path with
+		//      a step of 0: every quad at the same depth);
+		//   2. the cover writes the first of them, whatever is stored, a little inside its outline (the occluders' path);
+		//   3. the quads have the places in between and pass where the stored place is not EARLIER than theirs: under
+		//      the mask where no cover is, and nowhere else.
+		// What is painted afterwards has later places and is not kept out by any of this.
+		const int p = pidx(page);
+		m_occ_left[p] = 0;
+		const unsigned base = depth_take(p, count + 3), top = base + unsigned(count) + 2;
+		auto depth_only = [&](const GpuQuad *v, size_t total) {
+			for (size_t done = 0; done < total;)
+			{
+				const size_t n = std::min(total - done, size_t(MAX_BATCH));
+				glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), v + done, GL_DYNAMIC_DRAW);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(n));
+				done += n;
+			}
+		};
+		glUseProgram(m_prog_occ);
+		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+		glDepthFunc(GL_GREATER);
+		set_params(pa, {0, 0, float(top) * kDepthStep - 1.0f, 0});
+		depth_only(mask, size_t(mask_count));
+		if (cover_count > 0)
+		{
+			m_occ.assign(cover, cover + cover_count);
+			for (GpuQuad &m : m_occ) m.edge = base;
+			glDepthFunc(GL_ALWAYS);
+			set_params(pa, {0, kDepthStep, -1.0f, 1.0f});
+			depth_only(m_occ.data(), m_occ.size());
+		}
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_ram);
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_pal);
+		glActiveTexture(GL_TEXTURE0 + 2);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		glActiveTexture(GL_TEXTURE0 + 4);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
+		glActiveTexture(GL_TEXTURE0);
+		glUseProgram(m_prog_quad);
+		glDepthFunc(GL_LEQUAL);
+		glDepthMask(GL_FALSE);
+		for (int done = 0; done < count;)
+		{
+			int n = std::min(count - done, MAX_BATCH);
+			set_params(pa, {float(base + 1u + unsigned(done)) + 0.5f, kDepthStep, -1.0f, 0});
 			glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), q + done, GL_DYNAMIC_DRAW);
 			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
 			done += n;
@@ -491,11 +572,13 @@ public:
 		quad_end();
 	}
 
-	void draw_depth(int page, const GpuQuad *q, int count) override
+	void draw_depth(int page, const GpuQuad *q, int count, const GpuQuad *occ, int occ_count, bool own_depth, int announced) override
 	{
-		CallPhase ph("depth quads", page, (long long)count * (long long)sizeof(GpuQuad));
+		CallPhase ph("depth quads", page, (long long)(count + occ_count) * (long long)sizeof(GpuQuad));
 		GpuScope gq(*this, GpuPolygons);
 		if (count <= 0) return;
+		// (quads that were announced, see occlude: their places in the order are passed over)
+		if (const int p = pidx(page); announced > 0 && m_occ_left[p] >= announced) { m_occ_base[p] += unsigned(announced); m_occ_left[p] -= announced; }
 		const V4 pa = quad_begin(page);
 		// The page's depth buffer holds places in the drawing order (occlude). For the object's own depth it is emptied
 		// in the object's rectangle, used, and emptied again: what was known there about later quads is lost, which costs
@@ -507,7 +590,7 @@ public:
 				minx = std::min(minx, q[i].p[k * 2]); maxx = std::max(maxx, q[i].p[k * 2]);
 				miny = std::min(miny, q[i].p[k * 2 + 1]); maxy = std::max(maxy, q[i].p[k * 2 + 1]);
 			}
-		const bool crop = m_page_cropped[page & 1];
+		const bool crop = m_page_cropped[pidx(page)];
 		const int cx = crop ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
 		const int ch = std::min(512, m_vis_rows + kCropSlack) * m_opt.scale;
 		const int x0 = std::max(cx, int(std::floor(minx - 2)) * m_opt.scale), x1 = std::min(page_w() - cx, int(std::ceil(maxx + 2)) * m_opt.scale);
@@ -530,6 +613,21 @@ public:
 		glDepthFunc(GL_GEQUAL);
 		glEnable(GL_DEPTH_CLAMP);
 		set_params(pa, {0, 2.0f, -1.0f, 2.0f});
+		// What lies in front of the object writes its depth and nothing else (a see-through texel does not: a fence
+		// hides what its bars hide); the object then passes where it is nearer.
+		if (occ_count > 0)
+		{
+			glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+			for (int done = 0; done < occ_count;)
+			{
+				int n = std::min(occ_count - done, MAX_BATCH);
+				glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), occ + done, GL_DYNAMIC_DRAW);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
+				done += n;
+			}
+			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		}
+		if (!own_depth) glDepthMask(GL_FALSE);
 		for (int done = 0; done < count;)
 		{
 			int n = std::min(count - done, MAX_BATCH);
@@ -537,6 +635,7 @@ public:
 			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
 			done += n;
 		}
+		glDepthMask(GL_TRUE);
 		glDisable(GL_DEPTH_CLAMP);
 		glClear(GL_DEPTH_BUFFER_BIT);
 		quad_end();
@@ -571,6 +670,16 @@ public:
 		};
 		int rm[4], rb[4], rp[4];
 		if (!rect(2, float(ms), mw, mh, rm) || !rect(1, float(ms), mw, mh, rb) || !rect(1, sc, pw, sz, rp)) return;
+		// The page's rectangle stays inside what the blur writes: rounded for itself it could reach a pixel further, and that
+		// pixel read what an earlier shadow had left in the second mask (a faint line at the rectangle's edge; with the
+		// pictures in between the earlier shadow is the same car's, half a step away).
+		const int lim[4] = {0, 0, mw, mh};
+		for (int k = 0; k < 2; k++)
+		{
+			if (rb[k] > lim[k]) rp[k] = std::max(rp[k], int(std::ceil((float(rb[k]) + 0.5f) * sc / float(ms) - 0.5f)));
+			if (rb[k + 2] < lim[k + 2]) rp[k + 2] = std::min(rp[k + 2], int(std::floor((float(rb[k + 2]) - 0.5f) * sc / float(ms) - 0.5f)) + 1);
+		}
+		if (rp[2] <= rp[0] || rp[3] <= rp[1]) return;
 
 		// 1. hard coverage of the shadow quads into the mask
 		glBindFramebuffer(GL_FRAMEBUFFER, m_mask_fbo);
@@ -622,9 +731,27 @@ public:
 		m_vis_rows = std::clamp(visible_rows, 1, 512);
 		int rows = m_vis_rows * m_opt.scale;
 		// a page whose margins were not drawn (see draw) is copied without them
-		m_disp_cropped = m_page_cropped[page & 1];
+		m_disp_cropped = m_page_cropped[pidx(page)];
 		const int cx = m_disp_cropped ? (m_opt.wide_margin - kCropSlack) * m_opt.scale : 0;
-		glCopyImageSubData(m_page_tex[page & 1], GL_TEXTURE_2D, 0, cx, 0, 0, m_disp_tex, GL_TEXTURE_2D, 0, cx, 0, 0, page_w() - 2 * cx, rows, 1);
+		glCopyImageSubData(m_page_tex[pidx(page)], GL_TEXTURE_2D, 0, cx, 0, 0, m_disp_tex, GL_TEXTURE_2D, 0, cx, 0, 0, page_w() - 2 * cx, rows, 1);
+	}
+
+	void copy_page(int from, int to) override
+	{
+		if (pages() < 3 && (from > 1 || to > 1)) return;
+		CallPhase ph("copy page", to);
+		GpuScope gq(*this, GpuLatch);
+		m_page_cropped[pidx(to)] = m_page_cropped[pidx(from)];
+		glCopyImageSubData(m_page_tex[pidx(from)], GL_TEXTURE_2D, 0, 0, 0, 0, m_page_tex[pidx(to)], GL_TEXTURE_2D, 0, 0, 0, 0, page_w(), page_h(), 1);
+	}
+
+	void restore_overlay(const uint16_t *layer) override
+	{
+		CallPhase ph("overlay", 0, 512 * 1024);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_ovl);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 512, 512, GL_RED_INTEGER, GL_UNSIGNED_SHORT, layer);
 	}
 
 	void present(int vis_w, int vis_h) override
@@ -657,7 +784,7 @@ public:
 		float nx0 = x0 / dw * 2 - 1, nx1 = (x0 + tw) / dw * 2 - 1;
 		float ny_top = 1 - y0 / dh * 2, ny_bot = 1 - (y0 + th) / dh * 2;
 		const float u0 = pillar ? float(m_opt.wide_margin) / page_w_px() : 0.0f, u1 = float(vis_w + (pillar ? 1 : 2) * m_opt.wide_margin) / page_w_px();
-		set_params({nx0, ny_top, nx1, ny_bot}, {u0, 0, u1, float(vis_h) / 512.0f}, {float(m_opt.aa), 0, 0, 0});
+		set_params({nx0, ny_top, nx1, ny_bot}, {u0, 0, u1, float(vis_h) / 512.0f}, {0, float(m_opt.look), m_opt.look_strength, 0});
 		(void)p;
 
 		glUseProgram(m_prog_present);
@@ -954,7 +1081,7 @@ private:
 
 	void create_pages()
 	{
-		for (int i = 0; i < 2; i++)
+		for (int i = 0; i < 3; i++)
 		{
 			if (m_page_tex[i]) { glDeleteTextures(1, &m_page_tex[i]); m_page_tex[i] = 0; }
 			if (m_depth_tex[i]) { glDeleteTextures(1, &m_depth_tex[i]); m_depth_tex[i] = 0; }
@@ -962,7 +1089,7 @@ private:
 			if (m_fbo[i]) { /* FBOs are re-attached below; reuse the object */ }
 		}
 		int sz = page_h(), pw = page_w();
-		for (int i = 0; i < 2; i++)
+		for (int i = 0; i < pages(); i++)
 		{
 			new_tex(m_page_tex[i], GL_RGBA8, pw, sz);
 			if (!m_fbo[i]) glGenFramebuffers(1, &m_fbo[i]);
@@ -999,10 +1126,10 @@ private:
 
 	void apply_page_filter()
 	{
-		GLint f = (m_opt.smooth_output || m_opt.aa > 0) ? GL_LINEAR : GL_NEAREST;
-		for (int i = 0; i < 3; i++)
+		GLint f = m_opt.smooth_output ? GL_LINEAR : GL_NEAREST;
+		for (int i = 0; i <= pages(); i++)
 		{
-			glBindTexture(GL_TEXTURE_2D, i == 2 ? m_disp_tex : m_page_tex[i]);
+			glBindTexture(GL_TEXTURE_2D, i == pages() ? m_disp_tex : m_page_tex[i]);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
 		}
@@ -1010,7 +1137,7 @@ private:
 
 	void bind_page(int page)
 	{
-		glBindFramebuffer(GL_FRAMEBUFFER, m_fbo[page & 1]);
+		glBindFramebuffer(GL_FRAMEBUFFER, m_fbo[pidx(page)]);
 		glViewport(0, 0, page_w(), page_h());
 	}
 
@@ -1019,7 +1146,7 @@ private:
 	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0, m_repl_mips = 1;
 	bool m_repl_bc7 = false;
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
-	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 8); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
+	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 16); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
 	int mask_w() const { return (512 + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
 	int mask_h() const { return 512 * mask_scale(m_opt); }
 	int page_w() const { return (512 + 2 * m_opt.wide_margin) * m_opt.scale; }
@@ -1045,7 +1172,10 @@ private:
 	GLuint m_mask_tex = 0, m_mask_fbo = 0, m_mask2_tex = 0, m_mask2_fbo = 0, m_prog_sblur = 0;
 	GLuint m_vao_empty = 0, m_vao_quad = 0, m_vbo_inst = 0, m_ubo = 0;
 	GLuint m_tex_ram = 0, m_tex_pal = 0, m_tex_ovl = 0;
-	GLuint m_page_tex[2] = {0, 0}, m_fbo[2] = {0, 0}, m_disp_tex = 0;
+	GLuint m_page_tex[3] = {0, 0, 0}, m_fbo[3] = {0, 0, 0}, m_disp_tex = 0;
+	// pages 0 and 1 are the board's; page 2 is for the pictures in between (VideoOptions::interpolate)
+	int pages() const { return m_opt.interpolate ? 3 : 2; }
+	int pidx(int page) const { return page == 2 && m_opt.interpolate ? 2 : page & 1; }
 };
 
 } // namespace

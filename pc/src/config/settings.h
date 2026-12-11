@@ -31,15 +31,31 @@ struct VideoSettings
 	bool display_sync = true;                 // one game frame per display refresh (game speed follows the display, within 6 %); implies vsync
 	bool texture_filter = false;              // bilinear texture filtering on the GPU
 	bool export_textures = false;
-	bool export_variants = true;              // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
+	bool export_variants = false;             // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
 	bool texture_mipmaps = true;              // a pack's smaller levels and the anisotropic filter for what is far away (off: the full level alone; flickers in motion)
 	int texture_pack_mb = 2048;               // GPU memory for the replacement textures; a larger pack is loaded at half its scale
 	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists
-	int aa = 0;                               // 0 off, 1..3 FXAA light/normal/strong
+	int supersampling = 2;                    // 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
+	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
+	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)
+	int look = 0;                             // the finished picture: 0 as rendered, 2 picture tube (scanlines, mask). (1 was "modern", a glow: taken out)
+	int look_strength = 50;                   // percent
 	bool smooth_output = true;                // linear scaling of the final image
 	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)
 	bool hide_mouse = true;                   // no mouse pointer over the game (it is shown while the options menu is open)
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
+	// The switch for the pictures in between as a whole. false (as on 11 December 2026, morning: picture faults that
+	// were not all found): the ini's value is not taken, "Modern" leaves it off and the launcher's box is grey; a game
+	// program's "--interpolate 1" still turns them on. Back to true the same evening, after the try at the game's own
+	// full frame rate (native_rate) had shown to change the handling - the user: "dann versuche es wie konami viper",
+	// which is what the tween of vunit_interp.cpp is.
+	// 11 December 2026, late: the user - "alle optionen im bezug auf 60hz erstmal raus. auch nicht nur ausgrauen sondern
+	// komplett raus". Both ways to more pictures (these and native_rate below) are out of the launcher, the ini and the
+	// presets; the code stays, and a game program's "--interpolate 1" / "--native-rate 1" still work for development.
+	static constexpr bool kInterpolateAvailable = false;
+	bool interpolate = false;                 // pictures in between the game's own, drawn from its polygons (MidVUnit::interpolate, vunit_interp.cpp)
+	bool subpixel = true;                     // polygon corners where the game computed them, not on the arcade's pixel grid (MidVUnit::subpixel)
+	bool scene_depth = true;                  // cars are hidden by the ground and the scenery in front of them (MidVUnit::scene_depth)
 
 	// reserved for the widescreen / rendering stage (stored now, applied when implemented)
 	bool clean_cutouts = true;                // cars: texels of neighbouring parts at the edge of a cut-out part are not drawn (MidVUnit::cutout_clip)
@@ -95,9 +111,13 @@ struct FfbSettings
 {
 	bool enabled = true;
 	std::string device;        // empty = the device steering is bound to, else the first wheel with a motor
-	int strength = 100;        // percent of the game's force (0..200)
-	int device_gain = 100;     // percent, DirectInput device gain
-	bool invert = false;
+	int strength = 100;        // (always 100 since 27 November 2026: the strength is set per game)
+	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
+	int strength_usa = 100, strength_world = 100, strength_offroad = 100;
+	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad)
+	int game_strength() const { return strength * (game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
+	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
 	int rumble_strength = 100;
 	FfbMode mode = FfbMode::Modern;   // vanilla: only the force the game computes; modern: plus effects from the game's car state
@@ -132,14 +152,24 @@ struct Settings
 	// paths / game
 	std::string rom;           // path of crusnusa.zip; empty until the user has pointed to it (asked for at the first start)
 	std::string version = "4.5";
-	std::string rom_usa, rom_world, rom_offroad;
+	// One folder holds the ROM sets of all games (crusnusa.zip, crusnwld.zip, offroadc.zip): "roms" beside the programs
+	// unless another one is chosen. rom_usa / rom_world / rom_offroad are the zips in it (resolve_roms); a configuration
+	// from before the folder existed, which named each zip, is read as the folder of the first one it names.
+	std::string rom_folder = "roms";
+	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip";
+	void resolve_roms();
+	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad -> the MAME set's file name
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63";
 	std::string nvram = "cruisn_usa.nv";
-	bool show_launcher = true;
+	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
-	int rubberband_usa = 100, rubberband_world = 100;
+	int rubberband_usa = 100, rubberband_world = 100, rubberband_offroad = 100;
+	// Cruis'n USA 4.5: a game frame per refresh in a race instead of every second one - the game's own pictures, 57.9 a
+	// second, nothing in between (MidVUnit::native_rate; a try of 11 December 2026, so off in both presets until it has
+	// been played). Needs the native schedule, which the game program then takes whatever steady_cadence says.
+	bool native_rate = false;
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
@@ -148,6 +178,24 @@ struct Settings
 	AudioSettings audio;
 	ControlSettings controls;
 	FfbSettings ffb;
+	// The link to other cabinets (machine/vunit_comm.h): one game hosts a room, the others join it.
+	struct Network
+	{
+		int mode = 0;                    // 0 off, 1 host a room, 2 join one
+		std::string address = "127.0.0.1";   // (join) the host's address or name
+		int port = 7770;                 // TCP
+		int cabinet = 2;                 // (join) this cabinet's number in the room, 2..4; the host is 1, the master
+		int cabinets = 4;                // how many cabinets a room of Cruis'n World or Off Road Challenge is for (Cruis'n USA: always 2). No setting:
+		                                 // a room is for as many as the game links; --link-cabinets on a game's command line for testing
+		bool framesync = false;          // wait for the others' packets (the same picture everywhere; not for Off Road Challenge, not over the internet)
+		bool upnp = true;                // (host) ask the router to open the port (net/room.h)
+		std::string name = "Room";       // (host) the room's name in the lists
+		std::string lobby;               // the web address of a lobby that lists rooms on the internet ("" = none; tools/lobby)
+		// (not saved) the launcher's waiting room has started this game: 1 as the room's host, 2 joining room_address -
+		// in place of `mode` and `address` for this start only
+		int room_mode = 0;
+		std::string room_address;
+	} network;
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off
 	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec, dsw_offroad = 0xfffd;
@@ -155,6 +203,12 @@ struct Settings
 
 	Settings();
 	void reset_controls_to_defaults();
+	// The launcher's two presets (and --preset original | modern of a game program). kPresetOriginal: the picture and
+	// the pace of the cabinet - every enhancement and every correction off, the software renderer. kPresetModern: all
+	// of them on (a graphics renderer). Window, monitor, sound, controls and the picture-tube look are left as they are.
+	enum { kPresetOriginal = 0, kPresetModern = 1 };
+	void apply_preset(int which);
+	bool is_preset(int which) const;      // (does the configuration have everything the preset sets)
 
 	bool load(const std::string &path);
 	bool save(const std::string &path) const;

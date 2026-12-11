@@ -1,0 +1,128 @@
+// license:BSD-3-Clause
+// copyright-holders:Ariane Fugmann
+//
+// The link between cabinets (Cruis'n USA: 2, Cruis'n World and Off Road Challenge: up to 4).
+//
+// The games talk to each other over a bus of twelve lines that all cabinets share (I/O 997000 data, 997001 the output
+// enables; MAME's midvunit.cpp has the bus as a stub). A cabinet bit-bangs its protocol on it with the timing of the
+// processors themselves, so the bus cannot be carried between two PCs. This is Ariane Fugmann's ("SailorSat") device
+// from her MAME branch midvunit_comm_0277 (src/mame/midway/midvunit_comm.cpp, 1 August 2025, not merged into MAME): it
+// answers the game as the other cabinets would and exchanges whole packets with them instead. The three games'
+// protocol parts are her code as it is (vunit_comm.cpp says what was changed for this program); the transport is ours:
+// one cabinet hosts a room and passes every packet on to the others, the others join it (TCP).
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+class VunitComm
+{
+public:
+	VunitComm();
+	~VunitComm();
+
+	// the machine
+	std::function<uint32_t()> cpu_pc;            // (for the log)
+	std::function<void(int, int)> cpu_irq;       // an interrupt line of the main CPU (line, state)
+	std::function<uint32_t()> dsw_read;          // the DIP switches
+	bool framesync = false;                      // wait for the other cabinets' packets (the same picture on all; not for Off Road Challenge)
+	void set_linktype(uint8_t linktype);         // 1 Cruis'n USA, 2 Cruis'n World, 3 Off Road Challenge
+	void reset();
+	uint32_t data_r();                           // 997000
+	void data_w(uint32_t data);
+	uint32_t flags_r();                          // 997001
+	void flags_w(uint32_t data);
+
+	// the room: host listens on `port` and passes packets on; a guest connects to `address`:`port`
+	bool start(bool host, const std::string &address, int port, std::string &error);
+	void stop();
+	bool active() const { return m_mode != 0; }
+	void poll() { check_sockets(); }   // (once a frame: guests are taken in and the local network's question answered also while the game does not touch the link)
+	bool linked() const { return m_rx_state == 2 && m_tx_state == 2; }
+	int peers() const { return int(m_peers.size()); }
+	int link_id() const { return m_linkid; }     // the cabinet number the game has taken (0: none yet)
+	// The host gives every guest its cabinet number when it connects (the lowest that is free, 2 up to room_cabinets)
+	// and tells it how many cabinets the room has; a guest beyond that is turned away. A guest reads both here once it
+	// is connected (0: not told yet) - before its game starts, because the games read their DIP switches at the start.
+	int room_cabinets = 2;                       // (host) 2..4
+	int assigned_cabinet() const { return m_assigned; }
+	int assigned_cabinets() const { return m_assigned_cabinets; }
+	uint64_t frames_in = 0, frames_out = 0;
+	// (host) rooms on the local network are found by a broadcast to the room's port (UDP): whoever gets `lan_question`
+	// there answers `lan_reply` (net/room.h makes both; empty: no answer)
+	std::string lan_question, lan_reply;
+
+private:
+	uint8_t m_rx_state = 0;
+	uint8_t m_tx_state = 0;
+
+	uint8_t m_buffer0[0x300]{};
+	uint8_t m_framesync = 0;
+
+	uint8_t m_linktype = 0;
+	uint8_t m_linkid = 0;
+	uint16_t m_linkstate = 0;
+
+	uint8_t m_link_buffer[0x04][0x0300]{};
+	uint16_t m_link_length[0x04]{};
+	uint16_t m_link_offset[0x04]{};
+	uint8_t m_link_ready[0x04]{};
+	uint8_t m_link_alive[0x04]{};
+
+	uint16_t m_data = 0;
+	uint8_t m_flags = 0;
+	uint8_t m_readcount = 0;
+	uint8_t m_intcount = 0;
+
+	uint32_t data_r_crusnusa();
+	void data_w_crusnusa(uint32_t data);
+	void flags_w_crusnusa(uint32_t data);
+
+	uint32_t data_r_crusnwld();
+	void data_w_crusnwld(uint32_t data);
+	void flags_w_crusnwld(uint32_t data);
+
+	uint32_t data_r_offroadc();
+	void data_w_offroadc(uint32_t data);
+	void flags_w_offroadc(uint32_t data);
+
+	uint8_t get_linkcount_crusnwld();
+	uint32_t get_linkmask_crusnwld();
+	bool get_linkenabled_offroadc();
+
+	void set_linkstate(uint16_t newstate);
+	void wait_recv_ready(uint8_t idx);
+	void send_vsync(uint8_t state);
+
+	void check_sockets();
+	void comm_tick();
+	unsigned read_frame(unsigned data_size);
+	void send_frame(unsigned data_size);
+
+	// the transport
+	struct Peer { uintptr_t sock; std::vector<uint8_t> in, out; size_t sent; int cabinet; };   // (out: packets waiting to go, `sent` bytes of the first already gone)
+	int m_mode = 0;              // 0 off, 1 host, 2 guest
+	std::string m_address;
+	int m_port = 0;
+	uintptr_t m_listen = ~uintptr_t(0);
+	uintptr_t m_udp = ~uintptr_t(0);
+	std::vector<Peer> m_peers;
+	std::deque<std::array<uint8_t, 0x300>> m_rxq;
+	double m_next_try = 0;
+	int m_tries = 0;                 // (guest) attempts to reach the host since the last connection
+	// The connection's state for network.log, a line every ten seconds while cabinets are connected: packets in and out,
+	// the longest pause between two arriving packets, packets not sent because the other side did not take them.
+	double m_stat_next = 0, m_stat_last_rx = 0, m_stat_gap = 0;
+	uint64_t m_stat_in = 0, m_stat_out = 0, m_stat_vsync = 0, m_stat_lost = 0;
+	// A test's stand-in for a connection over the internet (environment VUNITCOMM_LAG=<milliseconds>): what arrives is
+	// handed to the game that much later.
+	double m_lag = 0;
+	std::deque<std::pair<double, std::array<uint8_t, 0x300>>> m_lagq;
+	int m_assigned = 0, m_assigned_cabinets = 0;
+	bool send_to(Peer &p, const uint8_t *data, size_t n);
+	void drop(size_t i);
+};

@@ -2,6 +2,7 @@
 // Hardware behaviour follows MAME's midvunit driver (BSD-3-Clause,
 // copyright-holders: Aaron Giles); this is a standalone re-implementation.
 #pragma once
+#include <array>
 #include <map>
 #include <unordered_map>
 #include "rom_patches.h"
@@ -10,11 +11,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <string>
 #include <vector>
 
 #include "../audio/dcs.h"
 #include "dcs_worker.h"
+#include "vunit_comm.h"
 #include "../video/video_backend.h"
 #include "../cpu/tms320c3x/tms320c3x.h"
 
@@ -47,6 +52,54 @@ struct VQuad
 	uint8_t  page;         // destination video page (0/1)
 };
 
+// A map for the pictures in between (vunit_interp.cpp): what std::unordered_map offers there, without a node per
+// entry - the entries lie in one vector, an index table finds them, and both keep their memory from picture to picture
+// (9,000 polygons a picture, several maps of them: with std::unordered_map the matching took 4.9 ms a picture).
+template <class K, class V> struct IpMap
+{
+	using Item = std::pair<K, V>;
+	using iterator = typename std::vector<Item>::iterator;
+	std::vector<Item> items;
+	std::vector<uint32_t> slot;   // index + 1 into items, 0: free
+	size_t mask = 0;
+	static size_t hash(uint64_t k) { k ^= k >> 33; k *= 0xff51afd7ed558ccdull; k ^= k >> 29; return size_t(k); }
+	iterator begin() { return items.begin(); }
+	iterator end() { return items.end(); }
+	size_t size() const { return items.size(); }
+	bool empty() const { return items.empty(); }
+	void clear() { items.clear(); std::fill(slot.begin(), slot.end(), 0u); }
+	void place(size_t i) { size_t at = hash(uint64_t(items[i].first)) & mask; while (slot[at]) at = (at + 1) & mask; slot[at] = uint32_t(i + 1); }
+	void reserve(size_t n)
+	{
+		items.reserve(n);
+		size_t cap = 64;
+		while (cap < n * 2) cap <<= 1;
+		if (cap <= slot.size()) return;
+		slot.assign(cap, 0u); mask = cap - 1;
+		for (size_t i = 0; i < items.size(); i++) place(i);
+	}
+	iterator find(K k)
+	{
+		if (slot.empty()) return items.end();
+		size_t at = hash(uint64_t(k)) & mask;
+		while (const uint32_t v = slot[at]) { if (items[v - 1].first == k) return items.begin() + ptrdiff_t(v - 1); at = (at + 1) & mask; }
+		return items.end();
+	}
+	size_t count(K k) { return find(k) != items.end() ? 1 : 0; }
+	std::pair<iterator, bool> emplace(K k, const V &v)
+	{
+		const iterator it = find(k);
+		if (it != items.end()) return {it, false};
+		if ((items.size() + 1) * 2 > slot.size()) reserve(std::max<size_t>(64, items.size() * 2 + 2));
+		items.emplace_back(k, v);
+		place(items.size() - 1);
+		return {items.end() - 1, true};
+	}
+	V &operator[](K k) { return emplace(k, V{}).first->second; }
+	void swap(IpMap &o) { items.swap(o.items); slot.swap(o.slot); std::swap(mask, o.mask); }
+};
+struct IpWay { float dx, dy, za, zb; };   // the way a corner came and its depth before and now (0: not known)
+
 class MidVUnit
 {
 public:
@@ -58,6 +111,8 @@ public:
 	// Off Road Challenge (1997): the board of Cruis'n World (the security PIC, the control register, 12 MB of image ROMs)
 	// without its protection device at 0x9d0000. m_world stays false: that is the game Cruis'n World and what was found in it.
 	bool is_offroad() const { return m_offroad; }
+	bool native_routines = true;           // the hand-written routines in place of the program's (c3x_native.ipp); set before reset()
+	int native_routines_found = 0;         // ...how many of them the program has
 	bool native_schedule_ready() const { return m_sync_ready; }   // the game's waits were found (reset): steady_cadence 3 can be used
 	void reset();
 	// diagnostics for the headless tool
@@ -126,6 +181,54 @@ public:
 	// The parts of a car hide each other by their depth, not by the fixed order the game sends them in (which lets a
 	// near wheel show over the body when the car rolls or turns: on the cabinet as well). See MidVUnit::car_quad_z.
 	bool car_depth = false;
+	bool subpixel = false;                 // polygon corners at the places the game computed, not rounded to its pixels (gpu_add_quad, quad_z)
+	bool subpixel_log = false;             // (tests, --subpixel-log 1) every 300 frames: how many polygons of the 3D world have exact corners, to stderr
+	uint64_t m_sub_all = 0, m_sub_exact = 0, m_sub_backdrop = 0, m_sub_corners = 0, m_sub_frame = 0;
+	bool scene_depth = false;              // cars are tested against the depth of the ground and scenery painted before them (car_occluders)
+	// Pictures in between (vunit_interp.cpp): for every vblank between two pictures of the game a picture drawn from the
+	// same polygons, each part of the way from where it was to where it is. Needs a video backend with a third page
+	// (VideoOptions::interpolate).
+	bool interpolate = false;
+	float interp_test_t = 0;               // (tests, --interp-t) above 0: every picture in between is drawn this far of the way (1 = the new picture itself)
+	uint64_t interp_log_from = ~0ull;      // (tests, --interp-log <frame>) the polygons of the pictures completed in the eight frames from this one, to stderr
+	bool interp_log_new = false;           // (tests, --interp-new 1) every object new in a picture, to stderr
+	bool interp_log_order = false;         // (tests, --interp-order 1) every car painted over ground that is nearer than it is, to stderr
+	bool interp_fill = true;               // (tests, --interp-fill 0: without) gaps between the moved polygons show the new picture, not the backdrop
+	// Pictures in between at the level of objects (vunit_interp.cpp, "interp3d"): the points of the new picture are
+	// projected again with each object's matrix part of the way from the picture before. --interp3d 0: without
+	// (the 2D way alone); --interp3d-log 1: every 300 frames how many polygons it covers and how far a point projected
+	// with the matrix of the picture before lies from where that picture had it.
+	bool interp3d = true, interp3d_log = false;
+	// The game draws the picture in between itself (vunit_interp.cpp): its drawing routine is run a second time, with
+	// the points its projection loops leave put part of the way from the picture before, and everything it changed is
+	// put back. --tween 0: without (interp3d / the 2D way); --tween-test 1: the second run with nothing changed - what
+	// it sends must be what the first run sent; --tween-log 1: a line every 300 frames.
+	bool tween = true, tween_log = false; int tween_test = 0;
+	// ...on a thread of its own, by a second machine of the same game (the twin: tween_twin_make). --tween-thread 0:
+	// in this machine, on the thread that asks for the picture.
+	bool tween_thread = true;
+	uint64_t interp_pictures = 0;          // pictures in between drawn
+	uint64_t tween_pictures = 0, tween_failed = 0;   // ...those whose 3D world the game drew itself (tween), and second runs that failed
+	double interp_match_ms = 0, interp_match_max = 0, interp_draw_ms = 0, interp_draw_max = 0;   // this thread's time for finding the polygons (per picture of the game) and for handing a picture in between to the renderer: sum and longest
+	uint64_t interp_matches = 0;
+	uint64_t interp_pre = 0;               // pictures in between that were drawn a vblank ahead and used
+	uint64_t interp_early = 0;             // pictures in between handed to the renderer when the pages were swapped (before the line the picture is taken at)
+	int interp_flip_line = -1;             // the line the pages were last swapped at
+	uint64_t interp_ahead = 0;             // pictures whose polygons were found a vblank before they went on display
+	uint64_t interp_plain = 0;             // pictures of the game shown without one before them (2D screens, cuts, pauses)
+	uint64_t interp_quads = 0, interp_found = 0;   // polygons of the 3D world in the pictures looked at, and those found in the picture before
+	// The depth of the polygons (quad_z): the game projects an object's points into a list of x, y, z and plots each
+	// polygon from four of them; when a polygon arrives the four are read, and their z goes to the renderer with it.
+	//   perspective    the texture is laid over the polygon with that depth (the hardware steps through it evenly
+	//                  along the screen, which bends the texture on a polygon that leads away from the camera)
+	//   distance_fade  what lies in the last part of the draw distance is drawn thinner the farther it is, so that
+	//                  an object fades in instead of appearing at once
+	bool perspective = true;
+	bool distance_fade = true;
+	float distance_fade_band = 0.0f;       // ...that last part, as a share of what the game draws (0: nothing fades; set with rom_patches.draw_distance_pct)
+	bool depth_stats = false;              // (tests) count the polygons with a depth and note each picture's farthest one
+	uint64_t depth_quads = 0, depth_hits = 0, depth_odd = 0;
+	std::vector<float> depth_far_seen;     // ...per picture
 	// A car's cut-out parts (wing mirrors) read a rectangle of the sheet that catches the edge of the parts next to them:
 	// dark dots in the air beside the mirror. See MidVUnit::cutout_clip.
 	bool clean_cutouts = false;
@@ -156,6 +259,21 @@ public:
 	// 3: the native schedule (USA): no time slices. Once per vblank the interrupt is raised and the program then runs on
 	// until it waits for the next one (see run_to_hold); the frame governor is answered in sync_governor.
 	int steady_cadence = 1;
+	// A game frame per vblank in a race (Cruis'n USA 4.4 / 4.5, with the native schedule; 11 December 2026, the way
+	// meathax/gauntletdarkleg does it: the game is timed by the vblanks a frame took, NFRAMES). The governor is answered
+	// with one vblank instead of FRAMRATE. The processes (MPROC.ASM) count their SLEEPs in game frames, so they fall into
+	// two kinds, told apart by the address a process wakes at:
+	//  * the ones in native_rate_fast run every frame and see NFRAMES = 1: what moves the picture (cars, road, camera);
+	//  * all others are held to the game's own pace: a SLEEP of n lasts n x (FRAMRATE + 1) frames and the process sees
+	//    NFRAMES = FRAMRATE + 1 when it runs - the same vblanks, the same steps as in the original (sequences, texts, timers).
+	bool native_rate = false;
+	uint64_t native_rate_frames = 0;                         // game frames run that way
+	std::vector<uint32_t> native_rate_fast;                  // wake addresses of the processes that run every frame (sorted)
+	bool native_rate_census = false;                         // (development) count the processes run in a race by wake address
+	std::map<uint32_t, uint64_t> native_rate_sites;
+	const char *usa_label_at(uint32_t addr, uint32_t &off) const;   // the source's label at or before an address (4.4 / 4.5)
+	uint32_t m_nr_sleep_pc = ~0u, m_nr_exec_pc = ~0u, m_nr_done_pc = ~0u;   // PRC_SLEEP, EXEC and DISPPRCX of MPROC.ASM
+	uint32_t m_nr_factor = 1;                                // FRAMRATE + 1 (the original's vblanks a frame) while a frame per vblank is run, else 1
 	uint64_t sync_frames = 0, sync_unheld = 0;   // mode 3: vblanks run that way / of which the program did not reach a wait in
 	bool run_to_hold(int64_t budget);
 	bool sync_governor();
@@ -182,6 +300,7 @@ public:
 	// resolution the pixels of the rectangles (what the GPU shades) and of the polygons (what survives the cut), computed with
 	// the fragment shader's own rules (scanline spans, half a pixel of dilation above 1x), clipped to the page.
 	bool quad_stats = false;
+	FILE *quad_dump = nullptr;             // (tests, QUADDUMP=<file> of the headless tool) every polygon with the CPU's registers when it arrives
 	// WIDELOG (headless): one line per picture from that frame on - mode, flags, the backdrop, world_shown, the quads of the
 	// 2D routine and those that cover the whole 4:3 picture (the wide / 4:3 rule after the finish)
 	uint64_t wide_log_from = ~0ull;
@@ -204,6 +323,9 @@ public:
 	void poly_frame_end();
 	uint64_t page_flips = 0;               // displayed page changes = new pictures shown (game frame rate)
 	int dcs_thread = 0;                    // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off, 1 on
+	bool intro_long_window = true;         // the longer active window also while the car drives out of the garage (see run_frame)
+	uint32_t m_moveloop_pc = ~0u;          // ...INTRO.ASM MOVELOOP, where that drive begins
+	bool m_intro_target = false;           // ...and its target has been taken (the drive is on)
 	bool idle_skip = true;                 // fast-forward the game's wait loops (see setup_idle_hooks)
 	void debug_ram_usage() const;
 	int free_objects() const;
@@ -231,8 +353,19 @@ public:
 
 	// emulate one full video frame; returns true if the visible image changed
 	bool run_frame();
+	// Test (cruisn_headless REPLAY=<file>, tools/mamecmp): the video hardware alone, fed with the accesses another
+	// emulator's program made (recorded there with the time in the frame, in 1/65536 from the start of the vertical
+	// blank), the CPU not running. The software
+	// renderer's picture after replay_frame_end() must then be that emulator's picture, pixel for pixel.
+	void replay_access(uint32_t when, bool read, offs_t addr, uint32_t data);
+	void replay_frame_end();
 
 	MachineInputs inputs;
+	// The link to other cabinets (vunit_comm.h). Off until link.start(): the bus then reads as a cabinet alone, as before.
+	// The game also has to be told by its DIP switches that it is linked, and which cabinet it is (link_dsw).
+	VunitComm link;
+	// the DIP switches as a linked game needs them: `cabinet` 1..4 (1 the master), `cabinets` 2..4 of them in the room
+	uint16_t link_dsw(uint16_t dsw, int cabinet, int cabinets) const;
 
 	// ---- video output (what the "monitor" shows) ---------------------------------------
 	int screen_w() const { return m_vis_w; }
@@ -313,6 +446,7 @@ private:
 	uint8_t pic_read() const;
 
 	// bus
+	bool m_replay_vblank = false;   // replay: the recorded program is in the vertical blank (the picture is taken at its start)
 	uint32_t bus_read(offs_t addr);
 	void     bus_write(offs_t addr, uint32_t data);
 	static uint32_t read_thunk(void *ctx, offs_t addr) { return static_cast<MidVUnit *>(ctx)->bus_read(addr); }
@@ -349,13 +483,40 @@ private:
 	void setup_idle_hooks();
 	void setup_world_feedback_hooks();
 	void setup_offroad_hooks();
+	// Cruis'n World, a longer draw distance: the look-ahead of the scenery does not reach across the place where the
+	// track goes under water or comes up again (world_zone_setup, world_zone_lookahead)
+	struct WorldZone { uint32_t car = 0, look = 0, list = 0, next = 0, flags = 0; int enter = -1, leave = -1, glass_on = -1, glass_off = -1, full = 0, now = 0; } m_wz;
+	void world_zone_setup();
+	// (the track is under water just now: the game's own flag, found by world_zone_setup at any draw distance)
+	bool world_under_water() const { return m_wz.flags && m_wz.flags < m_ram0.size() && (m_ram0[m_wz.flags] & 0x200u) != 0; }
+	void world_zone_lookahead();
+	// subpixel, the backdrop: where the sky's tiles lie between the whole pixels the games put them on (backdrop_shift:
+	// m_bd_dx, m_bd_dy are added to the corners of the backdrop's quads while they are sent; 0 otherwise)
+	float m_bd_dx = 0, m_bd_dy = 0, m_bd_frac = 0;
+	uint32_t m_bd_fix_pc = ~0u, m_bd_sin_addr = 0, m_bd_cos_addr = 0, m_bd_ptr_addr = 0;
+	void world_backdrop_shift(const VQuad &q);
+	uint32_t m_usa_bd_lo = 0, m_usa_bd_hi = 0;   // (Cruis'n USA: the backdrop's routine)
+	void usa_backdrop_shift(const VQuad &q);
+	// (Off Road Challenge: the sky's routine, the two places that round, what they cut off, and each corner's own
+	// amount - m_bd_corner, added like m_bd_dx / m_bd_dy)
+	uint32_t m_or_sky_lo = 0, m_or_sky_hi = 0, m_or_sky_fixx = ~0u, m_or_sky_fixy = ~0u, m_or_sky_roll = ~0u;
+	float m_or_sky_fx = 0, m_or_sky_fy = 0, m_bd_corner[8] = {};
+	double m_or_sky_cos = 1.0, m_or_sky_sin = 0.0;
+	int32_t m_or_sky_row = 0;
+	void offroad_sky_shift(const VQuad &q);
+	bool offroad_race_scene() const;       // ...a race is on the screen (not the screens that follow it)
 	uint32_t offroad_mode() const;         // Off Road Challenge: the game's mode word (see offroad_shown), ~0 when not known
 	void offroad_sky(const VQuad &q);      // ...widescreen: the sky's pictures repeated into the margins
+	std::vector<uint32_t> m_or_ztable;         // ...its longer 1/z table (draw distance above 100 %), mapped at kOffroadZTable
 	uint32_t m_or_2d_lo = 0, m_or_2d_hi = 0;   // ...its 2D routine (the sprites: HUD, texts, the sky's pictures)
 	int m_or_sky_n = 0, m_or_sky_first = 0, m_or_sky_y = 0, m_or_sky_period = 768;   // ...the sky pictures of the picture being drawn
 	uint32_t m_or_sky_tex[4] = {};
 	bool offroad_attract() const;          // Off Road Challenge: nobody is playing
 	bool offroad_telemetry(Telemetry &t) const;
+	// (the truck's angles at the last picture and their change from the one before, kept between calls)
+	mutable float m_or_ang[3] = {}, m_or_rate[3] = {};
+	mutable uint64_t m_or_ang_frame = ~0ull;
+	mutable int m_or_ang_age = 0;
 	bool offroad_shown() const;            // ...the 3D world fills the picture (see world_shown)
 	int apply_game_patches(std::vector<uint32_t> &rom, const RomPatchOptions &o, std::string &log) const;   // the patches of the game that is loaded
 	void sky_cleanup(const VQuad &q);
@@ -400,13 +561,298 @@ private:
 	IVideoBackend *m_gpu = nullptr;
 	std::vector<GpuQuad> m_gq;
 	std::vector<GpuQuad> m_gs;             // shadow quads (modern shadow mode), same page as m_gq_page
+	float m_depth_far_now = 0;
 	std::vector<GpuQuad> m_gz;             // quads of cars whose parts hide each other by depth (car_depth); zp = the vertices' z until flushed
-	struct GSeg { int kind; int first, count; uint32_t obj; };   // kind: 0 m_gq, 1 m_gs, 2 m_gz (obj: the car)
+	struct GSeg { int kind; int first, count; uint32_t obj; };   // kind: 0 m_gq, 1 m_gs, 2 m_gz (obj: the car), 3 m_gq: a car tested against what lies in front of it (scene_depth)
+	// scene_depth (car_occluders, vunit_interp.cpp): the depth of each corner of m_gq's quads (0: not known), the runs of
+	// m_gq painted so far in a batch, a car's quads with their depth as planes, and what can hide it
+	std::vector<std::array<float, 4>> m_gq_z, m_ip_qz;
+	std::vector<std::pair<int, int>> m_painted;
+	std::vector<GpuQuad> m_test_q, m_occ_q;
+	struct CarBox { float x0, y0, x1, y1, zmin; };
+	static CarBox car_box(const GpuQuad *g, int count);
+	void car_occluders(const GpuQuad *world, const std::array<float, 4> *wz, size_t world_count, const CarBox &box);
+	void occluder_planes(float zmin);
+	std::vector<std::pair<uint32_t, float>> m_cars;   // (a batch's cars: object and nearest depth, one entry per run)
+	bool car_tested(uint32_t obj, int count) const;
+	// ...and a car's shadow goes with it, and the dust it throws up: the object each of m_gs's quads belongs to (0:
+	// none, a HUD panel) and the quad's own nearest depth (0: it has none - a shadow), and the quads of a batch that
+	// are not hidden (shadow_hidden)
+	std::vector<uint32_t> m_gs_obj;
+	std::vector<float> m_gs_depth;
+	std::vector<GpuQuad> m_shadow_q;
+	bool shadow_hidden(const GpuQuad &shadow, uint32_t obj, float own_depth, const GpuQuad *world, const std::array<float, 4> *wz, size_t world_count);
+	// (...for which the painted quads that can hide anything are kept by the place they cover: cells of 16 pixels,
+	// filled as m_painted grows - Cruis'n World paints 550 pieces of shadow a picture, and looking through all of the
+	// 4,000 to 6,000 painted quads for each took 4.9 ms a picture)
+	static constexpr int kPaintedW = 64, kPaintedH = 28, kPaintedCell = 16, kPaintedX0 = -256, kPaintedY0 = -24;
+	std::vector<int> m_painted_cell[kPaintedW * kPaintedH];
+	size_t m_painted_runs = 0;
+	void painted_reset();
+	void painted_index(const GpuQuad *world, const std::array<float, 4> *wz, size_t world_count);
+	// one car: painted with draw_depth where something lies in front of it (or its parts sort by depth), else as it is
+	void car_draw(int page, const GpuQuad *world, const std::array<float, 4> *wz, size_t world_count, GpuQuad *car, const GpuQuad *plain, int count, bool own_depth, bool tested, int announced);
 	std::vector<GSeg> m_gseg;              // the order they were sent in: runs of m_gq, of m_gs and of m_gz
+	// pictures in between (vunit_interp.cpp)
+	// what is known of a quad beyond what the renderer gets: which polygon it is, the object it belongs to and its
+	// corners' depth (quad_z; 0: not known)
+	// (grp1, pt: interp3d - the projection group the quad's corners are points of, plus one (0: not known), and which
+	// of its points they are)
+	struct QuadTag { uint64_t key; uint32_t obj; float z[4]; int32_t grp1 = 0; int16_t pt[4] = {0, 0, 0, 0}; };
+	// interp3d. What one run of a projection loop was given: the model's points (src) and the object's matrix (rows of
+	// the 3x3, then where it is), in the camera's space. kind: as m_or_proj_kind (1 / 2 the table's index kept from
+	// below / above, 4 a flat scaling - f, x0, y0 -, 8 single points anew with a height added: lift).
+	struct ProjGroup
+	{
+		uint32_t src = 0, obj = 0, table = 0, first = 0, n = 0;
+		uint32_t ord = 0;   // which of the picture's runs with this object and model (a car's four wheels are one of each)
+		uint8_t kind = 0;
+		int64_t last = 0;
+		double m[9] = {}, t[3] = {}, mid = 0, lift = 0, f = 0, x0 = 0, y0 = 0;
+		// kind 16 (Cruis'n USA, Cruis'n World): the points are not a model's but the object's points in the camera's
+		// space, as the game's list of projected points has them (proj_quad_source). A paired group's old one
+		// (m_ip_pg_was) then holds how the object moved between the two pictures: the linear map m about the
+		// points' middles c0 (before) and c1 (now), fitted to the points both have - if they span a space (rigid).
+		double c0[3] = {}, c1[3] = {}, mi[9] = {};   // (mi: m's inverse - where a point of the new picture was that the old one did not take)
+		bool rigid = false;
+		// (of a paired group's old one) a part that spins - a wheel: it keeps the turn it has now and moves with the
+		// object it sits on, whose motion m, mi, c0, c1 then are (interp_match)
+		bool carried = false;
+	};
+	// (Cruis'n USA, Cruis'n World) the projection loops - hooks where they begin - and their last runs: the model's
+	// points (src), where the projected points go (dst, cap of them), the 1/z table and the last index into it, and
+	// the run's group in the picture's record once a polygon has asked for it (rec)
+	static constexpr int kProjLoops = 16;
+	uint32_t m_pl_pc[kProjLoops] = {}, m_pl_at[kProjLoops] = {};
+	struct ProjRun { uint32_t src = 0, dst = 0, cap = 0, table = 0, obj = 0, ord = 0; int32_t limit = 0x1387, rec = -1; int page = -1, again = 0; };
+	IpMap<uint64_t, uint32_t> m_pl_seen;                   // (object, model) -> how many runs this picture has had of it
+	mutable ProjRun m_pl_run[8];
+	void proj_find_loops();
+	bool proj_loop_hook(uint32_t pc);
+	// tween: the game draws the picture in between itself (vunit_interp.cpp, "The game draws the picture in between").
+	// A slot per picture: the machine's memory and processor as they were when the game's drawing routine began
+	// (m_tw_entry .. m_tw_exit), and every run of a projection loop in it with the points it left (w: the list's three
+	// words a point). cmd0 .. cmd1, q0 .. q1: what the routine sent, in the page's record.
+	struct TwGroup
+	{
+		uint32_t obj = 0, src = 0, ord = 0, dst = 0, n = 0, first = 0, table = 0; int32_t limit = 0;
+		uint32_t idx = 0;   // which of the object's runs in this picture, whatever the model (a flag has another one in every picture)
+		// (Off Road Challenge: what the loop was given - the rotation's rows, where the object is, and for the loops of
+		// kind 4 / 8 the scale and the picture's point / the height added; see offroad_points)
+		uint8_t kind = 0; uint32_t mat = 0; double m[9] = {}, t[3] = {}, aux[3] = {};
+	};
+	struct TwSlot
+	{
+		uint64_t serial = 0, frame = 0, gen = 0; int page = -1; bool valid = false, open = false;
+		uint32_t ret = 0;   // where the routine returns to (it can be called from several places: Off Road Challenge)
+		tms320c3x_device::State cpu;
+		std::vector<uint32_t> ram0, ram1, iram, w;
+		std::vector<TwGroup> g;
+		int cmd0 = 0, cmd1 = 0, q0 = 0, q1 = 0;
+		IpMap<uint32_t, uint32_t> rank;   // object -> where its first polygon came in the order the routine's polygons were painted in
+	};
+	static constexpr int kTwSlots = 4;
+	TwSlot m_tw_slot[kTwSlots];
+	uint64_t m_tw_serial = 0, m_tw_gen[2] = {0, 0};
+	int m_tw_cur = -1;
+	uint32_t m_tw_entry = ~0u, m_tw_exit[4] = {~0u, ~0u, ~0u, ~0u}, m_tw_end_pc[kProjLoops] = {};
+	bool m_pl_other[kProjLoops] = {};   // a loop only the tween takes: the index into the 1/z table in another register (a car's shadow, Cruis'n USA)
+	uint32_t m_tw_table = 0;            // the 1/z table the last run of a loop was given
+	struct TwOpen { bool on = false; int loop = 0; uint32_t dst = 0, n = 0, obj = 0, src = 0, ord = 0, idx = 0, table = 0; int32_t limit = 0; } m_tw_open;
+	IpMap<uint64_t, uint32_t> m_tw_seen, m_tw_was_at, m_tw_seen_obj, m_tw_was_obj, m_tw_now_at;
+	const TwGroup *tween_before(const TwGroup &g, bool same_model);
+	bool m_tw_run = false, m_tw_done = false;      // the second run is on; it has reached the routine's end
+	float m_tw_part = 1.0f;
+	const TwSlot *m_tw_now = nullptr, *m_tw_was = nullptr;
+	size_t m_tw_k = 0;
+	bool m_tw_ok = false; int m_tw_ok_page = -1; float m_tw_ok_t = 0; uint64_t m_tw_ok_serial = 0;
+	std::vector<GpuQuad> m_tw_q; std::vector<std::array<float, 4>> m_tw_qz;
+	std::vector<std::pair<uint32_t, uint32_t>> m_tw_pull;   // (tween_replay) before the object whose first quad is .first: the quad .second
+	std::vector<uint32_t> m_tw_ord; std::vector<uint8_t> m_tw_kind;
+	uint64_t m_tw_pulled = 0;
+	std::vector<uint32_t> m_tw_y0, m_tw_y1, m_tw_yi;
+	std::vector<double> m_tw_a, m_tw_b; std::vector<uint8_t> m_tw_good;
+	uint64_t m_tw_runs = 0, m_tw_fail = 0, m_tw_groups = 0, m_tw_paired = 0, m_tw_off = 0, m_tw_same = 0, m_tw_diff = 0, m_tw_log_frame = 0, m_tw_used = 0;
+	double m_tw_ms = 0, m_tw_ms_quad = 0, m_tw_ms_cpu = 0, m_tw_ms_pts = 0;
+	void tween_find();
+	int tween_hook(uint32_t pc);
+	void tween_points();
+	void tween_offroad(int kind);
+	bool tween_run(int page, float t);
+	bool tween_core(const TwSlot *now, const TwSlot *was, float t);
+	std::string m_rom_zip;                         // (load_roms: what the twin loads too)
+	std::unique_ptr<MidVUnit> m_twin;
+	bool m_is_twin = false, m_twin_fresh = false, m_twin_failed = false;
+	uint64_t m_twin_tex_gen = ~0ull;
+	// (a job: slots now / was, where on the way, and what of the settings can change while the game runs)
+	struct TwJob { int now = -1, was = -1; float t = 0; uint64_t serial = 0, frame = 0; int shadow = 0, test = 0; float hud = 0; bool clean_sky = false; uint32_t page_control = 0; };
+	std::thread m_tw_thread;
+	std::mutex m_tw_mutex;
+	std::condition_variable m_tw_cv, m_tw_cv_done;
+	std::vector<TwJob> m_tw_jobs;
+	TwJob m_tw_running;
+	bool m_tw_busy = false, m_tw_quit = false;
+	int m_tw_result_next = 0;
+	uint64_t m_tw_waited = 0, m_tw_late = 0, m_tw_boxes = 0;
+	double m_tw_ms_twin = 0;
+	void tween_twin_make();
+	void tween_twin_config();
+	void tween_twin_stop();
+	void tween_free_slot(int idx);
+	void tween_job_fill(TwJob &j) const;
+	void tween_submit(int idx);
+	void tween_worker();
+	struct RecPage;
+	void tween_replay(const RecPage &r, int q0, int q1);
+	double proj_factor(uint32_t table, int64_t last, double z) const;
+	std::vector<float> m_ip_pgv_was;                       // the old points of the paired kind-16 groups (m_ip_pg_was[g].first)
+	std::vector<float> m_ip_pgs_prev, m_ip_pgs_was;        // ...and where the game had them on the screen
+	std::vector<uint8_t> m_ip_pgc_prev, m_ip_pgc_was;      // ...and which of them were taken
+	// (the old picture's points for proj_between: the picture before's while a picture is matched, and the same
+	// vectors under their other name - swapped, not copied - once the match is done and its pictures are drawn)
+	const std::vector<float> *m_pb_v0 = nullptr, *m_pb_s0 = nullptr;
+	const std::vector<uint8_t> *m_pb_c0 = nullptr;
+	std::vector<uint8_t> m_ip_v2;                          // per quad of the matched picture: drawn the 3D way (interp_match decides)
+	bool proj_point(const ProjGroup &g, const double *m, const double *t, double lift, double f, double x0, double y0, const float *v, double &x, double &y, double &z) const;
+	bool proj_quad_source(const VQuad &q, uint32_t obj, int32_t &grp1, int16_t pt[4]);
+	void proj_keep(const ProjGroup &g, const float *points, const int *slots);
+	int m_pg_page = 0;                                     // the page whose picture is being computed (interp_begin)
+	std::vector<float> m_pg_points; std::vector<int> m_pg_slots;   // (scratch of offroad_points)
+	std::vector<int32_t> m_pg_slot_grp, m_pg_slot_pt;      // per place in the game's lists of projected points (offroad_slot): the group and its point
+	std::vector<ProjGroup> m_ip_pg_prev;                   // the picture before: its groups (obj filled in)
+	std::vector<float> m_ip_pgv_prev;                      // ...and their points
+	std::vector<int32_t> m_ip_pg_pair;                     // per group of the matched picture: its group in the picture before, or -1
+	std::vector<ProjGroup> m_ip_pg_was;                    // ...and that group itself (kept: the picture before becomes the new one's when the match ends)
+	// where a polygon of a paired group is with the matrix `part` of the way from the old one (0) to the new one (1):
+	// its corners' places less the new picture's (dxy), and their depth in the camera's space there and now
+	bool proj_between(const ProjGroup &now, const ProjGroup &was, const float *points, const float *screen, const int16_t pt[4], float part, float dxy[8], double zt[4], double zn[4]) const;
+	std::vector<int32_t> m_ip_pg_back;                     // per group of the picture before: its group in the matched picture, or -1
+	uint64_t m_i3_quads = 0, m_i3_src = 0, m_i3_paired = 0, m_i3_checked = 0, m_i3_far = 0, m_i3_frame = 0, m_i3_other = 0, m_i3_spun = 0, m_i3_carried = 0;
+	double m_i3_err = 0, m_i3_max = 0;
+	std::vector<QuadTag> m_gq_tag, m_gs_tag, m_gz_tag;    // ...of each quad of m_gq / m_gs / m_gz
+	// what was sent to the renderer for a page since it was last on display. kind: 0 draw, 1 draw_shadows, 2 draw_depth
+	// (first, count: quads in q; obj: the car), 3 CPU-drawn rows (first, count: rows; obj: where in ovl; a, b, c: the
+	// layer's offsets), 4 margins cleared, 5 occlude (first, count: the quads of the batch that follows)
+	struct RecCmd { uint8_t kind; int first, count; uint32_t obj; int a, b, c; };
+	struct RecPage
+	{
+		std::vector<RecCmd> cmd; std::vector<GpuQuad> q; std::vector<QuadTag> tag; std::vector<uint16_t> ovl; bool valid = false;
+		std::vector<ProjGroup> pg; std::vector<float> pgv;   // (interp3d: the picture's projection groups and their points, three floats each)
+		// (...and for the groups of kind 16, per point: where the game has it on the screen, and the list's three words
+		// as they were when the points were taken)
+		std::vector<float> pgs; std::vector<uint32_t> pgw;
+		std::vector<uint8_t> pgc;   // (per point: 0 not taken yet, 1 taken, 2 taken and of no use - a point of a kind-16 group is taken when a polygon first has it for a corner)
+		void clear() { cmd.clear(); q.clear(); tag.clear(); ovl.clear(); pg.clear(); pgv.clear(); pgs.clear(); pgw.clear(); pgc.clear(); }
+	};
+	RecPage m_rec[2];
+	RecPage m_tw_rec;                                      // tween: what the drawing routine's second run sent
+	struct TwResult { uint64_t serial = 0; float t = 0; bool ok = false; RecPage rec; uint64_t groups = 0, paired = 0, off = 0; double ms = 0, ms_cpu = 0, ms_quad = 0, ms_pts = 0; };
+	static constexpr int kTwResults = 6;
+	TwResult m_tw_results[kTwResults];
+	IpMap<uint64_t, uint32_t> m_ip_prev;                  // the picture before: key -> quad in m_ip_prev_q
+	IpMap<uint64_t, uint32_t> m_ip_prev_occ;              // ...and how many of its quads had each key before the n-th was told apart
+	IpMap<uint64_t, std::pair<uint32_t, uint32_t>> m_ip_prev_pics;   // ...and by the quad's picture alone: how many, one of them
+	// (the same for the new picture, and its corners' ways: members so that they keep their memory)
+	IpMap<uint64_t, uint32_t> m_ip_now, m_ip_occ;
+	IpMap<uint64_t, std::pair<uint32_t, uint32_t>> m_ip_pics;
+	IpMap<uint32_t, std::array<float, 4>> m_ip_outline;
+	IpMap<uint64_t, IpWay> m_ip_moved;
+	IpMap<uint64_t, uint32_t> m_ip_model_head;            // the picture before's quads by their picture: -> the first, m_ip_model_next the others
+	std::vector<uint32_t> m_ip_model_next;
+	IpMap<uint64_t, uint32_t> m_ip_piece_head;            // the picture before's pieces of cut polygons: key -> the first, m_ip_piece_next the others
+	std::vector<uint32_t> m_ip_piece_next;
+	std::vector<GpuQuad> m_ip_prev_q, m_ip_from, m_ip_q;  // ...its quads; where each quad of the new picture comes from; the quads of the picture in between
+	std::vector<QuadTag> m_ip_prev_tag;
+	IpMap<uint32_t, std::array<float, 4>> m_ip_prev_outline;   // ...and the outline of each of its objects (x0, y0, x1, y1 over all its polygons)
+	std::vector<std::array<float, 4>> m_ip_za, m_ip_zb;   // the depth of each corner where it comes from and where it is now (0: not known)
+	// 0 no place before, 1 found by its key, 2 moved as its object moves, 3 found by its picture, 5 found as a piece of a cut polygon
+	std::vector<uint8_t> m_ip_has, m_ip_kind;              // ...and the quad's kind: 0 plain, 1 a shadow, 2 a car's
+	std::vector<uint16_t> m_ovl_mirror, m_ip_layer;        // the CPU-drawn layer as the renderer has it; scratch
+	std::vector<uint32_t> m_ip_at;                         // where each quad of the record is in m_ip_q (which has some of them twice, see interp_draw)
+	bool m_ip_prev_valid = false, m_ip_shown = false;
+	int m_ip_steps = 0, m_ip_i = 0, m_ip_page = 0;         // vblanks from the picture before to the new one (0: none in between), the next step, the new picture's page
+	uint64_t m_ip_flip_frame = 0;
+	QuadTag quad_tag(const VQuad &q, bool is2d);
+	void interp_record_batch(RecPage &r);
+	void interp_record_overlay(int pg, const uint16_t *layer, int first, int last, int l, int c, int r3);
+	void interp_record_margins(int pg);
+	void interp_flip(int shown);
+	void interp_match(int page);
+	std::vector<uint64_t> m_ip_base, m_ip_key;             // the matched picture's keys as they come, and with the n-th of each told apart
+	std::vector<uint32_t> m_ip_src;                        // the quad of the picture before that each quad was found as (~0: none)
+	std::vector<uint8_t> m_ip_prev_kind;                   // the kinds of the picture before's quads
+	std::vector<uint32_t> m_ip_rank, m_ip_prev_rank;       // each quad's place in the order it is painted in (not the record's: a car's quads lie behind its batch's)
+	// A polygon that is painted after an object now and was painted before it in the picture before, and does not
+	// touch it in the new picture: on the way there it is painted before the object (interp_draw). before: the
+	// object's first quad, count: how many it has.
+	struct IpPull { uint32_t before, count, quad; };
+	std::vector<IpPull> m_ip_pull;
+	std::vector<GpuQuad> m_ip_early;
+	// Polygons of the picture before that are not in the new one: they have left the picture, and on the way there part
+	// of them is still to be seen (interp_match). q: as it was; to: where its corners are taken to be now.
+	struct IpGone { GpuQuad q; float to[8]; int at; };   // (at: the quad of the new picture it is drawn before - its place in the order)
+	std::vector<IpGone> m_ip_gone;
+	int m_ip_fill_at = -1;                                 // the first quad of the matched picture's 3D world, after its backdrop (-1: none)
+	// What is laid under the moved polygons, so that a gap between them shows no backdrop (interp_draw): the large opaque
+	// polygons of the new picture where it has them (m_ip_under), painted only where the picture before had such a
+	// polygon too (m_ip_mask: those, where they were).
+	std::vector<GpuQuad> m_ip_mask, m_ip_under, m_ip_cover;
+	std::vector<uint32_t> m_ip_ox;                         // scratch
+	// what interp_match last worked on: the page, its quads then, whether prev is still the picture it was matched
+	// against, whether it is a picture to draw pictures in between for, and its counts
+	int m_ip_m_page = -1; size_t m_ip_m_n = 0; bool m_ip_m_valid = false, m_ip_m_ok = false; size_t m_ip_m_world = 0, m_ip_m_found = 0;
+	int m_ip_spacing = 0;                                  // vblanks between the last two pictures
+	int m_ip_ready = 0;                                    // the step whose picture is on page 2 already (0: none)
+	// the picture in between that was drawn ahead (run_frame): for which page, with how many quads and commands in its
+	// record, and for how many steps
+	bool m_ip_pre_valid = false; int m_ip_pre_page = -1, m_ip_pre_steps = 0; size_t m_ip_pre_n = 0, m_ip_pre_cmds = 0;
+	void interp_begin(int page);
+	// The palette and the textures as they were when the picture on display was drawn. The game changes them from
+	// picture to picture (Off Road Challenge: the opponents' trucks), and the picture in between is drawn a vblank
+	// later, when the renderer already has the next picture's: the trucks flickered between two looks.
+	std::vector<uint32_t> m_gpu_pal, m_ip_pal_scratch;    // the palette the renderer has; scratch
+	std::vector<uint8_t> m_gpu_tex, m_ip_tex_scratch;     // the texture rows the renderer has; scratch
+	struct StateWas { bool tex; int lo, hi; std::vector<uint32_t> pal; std::vector<uint8_t> rows; };
+	std::vector<StateWas> m_ip_state;                     // what the renderer had and has no more, since the picture on display was completed
+	size_t m_ip_state_bytes = 0;
+	void interp_note_state(bool tex, int lo, int hi);
+	void interp_state(bool was);
+	void interp_draw(float t, int page, bool own_state);
+	static float car_planes(GpuQuad *g, int count);   // (returns the nearest depth: what the planes' scale is made with)
+	int offroad_window(int which);                       // Off Road Challenge: the pieces of track the game is to have the scenery of (setup_offroad_hooks)
 	bool car_quad_z(const VQuad &q, float z[4], uint32_t &obj);
+	bool quad_z(const VQuad &q, float z[4]) const;   // the depth of a polygon's four corners, from the game's list of projected points
+	bool quad_points(const VQuad &q, float z[4], float *xy) const;   // ...and (xy not null) their exact places on the screen
+	float depth_far() const;                          // how far the game draws (the units of quad_z)
+	// Off Road Challenge: the pieces of the ground's large polygons near the camera (pieces_flush)
+	struct PiecePoint { int16_t x, y; uint8_t u, v; float z; uint8_t known; float fx, fy; bool exact; };   // z: the game's depth (0 until known); fx, fy: its exact place (subpixel)
+	struct PieceCand { int32_t x, y; float z; float fx, fy; bool exact; };                                // a projected point of the object
+	// Off Road Challenge, subpixel: the places of the projected points before the game rounded them (offroad_points), by
+	// their word in one of the game's two lists of them (offroad_slot): the CPU's own RAM (0x809800..0x809FFF) and the
+	// list the cut-out pictures are projected into (1.63: its address in RAM 0x11202, 17FC5 in a race)
+	std::vector<float> m_or_fx, m_or_fy;
+	int offroad_slot(uint32_t address) const
+	{
+		if (address >= 0x809800u && address < 0x80A000u) return int(address - 0x809800u);
+		const uint32_t second = m_ram0[0x11202];
+		return second >= 0x10000u && second < 0x1F000u && address >= second && address < second + 0x800u ? 0x800 + int(address - second) : -1;
+	}
+	static constexpr int kOffroadLoops = 16;
+	uint32_t m_or_proj_pc[kOffroadLoops] = {};
+	uint8_t m_or_proj_kind[kOffroadLoops] = {};   // (1: the index kept from below, 2: from above, 4: the loop for small far objects; the high half: the register with the rotation)
+	void offroad_points(int kind);
+	std::vector<PiecePoint> m_piece_pts;
+	std::vector<PieceCand> m_piece_cand;
+	std::vector<uint32_t> m_piece_quads;              // (their places in m_gq)
+	uint32_t m_piece_key[3] = {0, 0, 0};
+	void pieces_flush();
 	bool cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi);
 	struct Cutout { uint64_t gen = 0; uint32_t lo = 0, hi = 0; bool clip = false; };
 	std::unordered_map<uint64_t, Cutout> m_cutouts;   // (texture base, rectangle) -> the window found
+	// (a HUD picture with a checkerboard in itself - every other texel dark, the others see-through: gpu_add_quad)
+	uint32_t board_picture(const uint16_t *d);
+	struct Board { uint64_t gen = 0; uint32_t mark = 0; };
+	std::unordered_map<uint64_t, Board> m_boards;     // (texture base, rectangle) -> what the renderer is told, 0: none
 	float m_hud_spread = 0;
 	std::unordered_map<uint32_t, uint8_t> m_pc2d;   // writer PC -> is the 2D (rdma) routine
 	bool writer_is_2d();

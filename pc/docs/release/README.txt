@@ -8,10 +8,12 @@ games' source.  https://github.com/Endprodukt/midv-recomp
 
 What you need
   * crusnusa.zip for USA, crusnwld.zip for World and offroadc.zip for Off Road Challenge. ROM sets are NOT included (MAME sets: merged, non-merged or split).
-    Choose each zip under Home in the launcher.
+    Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
+    launcher (one folder for all three; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
-  * Keep the modules folder beside the programs. Without a version's module the game still runs: its code is then
-    translated when the ROMs are loaded. recomp.log beside the programs says which of the two happened at each start.
+  * Keep the modules folder beside the programs: it holds the games' recompiled programs, and a game does not start
+    without its version's module (nothing is translated on your PC). recomp.log beside the programs has a line for
+    each start.
 
 Start
   Run MidV Recomp Launcher.exe to choose USA or World. Cruis'n USA.exe and Cruis'n World.exe start their respective game directly.
@@ -31,8 +33,40 @@ Keys in the game (defaults)
   pad's Home button opens the menu (Windows' Game Bar also listens to that button unless it is turned off in Windows).
   Pause, accept and back can be bound to other keys and buttons under Controls (group "Menu").
   The mouse pointer is hidden over the game (Video > "Hide the mouse pointer"); it is there while the options are open.
-  F3 anti-aliasing, F4 shadow style, F5 / F6 internal resolution, F7 texture filter, F8 VSync, F9 smooth scaling.
+  F4 shadow style, F5 / F6 internal resolution, F7 texture filter, F8 VSync, F9 smooth scaling.
+  Frame by frame (to show a picture fault): Pause holds the game and lets it go on, F10 shows the next frame and
+  holds, F12 saves the frame on display as screenshots\frame_0001.png ... beside the programs.
   Wheels, pedals, shifters and pads are bound in the launcher under Controls.
+
+The picture (launcher > Video; all on by default, each can be turned off)
+  Presets                         two buttons at the top of the Video page. "Original": the cabinet's picture and pace -
+                                  4:3 at 512x400 from the software renderer, every enhancement and correction off,
+                                  57.9 pictures a second with the game's slowdowns. "Modern": every enhancement on.
+                                  Each switch can still be changed afterwards.
+  Supersampling                   with an internal resolution above 1x the picture is rendered at up to twice the window's
+                                  resolution and averaged down: smooth edges, no flicker of fine detail in the distance
+  Perspective-correct textures    textures lie on roads, walls and signs as in the world instead of bending as on the
+                                  arcade board
+  Exact polygon corners           the cabinet puts every corner of a polygon on a whole pixel of its 512x400; at a higher
+                                  resolution edges then tremble and things at the roadside wobble. On: the corners lie
+                                  where the game computed them, and the sky turns and tilts evenly instead of in
+                                  steps of a whole pixel of the 512x400
+  Hide cars behind ground and     the games paint a car over the hill it has just driven behind, for a few pictures, and
+  scenery                         over a wall or sign when their order of painting says so. On: a car's pixels are
+                                  compared with the depth of what was painted before it
+  Fade in at the draw distance    with a draw distance above 100 % the game draws a little beyond it, and what comes
+                                  into view there fades in; it costs no draw distance
+  Draw distance                   up to 600 % in all three games. Cruis'n World, Hawaii: where the road goes into the
+                                  tunnel under the sea and comes out of it, the added distance ends at that place
+                                  (the game shows either the world above the water or the one below it); the game's
+                                  own distance is always there
+  Off Road Challenge, scenery     the scenery of the track is there up to the draw distance that is set (the game
+                                  made it two pieces of track ahead and no further, so it appeared at once in the
+                                  middle of the picture); what comes into view at the far end fades in
+  Game timing (Game page)         Arcade: the machine's own timing, slowdowns included; Steady: none (the default)
+  Picture                         "As rendered" (the default) or "Picture tube": scanlines, colour mask and darker
+                                  corners like the cabinet's monitor. "Picture strength" sets how much.
+  At 1x internal resolution (the arcade's own pixels) supersampling does nothing.
 
 Folders the program creates when asked to
   textures/usa/dump, textures/world/dump        the game's pictures, exported while playing (Video > Textures)

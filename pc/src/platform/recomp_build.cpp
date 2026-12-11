@@ -36,6 +36,13 @@ bool recomp_ensure(const std::string &exe_dir, const std::string &rom_zip, const
 		if (recomp_load_module(shipped, why_not)) { log = "loaded " + shipped; return true; }
 		why_not += "; ";
 	}
+	// (a program started where the build puts it, bin\<configuration>: the build's own modules, two folders up - a game
+	// program does not run without a module)
+	if (!exists(shipped))
+	{
+		const std::string built = exe_dir + "\\..\\..\\modules\\" + version + ".dll";
+		if (exists(built) && recomp_load_module(built, why_not)) { log = "loaded " + built; return true; }
+	}
 
 	// a module made here earlier, or made now: only with the compiler beside the program
 	RecompTools tools;

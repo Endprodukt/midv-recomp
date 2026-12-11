@@ -61,6 +61,8 @@ bool prepare_version_nvram(const Settings &settings, const std::string &version,
 		fill_world_default_nvram(reference, version);
 		for (const int i : {15, 19, 23, 27, 35, 39})
 			if (nv[i] != reference[i]) { cmos::set_world(nv, i / 4, reference[i]); changed = true; }
+		// (free play is the default; a save made before that was the default follows unless the launcher's Game page set it)
+		if (!settings.adjustments_world.count(26) && cmos::get_world(nv, 26) != 1) { cmos::set_world(nv, 26, 1); changed = true; }
 		for (const auto &[index, value] : settings.adjustments_world)
 		{
 			if (version == "world-1.3" && index == 47) continue;

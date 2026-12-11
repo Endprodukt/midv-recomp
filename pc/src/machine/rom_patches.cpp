@@ -88,7 +88,7 @@ void world_no_lod(std::vector<uint32_t> &ram, int &applied, std::string &log)
 
 void draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::string &log)
 {
-	pct = std::clamp(pct, 10, 400);
+	pct = std::clamp(pct, 10, kMaxDrawDistance);
 	if (pct == 100) return;
 	const size_t scan = 0x20000;
 
@@ -189,7 +189,7 @@ void draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::strin
 // draw_distance(): the thresholds, object pool and 1/z table pointer differ.
 void world_draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::string &log)
 {
-	pct = std::clamp(pct, 25, 400);
+	pct = std::clamp(pct, 25, kMaxDrawDistance);
 	if (pct == 100) return;
 	const double k = double(pct) / 100.0;
 	const size_t scan = std::min<size_t>(0x20000, ram.size());
@@ -570,9 +570,204 @@ void world_garage_timeout(std::vector<uint32_t> &ram, int &applied, std::string 
 //     signs: a hook, see there) or right of the last column, which the program keeps as a number beside the picture's
 //     size (1.63: 11230 256.0, 512.0, 400.0, 512, 400, 511, 399). The 511 gets the margin here; the clipper for
 //     polygons of more than 2,048 pixels uses the same number.
+// Draw distance. What is drawn is decided in three places, and all three are numbers in the program's data:
+//   * the track's pieces and the scenery are objects that are switched on and off by how far they are from the camera
+//     (1.63: 19E0 off, 19FD on): on when nearer than 2,377,764, off beyond 2,579,236 (11209 and 11207, with the limits for
+//     what lies behind the camera beside them). Doubling the two alone shows a mountain at the horizon of El Paso that
+//     the original leaves out (692 -> 941 polygons in one picture).
+//     These two are SQUARES: the routine at E036 leaves in an object's word 0xA the square of its distance in units of
+//     32 (x, y and z times 1/32 from 11238, squared and added), with the sign of its depth. 2,377,764 is 1542 squared -
+//     on at 49,344 units, a little beyond the far limit below - and 2,579,236 is 1606 squared: off at 51,392. So they
+//     go with the SQUARE of the setting. Until 28 November 2026 they were multiplied by the setting itself: at 600 % the
+//     scenery came on at 2.45 times the original distance while the far limit was at 6 times - whole pieces of track
+//     appeared at once in the middle of the picture (the user: "die kommen einfach reingeschossen", and after a fade by
+//     time was laid over it: "das sind Objekte, die komplett da sein sollten und zu den 600 % gehoeren");
+//   * an object is left out beyond the far limit 47,296 (11221), a corner beyond 63,680 (11223);
+//   * the projection reads 1/z from a table of 63,680 entries in ROM (pointer 111A7, last index 111A8) and takes the last
+//     entry for anything farther. The ROM has no room for a longer one, so MidVUnit maps one on a page of its own
+//     (kOffroadZTable) and the pointer and the last index are set to it here.
+// All of them are scaled by the setting; below 100 % only the limits are (the table is long enough).
+uint32_t offroad_z_entries(int draw_distance_pct)
+{
+	return draw_distance_pct > 100 ? uint32_t(double(kOffroadZEntries) * draw_distance_pct / 100.0) : kOffroadZEntries;
+}
+
+void offroad_z_table(const std::vector<uint32_t> &rom, int draw_distance_pct, std::vector<uint32_t> &table)
+{
+	table.clear();
+	uint32_t ptr = 0;
+	for (size_t i = 0; i + 1 < 0x20000 && i + 1 < rom.size() && !ptr; i++)
+		if (rom[i + 1] == kOffroadZEntries - 1 && rom[i] >= 0xC00000u + kOffroadZBefore && rom[i] < 0xC00000u + rom.size() - kOffroadZEntries) ptr = rom[i];
+	if (!ptr || draw_distance_pct <= 100) return;
+	const uint32_t entries = offroad_z_entries(draw_distance_pct);
+	table.assign(((kOffroadZBefore + entries + 0xfffu) & ~0xfffu), 0u);
+	const size_t base = size_t(ptr - 0xC00000u) - kOffroadZBefore;
+	for (uint32_t i = 0; i < kOffroadZBefore + kOffroadZEntries; i++) table[i] = rom[base + i];
+	for (uint32_t z = kOffroadZEntries; z < entries; z++) table[kOffroadZBefore + z] = c3x_float(504.0 / (double(z) + 1.0));
+}
+
+// The depth of the projected points. An object's points are projected into a list of x, y and a third word, by one of
+// several loops (1.63: 1DA0, 1DE0, 1E20, 1E40, 1E80, 1EC0, 1F00, chosen by where the object is). All work out a point's
+// depth - FIX R2,IR0, the index into the 1/z table - but only those that clip or test the point store it as the third
+// word (STI IR0,*+AR3(1)); the three for an object that is wholly in view (1E20, 1E40, 1E80) leave the word as it is,
+// with whatever an earlier object put there. Read for the renderer's perspective, such a list gave polygons with one
+// corner at 600 and the next at 35,000. Here those loops are made to store it too:
+//      RPTB end                     RPTB end                 (one word earlier: a NOP of the padding before it)
+//      LDI  AR7,AR5                 LDI  AR7,AR5
+//      eleven MPYF3 / ADDF3 ...     ...
+//      FIX  R2,IR0                  FIX  R2,IR0
+//      (the next instruction)       STI  IR0,*+AR3(1)        (where FIX was)
+// and the branches that enter the loop go to the RPTB's new place. One instruction more per point; nothing else in the
+// program reads the word (the loops that store it are the ones whose polygons are clipped with it).
+static int offroad_depth_points(std::vector<uint32_t> &ram, std::string &log)
+{
+	const size_t n = std::min<size_t>(0x20000, ram.size());
+	int done = 0;
+	for (size_t i = 0x100; i + 16 < n; i++)
+	{
+		if ((ram[i] >> 24) != 0x64 || ram[i + 1] != 0x080D000Fu || ram[i + 13] != 0x05110002u || ram[i + 14] == 0x15510301u) continue;
+		if (ram[i - 1] != 0x0C800000u) continue;                           // (no room before it)
+		if ((ram[i + 9] >> 24) != 0xC0) continue;                          // STF R2,*AR3++(1) || STF R3,*+AR3(1): the point's place
+		for (size_t k = 0; k < 14; k++) ram[i - 1 + k] = ram[i + k];       // RPTB .. FIX, one word earlier
+		ram[i + 13] = 0x15510301u;                                         // STI IR0,*+AR3(1)
+		// what branches to the loop's old first word: relative branches around it (delayed ones count from three words on)
+		for (size_t a = i > 0x100 ? i - 0x100 : 0; a < i + 0x100 && a < n; a++)
+		{
+			if (a + 1 >= i - 1 && a <= i + 13) continue;
+			const uint32_t w = ram[a];
+			if ((w & 0xFFC00000u) != 0x6A000000u) continue;                // Bcond / BcondD with a displacement
+			const bool delayed = (w & 0x00200000u) != 0;
+			const size_t target = a + (delayed ? 3 : 1) + size_t(int32_t(int16_t(w)));
+			if (target == i) ram[a] = (w & 0xFFFF0000u) | uint16_t(int16_t(w) - 1);
+		}
+		done++;
+		i += 14;
+	}
+	if (done) log += "  the depth of projected points stored in " + std::to_string(done) + " more loops\n";
+	return done;
+}
+
+// Off Road Challenge's rubber band (1.63: the routine at B742, called once a frame from B785). All opponents share one
+// throttle factor (RAM 1D0B0) that their throttle routine (B58C..B61B) multiplies into the drive value of each truck
+// (truck + 9; the trucks are records of 0xBC words from 1C0E1, the player first). In a race it is
+//     factor = (factor + low + span * t) / 2,   t = (player - last - 3200) / (first - last + 6400)
+// with the positions along the track (truck + 15h) of the player, the first and the last truck: 0 with the player at
+// the back of the field, 1 at its front, below 0 without a bound when the player falls behind it. low and span come from
+// the difficulty d (RAM 1C0B8, 0.4 in a first race), set by B3BB: low = 0.75 + 0.2 d^2, span = 0.27 - 0.17 d^2 - the
+// opponents get 78 % of their throttle behind a player who is last and 102 % ahead of one who leads.
+// The setting scales span and keeps the factor of a player in the middle of the field (t = 0.5): with k = (1 - pct) / 2
+//     low' = low + k * span = (0.75 + 0.27 k) + (0.2 - 0.17 k) d^2,   span' = pct * span.
+// The four numbers become immediates of B3BB's instructions (floats of 16 bits: eleven bits of mantissa); 0.2, -0.17 and
+// 0.27 are data there (1D100..1D102, filled in when the program starts and not part of the code's image).
+static int offroad_rubberband(std::vector<uint32_t> &ram, int pct, std::string &log)
+{
+	if (pct == 100) return 0;
+	const double p = double(std::clamp(pct, 0, 300)) / 100.0, k = (1.0 - p) / 2.0;
+	auto imm = [](double v) -> uint32_t {    // a number as the 16-bit float of an instruction
+		if (v == 0.0) return 0x8000u;
+		int e = 0;
+		if (v > 0.0)
+		{
+			while (v / std::ldexp(1.0, e) >= 2.0) e++;
+			while (v / std::ldexp(1.0, e) < 1.0) e--;
+			uint32_t f = uint32_t(std::lround((v / std::ldexp(1.0, e) - 1.0) * 2048.0));
+			if (f == 2048) { f = 0; e++; }
+			return e < -7 ? 0x8000u : (uint32_t(e & 0xf) << 12) | f;
+		}
+		while (v / std::ldexp(1.0, e) < -2.0) e++;
+		while (v / std::ldexp(1.0, e) >= -1.0) e--;
+		return e < -7 ? 0x8000u : (uint32_t(e & 0xf) << 12) | 0x800u | (uint32_t(std::lround((v / std::ldexp(1.0, e) + 2.0) * 2048.0)) & 0x7ffu);
+	};
+	static const uint32_t code[9] = {0x0722C0B8u, 0x0A020002u, 0x0720D100u, 0x24810200u, 0x01E1F400u, 0x1421D0B1u, 0x0A22D101u, 0x01A2D102u, 0x1422D0B2u};
+	const long c = find_seq(ram, code, 9, std::min<size_t>(0x20000, ram.size()));
+	if (c < 0) { log += "  Off Road rubber band: not found\n"; return 0; }
+	ram[size_t(c) + 2] = 0x07600000u | imm(0.2 - 0.17 * k);     // LDF (D100),R0   -> LDF number,R0
+	ram[size_t(c) + 4] = 0x01E10000u | imm(0.75 + 0.27 * k);    // ADDF 0.75,R1
+	ram[size_t(c) + 6] = 0x0A620000u | imm(-0.17 * p);          // MPYF (D101),R2  -> MPYF number,R2
+	ram[size_t(c) + 7] = 0x01E20000u | imm(0.27 * p);           // ADDF (D102),R2  -> ADDF number,R2
+	log += "  Off Road opponent rubber banding " + std::to_string(pct) + "%\n";
+	return 1;
+}
+
 int apply_offroad_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions &opt, std::string &log)
 {
 	int applied = 0;
+	if (opt.depth_points) applied += offroad_depth_points(ram, log);
+	applied += offroad_rubberband(ram, opt.rubberband_pct, log);
+	// Level of detail. An object with detail levels (flag 0x20 of its word 5) is drawn from a cruder model when it is far
+	// ahead along the track: the object loop (1.63: 1C61..1C96) takes its position less the player's and steps to the next
+	// model record at each of two thresholds - 7168 and 9216 for most objects, 11264 and 13312 for those with flag 0x80,
+	// 4096 and 9216 for those with flag 0x2000 (six words of data, 1122A..1122F). no_lod: no object ever gets there
+	// (the full model at any distance); a longer draw distance moves them out with it, as in the Cruis'n games.
+	if (opt.no_lod || opt.draw_distance_pct > 100)
+	{
+		const size_t n = std::min<size_t>(0x20000, ram.size());
+		static const uint32_t lod[6] = {0x1C00, 0x2400, 0x2C00, 0x3400, 0x1000, 0x2400};
+		for (size_t i = 0; i + 6 <= n; i++)
+		{
+			if (!std::equal(lod, lod + 6, ram.begin() + i)) continue;
+			for (int k = 0; k < 6; k++)
+				ram[i + k] = opt.no_lod ? 0x3FFFFFFFu : uint32_t(double(lod[k]) * double(opt.draw_distance_pct) / 100.0);
+			applied++;
+			log += opt.no_lod ? "  detail levels off: the full model at any distance\n" : "  detail levels " + std::to_string(opt.draw_distance_pct) + " % as far away\n";
+			break;
+		}
+	}
+	// What lies behind the camera. Beside the two distances stand the limits for an object whose depth is negative:
+	// on while the square of its distance (in units of 32, less its radius in units of 1 - the game mixes the two) is
+	// above -4,096, off below -16,384: 2,048 and 4,096 units behind. A mountain beside the track has a radius of
+	// 20,000 and more; once its middle was a little behind the camera it was switched off, and in the margin of a
+	// wide picture - where one looks 42 degrees to the side - a mountain 180 pixels wide was gone from one picture to
+	// the next (28 November 2026). With a wide picture or a longer draw distance these two become 50,000 and 60,000
+	// units: what is switched on is still left out by the sphere tests when nothing of it is in front of the camera.
+	constexpr uint32_t kOffBehind = uint32_t(-(1875 * 1875)), kOnBehind = uint32_t(-(1563 * 1563));
+	if (opt.draw_distance_pct > 100 || opt.wide_margin > 0)
+	{
+		const size_t n = std::min<size_t>(0x20000, ram.size());
+		for (size_t i = 0; i + 4 <= n; i++)
+			if (ram[i] == 2579236u && ram[i + 1] == 0xFFFFC000u && ram[i + 2] == 2377764u && ram[i + 3] == 0xFFFFF000u)
+			{
+				ram[i + 1] = kOffBehind; ram[i + 3] = kOnBehind;
+				applied++; log += "  objects behind the camera stay switched on up to 50,000 units\n";
+				break;
+			}
+	}
+	if (opt.draw_distance_pct != 100)
+	{
+		const double k = double(opt.draw_distance_pct) / 100.0;
+		const size_t n = std::min<size_t>(0x20000, ram.size());
+		// On / off by distance: off beyond, off behind, on within, on behind - squares of the distance in units of 32
+		// (see above). The game switches on by the distance and leaves out by the depth (the far limit): at the picture's
+		// sides the depth is less than the distance, in the margins of a wide picture by a quarter, and what stands there
+		// came on well inside the far limit. With a longer draw distance the distance is therefore at least the far
+		// limit's at the picture's corner (the focal length is 504 pixels, the picture 512 x 400 and the margins).
+		const double side = 256.0 + double(std::max(0, opt.wide_margin));
+		const double corner = k > 1.0 ? std::max(1.0, 47296.0 * 1.03 * std::sqrt(1.0 + (side * side + 200.0 * 200.0) / (504.0 * 504.0)) / 49344.0) : 1.0;
+		const double on = 1542.0 * k * corner, off = 1606.0 * k * corner;
+		for (size_t i = 0; i + 4 <= n; i++)
+			if (ram[i] == 2579236u && ram[i + 2] == 2377764u && (ram[i + 1] == 0xFFFFC000u || ram[i + 1] == kOffBehind) && (ram[i + 3] == 0xFFFFF000u || ram[i + 3] == kOnBehind))
+			{
+				ram[i] = uint32_t(std::min(off * off, 2147000000.0)); ram[i + 2] = uint32_t(std::min(on * on, 2000000000.0));
+				applied++; log += "  objects are switched on " + std::to_string(opt.draw_distance_pct) + " % as far away\n";
+				break;
+			}
+		for (size_t i = 0; i + 3 <= n; i++)   // far limits: 47296.0, -4096.0, 63680.0
+			if (ram[i] == 0x0F38C000u && ram[i + 1] == 0x0B800000u && ram[i + 2] == 0x0F78C000u)
+			{
+				ram[i] = c3x_float(47296.0 * k); ram[i + 2] = c3x_float(63680.0 * k);
+				applied++; log += "  far limits scaled\n";
+				break;
+			}
+		if (opt.draw_distance_pct > 100)
+			for (size_t i = 0; i + 2 <= n; i++)   // the 1/z table: its pointer and its last index
+				if (ram[i + 1] == kOffroadZEntries - 1 && ram[i] >= 0xC00000u + kOffroadZBefore && ram[i] < 0xC00000u + ram.size() - kOffroadZEntries)
+				{
+					ram[i] = kOffroadZTable + kOffroadZBefore;
+					ram[i + 1] = offroad_z_entries(opt.draw_distance_pct) - 1;
+					applied++; log += "  1/z table of " + std::to_string(offroad_z_entries(opt.draw_distance_pct)) + " entries\n";
+					break;
+				}
+	}
 	if (opt.wide_margin > 0)
 	{
 		int n = 0;

@@ -41,6 +41,7 @@ layout(location = 3) flat out vec4 f_t01;
 layout(location = 4) flat out vec4 f_t23;
 layout(location = 5) flat out uvec4 f_misc;
 layout(location = 6) out vec4 v_edge;
+layout(location = 7) flat out vec4 f_zp;
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.y = page width in arcade pixels
 
 void main()
@@ -61,6 +62,7 @@ void main()
 	gl_Position = vec4(pos / pg * 2.0 - 1.0, 0.0, 1.0);
 	v_pos = pos;
 	f_p01 = a_p01; f_p23 = a_p23; f_t01 = a_t01; f_t23 = a_t23; f_misc = a_misc;
+	f_zp = a_zp;
 	// The rectangle above is the quad's bounding box, and the fragment shader throws away what lies outside the outline -
 	// after working out the edges for every such pixel. For a triangle that is half of the box, and the game's large
 	// polygons are triangles and slanted quads (the masks that open over the next track's picture: four triangles the size
@@ -113,6 +115,7 @@ layout(location = 3) flat in vec4 f_t01;
 layout(location = 4) flat in vec4 f_t23;
 layout(location = 5) flat in uvec4 f_misc;
 layout(location = 6) in vec4 v_edge;
+layout(location = 7) flat in vec4 f_zp;
 
 layout(BIND(0)) uniform usampler2D u_tex;    // 256 x 16384, R8UI texture RAM
 layout(BIND(1)) uniform sampler2D u_pal;     // 256 x 128, RGBA8 palette (32768 entries)
@@ -131,12 +134,13 @@ layout(early_fragment_tests) in;
 // evaluate the two boundary edges of the quad at height y; returns false if fewer than 2 cross.
 // clampsel: choose edges using y clamped into the vertical extent, but evaluate at the real y
 // (extrapolation, like the hardware's scanline walker).
-bool scan(vec2 P[4], vec2 T[4], float y, bool clampsel, out float xl, out float xr, out vec2 tl, out vec2 tr)
+// T: the texture coordinate times w, and w (1 / depth, or 1: see the perspective in main)
+bool scan(vec2 P[4], vec3 T[4], float y, bool clampsel, out float xl, out float xr, out vec3 tl, out vec3 tr)
 {
 	float ymin = min(min(P[0].y, P[1].y), min(P[2].y, P[3].y));
 	float ymax = max(max(P[0].y, P[1].y), max(P[2].y, P[3].y));
 	float ys = clampsel ? clamp(y, ymin, ymax - 1e-4) : y;
-	xl = 1e9; xr = -1e9; tl = vec2(0.0); tr = vec2(0.0);
+	xl = 1e9; xr = -1e9; tl = vec3(0.0, 0.0, 1.0); tr = vec3(0.0, 0.0, 1.0);
 	int cnt = 0;
 	for (int i = 0; i < 4; i++)
 	{
@@ -146,7 +150,7 @@ bool scan(vec2 P[4], vec2 T[4], float y, bool clampsel, out float xl, out float 
 		{
 			float t = (y - ya) / (yb - ya);
 			float x = mix(P[i].x, P[j].x, t);
-			vec2 tc = mix(T[i], T[j], t);
+			vec3 tc = mix(T[i], T[j], t);
 			if (x < xl) { xl = x; tl = tc; }
 			if (x > xr) { xr = x; tr = tc; }
 			cnt++;
@@ -168,6 +172,43 @@ uint texel(uint base, int col, int row)
 	return texelFetch(u_tex, ivec2(lin & 255, lin >> 8), 0).r;
 }
 
+// A checkerboard in the picture itself: every other texel dark, the others see-through - the arcade's way to darken
+// what is behind a HUD display (Off Road Challenge: the speed, the gear). The machine has found the board
+// (MidVUnit::board_picture) and says where its solid texels lie: P = (column + row) & 1.
+// A solid texel of the board: at such a place, with at least three see-through neighbours (the display's frame can
+// touch it on one side). Whatever its colour - the artwork has single stray ones.
+bool board_solid(uint base, int x, int y, int P)
+{
+	if (((x + y) & 1) != P || texel(base, x, y) == 0u) return false;
+	return int(texel(base, x - 1, y) == 0u) + int(texel(base, x + 1, y) == 0u) + int(texel(base, x, y - 1) == 0u) + int(texel(base, x, y + 1) == 0u) >= 3;
+}
+// A see-through texel of the board: between the solid places, with a solid texel on at least two sides (the board's
+// or the frame's: what lies outside an open edge of the board has one), one of them the board's.
+bool board_gap(uint base, int x, int y, int P)
+{
+	if (((x + y) & 1) == P || texel(base, x, y) != 0u) return false;
+	bool l = texel(base, x - 1, y) != 0u, r = texel(base, x + 1, y) != 0u, u = texel(base, x, y - 1) != 0u, d = texel(base, x, y + 1) != 0u;
+	if (int(l) + int(r) + int(u) + int(d) < 2) return false;
+	return (l && board_solid(base, x - 1, y, P)) || (r && board_solid(base, x + 1, y, P)) || (u && board_solid(base, x, y - 1, P)) || (d && board_solid(base, x, y + 1, P));
+}
+// Is the texel at (x, y) part of the board?
+bool board(uint base, int x, int y, int P)
+{
+	if (texel(base, x, y) != 0u) return board_solid(base, x, y, P);
+	if (((x + y) & 1) != P) return board_gap(base, x, y, P);
+	// (a solid place that is see-through - the artwork leaves one out in a corner: the board's when all around it is
+	// solid or the board's)
+	int n = 0;
+	for (int k = 0; k < 4; k++)
+	{
+		int nx = x + (k == 0 ? -1 : k == 1 ? 1 : 0), ny = y + (k == 2 ? -1 : k == 3 ? 1 : 0);
+		if (texel(base, nx, ny) != 0u) continue;
+		if (!board_gap(base, nx, ny, P)) return false;
+		n++;
+	}
+	return n > 0;
+}
+
 void main()
 {
 	if (min(min(v_edge.x, v_edge.y), min(v_edge.z, v_edge.w)) < 0.0) discard;   // outside the outline (see the vertex shader)
@@ -182,7 +223,18 @@ void main()
 	// the texture coordinate is interpolated along the edges and then across the scanline.
 	// the page border strip (half an arcade pixel, only visible when upscaled) follows the first/last pixel row/column
 	vec2 vp = clamp(v_pos, vec2(0.5), vec2(u_par.pa.y - 0.5, 511.5));
-	float xl, xr; vec2 tl, tr;
+	float xl, xr; vec3 tl, tr;
+	// The perspective. The hardware steps through the texture evenly from corner to corner along the screen, whatever
+	// the polygon's slope: on a polygon that leads away from the camera the far half of the texture gets as much room
+	// as the near half, and the texture bends at the diagonal and swims as the polygon moves. Where the game's depth of
+	// the four corners came with the polygon (f_zp = nearest depth / depth of each corner, times the fade below; 0
+	// without one - MidVUnit::quad_z), coordinate / depth and 1 / depth are stepped through instead and divided at the
+	// pixel, which is the texture as it lies on the polygon. (Not with pb.w = 2, draw_depth: there the four numbers are
+	// the depth as a plane.)
+	bool persp = u_par.pb.w < 1.5 && f_zp.x > 0.0;
+	float fade = persp ? max(max(f_zp.x, f_zp.y), max(f_zp.z, f_zp.w)) : 1.0;
+	vec4 W = persp ? f_zp / fade : vec4(1.0);
+	vec3 TW[4] = vec3[4](vec3(T[0] * W.x, W.x), vec3(T[1] * W.y, W.y), vec3(T[2] * W.z, W.z), vec3(T[3] * W.w, W.w));
 	// Upscaled: the hardware fills whole arcade pixels whose centre is inside, so two polygons that meet on a pixel boundary
 	// (one ends at row Y, the next starts at row Y+1) leave a gap between the pixel centres when rendered finer. The polygon is
 	// therefore grown by half an arcade pixel on every side, which closes such seams (neighbours overlap by up to one pixel).
@@ -194,7 +246,7 @@ void main()
 		if (vp.y < ymin - 0.5 || vp.y >= ymax + 0.5) discard;
 		// the added border takes span and texture coordinates from the nearest row / column inside the polygon: extrapolating
 		// the edges would reach texels outside the polygon's part of the texture page (stray colours along the seams)
-		bool hit = scan(P, T, clamp(vp.y, ymin, ymax - 1e-3), false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+		bool hit = scan(P, TW, clamp(vp.y, ymin, ymax - 1e-3), false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
 		if (!hit)
 		{
 			// The border above only grows the first and last row and the ends of every row. A slanted, nearly horizontal edge
@@ -203,17 +255,34 @@ void main()
 			// (blue lines across the road in Cruis'n World's Hawaii). So a point also belongs to the polygon when the row
 			// half a pixel above or below it covers it; it takes that row's texture coordinate.
 			float ya = clamp(vp.y - 0.5, ymin, ymax - 1e-3), yb = clamp(vp.y + 0.5, ymin, ymax - 1e-3);
-			hit = scan(P, T, ya, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
-			if (!hit) hit = scan(P, T, yb, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+			hit = scan(P, TW, ya, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
+			if (!hit) hit = scan(P, TW, yb, false, xl, xr, tl, tr) && vp.x >= xl - 0.5 && vp.x < xr + 0.5;
 		}
 		if (!hit) discard;
 	}
 	else
 	{
-		if (!scan(P, T, vp.y, false, xl, xr, tl, tr)) discard;
+		// The arcade's own pixels: the pixel's centre, exactly. v_pos is interpolated over the quad's box and lies a hair
+		// off the centre; a quad's first row and first column are exactly on its corners (x + 0.5), and with v_pos a hair
+		// before them they were left out - every picture of the HUD a row and a column short against the software
+		// renderer and MAME, and single pixels along the edges of the 3D world (11 December 2026, tools/mamecmp).
+		vp = floor(vp) + 0.5;
+		if (!scan(P, TW, vp.y, false, xl, xr, tl, tr)) discard;
 		if (vp.x < xl || vp.x >= xr) discard;
 	}
-	vec2 uv = mix(tl, tr, clamp((vp.x - xl) / max(xr - xl, 1e-6), 0.0, 1.0));
+	vec3 uvw = mix(tl, tr, clamp((vp.x - xl) / max(xr - xl, 1e-6), 0.0, 1.0));
+	vec2 uv = uvw.xy / max(uvw.z, 1e-6);
+	// The fade at the end of the draw distance: a polygon there is drawn thinner the farther it is (fade < 1), so that it
+	// comes into view gradually. Thinner means fewer of its pixels, in a 4 x 4 pattern of the rendered picture's pixels;
+	// scaled down to the window that is a transparency. At the arcade's own resolution the pattern would show as a
+	// grid: there the polygon appears at half the way instead.
+	if (fade < 0.999)
+	{
+		const int bayer[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+		ivec2 fp = ivec2(gl_FragCoord.xy) & 3;
+		float th = u_par.pa.z > 0.5 ? (float(bayer[fp.y * 4 + fp.x]) + 0.5) / 16.0 : 0.5;
+		if (fade <= th) discard;
+	}
 	if (ch != 0u && (uv.x < float(cl & 0xffu) || uv.y < float(cl >> 8) || uv.x >= float((ch & 0xffu) + 1u) || uv.y >= float((ch >> 8) + 1u))) discard;
 
 	if ((flags & 0x2000u) != 0u)
@@ -228,6 +297,21 @@ void main()
 	{
 		o_color = vec4(palette(pix + (flags & 0xffu)), 1.0);
 		return;
+	}
+
+	// A picture with a checkerboard of its own (bit 16 of the texture base: the machine has found one, with modern
+	// shadows - MidVUnit::gpu_add_quad; bit 17: where its solid texels lie, bits 18 to 25: their texel): the board is
+	// the dark colour at half strength over what is behind, which is what the arcade's pattern is on average, at any
+	// size of the picture and with nothing left of the pattern. Such a picture is drawn blended (the backends' draw());
+	// everything else of it is solid as before. With the texture filter the outline goes by the weights (below); a
+	// replacement picture's board is the original's, texel by texel.
+	bool marked = (f_misc.z & 0x10000u) != 0u && mode == 0x800u;
+	int bpar = int((f_misc.z >> 17) & 1u);
+	vec4 bcol = vec4(palette(pix + ((f_misc.z >> 18) & 0xffu)), 0.5);
+	if (marked && (u_par.pa.x <= 0.5 || f_misc.w != 0u))
+	{
+		ivec2 ci = ivec2(floor(uv));
+		if (board(base, ci.x, ci.y, bpar)) { o_color = bcol; return; }
 	}
 
 	if (f_misc.w != 0u)
@@ -301,17 +385,21 @@ void main()
 	ivec2 i0 = ivec2(floor(st));
 	vec2 f = st - vec2(i0);
 	vec3 acc = vec3(0.0);
-	float aw = 0.0;
+	float aw = 0.0, bw = 0.0;
 	for (int k = 0; k < 4; k++)
 	{
 		int dx = k & 1, dy = k >> 1;
 		float w = (dx == 1 ? f.x : 1.0 - f.x) * (dy == 1 ? f.y : 1.0 - f.y);
 		uint t = texel(base, i0.x + dx, i0.y + dy);
+		// (a texel of the picture's checkerboard, see above: neither solid nor see-through)
+		if (marked && board(base, i0.x + dx, i0.y + dy, bpar)) { bw += w; continue; }
 		float a = (mode != 0u && t == 0u) ? 0.0 : 1.0;
 		uint idx = (mode == 0xc00u) ? (pix + (flags & 0xffu)) : (pix + t);
 		acc += palette(idx) * (w * a);
 		aw += w * a;
 	}
+	// (where the solid texels do not have half the weight but they and the board together do: the board)
+	if (aw < 0.5 && bw > 0.0 && aw + bw >= 0.5) { o_color = bcol; return; }
 	if (aw < 0.5) discard;
 	o_color = vec4(acc / aw, 1.0);
 }
@@ -339,31 +427,69 @@ layout(location = 0) out vec4 o_color;
 
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
-// FXAA (Lottes' console variant) on the scaled output; pc.x selects the strength: 1 light, 2 normal, 3 strong
+// The picture at a point of the window. Where the rendered picture is finer than the window (internal resolution above
+// the window's: supersampling), one read would pick one or four of the pixels that fall into a window pixel and drop the
+// rest - edges crawl and fine textures flicker as before. All of them are averaged: n x n reads over the window pixel's
+// area, n up to 4.
+vec3 page(vec2 uv)
+{
+	vec2 lo = min(u_par.pb.xy, u_par.pb.zw), hi = max(u_par.pb.xy, u_par.pb.zw);
+	vec2 fw = vec2(abs(dFdx(v_uv.x)) + abs(dFdy(v_uv.x)), abs(dFdx(v_uv.y)) + abs(dFdy(v_uv.y)));
+	vec2 per = fw * vec2(textureSize(u_page, 0));   // rendered pixels per window pixel
+	int n = int(clamp(ceil(max(per.x, per.y) * 0.5 - 0.05), 1.0, 4.0));
+	if (n <= 1) return texture(u_page, uv).rgb;
+	vec3 acc = vec3(0.0);
+	for (int j = 0; j < n; j++)
+		for (int i = 0; i < n; i++)
+			acc += texture(u_page, clamp(uv + ((vec2(float(i), float(j)) + 0.5) / float(n) - 0.5) * fw, lo, hi)).rgb;
+	return acc / float(n * n);
+}
+
+// pc = (unused, look, the look's strength 0..1, unused)
+//   (pc.x was the anti-aliasing: FXAA on the scaled output. Taken out on 27 November 2026 - a filter on the finished
+//   picture cannot tell a polygon's edge from the contrast inside a texture and softened both; the edges are smoothed
+//   by the supersampling, which leaves the textures as they are.)
+//   (look 1, "modern" - a glow around what is bright and fuller colours - was taken out on 27 November 2026: the glow
+//   stood around the games' white lettering like a ghost of it. The number is not used again.)
+//   look 2 "picture tube": the arcade monitor - scanlines between the picture's rows, a colour mask, darker corners
 void main()
 {
-	vec3 rgbM = texture(u_page, v_uv).rgb;
-	if (u_par.pc.x < 0.5) { o_color = vec4(rgbM, 1.0); return; }
+	vec3 rgbM = page(v_uv);
+	vec3 col = rgbM;
 	vec2 px = vec2(abs(dFdx(v_uv.x)) + abs(dFdy(v_uv.x)), abs(dFdx(v_uv.y)) + abs(dFdy(v_uv.y)));
-	float lvl = u_par.pc.x;
-	float thr = lvl < 1.5 ? 0.125 : (lvl < 2.5 ? 0.0625 : 0.03125);
-	float span = lvl < 1.5 ? 4.0 : (lvl < 2.5 ? 8.0 : 12.0);
-	vec3 rgbNW = texture(u_page, v_uv + vec2(-1.0, -1.0) * px).rgb;
-	vec3 rgbNE = texture(u_page, v_uv + vec2(1.0, -1.0) * px).rgb;
-	vec3 rgbSW = texture(u_page, v_uv + vec2(-1.0, 1.0) * px).rgb;
-	vec3 rgbSE = texture(u_page, v_uv + vec2(1.0, 1.0) * px).rgb;
-	float lM = luma(rgbM), lNW = luma(rgbNW), lNE = luma(rgbNE), lSW = luma(rgbSW), lSE = luma(rgbSE);
-	float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
-	float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-	if (lMax - lMin < max(0.0312, lMax * thr)) { o_color = vec4(rgbM, 1.0); return; }
-	vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
-	float dirReduce = max((lNW + lNE + lSW + lSE) * 0.25 * 0.125, 1.0 / 128.0);
-	float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-	dir = clamp(dir * rcpDirMin, vec2(-span), vec2(span)) * px;
-	vec3 rgbA = 0.5 * (texture(u_page, v_uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(u_page, v_uv + dir * (2.0 / 3.0 - 0.5)).rgb);
-	vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(u_page, v_uv + dir * -0.5).rgb + texture(u_page, v_uv + dir * 0.5).rgb);
-	float lB = luma(rgbB);
-	o_color = vec4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0);
+	float look = u_par.pc.y, k = clamp(u_par.pc.z, 0.0, 1.0);
+	if (look > 1.5 && k > 0.0)
+	{
+		// one arcade pixel in texture coordinates (the page is 512 rows high)
+		vec2 ts = vec2(textureSize(u_page, 0));
+		vec2 ap = vec2(ts.y / (512.0 * ts.x), 1.0 / 512.0);
+		vec2 lo = min(u_par.pb.xy, u_par.pb.zw), hi = max(u_par.pb.xy, u_par.pb.zw);
+		// the glow: what is bright around the point, on two rings of 2.5 and 6 arcade pixels
+		vec3 glow = vec3(0.0);
+		for (int i = 0; i < 6; i++)
+		{
+			float a = float(i) * 1.0471976;
+			vec3 c1 = texture(u_page, clamp(v_uv + vec2(cos(a), sin(a)) * 2.5 * ap, lo, hi)).rgb;
+			vec3 c2 = texture(u_page, clamp(v_uv + vec2(cos(a + 0.5235988), sin(a + 0.5235988)) * 6.0 * ap, lo, hi)).rgb;
+			glow += c1 * smoothstep(0.62, 1.0, luma(c1)) * 0.6 + c2 * smoothstep(0.62, 1.0, luma(c2)) * 0.4;
+		}
+		glow /= 6.0;
+		{
+			col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(glow * 0.4 * k, 0.0, 1.0));
+			// scanlines: dark between the rows, only where the window has pixels to show them with
+			float rows = px.y * 512.0;   // arcade rows per window pixel
+			float line = 0.5 - 0.5 * cos(6.2831853 * v_uv.y * 512.0);
+			col *= 1.0 - 0.55 * k * (1.0 - line) * clamp((0.62 - rows) / 0.15, 0.0, 1.0);
+			// the mask: red, green and blue stripes, one window pixel each
+			int m = int(mod(gl_FragCoord.x, 3.0));
+			vec3 mask = vec3(m == 0 ? 1.0 : 0.78, m == 1 ? 1.0 : 0.78, m == 2 ? 1.0 : 0.78);
+			col *= mix(vec3(1.0), mask, 0.7 * k);
+			col *= 1.0 + 0.32 * k;
+			vec2 c = (v_uv - lo) / max(hi - lo, vec2(1e-6)) * 2.0 - 1.0;
+			col *= 1.0 - 0.22 * k * dot(c, c) * 0.5;
+		}
+	}
+	o_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 )GLSL";
 

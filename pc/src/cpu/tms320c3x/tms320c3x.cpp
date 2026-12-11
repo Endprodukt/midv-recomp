@@ -319,16 +319,21 @@ CRUISN_FORCEINLINE bool tms320c3x_device::jit_valid(JitBlock *b)
 int tms320c3x_device::run(int cycles)
 {
 	m_icount = cycles;
+	if (recomp_stopped) { m_icount = 0; return cycles; }
 	if (m_jit_flush && m_jit_mem) jit_flush();
 	if (m_jit_ahead_due)
 	{
 		m_jit_ahead_due = false;
+		if (jit_static) recomp_verify();
 		if (jit_enabled && jit_translate_ahead)
 		{
 			const auto t0 = std::chrono::steady_clock::now();
 			jit_precompile();
 			jit_ahead_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 		}
+		// (the recompiler: the code is found now as well as at the end of its run - the program as it was loaded, before
+		// the game writes its data over the parts of the image it does not run from)
+		if (recomp_collect && m_jit_mem) recomp_follow();
 	}
 	check_irqs();
 
@@ -362,9 +367,11 @@ int tms320c3x_device::run(int cycles)
 
 		if (hook_filter[m_pc & kHookMask])
 		{
-			bool hit = false;
-			for (uint32_t h : hook_pc) hit |= m_pc == h;
-			if (hit && on_hook && on_hook()) continue;
+			int hit = -1;
+			for (int h = 0; h < kHooks && hit < 0; h++) if (m_pc == hook_pc[h]) hit = h;
+			// (a hand-written routine at this address, or the machine's hook)
+			if (hit >= 0 && native_kind[hit]) { if (native_run(native_kind[hit])) continue; }
+			else if (hit >= 0 && on_hook && on_hook()) continue;
 		}
 
 		m_jit_why = m_pc > 0xffffff ? 0 : 4;
@@ -420,6 +427,7 @@ int tms320c3x_device::run(int cycles)
 					if (m_pc < kJitSpan) m_jit_entry[m_pc] = m_jit_mem;
 					continue;
 				}
+				if (b->interp) { m_jit_why = 1; goto interpret; }   // (the static program: no block for this address)
 				// from now on a block that ends here goes straight on to this one (not to a hooked address: the run loop
 				// calls the hook; not while the instructions are counted)
 				if (!b->published && jit_link && !jit_stats && !b->compare && m_pc < kJitSpan && slot == &m_jit_ipage[0][m_pc >> PAGE_SHIFT][m_pc & (PAGE_WORDS - 1)])
@@ -447,13 +455,14 @@ int tms320c3x_device::run(int cycles)
 					const uint32_t ni = t ? t[m_pc & (PAGE_WORDS - 1)] : 0;
 					if (ni == 0 || ni == kJitNone) break;
 					b = &m_jit_blocks[ni];
-					if (m_icount < b->count || !jit_valid(b)) break;
+					if (m_icount < b->count || b->interp || !jit_valid(b)) break;
 				}
 				continue;
 			}
 		}
 	interpret:
 #endif
+		if (jit_strict) { recomp_stopped = true; recomp_stop_pc = m_pc; m_icount = 0; break; }
 		if (jit_stats && jit_enabled) { jit_interp[m_jit_why]++; }
 		execute_one();
 	}
@@ -499,3 +508,7 @@ const uint32_t *tms320c3x_device::jit_conditions() { return condition_table; }
 
 void tms320c3x_device::jit_ash(uint32_t dreg, uint32_t src, uint32_t count) { ASH(dreg, src, count); }
 void tms320c3x_device::jit_lsh(uint32_t dreg, uint32_t src, uint32_t count) { LSH(dreg, src, count); }
+
+#ifndef C3X_RC_COPY
+#include "c3x_native.ipp"
+#endif

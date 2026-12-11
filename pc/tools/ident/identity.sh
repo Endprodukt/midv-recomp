@@ -18,15 +18,19 @@ cd "$bin" || exit 2
 # RECOMP_DLL=<module>: the translated run with a recompiled module (tools/recomp), which then has to be used by both
 # processors, and the main CPU may enter no block the translator made. %v in it stands for the version: the modules of
 # the build are RECOMP_DLL=<absolute path>/build/modules/%v.dll. (EXE=<name>: another headless tool than cruisn_headless.)
+# With a module the run is the static program, as in the game programs: nothing is translated, what the module lacks is
+# interpreted - and fails the case (STATIC=0: with the translator).
+# The reference run also uses the program's own routines (NATIVE=0), the other one the hand-written ones
+# (c3x_native.ipp): a case passes only if they do the same.
 exe=${EXE:-cruisn_headless}
 U=$roms/crusnusa.zip; W=$roms/crusnwld.zip; O=$roms/offroadc.zip
 fail=0
-filter() { grep -v "^JIT\|^CPUTIME\|^WALL\|^interpreted\|^DCS\|^blocks entered\|^run loop\|^native schedule\|^  of them in the program RAM" "$1"; }
+filter() { grep -v "^JIT\|^CPUTIME\|^WALL\|^interpreted\|^DCS\|^blocks entered\|^run loop\|^native schedule\|^hand-written\|^module checked\|^  of them in the program RAM" "$1"; }
 run() { # rom version label env...
   local rom=$1 ver=$2 label=$3; shift 3
   rm -f id_a.bin id_b.bin   # (a run that fails leaves nothing to compare)
-  env -u RECOMP_DLL DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" JIT=0 DCSJIT=0 RAMDUMP=id_a.bin ./cruisn_headless.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_a.txt 2>&1
-  env DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" ${RECOMP_DLL:+RECOMP_DLL=${RECOMP_DLL//%v/$ver}} JIT=1 DCSJIT=1 CPUTIME=1 JITSTAT=1 RAMDUMP=id_b.bin ./$exe.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_b.txt 2>&1
+  env -u RECOMP_DLL DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" JIT=0 DCSJIT=0 NATIVE=0 RAMDUMP=id_a.bin ./cruisn_headless.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_a.txt 2>&1
+  env DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" ${RECOMP_DLL:+RECOMP_DLL=${RECOMP_DLL//%v/$ver} STATIC=${STATIC:-2}} JIT=1 DCSJIT=1 CPUTIME=1 JITSTAT=1 RAMDUMP=id_b.bin ./$exe.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_b.txt 2>&1
   local ok=OK
   [ -s id_a.bin ] && [ -s id_b.bin ] || ok="A-RUN-FAILED"
   [ "$ok" = OK ] && { cmp -s id_a.bin id_b.bin || ok="RAM-DIFFERS"; }
@@ -38,6 +42,10 @@ run() { # rom version label env...
   [ "$exe$RECOMP_DLL" = cruisn_headless ] || grep -q "^DCS blocks from the recompiled program: [1-9]" id_b.txt || ok="$ok DCS-NOT-RECOMPILED"
   # ...and none of the main CPU's blocks that ran was made by the translator while the game ran
   [ "$exe$RECOMP_DLL" = cruisn_headless ] || grep -q "^JIT blocks entered that the translator made at run time: 0 of" id_b.txt || ok="$ok TRANSLATED-AT-RUN-TIME($(grep -o 'run time: [0-9]*' id_b.txt))"
+  [ "$exe$RECOMP_DLL" = cruisn_headless ] || grep -q "^DCS blocks from the recompiled program: .*made by the translator 0$" id_b.txt || ok="$ok SOUND-TRANSLATED-AT-RUN-TIME($(grep -o 'made by the translator [0-9]*' id_b.txt | grep -o '[0-9]*$'))"
+  # ...and the module has a block for every word of the code found in the program that is in memory
+  grep -q "^STOPPED" id_b.txt && ok="$ok STOPPED-FOR-WANT-OF-CODE"
+  [ "$exe$RECOMP_DLL" = cruisn_headless ] || [ "${STATIC:-2}" = 0 ] || grep -q "words of code, 0 without a block of the module" id_b.txt || ok="$ok MODULE-INCOMPLETE"
   [ "$ok" = OK ] || fail=1
   echo "$label: $ok  $(grep 'audio checksum' id_b.txt)"
 }
@@ -56,6 +64,10 @@ else
   run "$W" world-2.4 "world, hawaii" WORLDTRACK=10
   run "$W" world-2.4 "world, england, draw distance 400 %, steady cadence" WORLDTRACK=1 DD=400 STEADY=1
   run "$W" world-2.4 "world, hawaii, the native schedule" WORLDTRACK=10 STEADY=3
+  [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, draw distance 400 %, 21:9" DD=400 WM=192
+  [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, the native schedule" STEADY=3
+  [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, a drive on track 2, full models, the native schedule" STEADY=3 NOLOD=1 POKE=1BECF=2,1BED0=2 POKEFROM=1400
+  [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, a drive without the rubber band" RB=0 STEADY=3 POKE=1BED0=2 POKEFROM=1400
 fi
 rm -f id_a.bin id_b.bin id_a.txt id_b.txt id_diff.txt
 exit $fail
