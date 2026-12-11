@@ -11,6 +11,13 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 > **Work in progress.** All three games are playable from coin to credits, but expect rough edges.
 > You need your own ROM sets - none are included.
 
+| | |
+| --- | --- |
+| ![Cruis'n USA](pc/docs/images/cruisn-usa.jpg) | ![Cruis'n World](pc/docs/images/cruisn-world.jpg) |
+| ![Off Road Challenge](pc/docs/images/off-road-challenge.jpg) | ![The launcher](pc/docs/images/launcher.png) |
+
+*Cruis'n USA, Cruis'n World and Off Road Challenge in the "Modern" preset at 16:9, and the launcher.*
+
 ## Games
 
 | Game | Version | State |
@@ -53,6 +60,36 @@ Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 **Not finished**
 - Linked play (cabinet to cabinet) is work in progress; the online part is switched off in this version
 - More than the games' own ~29 pictures a second: see below
+
+## How accurate is it?
+
+Measured, not estimated - the tests are in the repository ([`pc/tools/mamecmp`](pc/tools/mamecmp),
+[`pc/tools/ident`](pc/tools/ident)).
+
+**The picture against MAME.** MAME 0.289 runs a game, every access of its program to the video hardware is recorded,
+and the recording is fed to this project's video hardware. With the software renderer (the "Original" preset):
+
+| Game | Frames compared | Frames that differ from MAME |
+| --- | --- | --- |
+| Cruis'n USA 4.5 - boot, attract mode, a race on each of the 14 tracks | 36,800 | **0** |
+| Cruis'n World 2.4 and 2.5 - boot, attract mode, a race | 25,200 | **0** |
+| Off Road Challenge 1.63 - boot, attract mode, a race on each of the 6 tracks | 20,800 | 1 |
+
+That one frame is two lines of boot text in another colour for a single frame (a palette written in mid-frame).
+OpenGL and Vulkan at the arcade's own resolution differ from that reference in **0.05 to 0.1 % of the pixels** of a
+race picture: single texels of large near polygons, small differences of colour; nothing missing or displaced.
+
+**The recompiled code against the interpreters.** A test tool runs each game twice - once on MAME's CPU
+interpreters, once on the recompiled code - and compares the machine's memory and the sound output:
+**bit for bit the same** in all 13 test cases (5,000 frames each, all three games, several settings).
+
+**Nothing but recompiled code.** In 130 test runs across the four program versions, no block was entered that the
+recompiled module lacks and no instruction was interpreted; a game program has no interpreter to fall back on.
+
+**Limits of these tests:** the enhancements (widescreen, draw distance, soft shadows ...) have no counterpart in
+MAME and are not part of the comparison; races were compared for their first 80 seconds; "the same as MAME" is not
+"the same as the cabinet" where MAME itself differs from the hardware. Details:
+[pc/docs/GRAPHICS.md](pc/docs/GRAPHICS.md) ("Against MAME"), [pc/docs/RECOMPILATION.md](pc/docs/RECOMPILATION.md).
 
 ## For developers: the 60 Hz problem
 

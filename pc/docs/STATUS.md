@@ -49,7 +49,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 - Cruis'n World's other tracks against MAME in a race (the track must be chosen by the wheel in `record.lua`; a poke
   loads the wrong textures).
 - The 0.05 to 0.1 % of OpenGL / Vulkan at 1x, if the graphics renderers are to be exact too.
-- This state is not committed: see below.
+- Committed and pushed to `origin/main` on 11 December 2026 (`17ff4f2` and what follows it).
 
 ## How four other projects get more pictures a second (read on GitHub, 11 December 2026)
 
@@ -80,7 +80,7 @@ What it means here:
 ## To continue
 
 - The newest sources are in the worktree `F:\cruisin-usa-pc\.claude\worktrees\disable-60hz-issues-f3f288`
-  (branch `claude/disable-60hz-issues-f3f288`): commit `ed3870f` plus everything since 26 November 2026, uncommitted.
+  (branch `claude/disable-60hz-issues-f3f288`): the same commit as `origin/main` since 11 December 2026, with its build tree.
   It was copied on 11 December 2026 from the worktree `reverent-hamilton-5d3b48`, which is one day's work behind now.
   The main folder is on an October branch. A fresh worktree starts from an old commit: copy from the newest one.
 - Build: `cmake -S pc -B pc/build -DCRUISN_ROMS=D:/Mame/roms -DCRUISN_MODULES="4.5;world-2.4;world-2.5;offroad-1.63"`
