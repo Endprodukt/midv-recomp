@@ -137,7 +137,7 @@ cmake -S pc -B pc/build -DCRUISN_ROMS=<folder with the ROM zips>
 cmake --build pc/build --config Release
 ```
 
-The Windows program lives in [`pc/`](pc); everything else in this repository is Cruis'n USA's original 1994 source
+The Windows program lives in [`pc/`](pc). [`original-source/`](original-source) is Cruis'n USA's original 1994 source
 code, unchanged - the reference for every patch. More: [how the recompilation works](pc/docs/RECOMPILATION.md),
 [state and open work](pc/docs/STATUS.md).
 
@@ -160,7 +160,7 @@ include your graphics card, the renderer and your `cruisn.ini`.
 
 - The code in `pc/` is under the **BSD 3-Clause** licence, like the MAME code it builds on: see [LICENSE](LICENSE).
 - Third-party libraries keep their own licences: [pc/docs/release/LICENSES.txt](pc/docs/release/LICENSES.txt).
-- The games are **not** covered by any of this. The source code in this repository is (c) 1994 TV Games, Inc.; ROMs,
+- The games are **not** covered by any of this. The source code in `original-source/` is (c) 1994 TV Games, Inc.; ROMs,
   names and artwork belong to their owners, and no ROM is distributed here.
 
 This is a fan project, not affiliated with or endorsed by Midway, Nintendo or their successors.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Map the game's original source (TMS320C3x assembly, the repository's root) onto a program ROM.
+"""Map the game's original source (TMS320C3x assembly, the repository's original-source folder) onto a program ROM.
 
 Reads the modules in the order of the linker command file (CUSA.CMD), expands macros and conditional assembly, lays
 out the code sections (.text from 40h, THECODE from C10000h) one word per instruction, and walks the ROM's

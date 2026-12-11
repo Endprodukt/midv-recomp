@@ -1211,7 +1211,7 @@ was changed after it; what was found:
   fade a shadow out, and the entry above is wrong in two points: it is not "about six pictures" but runs of 30 to 50
   game pictures (0146FF: machine frames 2893-2991, 3219-3297, 3435-3505 ... of the autoplay race, the opponents one
   after another at the same place), and "the game sends none" is the result of its hidden-surface test, not a
-  decision about the shadow. What the source says (repository root, version 4.4):
+  decision about the shadow. What the source says (`original-source/`, version 4.4):
   - A shadow is a part of the car's model: the first entry of the model's table of moving parts with `DYNAFLAG` -1
     (`WAVE.ASM`, `COPCARTAB`, `HOTRODTAB`, `TESTORTAB`, `JEEPTAB`, `VETTTAB`, `GTRUCKTABP`, `MISSILE_TAB`,
     `PSBUSTAB`: four points at the height of the wheels' underside). Only those eight tables have one - the cars one

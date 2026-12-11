@@ -101,7 +101,7 @@ revision is refused with a message that names it (`MidVUnit::load_roms`, CRCs in
 
 ## The original source as the map for a native recompilation (26 November 2026)
 
-The repository's root is the game's own source: 65 linked modules of TMS320C3x assembly, `VERSION  4.4`, stamped
+The folder `original-source/` (until 11 December 2026 the repository's root) is the game's own source: 65 linked modules of TMS320C3x assembly, `VERSION  4.4`, stamped
 15 March 1995 - the date of the 4.4 ROM. `tools/srcmap/srcmap.py <source dir> <romdis output> [symbols]` expands its
 macros and conditional assembly and finds every module in a program ROM by its sequence of operations. Result for
 4.4 and 4.5 alike:

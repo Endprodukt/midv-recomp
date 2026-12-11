@@ -618,7 +618,7 @@ void MidVUnit::catch_up()
 // The interrupt therefore always falls into a wait, never into the frame's work.
 // A program that does not reach a wait (boot, the tests, anything outside the main loop) gets a vblank's instructions
 // per vblank like the machine; while the main loop runs, up to eight times that.
-// A label of the game's original source (the repository's root) as an address in the program: known for ROM 4.4 and 4.5,
+// A label of the game's original source (the repository's original-source folder) as an address in the program: known for ROM 4.4 and 4.5,
 // whose code is that source's (docs/RECOMPILATION.md). 0: not this version, or no such label.
 namespace {
 struct UsaLabel { const char *name; uint32_t addr; int code; };

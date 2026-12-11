@@ -1,4 +1,4 @@
-// Labels of the game's original source (repository root, version 4.4) with their addresses in the program of
+// Labels of the game's original source (original-source/, version 4.4) with their addresses in the program of
 // ROM 4.4 / 4.5. Generated: tools/srcmap/srcmap.py, then tools/srcmap/mklabels.py. Sorted by name.
 { "ABLP", 0x00E73, 1 },
 { "ABORTWEAVE", 0x0980F, 1 },

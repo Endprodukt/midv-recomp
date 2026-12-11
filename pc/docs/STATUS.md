@@ -79,6 +79,9 @@ What it means here:
 
 ## To continue
 
+- The game's original 1994 source was moved from the repository's root to `original-source/` on 11 December 2026
+  (the user: the file list on GitHub was too long). Older texts that say "the repository's root" mean that folder.
+
 - The newest sources are in the worktree `F:\cruisin-usa-pc\.claude\worktrees\disable-60hz-issues-f3f288`
   (branch `claude/disable-60hz-issues-f3f288`): the same commit as `origin/main` since 11 December 2026, with its build tree.
   It was copied on 11 December 2026 from the worktree `reverent-hamilton-5d3b48`, which is one day's work behind now.
