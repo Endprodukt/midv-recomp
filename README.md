@@ -1,3 +1,5 @@
+<p align="center"><img src="pc/assets/launcher-logo.png" alt="MidV Recomp - V-Unit Recompiler" width="460"></p>
+
 # MidV Recomp
 
 **Cruis'n USA, Cruis'n World and Off Road Challenge** - Midway's V-Unit arcade racers of 1994, 1996 and 1997 - as
