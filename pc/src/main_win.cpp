@@ -31,6 +31,7 @@
 #include "machine/cmos.h"
 #include "machine/nvram_manager.h"
 #include "machine/telemetry.h"
+#include "machine/offroad_pilot.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
 #include "platform/splash.h"
@@ -1274,8 +1275,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (autopilot)
 				{
 					static float prev = 0, dfilt = 0;
+					static OffroadPilot orp;   // (Off Road Challenge: steered along the opponents' trail, machine/offroad_pilot.h)
 					Telemetry t;
-					if (m.read_telemetry(t))
+					if (offroad)
+					{
+						if (!orp.step(m, m.inputs.wheel, m.inputs.accel, m.inputs.brake) && af > 2600 && (af / 6) % 30 == 0) m.inputs.in0 &= ~in0bit::START;
+					}
+					else if (m.read_telemetry(t))
 					{
 						if (!world && m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);   // _countdown: the time limit does not end the test
 						const float d = t.dist_to_center;
@@ -1284,7 +1290,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 						m.inputs.accel = uint8_t(std::fabs(d) > 700.0f ? 120 : 255);
 					}
 					else if (af > 2600 && (af / 6) % 30 == 0) m.inputs.in0 &= ~in0bit::START;
-					if (offroad && af > 2600) m.inputs.accel = 255;   // (no line to follow in this game's telemetry: straight on)
 				}
 				// --swerve n (testing): from that frame on the wheel is thrown hard to one side and back, 50 frames each, three
 				// times - the car slides and turns fast, which the pictures in between have to stand (the user's spin)

@@ -206,10 +206,17 @@ through a pointer into the emptied table (`tms320c3x.cpp`, fixed: the slot is lo
 - **Hand-written routines**: three of the game's process system (`c3x_native.ipp`: a new process, and the two that put
   the running process to sleep), found by hash, every call checked against the program's code in `coverage.sh`. The
   game has no matrix routines like the Cruis'n games' (much of it is compiled C).
-- **Tracks and trucks for tests**: the chosen track is RAM 0x1BECF (0 to 5: six tracks), the transmission 0x1BED0 (2:
-  automatic), the truck 0x1BED2..4 (0 to 7; 7 is a "Midway" monster truck). The game program: `--track n`, and
-  `--autopilot` chooses the automatic transmission and holds the pedal down (no steering: the telemetry has no line to
-  follow). `coverage.sh` drives all six tracks and three trucks; `identity.sh` has a drive on track 2.
+- **Tracks and trucks for tests**: the chosen track is RAM 0x1BECF (0 to 5: Mojave, El Paso, Vegas, Pikes Peak,
+  Ol' South, Baja - the names the game shows in "Prepare to race"), the transmission 0x1BED0 (2: automatic), the truck
+  0x1BED2..4 (0 to 7; 7 is a "Midway" monster truck). The game program: `--track n`, and `--autopilot` chooses the
+  automatic transmission and steers; the headless tool: `TRACK=n AUTOPILOT=1` (`AP_LOG=n` a line every n frames).
+  `coverage.sh` drives all six tracks and three trucks; `identity.sh` has a drive on track 2.
+- **The autopilot** (12 December 2026, `machine/offroad_pilot.h`): the telemetry has no line to follow, so the way is
+  taken from the opponents, whom the game drives along the track. The trucks' records (0xBC words from 1C0E1, the
+  player first, count at 1C881) hold the position at +1C (x) and +1E (z) and the heading at +26 (2^32 a turn; the
+  direction of travel is (sin, cos) of it). A truck that passes the end of the trail lengthens it; the player's truck
+  is steered at a point of the trail 1,500 units plus 25 frames of its speed ahead, and lifts off where the trail ends
+  sooner. A truck that stands for two seconds backs up for one. It drives every track to the finish (below).
 - **Widescreen on every track**: 21:9 at 400 % draw distance, one picture of each of the six tracks ten seconds into
   a drive (sky, ground and HUD reach the edges; the truck leaves the track in them, as nobody steers).
 - **Icon and loading picture**: the user's pictures (27 November 2026): `assets/offroad-splash.png` as it came,
@@ -281,9 +288,9 @@ through a pointer into the emptied table (`tms320c3x.cpp`, fixed: the slot is lo
 2. **Force feedback, what is still missing**: a slip force of our own (the speed sideways is known now, +3B, and
    not used for one), which of wall, truck and object a hit was, gear and engine speed; the ground kinds 7, 10 and 11
    are named from the game's tables, not seen. Not felt on a wheel by me.
-3. **Not played by hand**: nothing of this page. The test drives have nobody steering; no whole race, no finish, no
-   entry of initials was seen. The widescreen was not looked at in tunnels and water, at the end-of-race screens or at
-   32:9; the selection rooms stay 4:3.
+3. **Not played by hand**: nothing of this page. Whole races to the finish, the results, the entry of initials and the
+   speed shop were seen with the autopilot (12 December 2026, below), at 4:3 and the original's settings. The widescreen
+   was not looked at in tunnels and water, at the end-of-race screens or at 32:9; the selection rooms stay 4:3.
 4. **Draw distance**: up to 600 % (650 % with the fade). All six tracks were driven for 14,000 frames at 650 %
    without a reset or a crash; the farthest polygon reaches 77,000 to 193,000 by track. On track 1 a pale blue flat
    surface ends in a straight edge in the left part of the picture ten seconds into the drive (seen at 21:9 with 400 %
@@ -292,7 +299,9 @@ through a pointer into the emptied table (`tms320c3x.cpp`, fixed: the slot is lo
    drawn as on the board; the other six places that send polygons were not looked at.
 6. **Other revisions than 1.63**: boot only; no mode word, so no widescreen and no HUD placement there (the game
    programs offer 1.63 only).
-7. **Autopilot that follows the track**: the telemetry has no distance from the track's middle.
+7. **Autopilot that follows the track**: done on 12 December 2026 (it follows the opponents' trail). It drives slowly
+   (5th to 8th of 8) and reached the last checkpoint of Baja and the finish of Ol' South with one or two seconds
+   left: with another truck or more weight it may run out of time.
 8. Link play (as for the other games).
 9. **Drawing order at a crest**: the game paints a truck after the piece of ground it stands on, so for two to four
    pictures two to five rows of its wheels show over the crest it has just driven behind (the original's settings
@@ -342,7 +351,8 @@ cabinet's timing):
    lie wholly in front of all of it - two trucks side by side overlap in depth. A real answer is the trucks'
    depth against each other by the pixel, which is not done.
 3. **The autopilot** (`--autopilot`) does not hold the road in Off Road Challenge: every scan of this game covers
-   the first 30 to 40 seconds of a track and no more.
+   the first 30 to 40 seconds of a track and no more. **Done on 12 December 2026**: it drives every track to the
+   finish now; the wooden bar of point 1 has not been looked for with it yet.
 
 ## 30 November 2026
 
@@ -358,3 +368,30 @@ those frames.
 - **Pictures in between:** the game draws them itself now (the drawing routine at 1BDB run a second time with the
   matrices part of the way; an object is known by its record in AR6). GRAPHICS.md, the same section; what is open
   is listed there.
+
+## 12 December 2026: every track driven to the finish
+
+The user: "Teste alle Strecken von Off Road Challenge einmal komplett durch." With the new autopilot (above), one race
+on each of the six tracks from the start to the results, three ways: the headless tool with the translator, the
+headless tool with the recompiled module as the game programs run it (`RECOMP_DLL=… STATIC=2 JIT=1 STEADY=3`), and
+the game program itself (`--ini <test ini> --autoplay --autopilot --track n --shot … --shot-frames 2700 --shot-step
+300 --shot-seq 30`: OpenGL, 1x, 4:3, the original's settings, real time). A picture every five seconds of each race.
+
+| Track | Race time, place (module, headless) | Game program |
+| --- | --- | --- |
+| 0 Mojave | 2'03"86, 5th | 2'00"73, 7th, initials asked ("New hot driver") |
+| 1 El Paso | 1'55"53, 6th | 1'52"00, initials asked |
+| 2 Vegas | 2'14"83, 6th | 6th, 106 mph |
+| 3 Pikes Peak | 1'47"48, 7th | finished, speed shop next |
+| 4 Ol' South | 2'18"16, 7th | 8th, 98 mph |
+| 5 Baja | 2'07"66, 5th | 5th, 103 mph |
+
+- All 18 races reached the finish and the "Race again" screen; the game then went on through initials, speed shop and
+  track choice to the next race. No stop, 0 blocks missing in the module, the game program at 57.93 frames a second.
+- No truck stood still in a race (speed below 5 only after the finish line). The autopilot's truck rolled over on
+  Pikes Peak and drove along the rail beside the water on Vegas; it got going again each time.
+- Seen in the 151 pictures of the module's runs: no missing ground, no stray polygon, no dropped scenery. Near the
+  camera the foliage of Ol' South and Baja is large coarse texels - the game's own textures, not compared with MAME.
+- Close: Baja's last checkpoint was reached with 1 second left, Ol' South's finish with 2.
+- Not done: the widescreen, a longer draw distance and the user's settings were not driven to the finish; nothing
+  was compared with MAME; the gate of "Reported on 29 November" point 1 was not looked for.

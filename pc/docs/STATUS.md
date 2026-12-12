@@ -26,6 +26,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
   Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
   greyed out until the user has tried it.
+- **Off Road Challenge, every track to the finish** (12 December 2026, OFFROAD_STATUS.md): the autopilot steers now
+  (`machine/offroad_pilot.h`: it follows the trail of the opponents' trucks). One race on each of the six tracks
+  reached the finish and the next race in the headless tool with the translator, with the module, and in the game
+  program: 18 of 18, no stop. Open: driven at 4:3 and the original's settings only; Baja and Ol' South with 1 to 2
+  seconds left on the clock.
 - **Loading picture**: the game that is loaded decides it (`Splash::show`, `OFFROAD_BACKGROUND` in every program);
   Off Road Challenge started from the launcher's program showed Cruis'n USA's. `assets/offroad-splash.png` is the
   picture the user sent. The resource is in all four programs; the loading window itself was not captured.

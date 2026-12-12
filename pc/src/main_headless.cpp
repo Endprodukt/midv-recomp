@@ -18,6 +18,7 @@
 #include "profiler.h"
 #include "machine/midvunit.h"
 #include "machine/telemetry.h"
+#include "machine/offroad_pilot.h"
 #include "input/ffb_modern.h"
 #include "../third_party/miniz/miniz.h"
 
@@ -362,7 +363,14 @@ int main(int argc, char **argv)
 			if (af > 1300) m.inputs.accel = 255;
 		}
 		// TRACK=n: start race n (CHOSEN_RACE is forced until the car is rolling)
-		if (const char *tr = getenv("TRACK"))
+		// (Off Road Challenge 1.63: the track is RAM 0x1BECF, the transmission 0x1BED0 - 2 automatic, which the autopilot
+		// needs; written until the race is on, as the game program's --track and --autopilot do)
+		if (m.is_offroad() && m.ram_peek(0x1C0DC) != 3 && f > 40)
+		{
+			if (const char *tr = getenv("TRACK")) m.ram_poke(0x1BECF, uint32_t(atoi(tr)));
+			if (getenv("AUTOPILOT")) m.ram_poke(0x1BED0, 2);
+		}
+		if (const char *tr = getenv("TRACK"); tr && !m.is_offroad())
 		{
 			static bool rolling = false;
 			Telemetry t;
@@ -377,8 +385,19 @@ int main(int argc, char **argv)
 		if (const char *ap = getenv("AUTOPILOT"))
 		{
 			static float prev = 0, dfilt = 0; static int pilot_frames = 0;
+			static OffroadPilot orp;   // (Off Road Challenge: steered along the opponents' trail, machine/offroad_pilot.h)
 			Telemetry t;
-			if (m.read_telemetry(t))
+			if (m.is_offroad())
+			{
+				if (orp.step(m, m.inputs.wheel, m.inputs.accel, m.inputs.brake, atoi(ap)))
+				{
+					if (getenv("AP_LOG") && ++pilot_frames % atoi(getenv("AP_LOG")) == 0)
+						fprintf(stderr, "AP f%d x=%.0f z=%.0f spd=%.1f trail=%zu nearest=%zu ahead=%.0f err=%.2f wheel=%d accel=%d brake=%d%c", f, orp.px, orp.pz, orp.speed,
+						        orp.trail.size(), orp.nearest, orp.ahead, orp.err, m.inputs.wheel, m.inputs.accel, m.inputs.brake, 10);
+				}
+				else if (f > 2600 && (f / 6) % 30 == 0) m.inputs.in0 &= ~in0bit::START;
+			}
+			else if (m.read_telemetry(t))
 			{
 				const float d = t.dist_to_center - (getenv("AP_OFFSET") ? float(atof(getenv("AP_OFFSET"))) : 0.0f);   // lane offset
 				if (d != prev) { dfilt = dfilt * 0.6f + (d - prev) * 0.4f; prev = d; }
