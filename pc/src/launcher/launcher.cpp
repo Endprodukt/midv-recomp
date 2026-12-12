@@ -1435,6 +1435,7 @@ void page_about(Launcher &)
 	                         "github.com/historicalsource/cruisin-usa. It was the reference for every fix, the widescreen and draw "
 	                         "distance changes and the force feedback; this repository is a fork of it.");
 	line("Launcher artwork", "Original Cruis'n USA logo and cabinet artwork (signed Youssi), (C) Midway / Nintendo.");
+	line("Game logos", "Cruis'n World and Off Road Challenge logos, (C) Midway.");
 
 	head("Made possible by");
 	line("MAME - mamedev.org", "The V-Unit driver (midvunit), the TMS3203x and ADSP-21xx CPU cores and the DCS audio emulation by Aaron Giles "
@@ -1454,7 +1455,13 @@ void page_about(Launcher &)
 	ImGui::TextDisabled("The full licence texts are in LICENSES.txt next to the program.");
 }
 
-// the launcher's pictures are resources of the program (assets/cruisn.rc)
+// the launcher's pictures are resources of the program (assets/cruisn_launcher.rc)
+// A game's own logo (12 December 2026: Cruis'n World's and Off Road Challenge's beside Cruis'n USA's, from the user)
+const char *game_logo(int game)
+{
+	return game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
+}
+
 GLuint load_picture(const char *name, int &w, int &h)
 {
 	HRSRC res = FindResourceA(nullptr, name, MAKEINTRESOURCEA(10));   // RT_RCDATA
@@ -1709,8 +1716,8 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 		delete m_impl; m_impl = nullptr;
 		return false;
 	}
-	if (game_of_version(settings.version) == kGameUsa)
-		m_impl->logo = load_picture(g_app_kind == 1 ? "USA_LOGO" : "LOGO", m_impl->logo_w, m_impl->logo_h);
+	// (the menu over the game: the logo of the game that runs)
+	m_impl->logo = load_picture(game_logo(game_of_version(settings.version)), m_impl->logo_w, m_impl->logo_h);
 	m_impl->L.in_game = true;
 	m_impl->L.page = P_VIDEO;
 	return true;
@@ -1892,7 +1899,10 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
-	const GLuint logo = (in_game && game_of_version(settings.version) != kGameUsa) ? 0 : load_picture(g_app_kind == 1 ? "USA_LOGO" : "LOGO", logo_w, logo_h);
+	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)
+	const char *logo_name = in_game ? game_logo(game_of_version(settings.version)) :
+	                        g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
+	const GLuint logo = load_picture(logo_name, logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);
 	if (!in_game && !backdrop) backdrop = load_picture("BACKGROUND", bg_w, bg_h);

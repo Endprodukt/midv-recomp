@@ -4,8 +4,10 @@
 3 ICON "world.ico"
 4 ICON "offroad.ico"
 LOGO RCDATA "launcher-logo.png"
-// (Cruis'n USA's own logo, in its menus when Cruis'n USA.exe started the program)
+// (each game's own logo: in the menu over that game, and on Home when its starter started the program)
 USA_LOGO RCDATA "logo.png"
+WORLD_LOGO RCDATA "world-logo.png"
+OFFROAD_LOGO RCDATA "offroad-logo.png"
 BACKGROUND RCDATA "background.png"
 WORLD_BACKGROUND RCDATA "world-splash.png"
 OFFROAD_BACKGROUND RCDATA "offroad-splash.png"

@@ -26,6 +26,12 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
   Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
   greyed out until the user has tried it.
+- **Each game has its logo** (12 December 2026; the user sent the pictures): `world-logo.png` (scaled to 600 px) and
+  `offroad-logo.png` beside `logo.png`, resources WORLD_LOGO / OFFROAD_LOGO / USA_LOGO (`game_logo`, launcher.cpp). The
+  menu over a game shows that game's logo (before: only Cruis'n USA had one, World and Off Road showed none); Home
+  shows the game's logo when its starter started the program, the V-Unit logo otherwise. Checked: the pause window of
+  all three games (`--pause-at --pause-shot`). Not captured: Home and the menu drawn into the game's own window
+  (OpenGL; same function), no capture exists for those.
 - **One program, three starters** (12 December 2026; the user asked for a smaller package): `MidV Recomp Launcher.exe`
   holds the launcher, the games and every picture once. `Cruis'n USA.exe`, `Cruis'n World.exe` and `Off Road
   Challenge.exe` are starters of about 160 KB (`src/platform/game_starter.cpp`) that start it with `--app usa|world|offroad`

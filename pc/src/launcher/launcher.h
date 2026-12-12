@@ -12,7 +12,7 @@
 enum class LauncherResult { Play, Quit };
 
 // Which program is running: 0 the launcher's, 1 Cruis'n USA's, 2 Cruis'n World's, 3 Off Road Challenge's (--app, given by
-// the game's starter, src/platform/game_starter.cpp). Its window icon and Cruis'n USA's logo follow it.
+// the game's starter, src/platform/game_starter.cpp). Its window icon and the logo on Home follow it.
 extern int g_app_kind;
 
 // "Open" dialog for crusnusa.zip; false when cancelled
