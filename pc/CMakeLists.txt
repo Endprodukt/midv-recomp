@@ -74,7 +74,7 @@ set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge"
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
 # main checkout, also when the build runs in a worktree). It holds what is handed out - the four programs, the recompiled
-# modules and the two documents - and nothing else: whatever an earlier build or a test left there is removed
+# modules, the two documents and recomplauncher.json - and nothing else: whatever an earlier build or a test left there is removed
 # (bundle.cmake), except what a player's own use of it writes (cruisn.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
 execute_process(COMMAND git rev-parse --path-format=absolute --git-common-dir WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -108,6 +108,8 @@ if(NOT C3X_PROFILE)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${dir}/"
+        # (RecompLauncher's description of the package, at its top beside the programs: ../recomplauncher.json)
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/../recomplauncher.json" "${dir}/"
         VERBATIM)
     endforeach()
   endforeach()
