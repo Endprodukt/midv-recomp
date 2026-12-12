@@ -16,7 +16,8 @@ What you need
     each start.
 
 Start
-  Run MidV Recomp Launcher.exe to choose USA or World. Cruis'n USA.exe and Cruis'n World.exe start their respective game directly.
+  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe and Off Road Challenge.exe start
+  their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in cruisn.ini. Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.

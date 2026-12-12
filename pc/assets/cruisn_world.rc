@@ -1,6 +1,1 @@
 1 ICON "world.ico"
-LOGO RCDATA "launcher-logo.png"
-BACKGROUND RCDATA "background.png"
-WORLD_BACKGROUND RCDATA "world-splash.png"
-OFFROAD_BACKGROUND RCDATA "offroad-splash.png"
-LAUNCHER_BACKGROUND RCDATA "launcher-background.png"

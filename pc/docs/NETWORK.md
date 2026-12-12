@@ -70,7 +70,8 @@ many of them were the master's frame signal, the longest pause between two arriv
 because the other side did not take them, and the link's state; the line at the link's start carries the settings that
 change a game's pace (steady_cadence, display_sync, vsync) and its draw distance and rubber band.
 
-Windows' firewall asks once for each program that listens - the launcher and each of the three games, separately; in
+Windows' firewall asks once for the program that listens - MidV Recomp Launcher.exe, also when a game was started by
+its own starter (since 12 December 2026; before, the launcher and each of the three games were asked separately); in
 fullscreen the question can lie behind the game. A host whose game was not allowed is reached by nobody.
 
 Test switch: environment `VUNITCOMM_LAG=<milliseconds>` hands every arriving packet to the game that much later (a

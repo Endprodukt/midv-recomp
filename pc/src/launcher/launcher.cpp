@@ -36,6 +36,8 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
+int g_app_kind = 0;
+
 namespace {
 
 enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_NETWORK, P_ABOUT, P_COUNT };
@@ -1708,7 +1710,7 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 		return false;
 	}
 	if (game_of_version(settings.version) == kGameUsa)
-		m_impl->logo = load_picture("LOGO", m_impl->logo_w, m_impl->logo_h);
+		m_impl->logo = load_picture(g_app_kind == 1 ? "USA_LOGO" : "LOGO", m_impl->logo_w, m_impl->logo_h);
 	m_impl->L.in_game = true;
 	m_impl->L.page = P_VIDEO;
 	return true;
@@ -1841,7 +1843,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	wc.lpfnWndProc = launcher_proc;
 	wc.hInstance = hi;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
+	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1 + g_app_kind));   // (assets/cruisn_launcher.rc)
+	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnLauncher";
 	wc.hbrBackground = nullptr;
 	RegisterClassA(&wc);
@@ -1889,7 +1892,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
-	const GLuint logo = (in_game && game_of_version(settings.version) != kGameUsa) ? 0 : load_picture("LOGO", logo_w, logo_h);
+	const GLuint logo = (in_game && game_of_version(settings.version) != kGameUsa) ? 0 : load_picture(g_app_kind == 1 ? "USA_LOGO" : "LOGO", logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);
 	if (!in_game && !backdrop) backdrop = load_picture("BACKGROUND", bg_w, bg_h);

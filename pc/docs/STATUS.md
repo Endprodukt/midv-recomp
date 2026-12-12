@@ -26,6 +26,16 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
   Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
   greyed out until the user has tried it.
+- **One program, three starters** (12 December 2026; the user asked for a smaller package): `MidV Recomp Launcher.exe`
+  holds the launcher, the games and every picture once. `Cruis'n USA.exe`, `Cruis'n World.exe` and `Off Road
+  Challenge.exe` are starters of about 160 KB (`src/platform/game_starter.cpp`) that start it with `--app usa|world|offroad`
+  in front of their own arguments, wait for it, return its exit code, and end it when they are ended (one job). `--app`
+  sets what CRUISN_APP_KIND set at build time before (`g_app_kind`): the game, a bare `--play`, the window's icon,
+  Cruis'n USA's logo, the desktop shortcut (to the starter). Before, each of the four programs was 15 MB, 11.7 MB of it
+  pictures, Off Road Challenge's twice. Checked: the three starters with `--play` and `--shot` show their game, the
+  window has the game's icon, the game ends with its starter, the launcher alone opens Home. Side effects: the
+  firewall asks once (one program listens); in the taskbar a game shows as MidV Recomp Launcher's window group, and
+  pinning that pins the launcher, not the game (not handled).
 - **RecompLauncher** (12 December 2026; the user asked for it, following elripalda/RecompLauncher `docs/ADD-SUPPORT.md`):
   `recomplauncher.json` at the top of the repository, copied beside the programs by every build (CMakeLists.txt, kept
   by `bundle.cmake`). Three games in one package (`games`), each with its MAME zip as its input, started as
@@ -46,7 +56,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   seconds left on the clock.
 - **Loading picture**: the game that is loaded decides it (`Splash::show`, `OFFROAD_BACKGROUND` in every program);
   Off Road Challenge started from the launcher's program showed Cruis'n USA's. `assets/offroad-splash.png` is the
-  picture the user sent. The resource is in all four programs; the loading window itself was not captured.
+  picture the user sent. The resource is in all four programs (since 12 December 2026 in the one program); the loading window itself was not captured.
 - **The picture against MAME**: the software renderer is MAME's to the pixel in about 82,800 frames of all three
   games (one frame of boot text differs by a palette's timing); OpenGL and Vulkan at 1x differ in 0.05 to 0.1 % of
   the pixels after a shader fault was corrected (every polygon a row and a column short). GRAPHICS.md, "Against

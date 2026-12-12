@@ -5,7 +5,7 @@ Background: [WORLD_BOOT.md](WORLD_BOOT.md), [WORLD_DISTANCE.md](WORLD_DISTANCE.m
 
 ## State (4 October 2026)
 
-Where the program is: every build puts the package (the four programs, the modules, the documents) into `RELEASE/` in
+Where the program is: every build puts the package (the program and the three starters, the modules, the documents) into `RELEASE/` in
 the repository's main folder, fresh - see the comment in `pc/CMakeLists.txt`. `pc/build/bin/Release/` keeps the
 development tools and test output. Both folders are ignored by git.
 

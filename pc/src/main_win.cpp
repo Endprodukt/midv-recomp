@@ -228,6 +228,13 @@ bool create_desktop_shortcut(const char *name)
 {
 	char exe[MAX_PATH], desk[MAX_PATH];
 	GetModuleFileNameA(nullptr, exe, MAX_PATH);
+	// a game's starter (--app) beside the program: the shortcut is to that, the program with that game's name and icon
+	if (g_app_kind != 0)
+	{
+		std::string starter = exe;
+		starter = starter.substr(0, starter.find_last_of("\\/") + 1) + name + ".exe";
+		if (GetFileAttributesA(starter.c_str()) != INVALID_FILE_ATTRIBUTES && starter.size() < MAX_PATH) std::strcpy(exe, starter.c_str());
+	}
 	if (FAILED(SHGetFolderPathA(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, 0, desk))) return false;
 	std::string dir = exe;
 	dir = dir.substr(0, dir.find_last_of("\\/"));
@@ -267,9 +274,6 @@ std::string exe_dir()
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 {
-#ifndef CRUISN_APP_KIND
-#define CRUISN_APP_KIND 0
-#endif
 	// real pixels on every monitor, before any window exists: otherwise Windows reports a scaled display smaller than it is (a 4K TV
 	// at 200 % as 1920 x 1080) and stretches the picture. Per monitor, because a TV often has another scaling than the desktop.
 	using SetDpiCtx = BOOL(WINAPI *)(HANDLE);
@@ -285,14 +289,21 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	std::string ini = dir + "cruisn.ini";
 	if (std::string v = arg_value(a, "--ini"); !v.empty()) ini = v;
 
+	// Which program this is: the launcher's, or - with --app usa | world | offroad, which Cruis'n USA.exe, Cruis'n World.exe
+	// and Off Road Challenge.exe put in front of their command line (src/platform/game_starter.cpp) - that game's.
+	// (Until 12 December 2026 each was a whole program of its own, built with CRUISN_APP_KIND.)
+	const std::string app = arg_value(a, "--app");
+	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : 0;
+	const int app_kind = g_app_kind;
+
 	Settings S;
 	S.load(ini);
-	if (CRUISN_APP_KIND == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
-	if (CRUISN_APP_KIND == 2) { S.version = S.version_world; S.rom = S.rom_world; }
-	if (CRUISN_APP_KIND == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
+	if (app_kind == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
+	if (app_kind == 2) { S.version = S.version_world; S.rom = S.rom_world; }
+	if (app_kind == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
 	// --play usa | world | offroad (the launcher's program; RecompLauncher starts the three games this way): that game
 	// straight away, in the revision the configuration names, without Home. The game programs take a bare --play.
-	const std::string play_game = CRUISN_APP_KIND == 0 ? arg_value(a, "--play") : std::string();
+	const std::string play_game = app_kind == 0 ? arg_value(a, "--play") : std::string();
 	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad";
 	if (play_game == "usa") { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (play_game == "world") { S.version = S.version_world; S.rom = S.rom_world; }
@@ -352,8 +363,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	const bool world_requested = game_of_version(S.version) != kGameUsa;   // (not Cruis'n USA: its ROM set is not looked for)
 
 	// ---- the launcher executable always opens Home; game executables use the startup toggle or Shift
-	bool want_launcher = CRUISN_APP_KIND == 0 || S.show_launcher;
-	if ((CRUISN_APP_KIND != 0 || play_named) && (a.find("--play") != std::string::npos || !shot.empty() || autoplay)) want_launcher = false;
+	bool want_launcher = app_kind == 0 || S.show_launcher;
+	if ((app_kind != 0 || play_named) && (a.find("--play") != std::string::npos || !shot.empty() || autoplay)) want_launcher = false;
 	if (a.find("--launcher") != std::string::npos || (GetAsyncKeyState(VK_SHIFT) & 0x8000)) want_launcher = true;
 
 	const bool scripted = !shot.empty() || autoplay || a.find("--save-ini") != std::string::npos || a.find("--list-devices") != std::string::npos;
@@ -400,7 +411,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const char *recomplauncher = std::getenv("RECOMPLAUNCHER");
 		if (first_start && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
-			const char *shortcut_name = CRUISN_APP_KIND == 3 ? "Off Road Challenge" : CRUISN_APP_KIND == 2 ? "Cruis'n World" : CRUISN_APP_KIND == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
+			const char *shortcut_name = app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
+			// (a game's shortcut starts its starter, which has the game's name and icon)
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
 			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
 			    !create_desktop_shortcut(shortcut_name))
@@ -649,7 +661,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	wc.lpfnWndProc = wnd_proc;
 	wc.hInstance = hi;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
+	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1 + g_app_kind));   // (assets/cruisn_launcher.rc: the game a starter asked for)
+	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
 	const char *game_title = offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";

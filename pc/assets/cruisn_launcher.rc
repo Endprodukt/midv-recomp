@@ -1,5 +1,11 @@
 1 ICON "launcher.ico"
+// (the three games' icons: the window of the game a starter (src/platform/game_starter.cpp) asked for, --app)
+2 ICON "usa.ico"
+3 ICON "world.ico"
+4 ICON "offroad.ico"
 LOGO RCDATA "launcher-logo.png"
+// (Cruis'n USA's own logo, in its menus when Cruis'n USA.exe started the program)
+USA_LOGO RCDATA "logo.png"
 BACKGROUND RCDATA "background.png"
 WORLD_BACKGROUND RCDATA "world-splash.png"
 OFFROAD_BACKGROUND RCDATA "offroad-splash.png"

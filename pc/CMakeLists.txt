@@ -58,22 +58,27 @@ set(CRUISN_GUI_SOURCES
 # from the ROMs - and puts them beside the programs. A program without its module translates the code when the ROMs are
 # loaded.
 include(tools/recomp/recompile.cmake)
-foreach(game IN ITEMS launcher usa world offroad)
-  add_executable(cruisn_${game} WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_${game}.rc)
-  target_include_directories(cruisn_${game} PRIVATE assets)
-  target_link_libraries(cruisn_${game} PRIVATE machine volk imgui)
+# ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe
+# and Off Road Challenge.exe are small starters with the game's name and icon: each starts it with --app <game>
+# (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
+add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
+target_include_directories(cruisn_launcher PRIVATE assets)
+target_link_libraries(cruisn_launcher PRIVATE machine volk imgui)
+foreach(game IN ITEMS usa world offroad)
+  add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
+  target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
+  # (no symbols for the starter: a few lines)
+  if(MSVC)
+    target_link_options(cruisn_${game} PRIVATE /DEBUG:NONE)
+  endif()
 endforeach()
-target_compile_definitions(cruisn_launcher PRIVATE CRUISN_APP_KIND=0)
-target_compile_definitions(cruisn_usa PRIVATE CRUISN_APP_KIND=1)
-target_compile_definitions(cruisn_world PRIVATE CRUISN_APP_KIND=2)
-target_compile_definitions(cruisn_offroad PRIVATE CRUISN_APP_KIND=3)
 set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launcher")
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
-# main checkout, also when the build runs in a worktree). It holds what is handed out - the four programs, the recompiled
+# main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the three starters, the recompiled
 # modules, the two documents and recomplauncher.json - and nothing else: whatever an earlier build or a test left there is removed
 # (bundle.cmake), except what a player's own use of it writes (cruisn.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
