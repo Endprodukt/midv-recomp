@@ -1,0 +1,159 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "MidV Recomp",
+  "repo": "Endprodukt/midv-recomp",
+  "inputs": [
+    {
+      "id": "usa",
+      "label": "Your Cruis'n USA ROM set (crusnusa.zip, MAME)",
+      "help": "The MAME set with the 4.5 revision. It stays where it is: the game reads it from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "world",
+      "label": "Your Cruis'n World ROM set (crusnwld.zip, MAME)",
+      "help": "The MAME set with the 2.4 or 2.5 revision. It stays where it is: the game reads it from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "offroad",
+      "label": "Your Off Road Challenge ROM set (offroadc.zip, MAME)",
+      "help": "The MAME set with the 1.63 revision. It stays where it is: the game reads it from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    }
+  ],
+  "start": {
+    "program": ["MidV Recomp Launcher.exe"]
+  },
+  "games": [
+    {
+      "id": "usa",
+      "name": "Cruis'n USA",
+      "args": ["--play", "usa", "--rom", "{input:usa}"],
+      "inputs": ["usa"],
+      "saves": ["{install}/nvram/cruisn_usa_*.nv"]
+    },
+    {
+      "id": "world",
+      "name": "Cruis'n World",
+      "args": ["--play", "world", "--rom", "{input:world}"],
+      "inputs": ["world"],
+      "saves": ["{install}/nvram/cruisn_world_*.nv"]
+    },
+    {
+      "id": "offroad",
+      "name": "Off Road Challenge",
+      "args": ["--play", "offroad", "--rom", "{input:offroad}"],
+      "inputs": ["offroad"],
+      "saves": ["{install}/nvram/offroad_*.nv"]
+    }
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/cruisn.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "help": "Vulkan or OpenGL draw on the graphics card; Software is the arcade's picture to the pixel, at 1x only.",
+      "group": "Video",
+      "choices": [
+        { "label": "OpenGL", "set": { "video/renderer": "opengl" } },
+        { "label": "Vulkan", "set": { "video/renderer": "vulkan" } },
+        { "label": "Software", "set": { "video/renderer": "cpu" } }
+      ],
+      "defaults": { "video/renderer": "opengl" }
+    },
+    {
+      "id": "window",
+      "label": "Window Mode",
+      "group": "Video",
+      "choices": [
+        { "label": "Window", "set": { "video/window_mode": "window" } },
+        { "label": "Borderless", "set": { "video/window_mode": "borderless" } },
+        { "label": "Fullscreen", "set": { "video/window_mode": "fullscreen" } }
+      ],
+      "defaults": { "video/window_mode": "window" }
+    },
+    {
+      "id": "scale",
+      "label": "Resolution",
+      "help": "How many times the arcade's 512 x 400 the games draw at. 1x is the cabinet's own.",
+      "group": "Video",
+      "choices": [
+        { "label": "1x (512 x 400)", "set": { "video/internal_scale": "1" } },
+        { "label": "2x", "set": { "video/internal_scale": "2" } },
+        { "label": "3x", "set": { "video/internal_scale": "3" } },
+        { "label": "4x", "set": { "video/internal_scale": "4" } },
+        { "label": "6x", "set": { "video/internal_scale": "6" } },
+        { "label": "8x", "set": { "video/internal_scale": "8" } }
+      ],
+      "defaults": { "video/internal_scale": "1" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect Ratio",
+      "help": "4:3 is the cabinet's screen; 16:9 and 21:9 show more of the road at the sides.",
+      "group": "Video",
+      "choices": [
+        { "label": "4:3", "set": { "video/aspect": "4:3" } },
+        { "label": "16:9", "set": { "video/aspect": "16:9" } },
+        { "label": "21:9", "set": { "video/aspect": "21:9" } },
+        { "label": "Stretch", "set": { "video/aspect": "stretch" } }
+      ],
+      "defaults": { "video/aspect": "4:3" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Video",
+      "choices": [
+        { "label": "On", "set": { "video/vsync": "true" } },
+        { "label": "Off", "set": { "video/vsync": "false" } }
+      ],
+      "defaults": { "video/vsync": "true" }
+    },
+    {
+      "id": "distance",
+      "label": "Draw Distance",
+      "help": "How far ahead the scenery is drawn. 100 % is the arcade's.",
+      "group": "Video",
+      "choices": [
+        { "label": "100 %", "set": { "video/draw_distance": "100" } },
+        { "label": "200 %", "set": { "video/draw_distance": "200" } },
+        { "label": "400 %", "set": { "video/draw_distance": "400" } },
+        { "label": "600 %", "set": { "video/draw_distance": "600" } }
+      ],
+      "defaults": { "video/draw_distance": "100" }
+    },
+    {
+      "id": "shadows",
+      "label": "Shadows",
+      "help": "Original: the arcade's dithered shadows. Modern: soft, blended ones.",
+      "group": "Video",
+      "choices": [
+        { "label": "Modern", "set": { "video/shadows": "modern" } },
+        { "label": "Original", "set": { "video/shadows": "original" } },
+        { "label": "Off", "set": { "video/shadows": "off" } }
+      ],
+      "defaults": { "video/shadows": "modern" }
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{install}" }],
+    "screenshots": [{ "path": "{install}/screenshots" }],
+    "textures": [{ "path": "{install}/textures" }]
+  },
+  "actions": [
+    { "id": "screenshots", "label": "Open Screenshots Folder", "open": "screenshots" },
+    { "id": "textures", "label": "Open Texture Packs Folder", "open": "textures" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "opengl": "4.5" } }
+  }
+}
