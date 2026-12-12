@@ -52,9 +52,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   catalog yet, so it links to recomplauncher.com). Checked: the schema (0 errors), the three games started that way
   from a copy of the package with a ROM path with spaces, the launcher alone still opens Home. Not checked: the
   RecompLauncher program itself (not installed here), the first start without a configuration (it would run with
-  force feedback on), the shortcut question's absence. **For the next release:** name the zip
-  `MidV-Recomp-<version>-Windows-x64.zip` (the launcher picks a file by "Windows" and "x64"), and keep
-  `recomplauncher.json` at its top beside the programs.
+  force feedback on), the shortcut question's absence. Released in v0.4.0 (12 December 2026) as `MidV-Recomp-0.4-Windows-x64.zip`, 61 MB, with
+  `recomplauncher.json` at its top beside the programs; keep that name pattern for later releases.
 - **Off Road Challenge, every track to the finish** (12 December 2026, OFFROAD_STATUS.md): the autopilot steers now
   (`machine/offroad_pilot.h`: it follows the trail of the opponents' trucks). One race on each of the six tracks
   reached the finish and the next race in the headless tool with the translator, with the module, and in the game
