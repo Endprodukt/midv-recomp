@@ -2,6 +2,8 @@
 
 # MidV Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Cruis'n USA, Cruis'n World and Off Road Challenge** - Midway's V-Unit arcade racers of 1994, 1996 and 1997 - as
 standalone Windows programs, statically recompiled from the original ROMs.
 
@@ -35,6 +37,11 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
+
+**With [RecompLauncher](https://recomplauncher.com):** the package carries a `recomplauncher.json`. The launcher shows
+the three games as three tiles, asks for each game's ROM set (the zip stays where it is) and starts it with
+`MidV Recomp Launcher.exe --play usa|world|offroad --rom <zip>`, straight into the game. Video settings are on each
+game's page; saves stay in `nvram` beside the programs.
 
 ## Main features
 

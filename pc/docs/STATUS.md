@@ -26,6 +26,19 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
   Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
   greyed out until the user has tried it.
+- **RecompLauncher** (12 December 2026; the user asked for it, following elripalda/RecompLauncher `docs/ADD-SUPPORT.md`):
+  `recomplauncher.json` at the top of the repository, copied beside the programs by every build (CMakeLists.txt, kept
+  by `bundle.cmake`). Three games in one package (`games`), each with its MAME zip as its input, started as
+  `MidV Recomp Launcher.exe --play usa|world|offroad --rom <zip>` (new: the launcher's program takes `--play <game>`
+  and goes straight into that game; the game programs' bare `--play` is unchanged). Saves: `nvram/*.nv` per game;
+  settings: seven `[video]` keys of `cruisn.ini`. Under RecompLauncher (`RECOMPLAUNCHER=1`) the first start does not
+  ask about a desktop shortcut. No self-update exists to turn off. Badge in the README (the project is not in the
+  catalog yet, so it links to recomplauncher.com). Checked: the schema (0 errors), the three games started that way
+  from a copy of the package with a ROM path with spaces, the launcher alone still opens Home. Not checked: the
+  RecompLauncher program itself (not installed here), the first start without a configuration (it would run with
+  force feedback on), the shortcut question's absence. **For the next release:** name the zip
+  `MidV-Recomp-<version>-Windows-x64.zip` (the launcher picks a file by "Windows" and "x64"), and keep
+  `recomplauncher.json` at its top beside the programs.
 - **Off Road Challenge, every track to the finish** (12 December 2026, OFFROAD_STATUS.md): the autopilot steers now
   (`machine/offroad_pilot.h`: it follows the trail of the opponents' trucks). One race on each of the six tracks
   reached the finish and the next race in the headless tool with the translator, with the module, and in the game
