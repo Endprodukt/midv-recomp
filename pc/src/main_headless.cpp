@@ -206,6 +206,7 @@ int main(int argc, char **argv)
 		{
 			std::string err;
 			m.link.framesync = getenv("LINKSYNC") != nullptr;
+			m.link.room_cabinets = link_cabinets;   // (the host's room: as many guests as the cabinets given)
 			if (!m.link.start(host, addr, port, err)) { fprintf(stderr, "link: %s%c", err.c_str(), 10); return 2; }
 			if (host)
 			{
@@ -512,7 +513,7 @@ int main(int argc, char **argv)
 		{   // like the app: one emulated frame per 17.27 ms; report frames whose emulation took long
 			static auto next = std::chrono::steady_clock::now();
 			std::this_thread::sleep_until(next);
-			next += std::chrono::microseconds(17270);
+			next += std::chrono::microseconds(atof(getenv("PACE")) > 2 ? int(atof(getenv("PACE")) * 1000) : 17270);   // (PACE=<ms>: another frame time, e.g. a slower PC in a linked test)
 			const auto t0 = std::chrono::steady_clock::now();
 			m.run_frame();
 			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -656,7 +657,7 @@ int main(int argc, char **argv)
 			if (sscanf(pw, "%d,%d,%d", &x, &y, &fr) == 3) { const bool on = f >= fr && f < fr + 8; m.dbg_px = on ? x : -1; m.dbg_py = on ? y : -1; }
 		}
 		if (const char *ll = getenv("LINKLOG"); ll && atoi(ll) > 0 && f % atoi(ll) == 0)
-			fprintf(stderr, "LINK f%d linked=%d peers=%d cabinet=%d packets in %llu out %llu%c", f, int(m.link.linked()), m.link.peers(), m.link.link_id(), (unsigned long long)m.link.frames_in, (unsigned long long)m.link.frames_out, 10);
+			fprintf(stderr, "LINK f%d linked=%d peers=%d cabinet=%d packets in %llu out %llu waiting %d%c", f, int(m.link.linked()), m.link.peers(), m.link.link_id(), (unsigned long long)m.link.frames_in, (unsigned long long)m.link.frames_out, int(m.link.waiting()), 10);
 		if (const char *tl = getenv("TLOG"))
 		{   // TLOG=<every>[,<from>]: everything the force feedback reads, and what it makes of it (to compare the two games)
 			static FfbModern fx; static float osum = 0; static int on = 0;

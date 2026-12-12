@@ -52,6 +52,7 @@ public:
 	int assigned_cabinet() const { return m_assigned; }
 	int assigned_cabinets() const { return m_assigned_cabinets; }
 	uint64_t frames_in = 0, frames_out = 0;
+	size_t waiting() const { return m_pend[0].size() + m_pend[1].size() + m_pend[2].size() + m_pend[3].size(); }   // packets the game has not read yet
 	// (host) rooms on the local network are found by a broadcast to the room's port (UDP): whoever gets `lan_question`
 	// there answers `lan_reply` (net/room.h makes both; empty: no answer)
 	std::string lan_question, lan_reply;
@@ -120,7 +121,13 @@ private:
 	uint64_t m_stat_in = 0, m_stat_out = 0, m_stat_vsync = 0, m_stat_lost = 0;
 	// A test's stand-in for a connection over the internet (environment VUNITCOMM_LAG=<milliseconds>): what arrives is
 	// handed to the game that much later.
-	double m_lag = 0;
+	// the packets of each cabinet that the game has not read yet (recv_begin in vunit_comm.cpp)
+	static constexpr size_t kPendMost = 240;
+	std::deque<std::array<uint8_t, 0x300>> m_pend[4];
+	uint64_t m_stat_given = 0, m_stat_again = 0, m_stat_overrun = 0, m_stat_joined = 0;
+	static bool join_packets(const std::array<uint8_t, 0x300> &first, std::array<uint8_t, 0x300> &later, size_t most);
+	void recv_begin(uint8_t idx);
+	double m_lag = 0, m_burst = 0;
 	std::deque<std::pair<double, std::array<uint8_t, 0x300>>> m_lagq;
 	int m_assigned = 0, m_assigned_cabinets = 0;
 	bool send_to(Peer &p, const uint8_t *data, size_t n);

@@ -93,6 +93,16 @@ Ours:
   from the game's own accesses to the link, without a thread. A game reads only while it talks to the link (not while
   it loads a track), so packets to it wait in a queue, and beyond 64 the oldest are dropped: each is a cabinet's state
   at that moment.
+- **What a game reads** (`VunitComm::recv_begin`, 11 December 2026). On the cabinets the two games meet for every
+  exchange, so each packet is read once, by the main loop pass it was sent in, and the games count on it: Cruis'n USA
+  sends "I am at the line" and READY / SET / GO once each and waits 30 frames for the answer to "do we race
+  together" (`original-source/INTRO.ASM`, `COMMQ.ASM`), without a second try. MAME's device keeps the newest packet
+  per cabinet: of two that arrive between two reads the first is lost, and when none arrived the last is read again.
+  Here, for Cruis'n USA and Cruis'n World, everything that has arrived since the last read is read as one packet
+  (their packets are lists of messages, two lists in a row are a list: `join_packets`; up to 560 bytes of data for
+  Cruis'n USA, 354 for Cruis'n World - with more one of four games of Cruis'n World stopped), and a packet without
+  messages when nothing has arrived. Nothing is lost, nothing is read twice and nothing waits. Off Road Challenge's
+  packets are one cabinet's state of 40 bytes: the newest, as in MAME's device.
 - **The DIP switches** (`MidVUnit::link_dsw`): a linked game needs them set - Cruis'n USA bit 0 master / slave and bit 2
   linking, Cruis'n World the cabinet's number, linking and the number of cabinets, Off Road Challenge link and machine.
   The settings above set them when the game starts.
@@ -124,7 +134,50 @@ start-and-full-throttle test input, a picture of each after 3300 frames):
 In the test tool (`LINK=host:<port>:1:2` and `LINK=join:127.0.0.1:<port>:2:2`, `LINKLOG=<every>`) the same three pairs:
 cabinets 1 and 2, packets both ways.
 
+**The start of a linked race in Cruis'n USA under a bad connection** (11 December 2026; two test tools on this PC in
+real time, `PACE=1 REALCLOCK=1`, the arriving packets held back by `VUNITCOMM_LAG=<ms>` and handed on in bursts by
+`VUNITCOMM_BURST=<ms>`, one side slower by `PACE=19`; passed = both games reach the race and drive):
+
+| delay / bursts | as MAME's device (`VUNITCOMM_MAME=1`) | now |
+|---|---|---|
+| 30 ms | guest stays at the line | passed (twice) |
+| 60 ms / 50 ms | passed | passed (twice) |
+| 100 ms / 60 ms | both wait 20 seconds at the track choice | passed (twice) |
+| 120 ms / 100 ms | both wait 20 seconds | passed |
+| 20 ms / 120 ms | host stays at the line | passed |
+| 170 ms | passed | passed |
+| 60 ms, the guest or the host 10 % slower | not run | passed (each once) |
+| 150 ms | not run | passed |
+| 250 ms | host stays at the line | host stays at the line |
+| 80 ms / 150 ms | not run | host stays at the line |
+
+So above about 200 ms one way the game's own 30 frames are over before the answer is back: not solved. The packets
+that wait for a game were 0 to 2 in all runs that passed.
+
+**The game programs with the change, two of each on this PC** (11 December 2026, 60 ms and bursts of 50 ms, a picture
+of each after 3400 / 3250 frames): Cruis'n USA - the guest's picture has the host's car with "P1", both on the course
+map; Cruis'n World - "1/2" and "2/2"; Off Road Challenge - "1st/2" and "2nd/2", "P2" on the host's picture.
+
+**Four cabinets** (11 December 2026; Cruis'n USA links two). The delay is the host's / the guests' (a guest's packet
+to another guest goes through the host), then the bursts.
+
+- Cruis'n World, four test tools: without delay, with 100 / 200 ms and 80 ms, the same with one guest 10 % slower,
+  and with 200 / 400 ms and 150 ms - all four pictures show the rank as ".../4", no packets wait. The four games have
+  to start within about a second of each other: a game that started three seconds after the first raced alone (the
+  launcher's waiting room starts them together).
+- Off Road Challenge, four game programs: without delay the ranks are 1st to 4th of 4 with the "P" marks. With 50 /
+  100 ms and with 100 / 200 ms all four are in the race as ".../4"; the ranks on the four pictures do not agree, with
+  all four trucks standing at the same rocks (the test's steering does not get past them) - not followed up. With
+  200 / 400 ms and 150 ms the game's own "Initializing Offroad Network" takes about half a minute longer, then the
+  truck and track choice come as usual; MAME's way is the same there.
+- Tried and taken out again: Off Road Challenge reading every packet once and in order and waiting for the next -
+  18 to 47 packets per cabinet stayed waiting, the guests did not finish in time.
+
 ## Not done, plainly
+
+- **11 December 2026: the change above was not played by people**, and no linked race was driven to its end. It is
+  the likely reason for "no start over the internet" below (the picture at 30 ms is the same: at the line, no "Ready,
+  Set, Go"), not a proven one.
 
 - **Open, 27 November 2026: no start over the internet in Cruis'n USA.** The user and a friend, joined by invite code:
   both cars at the starting line, each saw the other's wheels turn, no "Ready, Set, Go" (three attempts; the host's

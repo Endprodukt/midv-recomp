@@ -7,7 +7,9 @@
 // SailorSat/mame midvunit_comm_0277 (commit e6afa873c0, 1 August 2025), unchanged but for what MAME provides there:
 //   midway_vunit_comm_device -> VunitComm; osd_printf_verbose / logerror -> vc_log (silent unless VUNITCOMM_LOG is set);
 //   m_maincpu->pc() / set_input_line() and m_dsw->read() -> the callbacks of vunit_comm.h;
-//   machine().side_effects_disabled() -> false; wait_recv_ready() is at the end of this file, with a time limit.
+//   machine().side_effects_disabled() -> false; wait_recv_ready() is at the end of this file, with a time limit;
+//   where a game begins to read a cabinet's packet, recv_begin() stands for the call of wait_recv_ready() (the line
+//   is kept as a comment), and comm_tick() puts a received packet in a line instead of the cabinet's buffer.
 // The file is made by a script from that source (tools are not kept: the source is the branch above).
 // What follows the mark "the transport" is this program's own: MAME's version is a ring of TCP connections set up by
 // options of MAME (each cabinet listens for one and connects to one, and passes on what is not its own).
@@ -470,8 +472,8 @@ void VunitComm::data_w_crusnusa(uint32_t data)
 			set_linkstate(0x105);
 			m_readcount = 0;
 			m_link_offset[1] = 1;
-			if (m_framesync && m_link_alive[1])
-				wait_recv_ready(1);
+			// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+				recv_begin(1);
 			break;
 
 		case 0x106:
@@ -507,8 +509,8 @@ void VunitComm::data_w_crusnusa(uint32_t data)
 				set_linkstate(0x203);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			break;
 
@@ -1297,8 +1299,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 				set_linkstate(0x120);
 				m_readcount = 0;
 				m_link_offset[1] = 1;
-				if (m_framesync && m_link_alive[1])
-					wait_recv_ready(1);
+				// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+					recv_begin(1);
 			}
 			break;
 
@@ -1323,8 +1325,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x130);
 					m_readcount = 0;
 					m_link_offset[2] = 1;
-					if (m_framesync && m_link_alive[2])
-						wait_recv_ready(2);
+					// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+						recv_begin(2);
 				}
 			}
 			break;
@@ -1350,8 +1352,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x140);
 					m_readcount = 0;
 					m_link_offset[3] = 1;
-					if (m_framesync && m_link_alive[3])
-						wait_recv_ready(3);
+					// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+						recv_begin(3);
 				}
 			}
 			break;
@@ -1408,8 +1410,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 				set_linkstate(0x210);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			break;
 
@@ -1455,8 +1457,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x230);
 					m_readcount = 0;
 					m_link_offset[2] = 1;
-					if (m_framesync && m_link_alive[2])
-						wait_recv_ready(2);
+					// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+						recv_begin(2);
 				}
 				else
 				{
@@ -1483,8 +1485,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x240);
 					m_readcount = 0;
 					m_link_offset[3] = 1;
-					if (m_framesync && m_link_alive[3])
-						wait_recv_ready(3);
+					// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+						recv_begin(3);
 				}
 				else
 				{
@@ -1544,8 +1546,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 				set_linkstate(0x310);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			break;
 
@@ -1567,8 +1569,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x320);
 					m_readcount = 0;
 					m_link_offset[1] = 1;
-					if (m_framesync && m_link_alive[1])
-						wait_recv_ready(1);
+					// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+						recv_begin(1);
 				}
 				else
 				{
@@ -1619,8 +1621,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x340);
 					m_readcount = 0;
 					m_link_offset[3] = 1;
-					if (m_framesync && m_link_alive[3])
-						wait_recv_ready(3);
+					// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+						recv_begin(3);
 				}
 				else
 				{
@@ -1680,8 +1682,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 				set_linkstate(0x410);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			break;
 
@@ -1703,8 +1705,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x420);
 					m_readcount = 0;
 					m_link_offset[1] = 1;
-					if (m_framesync && m_link_alive[1])
-						wait_recv_ready(1);
+					// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+						recv_begin(1);
 				}
 				else
 				{
@@ -1731,8 +1733,8 @@ void VunitComm::data_w_crusnwld(uint32_t data)
 					set_linkstate(0x430);
 					m_readcount = 0;
 					m_link_offset[2] = 1;
-					if (m_framesync && m_link_alive[2])
-						wait_recv_ready(2);
+					// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+						recv_begin(2);
 				}
 				else
 				{
@@ -1858,8 +1860,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x141);
 				m_readcount = 0;
 				m_link_offset[3] = 1;
-				if (m_framesync && m_link_alive[3])
-					wait_recv_ready(3);
+				// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+					recv_begin(3);
 			}
 			return 0x00ff0000;
 
@@ -1900,8 +1902,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x131);
 				m_readcount = 0;
 				m_link_offset[2] = 1;
-				if (m_framesync && m_link_alive[2])
-					wait_recv_ready(2);
+				// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+					recv_begin(2);
 			}
 			return 0x00ff0000;
 
@@ -1942,8 +1944,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x121);
 				m_readcount = 0;
 				m_link_offset[1] = 1;
-				if (m_framesync && m_link_alive[1])
-					wait_recv_ready(1);
+				// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+					recv_begin(1);
 			}
 			return 0x00ff0000;
 
@@ -2010,8 +2012,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x241);
 				m_readcount = 0;
 				m_link_offset[3] = 1;
-				if (m_framesync && m_link_alive[3])
-					wait_recv_ready(3);
+				// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+					recv_begin(3);
 			}
 			return 0x00ff0000;
 
@@ -2052,8 +2054,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x231);
 				m_readcount = 0;
 				m_link_offset[2] = 1;
-				if (m_framesync && m_link_alive[2])
-					wait_recv_ready(2);
+				// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+					recv_begin(2);
 			}
 			return 0x00ff0000;
 
@@ -2149,8 +2151,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x341);
 				m_readcount = 0;
 				m_link_offset[3] = 1;
-				if (m_framesync && m_link_alive[3])
-					wait_recv_ready(3);
+				// (MAME: "if (m_framesync && m_link_alive[3]) wait_recv_ready(3);")
+					recv_begin(3);
 			}
 			return 0x00ff0000;
 
@@ -2225,8 +2227,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x311);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			return 0x00ff0000;
 
@@ -2318,8 +2320,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x421);
 				m_readcount = 0;
 				m_link_offset[1] = 1;
-				if (m_framesync && m_link_alive[1])
-					wait_recv_ready(1);
+				// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+					recv_begin(1);
 			}
 			return 0x00ff0000;
 
@@ -2361,8 +2363,8 @@ uint32_t VunitComm::data_r_offroadc()
 				set_linkstate(0x411);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			return 0x00ff0000;
 
@@ -2578,8 +2580,8 @@ void VunitComm::data_w_offroadc(uint32_t data)
 				set_linkstate(0x211);
 				m_readcount = 0;
 				m_link_offset[0] = 1;
-				if (m_framesync && m_link_alive[0])
-					wait_recv_ready(0);
+				// (MAME: "if (m_framesync && m_link_alive[0]) wait_recv_ready(0);")
+					recv_begin(0);
 			}
 			break;
 
@@ -2664,8 +2666,8 @@ void VunitComm::data_w_offroadc(uint32_t data)
 				set_linkstate(0x321);
 				m_readcount = 0;
 				m_link_offset[1] = 1;
-				if (m_framesync && m_link_alive[1])
-					wait_recv_ready(1);
+				// (MAME: "if (m_framesync && m_link_alive[1]) wait_recv_ready(1);")
+					recv_begin(1);
 			}
 			break;
 
@@ -2750,8 +2752,8 @@ void VunitComm::data_w_offroadc(uint32_t data)
 				set_linkstate(0x431);
 				m_readcount = 0;
 				m_link_offset[2] = 1;
-				if (m_framesync && m_link_alive[2])
-					wait_recv_ready(2);
+				// (MAME: "if (m_framesync && m_link_alive[2]) wait_recv_ready(2);")
+					recv_begin(2);
 			}
 			break;
 
@@ -2854,6 +2856,88 @@ void VunitComm::send_vsync(uint8_t state)
 // every cabinet gets every other cabinet's packets once and never its own - what the ring does by forwarding.
 // Everything is polled from the game's own accesses to the link (comm_tick), without a thread.
 
+// A game begins to read cabinet idx's packet. On the cabinets the two games meet for every exchange (COMM.ASM: the
+// master waits for the slave's C0, the slave for C2): each packet is read once, by the main loop pass it was sent
+// in, and the games count on it - Cruis'n USA sends "I am at the line" (CB_BONUS_SYNC3) and READY / SET / GO once
+// each, and waits for the answer to "do we race together" for 30 frames (INTRO.ASM), without a second try.
+// MAME's device keeps the newest packet per cabinet: of two that arrive between two reads (the internet delivers in
+// bursts, the other PC may be faster) the first is lost; when none arrived the last is read again - a second
+// CB_START_GAME is answered with "no". The user and a friend, 27 November 2026: both cars at the line, no "Ready,
+// Set, Go"; here with 250 ms between two games on one PC the host stayed at the line (11 December 2026).
+// So for Cruis'n USA and Cruis'n World, whose packets are lists of messages: everything that has arrived since the
+// last read is read now, as one packet (join_packets) - nothing is lost and nothing waits, a packet that waits is a
+// thirtieth of a second by which the other car is behind and by which those 30 frames get shorter. When nothing has
+// arrived the game reads a packet without messages. With `framesync` it waits for one first (a quarter of a second
+// at most). Off Road Challenge's packets are one cabinet's state of 40 bytes: the newest, as in MAME's device.
+void VunitComm::recv_begin(uint8_t idx)
+{
+	if (m_framesync && m_link_alive[idx]) wait_recv_ready(idx);
+	else if (m_rx_state == 2 && m_tx_state == 2) comm_tick();
+	auto &q = m_pend[idx];
+	// (testing: VUNITCOMM_MAME=1 is MAME's device for all three games - the newest packet, the last one again)
+	static const bool as_mame = std::getenv("VUNITCOMM_MAME") != nullptr;
+	if (m_linktype == 3 || as_mame) while (q.size() > 1) { q.pop_front(); m_stat_overrun++; }
+	else while (q.size() > 1 && join_packets(q[0], q[1], m_linktype == 2 ? 354 : 560)) { q.pop_front(); m_stat_joined++; }
+	if (!q.empty())
+	{
+		std::memcpy(m_link_buffer[idx], q.front().data(), 0x300);
+		m_link_length[idx] = m_link_buffer[idx][0x2fe] << 8 | m_link_buffer[idx][0x2ff];
+		q.pop_front();
+		m_stat_given++;
+	}
+	else
+	{
+		m_stat_again++;
+		if (m_linktype != 3 && !as_mame && m_link_length[idx] > 7)
+		{
+			// (one data word of two CB_NULL, "do nothing", and its sum)
+			static const uint8_t nothing[8] = {0x00, 0x01, 0xff, 0xfe, 0x00, 0x00, 0x00, 0x00};
+			std::memcpy(m_link_buffer[idx] + 1, nothing, sizeof nothing);
+			m_link_length[idx] = 9;
+		}
+	}
+	m_link_ready[idx] = q.empty() ? 0 : 1;
+}
+
+// Two packets of Cruis'n USA or Cruis'n World as one: `later` gets the messages of `first` in front of its own.
+// A packet is (COMM.ASM): the number of data words and its complement, two bytes each; the data, a list of messages
+// filled up to a whole word with CB_NULL (00, COMMQ.ASM: "do nothing (padder)"), so two lists in a row are a list;
+// the sum of the data bytes in two bytes. (The framing was checked on 1145 packets of Cruis'n USA and 1338 of
+// Cruis'n World, 11 December 2026.) `most` is the data a game takes: Cruis'n USA's buffer is 600 bytes
+// (COMM_BUFFER_SIZE), so 560; Cruis'n World's is not known - 354 is the longest it sent itself, and with 528 the
+// game of one of four cabinets stopped (twice out of two runs, 100 to 200 ms between them). False, and nothing
+// changed, when one of the two is not such a packet or the two together are longer than that.
+bool VunitComm::join_packets(const std::array<uint8_t, 0x300> &first, std::array<uint8_t, 0x300> &later, size_t most)
+{
+	const uint8_t *data[2]; size_t size[2];
+	const std::array<uint8_t, 0x300> *both[2] = {&first, &later};
+	for (int i = 0; i < 2; i++)
+	{
+		const uint8_t *f = both[i]->data();
+		const size_t length = size_t(f[0x2fe]) << 8 | f[0x2ff];           // (the place after the packet's last byte)
+		if (length < 1 + 4 + 2 + 2 || length > 0x2fe) return false;
+		const size_t words = size_t(f[1]) << 8 | f[2];
+		if ((words ^ (size_t(f[3]) << 8 | f[4])) != 0xffff || words * 2 != length - 7) return false;
+		data[i] = f + 5; size[i] = words * 2;
+		unsigned sum = 0;
+		for (size_t j = 0; j < size[i]; j++) sum += data[i][j];
+		if ((sum & 0xffff) != (unsigned(f[5 + size[i]]) << 8 | f[6 + size[i]])) return false;
+	}
+	const size_t n = size[0] + size[1];
+	if (n > most) return false;
+	uint8_t out[0x300];
+	std::memcpy(out, data[0], size[0]);
+	std::memcpy(out + size[0], data[1], size[1]);
+	unsigned sum = 0;
+	for (size_t j = 0; j < n; j++) sum += out[j];
+	uint8_t *f = later.data();
+	f[1] = uint8_t(n / 2 >> 8); f[2] = uint8_t(n / 2); f[3] = uint8_t(~f[1]); f[4] = uint8_t(~f[2]);
+	std::memcpy(f + 5, out, n);
+	f[5 + n] = uint8_t(sum >> 8); f[6 + n] = uint8_t(sum);
+	f[0x2fe] = uint8_t((n + 7) >> 8); f[0x2ff] = uint8_t(n + 7);
+	return true;
+}
+
 void VunitComm::wait_recv_ready(uint8_t idx)
 {
 	// (MAME's version waits without end; a cabinet that has gone must not stop the game: a quarter of a second)
@@ -2871,7 +2955,6 @@ void VunitComm::wait_recv_ready(uint8_t idx)
 			return;
 		}
 	}
-	m_link_ready[idx] = 0;
 }
 
 bool VunitComm::start(bool host, const std::string &address, int port, std::string &error)
@@ -2914,6 +2997,8 @@ bool VunitComm::start(bool host, const std::string &address, int port, std::stri
 	m_next_try = 0;
 	m_tries = 0;
 	m_lag = std::getenv("VUNITCOMM_LAG") ? std::atof(std::getenv("VUNITCOMM_LAG")) / 1000.0 : 0.0;
+	// (testing: VUNITCOMM_BURST=<ms> hands the arriving packets on only every that many milliseconds, all at once)
+	m_burst = std::getenv("VUNITCOMM_BURST") ? std::atof(std::getenv("VUNITCOMM_BURST")) / 1000.0 : 0.0;
 	m_lagq.clear();
 	if (host) room::log("link: this game hosts on TCP port %d (found on the local network: %s)", port, m_udp != ~uintptr_t(0) ? "yes" : "no, UDP port not free");
 	else room::log("link: this game joins the host's game at %s:%d", address.c_str(), port);
@@ -2929,6 +3014,7 @@ void VunitComm::stop()
 	if (m_udp != ~uintptr_t(0)) closesocket(SOCKET(m_udp));
 	m_udp = ~uintptr_t(0);
 	m_rxq.clear();
+	for (auto &q : m_pend) q.clear();
 	if (m_mode) WSACleanup();
 	m_mode = 0;
 	m_rx_state = m_tx_state = 0;
@@ -3085,7 +3171,7 @@ void VunitComm::check_sockets()
 				}
 				continue;
 			}
-			if (m_lag > 0) m_lagq.push_back({now_seconds() + m_lag, f}); else m_rxq.push_back(f);
+			if (m_lag > 0 || m_burst > 0) { double due = now_seconds() + m_lag; if (m_burst > 0) due = (double(int64_t(due / m_burst)) + 1.0) * m_burst; m_lagq.push_back({due, f}); } else m_rxq.push_back(f);
 			frames_in++;
 			{
 				const double t = now_seconds();
@@ -3107,14 +3193,14 @@ void VunitComm::check_sockets()
 	}
 	while (!m_lagq.empty() && m_lagq.front().first <= now_seconds()) { m_rxq.push_back(m_lagq.front().second); m_lagq.pop_front(); }
 	if (m_peers.empty()) { m_stat_next = 0; m_stat_last_rx = 0; }
-	else if (const double t = now_seconds(); m_stat_next == 0) { m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0; }
+	else if (const double t = now_seconds(); m_stat_next == 0) { m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0; m_stat_given = m_stat_again = m_stat_overrun = m_stat_joined = 0; }
 	else if (t >= m_stat_next)
 	{
 		room::log("link: the last 10 seconds - %llu packets in (%llu of them the master's frame signal), %llu out, longest pause between arriving packets %d ms, "
-		          "%llu outgoing packets dropped because the other side did not take them; cabinet %d, link state %03X",
+		          "%llu outgoing packets dropped because the other side did not take them; the game read %llu packets and %llu times none, %llu wait, %llu were read together with the next, %llu were dropped; cabinet %d, link state %03X",
 		          (unsigned long long)(frames_in - m_stat_in), (unsigned long long)m_stat_vsync, (unsigned long long)(frames_out - m_stat_out), int(m_stat_gap * 1000.0),
-		          (unsigned long long)m_stat_lost, int(m_linkid), unsigned(m_linkstate));
-		m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0;
+		          (unsigned long long)m_stat_lost, (unsigned long long)m_stat_given, (unsigned long long)m_stat_again, (unsigned long long)(m_pend[0].size() + m_pend[1].size() + m_pend[2].size() + m_pend[3].size()), (unsigned long long)m_stat_joined, (unsigned long long)m_stat_overrun, int(m_linkid), unsigned(m_linkstate));
+		m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0; m_stat_given = m_stat_again = m_stat_overrun = m_stat_joined = 0;
 	}
 	m_rx_state = m_tx_state = m_peers.empty() ? 0 : 2;
 }
@@ -3136,14 +3222,13 @@ void VunitComm::comm_tick()
 				// if not own message
 				if (idx != m_linkid)
 				{
-					// save message to buffer
+					// (MAME's device copies the message into the cabinet's buffer here, over the one before it whether
+					// the game has read that or not. The packets wait in a line instead: recv_begin, at the end of this file.)
 					unsigned buffer = idx - 1;
-					for (unsigned j = 0x00 ; j < data_size ; j++)
-					{
-						m_link_buffer[buffer][j] = m_buffer0[j];
-					}
-					m_link_length[buffer] = m_buffer0[0x2fe] << 8 | m_buffer0[0x2ff];
-					vc_log("VUNIT_COMM: recv m_link_length[%d] = %u.\n", buffer, m_link_length[buffer]);
+					std::array<uint8_t, 0x300> f;
+					std::memcpy(f.data(), m_buffer0, 0x300);
+					m_pend[buffer].push_back(f);
+					if (m_pend[buffer].size() > kPendMost) { m_pend[buffer].pop_front(); m_stat_overrun++; }
 					m_link_ready[buffer] = 1;
 					m_link_alive[buffer] = 1;
 					// (MAME's ring passes the message on to the next cabinet here; the host of the room has done that)

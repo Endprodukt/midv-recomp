@@ -20,6 +20,12 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   "Game timing" are not 60 Hz options and stay.
 - **Linked play is marked work in progress** on the launcher's Network page, and its "Online" part is greyed out
   (`page_network`, `BeginDisabled`; the user: until they have tested it themselves). The local network part works as before.
+- **Linked play, what a game reads from the link** (11 December 2026, NETWORK.md "What a game reads"): Cruis'n USA
+  and Cruis'n World read everything that arrived since their last read as one packet, instead of the newest only.
+  With MAME's way a linked race did not start in 4 of 6 runs with 20 to 170 ms between two games on this PC; now in
+  11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
+  Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
+  greyed out until the user has tried it.
 - **Loading picture**: the game that is loaded decides it (`Splash::show`, `OFFROAD_BACKGROUND` in every program);
   Off Road Challenge started from the launcher's program showed Cruis'n USA's. `assets/offroad-splash.png` is the
   picture the user sent. The resource is in all four programs; the loading window itself was not captured.
