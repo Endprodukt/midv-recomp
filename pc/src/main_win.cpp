@@ -290,6 +290,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (CRUISN_APP_KIND == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (CRUISN_APP_KIND == 2) { S.version = S.version_world; S.rom = S.rom_world; }
 	if (CRUISN_APP_KIND == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
+	// --play usa | world | offroad (the launcher's program; RecompLauncher starts the three games this way): that game
+	// straight away, in the revision the configuration names, without Home. The game programs take a bare --play.
+	const std::string play_game = CRUISN_APP_KIND == 0 ? arg_value(a, "--play") : std::string();
+	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad";
+	if (play_game == "usa") { S.version = S.version_usa; S.rom = S.rom_usa; }
+	if (play_game == "world") { S.version = S.version_world; S.rom = S.rom_world; }
+	if (play_game == "offroad") { S.version = S.version_offroad; S.rom = S.rom_offroad; }
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
@@ -346,7 +353,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 
 	// ---- the launcher executable always opens Home; game executables use the startup toggle or Shift
 	bool want_launcher = CRUISN_APP_KIND == 0 || S.show_launcher;
-	if (CRUISN_APP_KIND != 0 && (a.find("--play") != std::string::npos || !shot.empty() || autoplay)) want_launcher = false;
+	if ((CRUISN_APP_KIND != 0 || play_named) && (a.find("--play") != std::string::npos || !shot.empty() || autoplay)) want_launcher = false;
 	if (a.find("--launcher") != std::string::npos || (GetAsyncKeyState(VK_SHIFT) & 0x8000)) want_launcher = true;
 
 	const bool scripted = !shot.empty() || autoplay || a.find("--save-ini") != std::string::npos || a.find("--list-devices") != std::string::npos;
@@ -388,7 +395,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES) want_launcher = true;
 		}
 		// ...and, the first time only, whether a shortcut on the desktop is wanted. Nothing is put there unasked.
-		if (first_start)
+		// (Not when RecompLauncher starts it: the launcher has its own shortcuts, and a player in its Big Picture mode
+		// may have no mouse to answer with.)
+		const char *recomplauncher = std::getenv("RECOMPLAUNCHER");
+		if (first_start && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
 			const char *shortcut_name = CRUISN_APP_KIND == 3 ? "Off Road Challenge" : CRUISN_APP_KIND == 2 ? "Cruis'n World" : CRUISN_APP_KIND == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
