@@ -46,8 +46,8 @@ in which the game state did not change and normalises its per-frame thresholds t
 
 The way meathax/gauntletdarkleg gets its 60 (STATUS.md, "How four other projects ..."): the game's own rate is raised
 where the game is timed by the time a frame took, and nothing is drawn in between. Cruis'n USA 4.5 only so far;
-`[game] native_rate`, the Game page's "Full frame rate in races", `--native-rate 1`; off in both presets until it has
-been played. It needs the native schedule (`steady_cadence` 3), which the game program then uses.
+`--native-rate 1` on a game program, `NATIVERATE=1` in the headless tool (out of the launcher and the ini since
+11 December 2026, STATUS.md). It needs the native schedule (`steady_cadence` 3), which the game program then uses.
 
 What is done, all in the machine (no patch of the program):
 
@@ -57,9 +57,10 @@ What is done, all in the machine (no patch of the program):
 - **The processes** (what broke "Smooth frames" above): hooks at `PRC_SLEEP`, `EXEC` and `DISPPRCX` of MPROC.ASM put
   the processes into two kinds by the address they wake at.
   - Fast: the "SLEEP 1" loops that move what is on the road - the player's car, the opponents, the traffic of all
-    kinds, a car's body and wheels, what a collision sends flying, smoke and sparks, the helicopter, the animals, the
-    train (53 wake addresses of PLYR, RACER, DRONES, SIGMA, RHO, COMMDRNE, UTIL, COLLA, SMOKE, CHOPPER, ROADKILL and
-    RROAD.ASM; the list is in `setup_idle_hooks`). They run every frame and see NFRAMES = 1.
+    kinds, a car's body and wheels, what a collision sends flying, a falling sign, the animals, the train (40 wake
+    addresses of PLYR, RACER, DRONES, SIGMA, RHO, COMMDRNE, UTIL, COLLA, ROADKILL and RROAD.ASM; the list is in
+    `setup_idle_hooks`). They run every frame and see NFRAMES = 1. Smoke and sparks, a shaking tree, a falling coconut
+    and the helicopter were in it and are not since 12 December 2026: they count their steps in calls (below).
   - All others - 224 of the program's 277 SLEEP calls: texts, timers, the HUD, sequences, the scenery's watcher - are
     held to the game's own pace: a SLEEP of n lasts n x (FRAMRATE + 1) frames, and the process sees
     NFRAMES = FRAMRATE + 1 when it runs. The same vblanks and the same steps as in the original; they move at 29 a
@@ -88,9 +89,8 @@ message in between. With the option the stand-in answers "V$06" (nothing stopped
 wait. Seen with the headless tool and the user's save file: the message in every 30th of 64 pictures before, in none
 of 600 after. This is the kind of fault the next paragraph warns of.
 
-The others of its kind, from a reading of the source the same day (read, not measured; about 30 places, the list
-is not complete - COLLA.ASM's car against car, parts of SMOKE, CHOPPER, ROADKILL, RACER, DRONES and RHO.ASM were not
-read). Each does something once a call that the original does once every two vblanks:
+The others of its kind, from a reading of the source the same day (about 30 places). Each does something once a
+call that the original does once every two vblanks:
 
 - the cars: CAR_ROAD_COLL (COLLA.ASM 288) and GETSPD in the air (PLYR.ASM 1955) add the fall's speed to the height
   once a call - twice the gravity, shorter jumps; GETDIR (PLYR.ASM 1773, 1784) turns the way of travel towards the
@@ -104,16 +104,111 @@ read). Each does something once a call that the original does once every two vbl
   1447), falling signs and coconuts (COLLA.ASM 1846, DRONES.ASM 1600), lock-out times of sounds (PLYR.ASM 3204,
   RACER.ASM 1903), the wheel's curb kick (3073).
 
-So the option as it stands changes how the game drives; it is not the original at twice the pictures. Two ways on:
-correct these places one by one in the machine (each a hook, each to be measured against the original), or give the
-try up for pictures in between at matrix level.
+### The places corrected (12 December 2026)
 
-Not shown, plainly: that every fast process scales all it does by NFRAMES - they do for what was measured (the
-cars' ways), but a counter inside one of them that counts frames would run twice as fast (an animation, a delay);
-none was looked for one by one. The opponents' pace against the player's is not measured. Things of the slow kind
-that move in the world (none found in the 24 pictures looked at) would be seen stepping against a camera that moves
-every vblank. Nothing was played by hand. Cruis'n World and Off Road Challenge: not looked at; linked play: the
-option is off there.
+`MidVUnit::nr_find_sites` hooks 33 of them (hook slots 80 to 119; each found by its source label and checked by its
+instruction word, 4.4 and 4.5), `nr_correct` changes a register there, only while the process runs at NFRAMES = 1.
+The rules: a share per call s becomes s^(1/F) (F = FRAMRATE + 1, 2 in races), a step per call step / F, a linear
+follower gets the input gain that keeps its steady state, a count of calls and a chance per call go at every F-th
+vblank only, and what the original finds at its steps (COLSCC's hits, CURBCOL's wall) is looked for at those vblanks
+only.
+
+- the player's car: GETDIR's recovery and momentum, CARSPIN, the suspension (PC2B), the fall in the air (GETSPD),
+  the upshift's jolt (PLYRSPD, PLYRSPD01), SOFTCURB's two clamps, LEAN's two followers, COLSCC and CURBCOL0 at the
+  original's vblanks, and a lead for the way of travel (PLYRSPD + 77, DRONEGO + 19: the original moves by the turn
+  it made in the frame before; at a vblank a step that turn is half as old);
+- the camera: CAMROT's clamp, CAM3RD's and CAMAVG's smoothing, ZOOMUP and ZOOMUP1;
+- opponents and traffic: RACER_LP's steering clamp, GETRDOFFSET's braking behind the player, CATCHTIME, SURGETIME and
+  SIGMA's DELTA_PSTAT counted at every second vblank, RHO's chances to change its weave (RANDPER 100 / 200), its
+  weave's step (III4), the throttle's 1 % a call (RHO, SIGMA);
+- the train's speed (RROAD: up or down about 1 % a call), a falling sign (SIGNFALL: its turn a call).
+
+Measured with the headless tool (`RACEAXIS`: the same wheel, throttle and brake for both runs, given from the
+vblank the car first moves; `RAOFF=1` for the native run, whose car moves a vblank later; four drives, San Francisco
+and two other tracks; the native run read a vblank later):
+
+| | before | after |
+|---|---|---|
+| the player's car: distance to the original's on the same drive, vblank 240 of San Francisco (straight, full throttle) | 283 | 35 |
+| ...at vblank 200, four drives | | 20 to 80 |
+| ...at vblank 600, the three drives without a hit the other run did not have | | 120 to 1,040 |
+| ...heading: San Francisco drive, the vblank from which it differs by more than 0.05 | 480 | 840 |
+| the opponents' mean speed against the original's, four drives | -9.0 % (-5 to -11) | +0.5 % (-4 to +4) |
+| the original run (no option) | | byte for byte the same log as before |
+
+One drive (track 7) hits an object by the road at vblank 330 in the native run and not in the original's, 70
+units apart; after that the two are other drives. The opponents' single paths are not comparable: their power changes come from
+the random numbers, which the processes now draw in another order.
+
+Not corrected, plainly: the animals (ROADKILL.ASM) and COMMDRNE's cars were not read place by place; the train's
+horn (a chance per call: twice as often), lock-out times of sounds (PLYR.ASM 3204, RACER.ASM 1903) and the wheel's
+curb kick (3073) run by calls; the helicopter, sparks, a shaking tree and a falling coconut move at the
+game's own 29 steps a second, so they step against a camera that moves every vblank. Nothing was played by hand.
+
+Flicker found by the user the same day ("FREE GAME FOR 1ST PLACE" at the start of a race), and what the search for
+more of it found (the headless tool, a picture each vblank from the start, cells of the picture that go up and down
+from vblank to vblank):
+
+- texts: TEXT_ADD gives a text its life in frames (TEXT_TIKS, counted down once a frame by the text loop). A process
+  at the original's pace that adds a text for one frame each call (BONUS.ASM BLINK_FREEBE) had it seen at every other
+  vblank only. Now a text added from such a process (NFRAMES above 1 there) counts a tik at every F-th time it is
+  drawn (TEXT_ADD + 15, ISFROZEN + 4): 182 vblanks in a row, as in the original. (Its life times F at TEXT_ADD was
+  tried first: then two copies were there at once, and the old one's shadow lay over the new one's white face.)
+- the tyre smoke: at the original's pace its puffs, placed in the world behind the car, stood still for a vblank
+  while the camera went on, and were cut flat at every other vblank. SMOKE_PROC is in the fast list again (0x84FF), its
+  puffs' next picture, its count to the next puff and the next puff at every F-th vblank only (SMPUFFLP1 + 3,
+  SMOKE_CONT), its drift of 50 back a call by 50 / F (SMOKE_PUFFLP + 18); the move itself was by NFRAMES already.
+  Smoke on the screen at the start, mean size: 2507 pixels in the original, 2479 now.
+- not a fault: the shift gate turned pink for a while, for 8 vblanks here and 16 in the original. The gate is see-through, and
+  the pink is an opponent's red car beside the player's (a Corvette that rams it), which moves smoothly from vblank to
+  vblank; it is there for another time because the opponents drive other paths here (see above).
+- turns (the user: "Drehungen so sprunghaft", as if the world moved much coarser behind): the camera's matrix is made
+  from its angles with _SINE / _COSI (MATH.ASM), which round an angle to 1/1024 of a turn. In a bend the original
+  turns 3 to 4 of those steps a frame; at a frame per vblank it is 1.8 a vblank, so 1 and 2 by turns, and the world
+  on the screen moved by half a step and a whole one in turn (scripted turn, world shift per vblank: -4.4 -7.9 -4.4
+  -8.2 -7.6 -4.7). Now DIRQ (the drawing, entry) gets the matrix from the angles exactly where the game's is the
+  rounded one FIND_MATRIX makes (not a camera that smooths its matrix), and the game's own is put back when DIRQ
+  returns (MWAIT + 19, CUSA.ASM): the game goes on with it, and with the exact one left in place the drive was another
+  one. Same turn now: -6.8 -6.8 -6.2 -7.8 -6.9 -6.2. The sky (INFINITY, before DIRQ) is not changed; it has its own
+  shift by a part of a pixel. (On the way: `c3x_float` gave wrong words for negative numbers; it is right now, and
+  its other users pass positive ones only.)
+
+The player's drive and the original run are byte for byte as before these four (the camera's place, angles and
+matrix outside the drawing checked vblank by vblank).
+Cruis'n World and Off Road Challenge: below; linked play: the option is off there.
+
+### Cruis'n World and Off Road Challenge at a frame per vblank (measured 12 December 2026)
+
+The question: are the other two games timed by the time a frame took, like Cruis'n USA? Read from the program
+(RAM dumps of 2.4 and 1.63, `romdis`), then measured with a try that was taken out again.
+
+- **Cruis'n World 2.4** has USA's NFRAMES: the main loop (5552) takes the vblanks since the last frame from D4C2,
+  clears it and keeps them in **D4C1**, which 52 places of the program read (FLOAT, ADDI, SUBI, MPYF). The loop waits
+  at 5576 for one vblank and then for the page swap, which the interrupt makes at the next: two vblanks a frame.
+- **Off Road Challenge 1.63** decides in the vblank interrupt (EB39..EB47): the pages are swapped once the frame is
+  drawn and the vblanks since the last swap (195A7) have reached the rate the game sets (**115A4**: 2 in a race, 1
+  elsewhere); their number goes to 195A8 and from there to **1C849**, the frame's time step, read at 136 places.
+- **The try** (headless tool, static modules, native schedule, autopilot, Off Road on Mojave): World with the wait at
+  5576 passed over, Off Road with 115A4 = 1 (`POKE=115A4=1`). Both then make a new picture at every vblank (359 new
+  positions of the player's car in 360 vblanks, against 179) and the time step reads 1 instead of 2.
+- **The pace**, from the first vblank the car moves, way (game units) and speed after 30 / 60 / 120 / 240 vblanks:
+
+| | way | speed |
+|---|---|---|
+| World, original | 834 / 2,832 / 10,133 / 37,133 | 30 / 58 / 107 / 187 |
+| World, a frame per vblank | 747 / 2,633 / 9,244 / 33,711 | 28 / 56 / 93 / 176 |
+| Off Road, original | 549 / 1,935 / 6,767 / 23,030 | 32 / 59 / 101 / 166 |
+| Off Road, a frame per vblank | 973 / 3,559 / 11,657 / 34,238 | 66 / 102 / 165 / 198 |
+
+- **World** keeps its pace: the car moves and gathers speed by time (5 to 13 % behind, cause not looked for).
+- **Off Road** moves by time - at the same speed the same way per vblank (240 to 360: 22,321 against 23,877) - but the
+  truck **gathers speed twice as fast**: its acceleration is added once a frame. The top speed is the same.
+- **Both** start the race about 95 vblanks earlier: something before the start (intro, countdown) counts frames.
+- Not measured: the race clock, the opponents, anything per-frame inside the processes (as USA's 30 places). One
+  drive each, the autopilot's (it does not drive the same way twice when the pace differs).
+
+So World could take USA's way with the same kind of corrections; Off Road needs at least the truck's acceleration
+corrected, and a reading of where else it counts frames.
 
 ## Game cadence with a longer draw distance (`MidVUnit::update_clock`)
 
@@ -129,7 +224,8 @@ drive), 1 + 0.25 per 100 % where it does not, x1 while no scenery is loaded. Pag
 The machine draws 57.9 pictures per second. On a 60 Hz display that means a repeated picture about twice a second with VSync, or
 tearing and a `Sleep(1)`-grained wait without. Display sync computes exactly one game frame per display refresh (per two or three
 on faster displays) when the display rate is within 6 % of a multiple of 57.9 Hz; the game then runs at the display's pace (+3.6 % at
-60 Hz, sound included). Without it the wait is now exact (sleep, then spin for the last 2 ms): frame times 16.65 +- 0.2 ms.
+60 Hz, sound included). Off by default and in both presets since 13 December 2026 (the user: the game is then not at its
+own speed). Without it the wait is now exact (sleep, then spin for the last 2 ms): frame times 16.65 +- 0.2 ms.
 
 ## Multithreading
 

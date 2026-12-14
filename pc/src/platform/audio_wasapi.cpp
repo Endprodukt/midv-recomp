@@ -30,13 +30,15 @@ struct AudioOut::Impl
 	std::atomic<bool> running{false};
 	UINT32 buffer_frames = 0;
 
-	// source ring (mono float)
+	// source ring: frames of left and right (float); the racing games' mono sound is put in as both. War Gods' sound
+	// board is stereo.
 	std::mutex mtx;
-	std::vector<float> ring = std::vector<float>(1 << 16);
-	size_t rd = 0, wr = 0;     // monotonically increasing, index modulo size
+	std::vector<float> ring = std::vector<float>(1 << 17);
+	size_t rd = 0, wr = 0;     // frames, monotonically increasing, index modulo the ring's frames
 	double src_rate = 31250.0;
-	double frac = 0;           // fractional read position between ring[rd] and ring[rd+1]
-	float last = 0;
+	double frac = 0;           // fractional read position between frame rd and rd+1
+	float last = 0, last_r = 0;
+	size_t frame_mask() const { return ring.size() / 2 - 1; }
 	double ratio_adj = 1.0;
 	std::atomic<float> volume{1.0f};
 	std::atomic<float> target_s{0.06f};
@@ -75,33 +77,32 @@ struct AudioOut::Impl
 		ratio_adj = 1.0 + std::clamp(err * 0.02, -0.03, 0.03);
 		double step = src_rate / OUT_RATE * ratio_adj;
 		float vol = volume;
-		const size_t mask = ring.size() - 1;
+		const size_t mask = frame_mask();
 
 		for (UINT32 i = 0; i < frames; i++)
 		{
-			float s;
+			float s, sr;
 			if (available() >= 2)
 			{
-				float a = ring[rd & mask], b = ring[(rd + 1) & mask];
-				s = a + (b - a) * float(frac);
+				const size_t p = (rd & mask) * 2, q = ((rd + 1) & mask) * 2;
+				s = ring[p] + (ring[q] - ring[p]) * float(frac);
+				sr = ring[p + 1] + (ring[q + 1] - ring[p + 1]) * float(frac);
 				frac += step;
 				while (frac >= 1.0 && available() >= 2)
 				{
 					frac -= 1.0;
 					rd++;
 				}
-				last = s;
+				last = s; last_r = sr;
 			}
 			else
 			{
 				// underrun: fade to silence
-				last *= 0.995f;
-				s = last;
+				last *= 0.995f; last_r *= 0.995f;
+				s = last; sr = last_r;
 			}
-			s *= vol;
-			int v = int(std::lround(std::clamp(s, -1.0f, 1.0f) * 32767.0f));
-			out[i * 2] = int16_t(v);
-			out[i * 2 + 1] = int16_t(v);
+			out[i * 2] = int16_t(std::lround(std::clamp(s * vol, -1.0f, 1.0f) * 32767.0f));
+			out[i * 2 + 1] = int16_t(std::lround(std::clamp(sr * vol, -1.0f, 1.0f) * 32767.0f));
 		}
 	}
 };
@@ -173,12 +174,31 @@ void AudioOut::push(const int16_t *samples, int count, double rate)
 	Impl &d = *m_impl;
 	std::lock_guard<std::mutex> lk(d.mtx);
 	if (rate > 1000) d.src_rate = rate;
-	const size_t mask = d.ring.size() - 1;
+	const size_t mask = d.frame_mask();
 	// never let the ring overrun the reader: drop oldest samples instead
-	if (d.available() + size_t(count) >= d.ring.size())
-		d.rd = d.wr + size_t(count) - d.ring.size() + 1024;
+	if (d.available() + size_t(count) >= mask + 1)
+		d.rd = d.wr + size_t(count) - (mask + 1) + 1024;
 	for (int i = 0; i < count; i++)
-		d.ring[(d.wr++) & mask] = samples[i] * (1.0f / 32768.0f);
+	{
+		const size_t p = (d.wr++ & mask) * 2;
+		d.ring[p] = d.ring[p + 1] = samples[i] * (1.0f / 32768.0f);
+	}
+}
+
+void AudioOut::push_stereo(const int16_t *samples, int frames, double rate)
+{
+	Impl &d = *m_impl;
+	std::lock_guard<std::mutex> lk(d.mtx);
+	if (rate > 1000) d.src_rate = rate;
+	const size_t mask = d.frame_mask();
+	if (d.available() + size_t(frames) >= mask + 1)
+		d.rd = d.wr + size_t(frames) - (mask + 1) + 1024;
+	for (int i = 0; i < frames; i++)
+	{
+		const size_t p = (d.wr++ & mask) * 2;
+		d.ring[p] = samples[i * 2] * (1.0f / 32768.0f);
+		d.ring[p + 1] = samples[i * 2 + 1] * (1.0f / 32768.0f);
+	}
 }
 
 void AudioOut::clear()

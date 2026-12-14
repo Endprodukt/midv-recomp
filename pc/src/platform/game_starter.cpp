@@ -1,4 +1,4 @@
-// Cruis'n USA.exe, Cruis'n World.exe and Off Road Challenge.exe: small starters (12 December 2026; before, each was a
+// Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe and War Gods.exe: small starters (12 December 2026; before, each was a
 // whole copy of the program with all its pictures, 15 MB each). Each starts "MidV Recomp Launcher.exe" beside it with
 // --app <game> in front of its own command line, so the launcher's program behaves as that game's program did (its
 // game, its icon, its shortcut, a bare --play), waits for it and returns its exit code. Closing the starter (a test's
@@ -6,8 +6,11 @@
 #include <windows.h>
 #include <string>
 
-// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world or _offroad)
-#if defined(CRUISN_STARTER_offroad)
+// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world, _offroad or _wargods)
+#if defined(CRUISN_STARTER_wargods)
+#define CRUISN_STARTER_GAME L"wargods"
+#define CRUISN_STARTER_NAME L"War Gods"
+#elif defined(CRUISN_STARTER_offroad)
 #define CRUISN_STARTER_GAME L"offroad"
 #define CRUISN_STARTER_NAME L"Off Road Challenge"
 #elif defined(CRUISN_STARTER_world)

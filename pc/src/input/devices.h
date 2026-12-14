@@ -22,10 +22,15 @@ struct DeviceInfo
 	Backend backend = Backend::DInput;
 	int index = 0;                    // DirectInput list index / XInput user slot
 	bool ffb = false;                 // has a force-feedback motor
+	bool wheel = false;               // DirectInput says it is a driving device (wheel): the stick steering settings leave it 1:1
 	std::vector<std::string> axes;    // axis names present, e.g. x y z rx ry rz slider0 slider1 extra0 extra1 / lx ly rx ry lt rt
 	int buttons = 0;
 	bool hat = false;
 	int siblings = 0;                 // other devices with the same product name (parts of the same hardware)
+	// an Xbox pad, or a pad read as one: a PlayStation pad (DualShock 4, DualSense) over DirectInput is given the Xbox pad's
+	// buttons, axes (lx ly rx ry lt rt) and the base name "XInput", so the Xbox pad's bindings and defaults are its as well
+	bool xbox_layout = false;
+	std::string kind;                 // "Xbox pad", "DualShock 4", "DualSense" (shown in the launcher's list)
 };
 
 struct DeviceState
@@ -82,6 +87,7 @@ private:
 		LONG lmin[12] = {}, lmax[12] = {};
 		int slot_of_axis[12] = {};          // index into DeviceInfo::axes per slot
 		DWORD ff_axis_type = 0;             // object id of the axis the motor acts on (the device's force-feedback actuator), 0 = none reported
+		bool playstation = false;           // read as an Xbox pad (DeviceInfo::xbox_layout)
 	};
 	std::vector<Dev> m_dev;
 	std::unique_ptr<Impl> m_impl;

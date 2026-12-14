@@ -5,13 +5,18 @@
  * `id` is the ini key in both [digital] (keyboard) and [gamepad] (device-bound button).
  * Keyboard defaults: MAME's for coin/start/service/volume, steering and pedals; the cabinet buttons and the sequential
  * shifter have keys of their own (MAME's defaults put two actions on one key: Left Ctrl was accelerator and radio); the pad defaults target an Xbox pad ("XInput | n", 1-based:
- * A=1 B=2 X=3 Y=4 LB=5 RB=6 Back=7 Start=8 LStick=9 RStick=10 Home=11).
+ * A=1 B=2 X=3 Y=4 LB=5 RB=6 Back=7 Start=8 LStick=9 RStick=10 Home=11; the triggers "lt" and "rt").
+ * The racing games on the pad (the user, 13 December 2026): the left stick steers (not a binding: controls.cpp), RT
+ * accelerates and LT brakes (the same), X A Y B gears 1 2 3 4, RB / LB shift up / down, Back coin, Start start, Home
+ * the menu, the d-pad up / right / down the views 1 / 2 / 3 and left the radio. A PlayStation pad is read as an Xbox pad
+ * (devices.cpp): square cross triangle circle, R1 / L1, R2 / L2, share, options, PS.
  * The menu is moved in with the arrow keys and with every device's hat / d-pad (not bound: all of them work); Esc is
  * always "back" as well.
  */
 ACTION(coin1,      "Coin 1",                 "5",        "XInput | 7", Operator)
 ACTION(coin2,      "Coin 2",                 "6",        "",           Operator)
-ACTION(start,      "Start",                  "1",        "XInput | 8", Operator)
+ACTION(start,      "Start player 1",         "1",        "XInput | 8", Operator)
+ACTION(start2,     "Start player 2",         "2",        "",           Operator)   /* (War Gods only: the launcher hides it for the racing games) */
 ACTION(service,    "Service credit",         "9",        "",           Operator)
 ACTION(test,       "Test / Enter (operator)","F2",       "",           Operator)
 ACTION(vol_down,   "Volume down",            "MINUS",    "",           Operator)
@@ -25,15 +30,50 @@ ACTION(steer_right,"Steer right",            "RIGHT",    "",           Driving)
 ACTION(accel,      "Accelerator",            "LCONTROL", "",           Driving)
 ACTION(brake,      "Brake",                  "LALT",     "",           Driving)
 
-ACTION(radio,      "Radio",                  "R",        "XInput | 1", Cabinet)
-ACTION(view1,      "View 1",                 "A",        "XInput | 3", Cabinet)
-ACTION(view2,      "View 2",                 "S",        "XInput | 4", Cabinet)
-ACTION(view3,      "View 3",                 "D",        "XInput | 9", Cabinet)
+ACTION(radio,      "Radio",                  "R",        "XInput | pov left",  Cabinet)
+ACTION(view1,      "View 1",                 "A",        "XInput | pov up",    Cabinet)
+ACTION(view2,      "View 2",                 "S",        "XInput | pov right", Cabinet)
+ACTION(view3,      "View 3",                 "D",        "XInput | pov down",  Cabinet)
 
-ACTION(gear1,      "Gear 1",                 "Z",        "",           Shifter)
-ACTION(gear2,      "Gear 2",                 "X",        "",           Shifter)
-ACTION(gear3,      "Gear 3",                 "C",        "",           Shifter)
-ACTION(gear4,      "Gear 4",                 "V",        "",           Shifter)
-ACTION(neutral,    "Neutral",                "B",        "XInput | 2", Shifter)
+ACTION(gear1,      "Gear 1",                 "Z",        "XInput | 3", Shifter)
+ACTION(gear2,      "Gear 2",                 "X",        "XInput | 1", Shifter)
+ACTION(gear3,      "Gear 3",                 "C",        "XInput | 4", Shifter)
+ACTION(gear4,      "Gear 4",                 "V",        "XInput | 2", Shifter)
+ACTION(neutral,    "Neutral",                "B",        "",           Shifter)
 ACTION(shift_up,   "Shift up (sequential)",  "UP",       "XInput | 6", Shifter)
 ACTION(shift_down, "Shift down (sequential)","DOWN",     "XInput | 5", Shifter)
+
+/* War Gods: two players with a joystick and six buttons each (MAME's wargods inputs and default keys; the second player's
+ * buttons 5 and 6 have none in MAME: E and T here). Only War Gods reads this group, and it reads no other group but the
+ * operator's and the menu's, so its keys may be the racing games' keys too. The buttons by what they do (the operator's
+ * switch test: 1 high kick, 2 high punch, 3 block, 4 low kick, 5 low punch, 6 3D); block and 3D take a second binding
+ * each, so that two pad buttons can do them (the Xbox pad's RB and RT, LB and LT). The ini keys stay button1..6.
+ * The pad: X high punch, A low punch, Y high kick, B low kick, RB / RT block, LB / LT 3D; the d-pad and the left stick
+ * move (the stick is not a binding: controls.cpp), the right stick's button is the fatality, Home the menu.
+ */
+ACTION(p1_up,      "P1 up",                  "UP",       "XInput | pov up",    WarGods)
+ACTION(p1_down,    "P1 down",                "DOWN",     "XInput | pov down",  WarGods)
+ACTION(p1_left,    "P1 left",                "LEFT",     "XInput | pov left",  WarGods)
+ACTION(p1_right,   "P1 right",               "RIGHT",    "XInput | pov right", WarGods)
+ACTION(p1_button2, "P1 high punch",          "LALT",     "XInput | 3", WarGods)
+ACTION(p1_button5, "P1 low punch",           "Z",        "XInput | 1", WarGods)
+ACTION(p1_button1, "P1 high kick",           "LCONTROL", "XInput | 4", WarGods)
+ACTION(p1_button4, "P1 low kick",            "LSHIFT",   "XInput | 2", WarGods)
+ACTION(p1_button3, "P1 block",               "SPACE",    "XInput | 6", WarGods)
+ACTION(p1_block2,  "P1 block (second button)", "",       "XInput | rt", WarGods)
+ACTION(p1_button6, "P1 3D",                  "X",        "XInput | 5", WarGods)
+ACTION(p1_3d2,     "P1 3D (second button)",  "",         "XInput | lt", WarGods)
+ACTION(p1_fatality, "P1 fatality (one button)", "C",      "XInput | 10", WarGods)
+ACTION(p2_up,      "P2 up",                  "R",        "",           WarGods)
+ACTION(p2_down,    "P2 down",                "F",        "",           WarGods)
+ACTION(p2_left,    "P2 left",                "D",        "",           WarGods)
+ACTION(p2_right,   "P2 right",               "G",        "",           WarGods)
+ACTION(p2_button2, "P2 high punch",          "S",        "",           WarGods)
+ACTION(p2_button5, "P2 low punch",           "E",        "",           WarGods)
+ACTION(p2_button1, "P2 high kick",           "A",        "",           WarGods)
+ACTION(p2_button4, "P2 low kick",            "W",        "",           WarGods)
+ACTION(p2_button3, "P2 block",               "Q",        "",           WarGods)
+ACTION(p2_block2,  "P2 block (second button)", "",       "",           WarGods)
+ACTION(p2_button6, "P2 3D",                  "T",        "",           WarGods)
+ACTION(p2_3d2,     "P2 3D (second button)",  "",         "",           WarGods)
+ACTION(p2_fatality, "P2 fatality (one button)", "Y",      "",           WarGods)

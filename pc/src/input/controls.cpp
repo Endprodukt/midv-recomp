@@ -151,20 +151,26 @@ bool Controls::pad_down(const std::string &binding) const
 	std::string device, what;
 	if (!split_binding(binding, device, what)) return false;
 	int hat = pov_dir(what);
+	const bool trig = iequals(what, "lt") || iequals(what, "rt");   // an Xbox pad's trigger, pressed when pulled a third
 	int n = 0;
-	if (hat < 0) n = std::atoi(what.c_str());
+	if (hat < 0 && !trig) n = std::atoi(what.c_str());
 	for (int i = 0; i < m_hub.count(); i++)
 	{
 		const DeviceInfo &di = m_hub.info(i);
 		if ((!iequals(di.name, device) && !iequals(di.base, device)) || size_t(i) >= m_states.size()) continue;
 		const DeviceState &st = m_states[size_t(i)];
-		if (hat >= 0) { if (pov_matches(st.pov, hat)) return true; }
+		if (trig)
+		{
+			const int ai = InputHub::axis_index(di, what);
+			if (ai >= 0 && size_t(ai) < st.axis.size() && st.axis[size_t(ai)] > -0.33f) return true;
+		}
+		else if (hat >= 0) { if (pov_matches(st.pov, hat)) return true; }
 		else if (n >= 1 && n <= int(st.button.size()) && st.button[size_t(n - 1)]) return true;
 	}
 	return false;
 }
 
-Controls::MenuNav Controls::menu_nav() const
+Controls::MenuNav Controls::menu_nav(bool sticks) const
 {
 	MenuNav n;
 	for (int i = 0; i < m_hub.count() && size_t(i) < m_states.size(); i++)
@@ -173,7 +179,7 @@ Controls::MenuNav Controls::menu_nav() const
 		n.up |= pov_matches(st.pov, 0); n.right |= pov_matches(st.pov, 9000);
 		n.down |= pov_matches(st.pov, 18000); n.left |= pov_matches(st.pov, 27000);
 		const DeviceInfo &di = m_hub.info(i);
-		if (di.backend != Backend::XInput) continue;
+		if (!di.xbox_layout || !sticks) continue;
 		const int lx = InputHub::axis_index(di, "lx"), ly = InputHub::axis_index(di, "ly");
 		if (lx >= 0 && size_t(lx) < st.axis.size()) { n.left |= st.axis[size_t(lx)] < -0.6f; n.right |= st.axis[size_t(lx)] > 0.6f; }
 		if (ly >= 0 && size_t(ly) < st.axis.size()) { n.up |= st.axis[size_t(ly)] < -0.6f; n.down |= st.axis[size_t(ly)] > 0.6f; }
@@ -188,7 +194,32 @@ bool Controls::action_active(const std::string &id) const
 	return std::find(m_active.begin(), m_active.end(), id) != m_active.end();
 }
 
-void Controls::update(MachineInputs &out, bool focused)
+float stick_shape(float v, int sensitivity, int linearity)
+{
+	const float e = 1.0f + float(100 - std::clamp(linearity, 0, 100)) / 50.0f;
+	return (v < 0 ? -1.0f : 1.0f) * std::pow(std::min(1.0f, std::fabs(v)), e) * float(sensitivity) / 100.0f;
+}
+
+float steer_response(float raw, int source, const ControlSettings &c)
+{
+	if (source == kSteerNone) return 0.0f;
+	float v = source == kSteerPadStick ? apply_deadzone(raw, 0.12f)
+	                                   : std::clamp(apply_deadzone(raw, float(c.steer_deadzone) / 100.0f) * (100.0f / float(std::max(1, c.steer_range))), -1.0f, 1.0f);
+	if (source == kSteerWheel) return v;
+	v = stick_shape(v, c.stick_sensitivity, c.stick_linearity);
+	return c.stick_mode == 0 ? std::clamp(v, -1.0f, 1.0f) : v;
+}
+
+float pedal_response(float p, int deadzone, int full, int linearity)
+{
+	const float dz = float(std::clamp(deadzone, 0, 90)) / 100.0f;
+	const float fu = std::max(dz + 0.05f, float(std::clamp(full, 10, 100)) / 100.0f);
+	if (p <= dz) return 0.0f;
+	const float t = std::clamp((p - dz) / (fu - dz), 0.0f, 1.0f);
+	return std::pow(t, 1.0f + float(100 - std::clamp(linearity, 0, 100)) / 50.0f);
+}
+
+void Controls::update(MachineInputs &out, bool focused, bool menu)
 {
 	m_states.assign(size_t(m_hub.count()), DeviceState{});
 	for (int i = 0; i < m_hub.count(); i++) m_hub.poll(i, m_states[size_t(i)]);
@@ -202,6 +233,67 @@ void Controls::update(MachineInputs &out, bool focused)
 		if (on) m_active.push_back(id);
 		return on;
 	};
+
+	// War Gods: the I/O ASIC's three ports (MAME's wargods inputs, all active low) from the operator's actions and the War
+	// Gods group; the racing games' actions, the wheel, the pedals and the shifter are not read.
+	if ((game_override >= 0 ? game_override : game_of_version(m_s.version)) == kGameWarGods)
+	{
+		uint16_t sys = 0xffff, p = 0xffff, b = 0xffff;
+		auto hold = [&](uint16_t &port, bool on, uint16_t bit) { if (on) port &= uint16_t(~bit); };
+		hold(sys, active("coin1"), 0x0001);
+		hold(sys, active("coin2"), 0x0002);
+		hold(sys, active("start"), 0x0004);
+		hold(sys, active("test"), 0x0010);
+		hold(sys, active("start2"), 0x0020);
+		hold(sys, active("service"), 0x0040);
+		hold(sys, active("vol_down"), 0x0800);
+		hold(sys, active("vol_up"), 0x1000);
+		active("pause");
+		active("menu_accept");
+		active("menu_back");
+		active("p1_fatality");   // (the game program reads these: MidVUnit::wargods_fatality)
+		active("p2_fatality");
+		// an Xbox pad's left stick moves the first player as its d-pad does (the stick of the cabinet is digital, 8 ways)
+		bool su = false, sd = false, sl = false, sr = false;
+		if (!menu)
+			for (int i = 0; i < m_hub.count() && size_t(i) < m_states.size(); i++)
+			{
+				const DeviceInfo &di = m_hub.info(i);
+				if (!di.xbox_layout) continue;
+				const int lx = InputHub::axis_index(di, "lx"), ly = InputHub::axis_index(di, "ly");
+				const DeviceState &st = m_states[size_t(i)];
+				if (lx >= 0 && size_t(lx) < st.axis.size()) { sl |= st.axis[size_t(lx)] < -0.5f; sr |= st.axis[size_t(lx)] > 0.5f; }
+				if (ly >= 0 && size_t(ly) < st.axis.size()) { su |= st.axis[size_t(ly)] < -0.5f; sd |= st.axis[size_t(ly)] > 0.5f; }
+			}
+		for (int pl = 0; pl < 2; pl++)
+		{
+			const std::string n = pl ? "p2_" : "p1_";
+			const int sh = pl ? 8 : 0, sh2 = pl ? 4 : 0;
+			hold(p, active((n + "up").c_str()) || (pl == 0 && su), uint16_t(0x0001 << sh));
+			hold(p, active((n + "down").c_str()) || (pl == 0 && sd), uint16_t(0x0002 << sh));
+			hold(p, active((n + "left").c_str()) || (pl == 0 && sl), uint16_t(0x0004 << sh));
+			hold(p, active((n + "right").c_str()) || (pl == 0 && sr), uint16_t(0x0008 << sh));
+			hold(p, active((n + "button2").c_str()), uint16_t(0x0010 << sh));
+			hold(p, active((n + "button3").c_str()) | active((n + "block2").c_str()), uint16_t(0x0020 << sh));
+			hold(p, active((n + "button1").c_str()), uint16_t(0x0040 << sh));
+			hold(b, active((n + "button5").c_str()), uint16_t(0x0001 << sh2));
+			hold(b, active((n + "button4").c_str()), uint16_t(0x0002 << sh2));
+			hold(b, active((n + "button6").c_str()) | active((n + "3d2").c_str()), uint16_t(0x0004 << sh2));
+		}
+		m_steer_src = kSteerNone;
+		m_steer_out = m_accel_out = m_brake_out = m_steer_raw = m_accel_raw = m_brake_raw = 0;
+		m_accel_src = m_brake_src = false;
+		out.in0 = 0xffff;
+		out.in1 = 0x007f;
+		out.dsw = m_s.dsw;
+		out.gear = 0;
+		out.wheel = 0x80;
+		out.accel = out.brake = 0;
+		out.wg_system = sys;
+		out.wg_in1 = p;
+		out.wg_in2 = b;
+		return;
+	}
 
 	uint16_t in0 = 0xffff, in1 = 0x007f;
 	auto hold0 = [&](bool on, uint16_t bit) { if (on) in0 &= ~bit; };
@@ -290,63 +382,98 @@ void Controls::update(MachineInputs &out, bool focused)
 	float key_accel = key_axis(m_accel_acc, c.accel_keys, 255.0f, false, active("accel"), false);
 	float key_brake = key_axis(m_brake_acc, c.brake_keys, 255.0f, false, active("brake"), false);
 
-	// steering from a device
-	float steer = 0;
-	bool ok = false;
-	float raw = axis_value(c.steer, ok);
-	if (ok)
+	// steering from a device: up to two bound sources (both work), else an Xbox pad's left stick. The one turned further
+	// is shown in the launcher; the wheel position furthest from the centre goes to the game.
+	struct SteerIn { float raw; int src; };
+	SteerIn sin[2];
+	int nsin = 0;
 	{
-		float v = c.steer.inverted ? -raw : raw;
-		v = apply_deadzone(v, float(c.steer_deadzone) / 100.0f) * (100.0f / float(std::max(1, c.steer_range)));
-		steer = std::clamp(v, -1.0f, 1.0f);
+		bool ok = false;
+		const float raw = axis_value(c.steer, ok);
+		if (ok)
+		{
+			const int dev = m_hub.find_axis(c.steer.device, c.steer.axis);
+			sin[nsin++] = {c.steer.inverted ? -raw : raw, dev >= 0 && m_hub.info(dev).wheel ? kSteerWheel : kSteerStick};
+		}
 	}
-	else
+	if (nsin == 0)
 	{
-		// unbound: an Xbox pad's left stick steers. DirectInput devices (wheels, pedals, sticks) must be bound
-		// explicitly: their "x" axis is not reliably the wheel, and an unbound motor must never fight the game.
+		// unbound (or the bound devices are not connected): an Xbox pad's left stick steers. DirectInput devices (wheels,
+		// pedals, sticks) must be bound explicitly: their "x" axis is not reliably the wheel, and an unbound motor must
+		// never fight the game.
 		for (int i = 0; i < m_hub.count(); i++)
 		{
 			const DeviceInfo &di = m_hub.info(i);
-			if (di.backend != Backend::XInput) continue;
+			if (!di.xbox_layout) continue;
 			int ai = InputHub::axis_index(di, "lx");
 			if (ai < 0 || size_t(ai) >= m_states[size_t(i)].axis.size()) continue;
-			float v = apply_deadzone(m_states[size_t(i)].axis[size_t(ai)], 0.12f);
-			if (std::fabs(v) > std::fabs(steer)) steer = v;
+			const float v = m_states[size_t(i)].axis[size_t(ai)];
+			if (nsin == 0) sin[nsin++] = {v, kSteerPadStick};
+			else if (std::fabs(v) > std::fabs(sin[0].raw)) sin[0].raw = v;
 		}
 	}
+	m_steer_src = kSteerNone;
+	m_steer_raw = 0;
+	float steer = 0;
+	bool rel_stick = false;
+	float rel_speed = 0;
+	for (int k = 0; k < nsin; k++)
+	{
+		if (m_steer_src == kSteerNone || std::fabs(sin[k].raw) > std::fabs(m_steer_raw)) { m_steer_src = sin[k].src; m_steer_raw = sin[k].raw; }
+		const float r = steer_response(sin[k].raw, sin[k].src, c);
+		if (sin[k].src != kSteerWheel && c.stick_mode == 1)
+		{
+			rel_stick = true;
+			if (std::fabs(r) > std::fabs(rel_speed)) rel_speed = r;
+		}
+		else if (std::fabs(r) > std::fabs(steer)) steer = r;
+	}
+	if (rel_stick)
+	{
+		// relative: the stick turns the wheel; let go, it stays (or returns at stick_return)
+		if (!menu)
+		{
+			if (rel_speed != 0) m_stick_wheel += rel_speed * kStickTurnRate;
+			else
+			{
+				const float back = float(c.stick_return) / 100.0f * kStickTurnRate;
+				m_stick_wheel = m_stick_wheel > 0 ? std::max(0.0f, m_stick_wheel - back) : std::min(0.0f, m_stick_wheel + back);
+			}
+			m_stick_wheel = std::clamp(m_stick_wheel, -1.0f, 1.0f);
+		}
+		if (std::fabs(m_stick_wheel) > std::fabs(steer)) steer = m_stick_wheel;
+	}
+	else m_stick_wheel = steer;
 	if (std::fabs(key_steer) > std::fabs(steer)) steer = key_steer;
 
-	// pedals
-	auto pedal = [&](const AxisBinding &b, bool &bound) -> float {
+	// pedals: the travel (0..1) of the bound axes (the further pressed), else an Xbox pad's trigger, then its answer
+	auto pedal_raw = [&](const AxisBinding &b, const char *trigger, bool &have) -> float {
+		float p = 0;
+		bool bound = false;
 		float v = axis_value(b, bound);
-		if (!bound) return 0.0f;
-		if (b.inverted) v = -v;
-		float p = b.half ? std::max(0.0f, v) : (v + 1.0f) * 0.5f;
-		return apply_deadzone(p, float(c.pedal_deadzone) / 100.0f);
+		if (bound)
+		{
+			have = true;
+			if (b.inverted) v = -v;
+			p = b.half ? std::max(0.0f, v) : (v + 1.0f) * 0.5f;
+		}
+		if (have) return p;
+		for (int i = 0; i < m_hub.count(); i++)
+		{
+			const DeviceInfo &di = m_hub.info(i);
+			if (!di.xbox_layout) continue;
+			int t = InputHub::axis_index(di, trigger);
+			if (t >= 0 && size_t(t) < m_states[size_t(i)].axis.size()) { p = std::max(p, (m_states[size_t(i)].axis[size_t(t)] + 1.0f) * 0.5f); have = true; }
+		}
+		return p;
 	};
-	bool ab = false, bb = false;
-	float accel = pedal(c.accel, ab);
-	float brake = pedal(c.brake, bb);
-	if (!ab)
-		for (int i = 0; i < m_hub.count(); i++)
-		{
-			const DeviceInfo &di = m_hub.info(i);
-			if (di.backend == Backend::XInput)
-			{
-				int rt = InputHub::axis_index(di, "rt");
-				if (rt >= 0 && size_t(rt) < m_states[size_t(i)].axis.size()) accel = std::max(accel, (m_states[size_t(i)].axis[size_t(rt)] + 1.0f) * 0.5f);
-			}
-		}
-	if (!bb)
-		for (int i = 0; i < m_hub.count(); i++)
-		{
-			const DeviceInfo &di = m_hub.info(i);
-			if (di.backend == Backend::XInput)
-			{
-				int lt = InputHub::axis_index(di, "lt");
-				if (lt >= 0 && size_t(lt) < m_states[size_t(i)].axis.size()) brake = std::max(brake, (m_states[size_t(i)].axis[size_t(lt)] + 1.0f) * 0.5f);
-			}
-		}
+	bool ha = false, hb = false;
+	m_accel_raw = pedal_raw(c.accel, "rt", ha);
+	m_brake_raw = pedal_raw(c.brake, "lt", hb);
+	m_accel_src = ha;
+	m_brake_src = hb;
+	float accel = pedal_response(m_accel_raw, c.accel_deadzone, c.accel_full, c.accel_linearity);
+	float brake = pedal_response(m_brake_raw, c.brake_deadzone, c.brake_full, c.brake_linearity);
 	accel = std::max(accel, key_accel);
 	brake = std::max(brake, key_brake);
 
@@ -399,6 +526,17 @@ bool Controls::poll_capture_button(std::string &binding, std::string &label)
 			{
 				binding = di.name + " | " + std::to_string(b + 1);
 				label = di.name + " button " + std::to_string(b + 1);
+				return true;
+			}
+		// an Xbox pad's trigger pulled more than halfway
+		if (di.xbox_layout)
+			for (const char *t : {"lt", "rt"})
+			{
+				const int ai = InputHub::axis_index(di, t);
+				if (ai < 0 || size_t(ai) >= st.axis.size() || st.axis[size_t(ai)] < 0.0f) continue;
+				if (rest && size_t(ai) < rest->axis.size() && rest->axis[size_t(ai)] >= 0.0f) continue;
+				binding = di.name + " | " + t;
+				label = di.name + (t[0] == 'l' ? " left trigger" : " right trigger");
 				return true;
 			}
 		if (st.pov >= 0 && !(rest && rest->pov >= 0))
@@ -459,7 +597,16 @@ std::string Controls::pad_label(const std::string &binding) const
 	std::string dev, what;
 	if (!split_binding(binding, dev, what)) return binding;
 	int hat = pov_dir(what);
+	if (iequals(what, "lt")) return dev + "  LT / L2 (left trigger)";
+	if (iequals(what, "rt")) return dev + "  RT / R2 (right trigger)";
 	std::string w = hat >= 0 ? "Hat " + what.substr(4) : "Button " + what;
+	// an Xbox pad's buttons by their names as well
+	// (and a PlayStation pad's, which is read as one)
+	static const char *const xbox[] = {"A / cross", "B / circle", "X / square", "Y / triangle", "LB / L1", "RB / R1", "Back / share",
+	                                   "Start / options", "left stick", "right stick", "Home / PS"};
+	const int n = hat >= 0 ? 0 : std::atoi(what.c_str());
+	const int d = m_hub.find(dev);
+	if ((iequals(dev, "XInput") || (d >= 0 && m_hub.info(d).xbox_layout)) && n >= 1 && n <= 11) w += std::string(" (") + xbox[n - 1] + ")";
 	return dev + "  " + w;
 }
 

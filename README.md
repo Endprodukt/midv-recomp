@@ -29,19 +29,25 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 | Cruis'n USA | 4.5 | all 14 tracks and the full "Cruise the USA" tour |
 | Cruis'n World | 2.4, 2.5 | all tracks and the world tour to the ending |
 | Off Road Challenge | 1.63 | playable, the newest and least tested ([status](pc/docs/OFFROAD_STATUS.md)) |
+| War Gods | 11-07-1996 | started (December 2026): attract mode and fights, two players; the fighting game of the V-Unit |
 
 ## Quick start
 
 1. Download the package from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
-2. Put your own `crusnusa.zip`, `crusnwld.zip` and / or `offroadc.zip` (MAME ROM sets) into the `roms` folder.
+2. Put your own `crusnusa.zip`, `crusnwld.zip` and / or `offroadc.zip` (MAME ROM sets) into the `roms` folder. War Gods:
+   `wargods.zip` there, and its hard disk image as MAME keeps it, `roms/wargods/wargods_11-07-1996.chd`.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
 **With [RecompLauncher](https://recomplauncher.com):** the package carries a `recomplauncher.json`. The launcher shows
-the three games as three tiles, asks for each game's ROM set (the zip stays where it is) and starts it with
-`MidV Recomp Launcher.exe --play usa|world|offroad --rom <zip>`, straight into the game. Video settings are on each
-game's page; saves stay in `nvram` beside the programs.
+the four games as four tiles, asks for each game's ROM set (the zip stays where it is) and, for War Gods, for its hard
+disk image `wargods_11-07-1996.chd` when it is not in the folder `wargods` beside the zip. Its setup step
+(`MidV Recomp Launcher.exe --prepare`, no window) checks every copy against MAME's set: the ROMs by their CRC, War Gods'
+disk by its SHA1, and names a wrong one. The games start with
+`MidV Recomp Launcher.exe --play usa|world|offroad|wargods --rom <zip>` (War Gods also `--disk=<chd>`), straight into
+the game. Video settings are on each game's page; saves stay in `nvram` beside the programs, and the launcher's save
+backups copy them.
 
 ## Main features
 
@@ -51,12 +57,17 @@ game's page; saves stay in `nvram` beside the programs.
 - Draw distance from 25 % to 600 %, full-detail models at any distance
 - Soft shadows, exact polygon corners, cars hidden correctly behind ground and scenery
 - Texture packs (upscaled replacements of the games' pictures; [how to build one](pc/docs/TEXTURES.md))
+- Analog controls with a live response graph each (Controls > Analog): deadzone, full point and linearity for the
+  accelerator and brake (pedals or triggers); for a controller stick direct or relative steering (the stick turns the
+  wheel, which stays where it is when let go) with sensitivity and linearity; wheels stay 1:1
+- Bezels: a frame of your choice beside the picture (a PNG with a transparent screen, as RetroArch overlays; put it in
+  `bezels` beside the programs and pick it per game on the Video page) - for 4:3 on a wide display, or 16:9 on 21:9
 - Two presets: **Original** (the cabinet's picture and pace, nothing added) and **Modern** (every enhancement on) -
   each enhancement is also its own switch
 
 **Game**
 - Steady timing without the cabinet's slowdowns, or the machine's own timing
-- Display sync: the board's 57.9 Hz follows your display, every picture is shown equally long
+- Display sync (optional, off by default): the board's 57.9 Hz follows your display, every picture is shown equally long; the game then runs a few percent faster
 - Rubber banding of the opponents adjustable from none to 150 %
 - Operator settings and DIP switches in the menu, no service menu needed
 
@@ -129,8 +140,8 @@ on the road run every frame; everything else (texts, timers, sequences) is held 
   act once per call instead of per time - gravity, slide recovery, the opponents' steering, camera smoothing,
   effects. The handling changes. Each place would need its own correction, measured against the original.
 
-**Not tried:** correcting those ~30 places one by one, and anything for Cruis'n World and Off Road Challenge at their
-own rate. The full account with measurements: [pc/docs/GRAPHICS.md](pc/docs/GRAPHICS.md) (pictures in between),
+**Not tried:** correcting those ~30 places one by one. Cruis'n World and Off Road Challenge were measured at a frame per
+vblank (12 December 2026, PERFORMANCE.md): World keeps its pace, Off Road's truck gathers speed twice as fast. The full account with measurements: [pc/docs/GRAPHICS.md](pc/docs/GRAPHICS.md) (pictures in between),
 [pc/docs/PERFORMANCE.md](pc/docs/PERFORMANCE.md) (native rate), [pc/docs/STATUS.md](pc/docs/STATUS.md) (what four
 other projects do).
 
@@ -149,7 +160,7 @@ code, unchanged - the reference for every patch. More: [how the recompilation wo
 [state and open work](pc/docs/STATUS.md).
 
 Bug reports and pull requests are welcome: [issues](https://github.com/Endprodukt/midv-recomp/issues). Please
-include your graphics card, the renderer and your `cruisn.ini`.
+include your graphics card, the renderer and your `midvunit.ini`.
 
 ## Credits
 

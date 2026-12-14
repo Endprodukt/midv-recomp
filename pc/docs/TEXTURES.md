@@ -175,6 +175,147 @@ before the upscale were tried and left out: a bilateral filter changes nothing v
 1x_DEPVR_Artifact smooths. (The originals are 8 bit palette pictures, not compressed: the noise is the reduction to
 256 colours.) Pictures: `build/upscale-vergleich/modelle_neu_*.png`, `vorstufe_*.png`.
 
+War Gods (13 December 2026, 17 pictures of the whole-game dump: arena stone, skies, fonts, Grox's skin, costumes,
+fur, a planet, cut-outs): UltraSharpV2, HDcube4 and the newer **4x-PBRify_UpscalerV4** (kim2091, 19 May 2025, CC0,
+DAT2, made for 2000s game textures; in `D:\Chainner`, sha256 82db39e3...). Colour faithfulness, each result shrunk
+back to the original's size and compared (mean deviation per channel): UltraSharpV2 2.6, PBRify V4 3.0, HDcube4 4.0,
+PBRify DAT2 V1 4.7 (greyer, more contrast: out). PBRify V4 is the calmest on large photographed surfaces (fewer colour
+blotches than UltraSharpV2 on the planet and on fur, less grain than HDcube4), a little softer, faint halos around
+text; HDcube4 keeps the crispest letters. Same speed as UltraSharpV2 (DAT2). Pictures:
+`build/upscale-vergleich/wargods_modelle_*.png`.
+
+**SeedVR2** (diffusion, ByteDance; tried 13 December 2026 on 11 War Gods pictures incl. a face, a hand, chests, a
+belt; set up in `D:\SeedVR2` with ComfyUI's Python, the extra packages in `D:\SeedVR2\deps`, `run.py` starts the
+node's command-line tool; 15 GB with the 3B fp16 and the 7B sharp fp8 model): **not for the pack.** It invents what
+is not there: a honeycomb mesh on a gold belt, a scale pattern and letter-like marks on a costume. It keeps the
+palette pictures' pixel steps at hard edges (beard, Grox's outline) as if they were real, and leaves black specks
+along outlines. Colour deviation 6.5 (3B) and 6.7 (7B) against PBRify V4's 3.8 and HDcube4's 5.3 on the same set.
+Good only on hands and fur (soft, natural). 14 to 24 s a picture on an RTX 3060 (alone on the card; two runs at once
+spill out of the 12 GB and take minutes). Pictures: `build/upscale-vergleich/wargods_seedvr2_*.png`.
+
+## War Gods' pack (13 December 2026)
+
+Built from the whole-game export (STATUS.md, "Texture export of the whole game"; 3,791 pictures, 45 million texels).
+Working folder `F:\cruisin-usa-pc\texwork\wargods` (dump copy, `classes.txt`, `upscaled/` 1 GB); only `pack.ctp` goes to
+`RELEASE/textures/wargods/replace/`. Classes: the racing games' rule (`classify.py`: colours and flatness) does not
+work here - the digitised fighters are flat in both directions (stored enlarged), so skin came out as "drawn". Used:
+`drawn` = fewer than 8 colours, or at most 20 colours and mostly green (the game's font): 136 pictures, `4xHDcube4`;
+everything else `4x-PBRify_UpscalerV4` (3,655, 29 minutes on an RTX 3060); transparency `4xHDcube-Alpha`.
+
+`mkpack.py wargods --each`: War Gods loads the same pictures into many rows of its texture memory (3,700 pictures at
+18,468 places), and the strip-shaped runs needed 1,252 layers (255 is the most). With `--each` every picture stands
+alone, one with the same texels at the same column is in the atlas once (each place its own dy), and pictures are
+packed in two dimensions at their columns: 198 layers, 693 MB on disk, about 1.04 GB of graphics memory without the
+smaller levels (`texture_pack_mb` 2048 is enough). A polygon that reads across two pictures keeps the original texture
+(27 rectangles in a game). USA and World build as before (without `--each`).
+
+By place alone 97.9 % of the textured polygons were replaced (headless, `REPLACE=... WGTOUR=3`, 40,000 frames, five
+fights; 98.1 % without blood): the misses, 2 to 8 % in single fights, were fighters' parts at places of the texture
+memory where the export never saw them - the game puts them wherever its loader has room, not the same from run to run.
+
+**Found by content** (14 December 2026): `--each` also writes a fingerprint per picture at the end of the pack
+(section `FPR2`, ignored by older programs): the picture's row with the most changes from texel to texel, as a
+polynomial hash of one value per texel (same as the left one; see-through). The pattern, not the colours, so that a
+fighter in another palette matches too. When no place holds a polygon's rectangle, `TexRepl::find_by_content` reads
+the rows near it once (prefix sums of those values, so every picture width's signature is one step), looks the
+signatures up, checks the whole picture's texel hash where one matches and adds a place with the picture's atlas
+position. A rectangle searched for in vain is searched again after 30, 60 ... 3,840 frames. Result in the same run:
+**99.88 %** (39 places found), search time at most 46 ms per 600 frames, the longest single search 5.7 ms (the first
+version, FNV per row and width: 79 ms). The rest (0.12 %): rectangles that read across two pictures. Only packs built
+with `--each` carry fingerprints; USA and World are unchanged. In-game pictures (attract mode, the user's video
+settings): `build/upscale-vergleich/wargods_ingame_*.png`.
+
+## Completeness check and three faults it found (14 December 2026)
+
+The check: a headless run with `REPLACE=<folder>/replace REPLMISS=1` prints every rectangle without a replacement once
+(`REPLMISS`, frame, number of texel values, reason) and at the end the 40 missed by the most polygons (`MISSTOP`). A pack
+built from the same run's own export must reach about 100 %; whatever is missing then is a fault of the export, the
+merge or the lookup, not a picture the run never saw.
+
+1. **Export: one-colour pictures with see-through texels were skipped** (`flush_pending` dropped pictures without a
+   second colour; Off Road's truck shadows are one colour plus holes). Now kept when they have both see-through and
+   visible texels.
+2. **Export: the same picture at two places shares its file, and the second place regrowing deleted both**
+   (`forget_file` removed every entry with that file and the file). Now only the regrown place's entry goes, the file
+   only when no other place uses it. Exports made before 14 December (USA, World, War Gods' first) lost pictures this way.
+3. **`merge.py` left out pictures that lay inside a larger one with the same pixels.** The larger one serves them only
+   while all of it is in texture memory. War Gods loads its fighters piece by piece, with other texels around them.
+   This rule is off by default now (`--drop-parts` keeps the old rule). Instead `mkpack.py --each` keeps such a
+   picture's entry, with its own texel hash, and draws it from the larger one's place in the atlas. That way it takes
+   no room of its own: War Gods has 1,105 such pictures, and without sharing it would need 268 layers.
+
+Two faults were in the lookup (`TexRepl::lookup`):
+- **At most 256 places were taken around a rectangle** (`cand[256]`). War Gods has 600 to 850 places around a
+  fighter's rows (every fight's own), so the place that held the rectangle was often left out. The lookup now takes
+  all of them, and up to 64 groups instead of 16. This was the cause of War Gods' last 0.1 to 0.3 %.
+- **When two groups covered a rectangle, the first one found won**, even if it missed a few columns (allowed: the
+  export's border of up to 4 texels). Off Road's race time drew the right part of its "0" from the picture beside
+  the digits: a half "C" with a yellow edge. Now the group covering most of the rectangle wins.
+
+**War Gods after the faults were fixed:** the export was redone with the fixed exporter (20 tours, ten fighters, with
+and without blood, plus the attract mode for 300,000 frames). The result is 4,820 pictures at 29,985 places,
+482 million texels; 426 pictures came only from the merge fix, 291 from the export fixes. Pack: 832 MB, 232 layers,
+about 1.2 GB of graphics memory (2048 MB setting). Check against this pack (headless, `WGHEAP=1 WM=256 WMPAGE=1`):
+
+| Run | Result |
+|---|---|
+| attract mode, 150,000 frames | 99.996 % |
+| tour 1 with blood, 60,000 frames | 100.000 % |
+| tour 3 without blood | 99.989 % |
+| tour 5 with blood | 99.998 % |
+| tour 8 without blood | 99.976 % |
+
+Before these fixes the same runs gave 99.70 to 99.88 %. What is still missing is only rectangles of a single texel
+value, one colour, which look the same upscaled. The search by content took at most 32 ms per 600 frames.
+
+One of the 20 tours (fighter 3 with blood) stopped after a fatality; see STATUS.md. Its export is not in the pack.
+Fighter 3's tour without blood is.
+
+**Off Road Challenge** (no pack before): 65 runs (attract mode 150,000 and 200,000 frames; all six tracks with all eight
+trucks; with full models, 600 % draw distance and the wide picture): 942 pictures, 59 million texels. Classes by eye
+(the automatic rule calls clouds, wood and trucks "drawn"): 113 drawn (fonts, digits, gauges, signs, logos, shadows,
+`4xHDcube4`), 829 photo (`4x-PBRify_UpscalerV4`, 15 minutes). Pack 456 MB, 106 layers, 555 MB of graphics memory.
+Check with the 4x pack: **100.000 %** in the attract mode (150,000 frames) and three races, 0 rectangles missed.
+
+**Off Road: what the first export never showed, and how it was found** (14 December 2026, the user: play to the end,
+mind the alternative vehicles):
+
+- **Which texture blocks exist.** The game unpacks its textures from the program ROM in blocks. Each block has a
+  descriptor: +1 the palette, +2 the type (top two bits) and the rows, +3 the data. Routine EFFB picks the unpacker by
+  the type from the table at RAM 19E25:
+  - type 3: run-length, routine 34FC;
+  - type 1: LZW, routine 3548 (9-bit codes that grow, 0x100 clear, 0x101 end, bits from the bottom of 32-bit words).
+
+  The ROM holds 110 descriptor-like places; the referenced ones are the real blocks. `CALLWATCH=EFFB` logs every load
+  (AR2 = the data; AR4 means nothing there).
+- **Measurement.** The attract mode plus 48 races (six tracks, eight vehicles) loaded 73 blocks. Never loaded were
+  four false hits (size 0) and **C7745E, "P1 2 3 4 ▼"**, the marks over the other players' trucks in a linked game.
+  Careful: a measurement through `xargs` lost the `POKE` (every run the same tracks), and it first looked as if three
+  track pictures were never loaded.
+- **Vehicles.** 0x1BED4 is the vehicle (0 to 7). The selection screen has four places; a view button swaps table
+  entry n with n+4 (70D3, table at the pointer in 1BE51). That gives four standard trucks and four alternatives
+  (monster trucks). The exports set 0..7 and so had all eight; values from 8 give the first truck again.
+- **Placing.** Setting the opponents' position along the track (record +15h) to 0 every frame puts the player
+  first without stopping anyone. Setting the throttle and speed to 0 instead blocks the road, and the autopilot has
+  no trail. With this the player wins or places 2nd to 4th. Seen only then: the bonus and "continue" screens, the
+  hostess in the speed shop, the large place digits.
+- **New exports.** Eight runs of 300,000 frames (1st, about 2nd, 3rd, 4th; vehicles 0 and 7, the track the game's
+  own), and a linked game of four cabinets (`LINK=host:/join:`, `REALCLOCK=1 PACE=1`).
+- **Result.** 91 new pictures (P marks, place digits, "Linked Edition", truck sheets); the 809 parts are drawn from
+  their larger pictures. Pack 511 MB, 119 layers, 623 MB of graphics memory.
+- **Check.** **100.000 %** with 0 rectangles missed in all of these:
+  - winning with vehicle 0, 120,000 frames;
+  - 2nd with vehicle 7;
+  - the attract mode;
+  - a normal race;
+  - a linked game of three cabinets (each 100 %).
+- **Not looked at.** The pictures of the 300,000-frame runs were not looked at one by one, so it is not known whether
+  the game shows an ending after a series of wins. If it has one, it uses no texture block the measurement did not see.
+
+Note for `upscale.py`: a model filter that is part of another model's name ran both (`4xHDcube4` also ran
+`4xHDcube4Plus-B`; the copy into `upscaled/` then took the last one). A filter that is a model's whole name now runs
+that model alone.
+
 A road's surface is a rectangle inside a larger exported picture that every piece of road repeats; upscaled as part of
 the picture its upper edge no longer continued its lower one (a line across the road at every piece). `tiles.py find`
 takes the polygon rectangles of a headless run through the whole game (`RECTFILE=<file>`: rectangle and times drawn),

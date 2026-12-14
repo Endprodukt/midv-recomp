@@ -6,11 +6,11 @@
 # A folder DST/compiler that an earlier build put there is left alone when COMPILER is not set.
 string(REPLACE "|" ";" MODULES "${MODULE_LIST}")
 # FRESH: the folder holds the package and nothing else. What is not part of it is removed - other programs, logs,
-# screenshots, modules of versions no longer made - except what a player's use writes: cruisn.ini, nvram, textures -
+# screenshots, modules of versions no longer made - except what a player's use writes: midvunit.ini (cruisn.ini before), nvram, textures -
 # and what the player has put there: the roms folder (never removed) and an archive of the package.
 if(FRESH AND IS_DIRECTORY "${DST}")
-  set(keep "MidV Recomp Launcher.exe" "Cruis'n USA.exe" "Cruis'n World.exe" "Off Road Challenge.exe" "README.txt" "LICENSES.txt" "recomplauncher.json"
-           "modules" "cruisn.ini" "cruisn.ini.bak" "nvram" "textures" "roms" "RELEASE.7z")
+  set(keep "MidV Recomp Launcher.exe" "Cruis'n USA.exe" "Cruis'n World.exe" "Off Road Challenge.exe" "War Gods.exe" "README.txt" "LICENSES.txt" "recomplauncher.json"
+           "modules" "midvunit.ini" "midvunit.ini.bak" "cruisn.ini" "cruisn.ini.bak" "nvram" "textures" "roms" "RELEASE.7z")
   if(COMPILER)
     list(APPEND keep "compiler" "recomp")
   endif()

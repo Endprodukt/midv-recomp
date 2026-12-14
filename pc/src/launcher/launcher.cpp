@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,7 @@
 #include "../outputs/outputs.h"
 #include "../platform/monitors.h"
 #include "../video/png_io.h"
+#include "../video/bezel.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_win32.h"
@@ -61,6 +64,7 @@ struct Launcher
 	bool quit = false, play = false;
 	bool settings_world = false;
 	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
+	bool settings_wargods = false;   // (...War Gods; then the other two are false)
 	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
@@ -70,8 +74,17 @@ struct Launcher
 
 	// controls page
 	int ctl_tab = 0;
+	bool ctl_wargods = false;    // the bindings shown: War Gods' (its players' joysticks and buttons) or the racing games'
+	bool analog_shown = false;   // the Analog page was drawn last frame: the sticks do not move the menu
 	int selected_device = 0;
 	char ignore_buf[256] = {};
+
+	// the bezels (Video page): the files of the folder, looked at again every two seconds, and a small picture of each one
+	// chosen, with the shape of its screen (made when first shown; freed with the launcher's OpenGL context: bezel_free)
+	struct BezelThumb { unsigned tex = 0; int w = 0, h = 0; float aspect = 0; std::string err; uint64_t stamp = 0; };
+	std::vector<std::string> bezel_list;
+	double bezel_listed = -100;
+	std::map<std::string, BezelThumb> bezel_thumbs;
 
 	// capture state
 	enum class Cap { None, Key, Pad, Axis } cap = Cap::None;
@@ -85,6 +98,8 @@ struct Launcher
 	{
 		settings_world = s.version.rfind("world-", 0) == 0;
 		settings_offroad = game_of_version(s.version) == kGameOffroad;
+		settings_wargods = game_of_version(s.version) == kGameWarGods;
+		ctl_wargods = settings_wargods;
 		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
 	}
@@ -96,19 +111,24 @@ void prepare_selected_nvram(Launcher &L);
 void game_selector(Launcher &L)
 {
 	if (L.in_game) return;
-	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad))
+	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad && !L.settings_wargods))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Cruis'n World", L.settings_world))
 	{
-		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Off Road Challenge", L.settings_offroad))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("War Gods", L.settings_wargods))
+	{
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = true; L.nv_loaded = false;
 	}
 	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
 }
@@ -148,6 +168,41 @@ void help(const char *text)
 	}
 }
 
+// The frame pacing's switches side by side (the user, 12 December 2026: what each combination of display sync and VSync
+// does, short): a line with a "(?)" whose tooltip is a table.
+void pacing_help()
+{
+	ImGui::TextDisabled("Display sync and VSync together");
+	ImGui::SameLine();
+	ImGui::TextDisabled("(?)");
+	if (!ImGui::IsItemHovered() || !ImGui::BeginTooltip()) return;
+	ImGui::TextUnformatted("VSync decides WHEN a picture is shown (at the display's refresh, never in the middle of one).\n"
+	                       "Display sync decides HOW FAST the game runs (one game frame per refresh).");
+	ImGui::Spacing();
+	if (ImGui::BeginTable("pacing", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+	{
+		ImGui::TableSetupColumn("Switches");
+		ImGui::TableSetupColumn("Game speed");
+		ImGui::TableSetupColumn("Picture");
+		ImGui::TableHeadersRow();
+		const char *const rows[][3] = {
+			{"Both off", "the cabinet's (57.9 pictures a second)", "tearing: a picture torn across where a new one starts"},
+			{"VSync on", "the cabinet's", "no tearing, but about twice a second a picture stays for two\nrefreshes (60 Hz display): a short judder"},
+			{"Display sync on\n(turns VSync on: the same\nas both on)", "the display's: 3.6 % faster on 60 Hz,\nthe music with it", "the smoothest: every picture equally long, no tearing"},
+		};
+		for (const auto &r : rows)
+		{
+			ImGui::TableNextRow();
+			for (int c = 0; c < 3; c++) { ImGui::TableSetColumnIndex(c); ImGui::TextUnformatted(r[c]); }
+		}
+		ImGui::EndTable();
+	}
+	ImGui::Spacing();
+	ImGui::TextUnformatted("Display sync is used on displays near a multiple of 57.9 Hz (60, 120, 175 Hz ...);\n"
+	                       "on others the game keeps the cabinet's speed.");
+	ImGui::EndTooltip();
+}
+
 double now_sec()
 {
 	return double(GetTickCount64()) / 1000.0;
@@ -163,12 +218,24 @@ bool vulkan_available()
 
 // ---- pages ------------------------------------------------------------------------------------------------
 
+// War Gods' hard disk image, where the machine looks for it (machine/wargods.cpp): the folder "wargods" beside the zip, or
+// beside the zip itself
+bool wargods_disk_there(const std::string &zip)
+{
+	const std::string z = exe_relative(zip);
+	const size_t slash = z.find_last_of("/\\");
+	const std::string dir = slash == std::string::npos ? "" : z.substr(0, slash + 1);
+	for (const std::string &p : {dir + "wargods/wargods_11-07-1996.chd", dir + "wargods_11-07-1996.chd"})
+		if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+	return false;
+}
+
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), recompiled from the ROMs. "
-	                   "Everything configured here is written to cruisn.ini next to the program.");
+	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge, War Gods), recompiled from the ROMs. "
+	                   "Everything configured here is written to midvunit.ini next to the program.");
 	ImGui::Spacing();
-	// One folder for the ROM sets of all three games: "roms" beside the programs, or any other one.
+	// One folder for the ROM sets of all four games: "roms" beside the programs, or any other one.
 	ImGui::SeparatorText("ROMs");
 	{
 		char folder[512];
@@ -179,18 +246,24 @@ void page_home(Launcher &L)
 		if (ImGui::Button("Browse..."))
 		{
 			std::string pth = exe_relative(L.s.rom_folder);
-			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip and offroadc.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
+			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, wargods.zip and War Gods' disk folder wargods (wargods_11-07-1996.chd)")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip (merged, non-merged or split sets). "
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip (merged, non-merged or split sets), "
+		     "wargods.zip with War Gods' hard disk image in the folder wargods beside it (wargods/wargods_11-07-1996.chd, as MAME keeps it). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
-		static const char *const game_names[] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge"};
-		for (int game = 0; game < 3; game++)
+		static const char *const game_names[] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "War Gods"};
+		for (int game = 0; game < 4; game++)
 		{
-			const std::string &path = game == 2 ? L.s.rom_offroad : game == 1 ? L.s.rom_world : L.s.rom_usa;
+			const std::string &path = game == kGameWarGods ? L.s.rom_wargods : game == 2 ? L.s.rom_offroad : game == 1 ? L.s.rom_world : L.s.rom_usa;
 			const bool there = GetFileAttributesA(exe_relative(path).c_str()) != INVALID_FILE_ATTRIBUTES;
-			const char *zip = Settings::rom_zip_name(game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa);
-			if (there) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", game_names[game], zip);
-			else ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", game_names[game], zip);
+			const char *zip = Settings::rom_zip_name(game);
+			if (!there && game == kGameWarGods)
+				ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), wargods_disk_there(L.s.rom_wargods) ? "%s: its disk is here, but not %s" : "%s: neither %s nor its disk wargods/wargods_11-07-1996.chd is in this folder",
+				                   game_names[game], zip);
+			else if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", game_names[game], zip);
+			else if (game == kGameWarGods && !wargods_disk_there(L.s.rom_wargods))
+				ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s found, but not its disk wargods/wargods_11-07-1996.chd", game_names[game], zip);
+			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", game_names[game], zip);
 		}
 	}
 	ImGui::SeparatorText("Startup");
@@ -199,6 +272,122 @@ void page_home(Launcher &L)
 	edited(L, ImGui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
 	help("Off by default: the game programs start their game. MidV Recomp Launcher always opens here. The game executables start directly when this is off; hold Shift to open the launcher.");
 
+}
+
+// when a file was last written, and its size (0: not there)
+uint64_t file_stamp(const std::string &path)
+{
+	WIN32_FILE_ATTRIBUTE_DATA fa;
+	if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fa)) return 0;
+	return (uint64_t(fa.ftLastWriteTime.dwHighDateTime) << 32 | fa.ftLastWriteTime.dwLowDateTime) ^ (uint64_t(fa.nFileSizeLow) << 7);
+}
+
+// a bezel's small picture (at most 320 pixels wide) and the shape of its screen, made once per file
+const Launcher::BezelThumb &bezel_thumb(Launcher &L, const std::string &file)
+{
+	auto it = L.bezel_thumbs.find(file);
+	if (it != L.bezel_thumbs.end()) return it->second;
+	Launcher::BezelThumb &t = L.bezel_thumbs[file];
+	t.stamp = file_stamp(bezel_path(file));
+	Bezel b;
+	if (!bezel_load(bezel_path(file), b, &t.err)) return t;
+	t.aspect = b.screen_aspect();
+	const int k = std::max(1, (b.w + 319) / 320);   // (averaged over k x k pixels)
+	t.w = b.w / k; t.h = b.h / k;
+	std::vector<uint8_t> px(size_t(t.w) * t.h * 4);
+	for (int y = 0; y < t.h; y++)
+		for (int x = 0; x < t.w; x++)
+			for (int c = 0; c < 4; c++)
+			{
+				unsigned sum = 0;
+				for (int j = 0; j < k; j++)
+					for (int i = 0; i < k; i++) sum += b.rgba[(size_t(y * k + j) * b.w + size_t(x * k + i)) * 4 + c];
+				px[(size_t(y) * t.w + x) * 4 + c] = uint8_t(sum / unsigned(k * k));
+			}
+	GLuint tex = 0;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.w, t.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+	t.tex = tex;
+	return t;
+}
+
+void bezel_free(Launcher &L)
+{
+	for (auto &kv : L.bezel_thumbs) if (kv.second.tex) { GLuint t = kv.second.tex; glDeleteTextures(1, &t); }
+	L.bezel_thumbs.clear();
+}
+
+// One frame per game, chosen from the PNGs in the folder "bezels" (video/bezel.h).
+void bezel_section(Launcher &L)
+{
+	VideoSettings &v = L.s.video;
+	ImGui::SeparatorText("Bezel");
+	const double now = ImGui::GetTime();
+	if (now - L.bezel_listed > 2.0)
+	{
+		L.bezel_list = bezel_files();
+		L.bezel_listed = now;
+		// (a file that was changed, replaced or taken away is read again)
+		for (auto it = L.bezel_thumbs.begin(); it != L.bezel_thumbs.end();)
+		{
+			if (file_stamp(bezel_path(it->first)) == it->second.stamp) { ++it; continue; }
+			if (it->second.tex) { GLuint t = it->second.tex; glDeleteTextures(1, &t); }
+			it = L.bezel_thumbs.erase(it);
+		}
+	}
+	const float picture = v.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : v.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
+	struct Row { const char *game; std::string *file; } rows[4] = {{"Cruis'n USA", &v.bezel_usa}, {"Cruis'n World", &v.bezel_world}, {"Off Road Challenge", &v.bezel_offroad}, {"War Gods", &v.bezel_wargods}};
+	for (const Row &r : rows)
+	{
+		ImGui::PushID(r.game);
+		std::string &file = *r.file;
+		ImGui::SetNextItemWidth(300);
+		if (ImGui::BeginCombo(r.game, file.empty() ? "None" : file.c_str()))
+		{
+			if (ImGui::Selectable("None", file.empty())) { file.clear(); L.dirty = true; }
+			for (const std::string &f : L.bezel_list)
+			{
+				const Launcher::BezelThumb &t = bezel_thumb(L, f);
+				const std::string label = f + (t.err.empty() ? "   (screen " + bezel_shape(t.aspect) + ")" : "   (not usable)");
+				if (ImGui::Selectable(label.c_str(), f == file)) { file = f; L.dirty = true; }
+			}
+			ImGui::EndCombo();
+		}
+		if (!file.empty())
+		{
+			const bool there = std::find(L.bezel_list.begin(), L.bezel_list.end(), file) != L.bezel_list.end();
+			const Launcher::BezelThumb *t = there ? &bezel_thumb(L, file) : nullptr;
+			if (t && t->tex)
+			{
+				ImGui::Image(ImTextureID(intptr_t(t->tex)), ImVec2(240.0f, 240.0f * float(t->h) / float(t->w)));
+				ImGui::SameLine();
+			}
+			if (!t) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "The file is not in the bezels folder.");
+			else if (!t->err.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "Not usable: %s.", t->err.c_str());
+			else if (v.aspect == AspectMode::Stretch) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "Not shown: the picture is stretched to the window.");
+			else if (!bezel_fits(t->aspect, picture))
+				ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "Not shown: its screen is %s,\nthe picture %s (aspect ratio above).", bezel_shape(t->aspect).c_str(), bezel_shape(picture).c_str());
+			else ImGui::TextDisabled("Screen %s: fits the picture.", bezel_shape(t->aspect).c_str());
+		}
+		ImGui::PopID();
+	}
+	help("A frame around the picture where the screen is wider than it - for example the 4:3 picture on a 16:9 display, or 16:9 on a "
+	     "21:9 display. A bezel is a PNG with a transparent screen in the middle (as RetroArch overlays and The Bezel Project's pictures "
+	     "are); put it in the folder \"bezels\" beside the programs and choose it here for its game. It is scaled so that its screen lies "
+	     "on the picture, whatever the display's resolution; what reaches past the window is cut off. Its screen has to have the shape of "
+	     "the picture (the aspect ratio above): a 4:3 bezel for 4:3, a 16:9 one for 16:9. In 16:9 and 21:9 the menus' 4:3 picture is "
+	     "shown inside it.");
+	if (ImGui::Button("Open bezel folder"))
+	{
+		const std::string d = exe_relative("bezels");
+		CreateDirectoryA(d.c_str(), nullptr);
+		ShellExecuteA(nullptr, "open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+		L.bezel_listed = -100;
+	}
 }
 
 void page_video(Launcher &L)
@@ -308,6 +497,12 @@ void page_video(Launcher &L)
 	help("With the aspect ratio set to 16:9 or 21:9 the 3D view is widened instead of stretched: the game's culling is extended and the "
 	     "image gets extra room left and right (about +86 px at 16:9, 192 px at 21:9 on the arcade's 512). "
 	     "Takes effect at the next start of the game. Needs the OpenGL or Vulkan renderer.");
+	ImGui::BeginDisabled(Renderer(r) != Renderer::OpenGL);
+	edited(L, ImGui::Checkbox("Move lists beside the picture (War Gods)", &v.move_lists));
+	ImGui::EndDisabled();
+	help("In a fight of War Gods: the fighter's name and portrait, and his special moves below them - the first player's at the left "
+	     "edge, the second player's at the right edge when a person plays him (not the computer). The portraits are taken from the "
+	     "selection screen. Needs the OpenGL renderer.");
 	ImGui::BeginDisabled(!gpu);
 	static const char *const huds[] = {"Centre (4:3)", "Screen edges", "25% towards the edges", "50% towards the edges", "75% towards the edges"};
 	int h = int(v.hud);
@@ -315,6 +510,8 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 	help("Where the race HUD sits on a wide picture: in the 4:3 centre, or spread towards the left and right edge (left items left, "
 	     "right items right, time and rank stay centred). Only has an effect with real widescreen. Takes effect at the next start.");
+
+	bezel_section(L);
 
 	ImGui::SeparatorText("Image quality");
 	ImGui::BeginDisabled(!gpu);
@@ -354,11 +551,13 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Frame pacing");
-	edited(L, ImGui::Checkbox("Display sync (smoothest)", &v.display_sync));
+	pacing_help();
+	edited(L, ImGui::Checkbox("Display sync (smoothest, changes the game's speed)", &v.display_sync));
 	help("The arcade board draws 57.9 pictures per second, which fits no PC display: with VSync a picture is shown twice about twice a second, "
 	     "without VSync the picture tears. Display sync computes exactly one game frame per display refresh instead, so every picture is "
 	     "shown equally long. The game then runs at the display's pace: 3.6 % faster on a 60 Hz display (the sound follows). Used when the "
-	     "display rate is within 6 % of a multiple of 57.9 Hz (60, 120, 175 Hz ...); otherwise the exact arcade speed is kept. Turns VSync on.");
+	     "display rate is within 6 % of a multiple of 57.9 Hz (60, 120, 175 Hz ...); otherwise the exact arcade speed is kept. Turns VSync on. "
+	     "Off by default and in both presets: the game then runs at its own speed.");
 	ImGui::BeginDisabled(v.display_sync);
 	edited(L, ImGui::Checkbox("VSync", &v.vsync));
 	ImGui::EndDisabled();
@@ -440,7 +639,7 @@ void page_video(Launcher &L)
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		for (const char *game : {"/usa", "/world", "/offroad"})
+		for (const char *game : {"/usa", "/world", "/offroad", "/wargods"})
 		{
 			CreateDirectoryA((d + game).c_str(), nullptr);
 			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
@@ -488,6 +687,13 @@ void start_capture(Launcher &L, Launcher::Cap kind, const std::string &action, b
 	if (kind == Launcher::Cap::Key) L.ctl.poll_capture_key();     // arm the edge detector
 }
 
+// The analog binding an axis capture fills: "steer", "accel" or "brake"
+AxisBinding &axis_target(Launcher &L, const std::string &action)
+{
+	ControlSettings &c = L.s.controls;
+	return action == "steer" ? c.steer : action == "accel" ? c.accel : c.brake;
+}
+
 void capture_popup(Launcher &L)
 {
 	if (L.cap == Launcher::Cap::None) return;
@@ -520,9 +726,7 @@ void capture_popup(Launcher &L)
 	{
 		if (analog)
 		{
-			if (L.cap_action == "steer") L.s.controls.steer = AxisBinding{};
-			else if (L.cap_action == "accel") L.s.controls.accel = AxisBinding{};
-			else L.s.controls.brake = AxisBinding{};
+			axis_target(L, L.cap_action) = AxisBinding{};
 		}
 		else if (L.cap == Launcher::Cap::Key) L.s.controls.key[L.cap_action] = "NONE";
 		else L.s.controls.pad[L.cap_action] = "";
@@ -553,7 +757,7 @@ void capture_popup(Launcher &L)
 		AxisBinding ab;
 		if (L.ctl.poll_capture_axis(role, L.cap_steer_left, ab, L.cap_live))
 		{
-			(L.cap_action == "steer" ? L.s.controls.steer : (L.cap_action == "accel" ? L.s.controls.accel : L.s.controls.brake)) = ab;
+			axis_target(L, L.cap_action) = ab;
 			L.dirty = true;
 			done = true;
 		}
@@ -590,7 +794,7 @@ void controls_devices(Launcher &L)
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			if (ImGui::Selectable(d.name.c_str(), L.selected_device == i, ImGuiSelectableFlags_SpanAllColumns)) L.selected_device = i;
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : "DirectInput");
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : d.xbox_layout ? "DirectInput, read as an Xbox pad" : "DirectInput");
 			ImGui::TableNextColumn(); ImGui::Text("%zu", d.axes.size());
 			ImGui::TableNextColumn(); ImGui::Text("%d%s", d.buttons, d.hat ? " + hat" : "");
 			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.ffb ? (d.backend == Backend::XInput ? "rumble" : "force feedback") : "-");
@@ -620,6 +824,9 @@ void controls_devices(Launcher &L)
 void controls_bindings(Launcher &L)
 {
 	ControlSettings &c = L.s.controls;
+	const bool wg = L.ctl_wargods;
+	if (!wg)
+	{
 	ImGui::SeparatorText("Wheel, pedals and sticks");
 	ImGui::TextWrapped("Move the control when asked: the axis and its direction are learnt. A pedal also learns whether it rests at one end "
 	                   "of its axis or at the centre (a combined-pedal axis, where it covers one half). Unbound controls fall back to every "
@@ -643,12 +850,18 @@ void controls_bindings(Launcher &L)
 		ImGui::ProgressBar((r.live + 1.0f) * 0.5f, ImVec2(140, 0), "");
 		ImGui::PopID();
 	}
+	}
 
 	ImGui::SeparatorText("Keys and buttons");
 	ImGui::TextWrapped("Bind a keyboard key and/or a controller button per action. Controller buttons are tied to the device that "
 	                   "pressed them (name + button), so a button on the wheel and the same number on a shifter never mix.");
+	if (wg)
+		ImGui::TextWrapped("War Gods: the first player also moves with an Xbox or PlayStation pad's left stick. Its keys may be the racing games' keys: "
+		                   "each game reads only its own actions.");
 	static const char *const shifters[] = {"Buttons (sticky)", "Buttons (toggling)", "Sequential", "H-Pattern"};
 	int sm = int(c.shifter);
+	if (!wg)
+	{
 	ImGui::SetNextItemWidth(260);
 	if (combo(L, "Shifter type", sm, shifters)) c.shifter = ShifterMode(sm);
 	help("Sticky: a gear button keeps that gear until another (or Neutral) is pressed.\n"
@@ -657,7 +870,15 @@ void controls_bindings(Launcher &L)
 	     "H-Pattern: for a real shifter - a gear is engaged only while its button is held, neutral otherwise.");
 	ImGui::SameLine();
 	ImGui::TextDisabled("  current gear: %s", L.ctl.gear() == 0 ? "N" : std::to_string(L.ctl.gear()).c_str());
+	}
+	// (War Gods reads the operator's, the menu's and its own group; the racing games every group but War Gods')
+	auto for_game = [&](const ActionInfo &a) {
+		const std::string g = a.group;
+		return g == "Operator" || g == "Menu" || (g == "WarGods") == wg;
+	};
 	auto visible = [&](const std::string &id) {
+		if (wg) return true;
+		if (id == "start2") return false;   // (War Gods' second player)
 		if (id == "neutral") return c.shifter == ShifterMode::Sticky;
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
@@ -673,17 +894,17 @@ void controls_bindings(Launcher &L)
 		ImGui::TableHeadersRow();
 		for (const ActionInfo &a : action_table())
 		{
-			if (!visible(a.id)) continue;
+			if (!for_game(a) || !visible(a.id)) continue;
 			if (std::string(a.group) != group)
 			{
 				group = a.group;
 				ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
 				ImGui::TableNextColumn();
-				ImGui::TextDisabled("%s", a.group);
+				ImGui::TextDisabled("%s", std::string(a.group) == "WarGods" ? "War Gods" : a.group);
 			}
 			ImGui::PushID(a.id);
 			ImGui::TableNextRow();
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(a.label);
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(!wg && std::string(a.id) == "start" ? "Start" : a.label);
 			ImGui::TableNextColumn();
 			std::string key = key_display_name(c.key[a.id]);
 			// a key shared with another action (MAME itself shares Ctrl and Alt) is flagged, not refused
@@ -691,7 +912,7 @@ void controls_bindings(Launcher &L)
 			std::string with;
 			if (mame_key_to_vk(c.key[a.id]))
 				for (const ActionInfo &o : action_table())
-					if (std::string(o.id) != a.id && c.key[o.id] == c.key[a.id]) { shared = true; with = o.label; break; }
+					if (for_game(o) && std::string(o.id) != a.id && c.key[o.id] == c.key[a.id]) { shared = true; with = o.label; break; }
 			if (ImGui::Button((key + "##k").c_str(), ImVec2(150, 0))) start_capture(L, Launcher::Cap::Key, a.id);
 			if (shared) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "also: %s", with.c_str()); }
 			ImGui::TableNextColumn();
@@ -720,11 +941,258 @@ void controls_bindings(Launcher &L)
 		L.s.controls.steer = st; L.s.controls.accel = ac; L.s.controls.brake = br;
 		L.dirty = true;
 	}
+	if (wg)
+	{
+		ImGui::SameLine();
+		// War Gods' pad bindings alone (an ini saved before 13 December has the earlier ones), the keyboard and the
+		// racing games' bindings untouched
+		if (ImGui::Button("Pad: War Gods defaults"))
+		{
+			for (const ActionInfo &a : action_table())
+				if (std::string(a.group) == "WarGods" || std::string(a.id) == "start2") c.pad[a.id] = a.def_pad;
+			L.dirty = true;
+		}
+		help("Player 1 on an Xbox pad (PlayStation pad: square, cross, triangle, circle, R1 / R2, L1 / L2): X high punch, A low punch, Y high kick, B low kick, RB and RT block, LB and LT 3D, "
+		     "d-pad and left stick move, the right stick's button the fatality, Home the menu. Only War Gods' pad bindings change.");
+	}
+	else
+	{
+		ImGui::SameLine();
+		// the racing games' pad bindings alone; steering and pedals stay as they are (unbound, the pad's left stick and
+		// triggers drive)
+		if (ImGui::Button("Pad: racing defaults"))
+		{
+			for (const ActionInfo &a : action_table())
+			{
+				const std::string g = a.group;
+				if (g == "Cabinet" || g == "Shifter" || g == "Driving" || g == "Operator" || g == "Menu") c.pad[a.id] = a.def_pad;
+			}
+			L.dirty = true;
+		}
+		help("An Xbox pad (PlayStation pad: square, cross, triangle, circle, L1 / R1, L2 / R2): left stick steers, RT accelerates, LT brakes, "
+		     "X A Y B gears 1 2 3 4, RB / LB shift up / down (sequential), Back coin, Start start, Home the menu, d-pad up / right / down "
+		     "views 1 / 2 / 3, d-pad left the radio. Replaces the racing games' button bindings (a wheel's buttons too). Steering and "
+		     "pedals stay: while a wheel or pedals are bound and attached they drive, otherwise the pad's stick and triggers.");
+	}
+}
+
+// ---- Controls > Analog: steering, accelerator and brake, each with its source, its settings and a graph of its
+// response with the input on it live (the user, 12 December 2026: every analog input on the wheel, the accelerator and
+// the brake shown, pedals and wheels as well; the stick has its own options on top) ---------------------------------------
+
+// A response graph: the input across (centred: -1..1, else 0..1), the answer up (to +-top); the input marked when live.
+void response_graph(const char *id, bool centred, float top, const std::function<float(float)> &f, bool live_on, float live_x,
+                    const char *ylabel, const char *xl, const char *xr, const char *empty)
+{
+	const ImVec2 sz(300, centred ? 170 : 130);
+	const ImVec2 p0 = ImGui::GetCursorScreenPos();
+	ImGui::InvisibleButton(id, sz);
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	const float x0 = p0.x + 2, y0 = p0.y + 2, w = sz.x - 4, h = sz.y - 22;
+	const ImU32 grid = ImGui::GetColorU32(ImGuiCol_Border), text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+	const ImU32 curve = ImGui::GetColorU32(ImGuiCol_PlotLines), live = ImGui::GetColorU32(ImGuiCol_PlotLinesHovered);
+	const float lo = centred ? -1.0f : 0.0f;
+	auto pt = [&](float x, float y) {
+		const float ys = centred ? (std::clamp(y, -top, top) / top + 1.0f) * 0.5f : std::clamp(y, 0.0f, top) / top;
+		return ImVec2(x0 + (x - lo) / (1.0f - lo) * w, y0 + h - ys * h);
+	};
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), ImGui::GetColorU32(ImGuiCol_FrameBg));
+	for (int k = 1; k < 4; k++)
+	{
+		const float t = centred && k == 2 ? 2.0f : 1.0f;
+		dl->AddLine(ImVec2(x0 + w * k / 4, y0), ImVec2(x0 + w * k / 4, y0 + h), grid, t);
+		dl->AddLine(ImVec2(x0, y0 + h * k / 4), ImVec2(x0 + w, y0 + h * k / 4), grid, t);
+	}
+	if (top > 1.0f)
+	{   // the full answer at 100 %
+		dl->AddLine(pt(lo, 1), pt(1, 1), text);
+		if (centred) dl->AddLine(pt(lo, -1), pt(1, -1), text);
+	}
+	dl->AddLine(pt(lo, lo), pt(1, 1), text);    // straight, for comparison
+	ImVec2 prev = pt(lo, f(lo));
+	for (int k = 1; k <= 128; k++)
+	{
+		const float x = lo + (1.0f - lo) * float(k) / 128.0f;
+		const ImVec2 q = pt(x, f(x));
+		dl->AddLine(prev, q, curve, 2.5f);
+		prev = q;
+	}
+	if (live_on)
+	{
+		dl->AddLine(ImVec2(pt(live_x, 0).x, y0), ImVec2(pt(live_x, 0).x, y0 + h), live);
+		dl->AddCircleFilled(pt(live_x, f(live_x)), 6.0f, live);
+	}
+	dl->AddText(ImVec2(x0 + 4, y0 + 2), text, ylabel);
+	if (!live_on) dl->AddText(ImVec2(x0 + 4, y0 + 18), text, empty);
+	dl->AddText(ImVec2(x0, y0 + h + 3), text, xl);
+	dl->AddText(ImVec2(x0 + w - ImGui::CalcTextSize(xr).x, y0 + h + 3), text, xr);
+}
+
+// A bar with what goes to the game (centred: -1..1, else 0..1), with a text in its middle.
+void response_bar(float v, bool centred, const char *l, const char *mid, const char *r)
+{
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	const ImVec2 b0 = ImGui::GetCursorScreenPos();
+	const float bh = 16, bx0 = b0.x + 2, bw = 296, base = centred ? bx0 + bw * 0.5f : bx0;
+	const float vx = centred ? base + std::clamp(v, -1.0f, 1.0f) * bw * 0.5f : bx0 + std::clamp(v, 0.0f, 1.0f) * bw;
+	const ImU32 text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+	ImGui::Dummy(ImVec2(300, bh + 20));
+	dl->AddRectFilled(ImVec2(bx0, b0.y), ImVec2(bx0 + bw, b0.y + bh), ImGui::GetColorU32(ImGuiCol_FrameBg));
+	dl->AddRectFilled(ImVec2(std::min(base, vx), b0.y + 2), ImVec2(std::max(base, vx), b0.y + bh - 2), ImGui::GetColorU32(ImGuiCol_PlotHistogram));
+	if (centred) dl->AddLine(ImVec2(base, b0.y), ImVec2(base, b0.y + bh), ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+	dl->AddLine(ImVec2(vx, b0.y - 2), ImVec2(vx, b0.y + bh + 2), ImGui::GetColorU32(ImGuiCol_PlotLinesHovered), 3.0f);
+	dl->AddText(ImVec2(bx0, b0.y + bh + 2), text, l);
+	dl->AddText(ImVec2(bx0 + bw * 0.5f - ImGui::CalcTextSize(mid).x * 0.5f, b0.y + bh + 2), text, mid);
+	dl->AddText(ImVec2(bx0 + bw - ImGui::CalcTextSize(r).x, b0.y + bh + 2), text, r);
+}
+
+// The source line of an analog control: its axis, with the buttons to bind it (as on Bindings) or clear it; nothing
+// bound, an Xbox pad's default ('fallback').
+void analog_source(Launcher &L, const char *action, const std::string &fallback, bool live)
+{
+	ImGui::PushID(action);
+	AxisBinding &b = axis_target(L, action);
+	ImGui::TextDisabled("Source:");
+	ImGui::SameLine();
+	if (b.bound())
+		ImGui::Text("%s%s", L.ctl.axis_label(b).c_str(), L.ctl.binding_device_present(b.device) ? "" : "  - not connected");
+	else ImGui::Text("%s", live ? fallback.c_str() : "none (keyboard only)");
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Bind...")) start_capture(L, Launcher::Cap::Axis, action, true);
+	if (b.bound())
+	{
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Clear")) { b = AxisBinding{}; L.dirty = true; }
+	}
+	ImGui::PopID();
+}
+
+const float kGraphColumn = 30.0f;   // where the graphs stand, in font heights: one place in every section
+
+void analog_steering(Launcher &L)
+{
+	ControlSettings &c = L.s.controls;
+	ImGui::SeparatorText("Steering");
+	const int src = L.ctl.steer_source();
+	analog_source(L, "steer", "Xbox / PlayStation pad, left stick (the default with nothing bound)", src == kSteerPadStick);
+	// what the graph shows: the source in use, else what is bound (a wheel is known only once it is connected)
+	const int shown = src != kSteerNone ? src : c.steer.bound() ? kSteerStick : kSteerPadStick;
+	const bool stick = shown != kSteerWheel, rel = stick && c.stick_mode == 1;
+
+	ImGui::BeginGroup();
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Deadzone", &c.steer_deadzone, 0, 30, "%d%%"));
+	help("Around the centre, nothing steers up to this share of the travel (a bound wheel or stick; the unbound Xbox stick has its own 12 %).");
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Range (full lock at)", &c.steer_range, 20, 200, "%d%%"));
+	help("The share of the travel that gives full lock. Lower it if the wheel base turns further than you want to use.");
+	ImGui::Spacing();
+	ImGui::TextDisabled("Controller stick only (a wheel steers 1:1):");
+	static const char *const modes[] = {"Direct: the stick's position is the wheel's", "Relative: the stick turns the wheel"};
+	ImGui::SetNextItemWidth(260);
+	if (ImGui::BeginCombo("Stick steering", modes[c.stick_mode ? 1 : 0]))
+	{
+		for (int i = 0; i < 2; i++)
+			if (ImGui::Selectable(modes[i], c.stick_mode == i)) { c.stick_mode = i; L.dirty = true; }
+		ImGui::EndCombo();
+	}
+	help("For a controller's stick only: a wheel (a driving device to Windows) always steers 1:1.\n\n"
+	     "Direct: push the stick halfway, the wheel turns halfway; let go, it is straight again.\n"
+	     "Relative: the stick turns the wheel, the further the faster; let go, the wheel stays where it is (or goes back "
+	     "at 'Return to centre'). A long bend is one push and let go instead of holding the stick at one angle.");
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Sensitivity", &c.stick_sensitivity, 10, 300, "%d%%"));
+	help(c.stick_mode == 1 ? "How fast the wheel turns. 100 %: a full push turns it from straight to full lock in about a quarter second."
+	                       : "How far the wheel turns for a push. 100 %: a full push is full lock; above, full lock comes before the stick's end; "
+	                         "below, the stick never reaches full lock.");
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Linearity", &c.stick_linearity, 0, 100, "%d%%"));
+	help("100 %: the response grows straight with the push. Lower: small pushes do much less (finer steering on the straight), "
+	     "the full push still does the full amount.");
+	if (c.stick_mode == 1)
+	{
+		ImGui::SetNextItemWidth(260);
+		edited(L, ImGui::SliderInt("Return to centre", &c.stick_return, 0, 300, "%d%%"));
+		help("With the stick let go: 0 % - the wheel stays where it is; 100 % - it goes back as fast as a full push turns it.");
+	}
+	if (ImGui::Button("Defaults##steer"))
+	{
+		c.steer_deadzone = 3; c.steer_range = 100;
+		c.stick_mode = 0; c.stick_sensitivity = 100; c.stick_linearity = 100; c.stick_return = 0;
+		L.dirty = true;
+	}
+	ImGui::EndGroup();
+
+	ImGui::SameLine(ImGui::GetFontSize() * kGraphColumn);
+	ImGui::BeginGroup();
+	const bool on = src != kSteerNone;
+	const float raw = on ? L.ctl.steer_raw() : 0.0f;
+	const float top = rel ? std::max(1.0f, float(c.stick_sensitivity) / 100.0f) : 1.0f;
+	response_graph("steer_graph", true, top, [&](float x) { return steer_response(x, shown, c); }, on, raw,
+	               rel ? "turning speed" : "wheel", "left", "right", "(nothing analog steers)");
+	// the wheel: where it stands. Relative: worked out here from the stick (the launcher's own frames), so the bar shows it
+	// turning while the stick is held and staying (or going back) when let go - in the game's menu as well, where the
+	// game's wheel holds still.
+	static float wheel = 0.0f;
+	if (!rel) wheel = steer_response(raw, shown, c);
+	else
+	{
+		const float frames = std::min(ImGui::GetIO().DeltaTime, 0.1f) * 57.9f;   // the game turns the wheel once a frame
+		const float speed = steer_response(raw, shown, c);
+		if (speed != 0) wheel += speed * kStickTurnRate * frames;
+		else
+		{
+			const float back = float(c.stick_return) / 100.0f * kStickTurnRate * frames;
+			wheel = wheel > 0 ? std::max(0.0f, wheel - back) : std::min(0.0f, wheel + back);
+		}
+		wheel = std::clamp(wheel, -1.0f, 1.0f);
+	}
+	char wl[48];
+	std::snprintf(wl, sizeof(wl), "wheel: %+d %%", int(std::lround(wheel * 100.0f)));
+	response_bar(wheel, true, "full left", wl, "full right");
+	ImGui::EndGroup();
+}
+
+void analog_pedal(Launcher &L, const char *action, const char *title, AxisBinding &b, int &dz, int &full, int &lin,
+                  bool analog, float raw, const char *trigger)
+{
+	ImGui::SeparatorText(title);
+	analog_source(L, action, std::string("Xbox / PlayStation pad, ") + trigger + " (the default with nothing bound)", analog && !b.bound());
+	ImGui::PushID(action);
+	ImGui::BeginGroup();
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Deadzone (starts at)", &dz, 0, 50, "%d%%"));
+	help("Nothing happens up to this share of the travel: a pedal or trigger that does not rest exactly at zero.");
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Full at", &full, 50, 100, "%d%%"));
+	help("From this share of the travel on it is fully pressed: a pedal or trigger that does not reach its end, or for less travel.");
+	ImGui::SetNextItemWidth(260);
+	edited(L, ImGui::SliderInt("Linearity", &lin, 0, 100, "%d%%"));
+	help("100 %: the answer grows straight with the travel. Lower: the first part of the travel does less (finer at the start), "
+	     "the full press still does the full amount.");
+	if (ImGui::Button("Defaults")) { dz = 2; full = 100; lin = 100; L.dirty = true; }
+	ImGui::EndGroup();
+	ImGui::SameLine(ImGui::GetFontSize() * kGraphColumn);
+	ImGui::BeginGroup();
+	const int d = dz, fu = full, li = lin;
+	response_graph("graph", false, 1.0f, [=](float x) { return pedal_response(x, d, fu, li); }, analog, raw, title, "released", "pressed",
+	               "(no pedal or trigger)");
+	const float out = analog ? pedal_response(raw, dz, full, lin) : 0.0f;
+	char ol[48];
+	std::snprintf(ol, sizeof(ol), "to the game: %d %%", int(std::lround(out * 100.0f)));
+	response_bar(out, false, "", ol, "");
+	ImGui::EndGroup();
+	ImGui::PopID();
 }
 
 void controls_analog(Launcher &L)
 {
 	ControlSettings &c = L.s.controls;
+	L.analog_shown = true;
+	analog_steering(L);
+	analog_pedal(L, "accel", "Accelerator", c.accel, c.accel_deadzone, c.accel_full, c.accel_linearity, L.ctl.accel_analog(), L.ctl.accel_raw(), "right trigger");
+	analog_pedal(L, "brake", "Brake", c.brake, c.brake_deadzone, c.brake_full, c.brake_linearity, L.ctl.brake_analog(), L.ctl.brake_raw(), "left trigger");
+	ImGui::SeparatorText("Keyboard");
 	ImGui::TextWrapped("Keyboard steering and pedals use MAME's analog-input model: each frame a held key adds 'key delta' to an accumulator, "
 	                   "the reported value is the accumulator times 'sensitivity', and a released key returns by 'centre delta' per frame. "
 	                   "Defaults are the Cruis'n USA driver's (sensitivity 25, key delta 20).");
@@ -747,16 +1215,8 @@ void controls_analog(Launcher &L)
 		c.steer_keys = c.accel_keys = c.brake_keys = AnalogKeys{25, 20, 20};
 		L.dirty = true;
 	}
-	ImGui::SeparatorText("Wheel / stick axis");
-	ImGui::SetNextItemWidth(260);
-	edited(L, ImGui::SliderInt("Steering deadzone", &c.steer_deadzone, 0, 30, "%d%%"));
-	ImGui::SetNextItemWidth(260);
-	edited(L, ImGui::SliderInt("Steering range (full lock at)", &c.steer_range, 20, 200, "%d%%"));
-	help("Percent of the wheel's travel that gives full lock. Lower it if the wheel base rotation is larger than you want to use.");
-	ImGui::SetNextItemWidth(260);
-	edited(L, ImGui::SliderInt("Pedal deadzone", &c.pedal_deadzone, 0, 30, "%d%%"));
 	edited(L, ImGui::Checkbox("Read keyboard and controllers when the window is in the background", &c.background_input));
-	ImGui::SeparatorText("Monitor");
+	ImGui::SeparatorText("Monitor (what goes to the game, the keyboard included)");
 	ImGui::ProgressBar((L.ctl.steer_value() + 1) * 0.5f, ImVec2(300, 0), "steer");
 	ImGui::ProgressBar(L.ctl.accel_value(), ImVec2(300, 0), "accelerator");
 	ImGui::ProgressBar(L.ctl.brake_value(), ImVec2(300, 0), "brake");
@@ -879,12 +1339,25 @@ void controls_ffb(Launcher &L)
 
 void page_controls(Launcher &L)
 {
+	// The racing games share their controls; War Gods has its own. In the game's menu: the running game's.
+	if (L.in_game) L.ctl_wargods = game_of_version(L.s.version) == kGameWarGods;
+	else
+	{
+		if (ImGui::RadioButton("Cruis'n USA, Cruis'n World, Off Road Challenge", !L.ctl_wargods)) L.ctl_wargods = false;
+		ImGui::SameLine();
+		if (ImGui::RadioButton("War Gods", L.ctl_wargods)) L.ctl_wargods = true;
+		L.ctl.game_override = L.ctl_wargods ? kGameWarGods : kGameUsa;
+	}
 	if (ImGui::BeginTabBar("ctl"))
 	{
-		if (ImGui::BeginTabItem("Bindings")) { controls_bindings(L); ImGui::EndTabItem(); }
-		if (ImGui::BeginTabItem("Analog")) { controls_analog(L); ImGui::EndTabItem(); }
-		if (ImGui::BeginTabItem("Force feedback")) { controls_ffb(L); ImGui::EndTabItem(); }
-		if (ImGui::BeginTabItem("Devices")) { controls_devices(L); ImGui::EndTabItem(); }
+		// (CRUISN_TAB, a testing aid: the tab to open with, once)
+		auto sel = [&](int n) { return L.ctl_tab == n ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
+		if (ImGui::BeginTabItem("Bindings", nullptr, sel(0))) { controls_bindings(L); ImGui::EndTabItem(); }
+		// (the wheel's, the pedals' and the motor's pages: the racing games')
+		if (!L.ctl_wargods && ImGui::BeginTabItem("Analog", nullptr, sel(1))) { controls_analog(L); ImGui::EndTabItem(); }
+		if (!L.ctl_wargods && ImGui::BeginTabItem("Force feedback", nullptr, sel(2))) { controls_ffb(L); ImGui::EndTabItem(); }
+		if (ImGui::BeginTabItem("Devices", nullptr, sel(3))) { controls_devices(L); ImGui::EndTabItem(); }
+		L.ctl_tab = -1;
 		ImGui::EndTabBar();
 	}
 	capture_popup(L);
@@ -893,9 +1366,9 @@ void page_controls(Launcher &L)
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
 // the game the Game and DIP pages show: its version, its saved adjustments and its switches
-const std::string &selected_version(const Launcher &L) { return L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
+const std::string &selected_version(const Launcher &L) { return L.settings_wargods ? L.s.version_wargods : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
 std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
-uint16_t &selected_dsw(Launcher &L) { return L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_wargods ? L.s.dsw_wargods : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
 bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
 
 std::string selected_nv_path(const Launcher &L)
@@ -906,6 +1379,7 @@ std::string selected_nv_path(const Launcher &L)
 
 void prepare_selected_nvram(Launcher &L)
 {
+	if (L.settings_wargods) return;   // (War Gods' save is its own, written by the game: nothing to prepare)
 	const std::string &version = selected_version(L);
 	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -1001,6 +1475,53 @@ void nv_save(Launcher &L)
 void page_game(Launcher &L)
 {
 	game_selector(L);
+	if (L.settings_wargods)
+	{
+		// War Gods keeps its adjustments with its game data (the PIC's memory and its disk, nvram/wargods.nv): they are made
+		// in the game's own menu. Its pace is the cabinet's: the steady cadence is the racing games'.
+		ImGui::TextDisabled("ROM version 11-07-1996 (dual resolution)");
+		ImGui::SeparatorText("Operator adjustments");
+		ImGui::TextWrapped("War Gods keeps its adjustments (difficulty, rounds, free play, pricing...) in its own save, nvram/wargods.nv. "
+		                   "Change them in the game's menu: Test / Enter (F2) in the game, as on the cabinet. They are kept when the game ends.");
+		ImGui::SeparatorText("Fatalities");
+		edited(L, ImGui::Checkbox("One-button fatalities", &L.s.wargods_fatality_button));
+		help("A button per player: at \"PROVE YOURSELF!\" your fighter does his fatality, from any distance. At any other time it "
+		     "does nothing. Off: the button does nothing. Any key or controller button can be bound, here or on the Controls page.");
+		// the two buttons' bindings, the same as on the Controls page (a click binds, Backspace in the box clears)
+		if (L.s.wargods_fatality_button && ImGui::BeginTable("fatbind", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit))
+		{
+			ControlSettings &c = L.s.controls;
+			ImGui::TableSetupColumn("Button");
+			ImGui::TableSetupColumn("Keyboard");
+			ImGui::TableSetupColumn("Controller");
+			ImGui::TableHeadersRow();
+			for (const char *id : {"p1_fatality", "p2_fatality"})
+			{
+				ImGui::PushID(id);
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn(); ImGui::TextUnformatted(id[1] == '1' ? "P1 fatality" : "P2 fatality");
+				ImGui::TableNextColumn();
+				if (ImGui::Button((key_display_name(c.key[id]) + "##k").c_str(), ImVec2(150, 0))) start_capture(L, Launcher::Cap::Key, id);
+				ImGui::TableNextColumn();
+				if (ImGui::Button((L.ctl.pad_label(c.pad[id]) + "##p").c_str(), ImVec2(260, 0))) start_capture(L, Launcher::Cap::Pad, id);
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+		ImGui::SeparatorText("Blood");
+		edited(L, ImGui::Checkbox("Blood stays on the floor", &L.s.wargods_blood_stays));
+		help("The blood's splats stay where they land for the whole fight (the newest 436), instead of going after a moment, "
+		     "and each splat gets two more around it. The game's objects are made more for them when it starts: a change takes "
+		     "effect at the game's next start.");
+		ImGui::SeparatorText("Objects");
+		edited(L, ImGui::Checkbox("More polygon memory", &L.s.wargods_more_polygon_memory));
+		help("The game keeps its objects' polygons in what is left of its memory after a fight's fighters are loaded. In some "
+		     "arenas that is too little for a big object, and the game leaves it out: Maximus' fatality columns in the "
+		     "cathedral. With this the game gets a memory of its own for them, three times as big. Takes effect from the "
+		     "next fight.");
+		capture_popup(L);
+		return;
+	}
 	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4, Off Road Challenge 1.63. The
 	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
 	if (L.settings_world)
@@ -1177,6 +1698,38 @@ void page_dip(Launcher &L)
 {
 	game_selector(L);
 	uint16_t &dsw = selected_dsw(L);
+	if (L.settings_wargods)
+	{
+		// War Gods (MAME's wargods DIPS port): SW1 1 to 8 are bits 0 to 7, SW2 1 to 8 bits 8 to 15; unlisted switches are
+		// unused (off)
+		ImGui::TextWrapped("The cabinet's DIP switch blocks SW1 and SW2, as listed by the game's driver. Changes apply at the next start.");
+		ImGui::SeparatorText("SW1");
+		dip_bit(L, "Resolution", 0x0001, "Standard (15 kHz)", "Medium (24 kHz)", "The picture's resolution: medium is the 512 x 400 of the other games; standard is the low resolution set of a 15 kHz monitor.");
+		dip_bit(L, "Blood", 0x0008, "Off", "On", "");
+		dip_bit(L, "Graphics", 0x0010, "Family", "Normal", "Family: the game's toned-down version.");
+		ImGui::SeparatorText("SW2");
+		dip_bit(L, "Coinage source", 0x0100, "CMOS", "DIP switches", "CMOS: the pricing set in the game's menu; DIP switches: the coinage below.");
+		static const Coinage wg_coinage[] = {
+			{0x3e00, "USA-1"}, {0x3c00, "USA-2"}, {0x3a00, "USA-3"}, {0x3800, "USA-4"}, {0x3400, "USA-9"}, {0x3200, "USA-10"},
+			{0x3600, "USA-ECA"}, {0x2e00, "German-1"}, {0x2c00, "German-2"}, {0x2a00, "German-3"}, {0x2800, "German-4"},
+			{0x2400, "German-5"}, {0x2600, "German-ECA"}, {0x1e00, "French-1"}, {0x1c00, "French-2"}, {0x1a00, "French-3"},
+			{0x1800, "French-4"}, {0x1400, "French-11"}, {0x1200, "French-12"}, {0x1600, "French-ECA"}, {0x3000, "Free play"}};
+		const uint16_t coin = dsw & 0x3e00;
+		const char *curname = "Custom";
+		for (const Coinage &c : wg_coinage) if (c.value == coin) curname = c.name;
+		ImGui::SetNextItemWidth(220);
+		if (ImGui::BeginCombo("Coinage", curname))
+		{
+			for (const Coinage &c : wg_coinage)
+				if (ImGui::Selectable(c.name, c.value == coin)) { dsw = uint16_t((dsw & ~0x3e00) | c.value); L.dirty = true; }
+			ImGui::EndCombo();
+		}
+		dip_bit(L, "Test switch", 0x8000, "On", "Off", "On: the game starts in its test menu.");
+		ImGui::Spacing();
+		ImGui::Text("DSW = 0x%04X", dsw);
+		if (ImGui::Button("Defaults")) { dsw = 0xffff; L.dirty = true; }
+		return;
+	}
 	ImGui::TextWrapped("The cabinet's DIP switch blocks SW2 (operator) and SW3 (coinage), as listed by the game's driver. "
 	                   "Changes apply at the next start.");
 	ImGui::SeparatorText("SW2");
@@ -1435,7 +1988,7 @@ void page_about(Launcher &)
 	                         "github.com/historicalsource/cruisin-usa. It was the reference for every fix, the widescreen and draw "
 	                         "distance changes and the force feedback; this repository is a fork of it.");
 	line("Launcher artwork", "Original Cruis'n USA logo and cabinet artwork (signed Youssi), (C) Midway / Nintendo.");
-	line("Game logos", "Cruis'n World and Off Road Challenge logos, (C) Midway.");
+	line("Game logos", "Cruis'n World and Off Road Challenge logos, (C) Midway. War Gods logo, (C) 1996 Midway.");
 
 	head("Made possible by");
 	line("MAME - mamedev.org", "The V-Unit driver (midvunit), the TMS3203x and ADSP-21xx CPU cores and the DCS audio emulation by Aaron Giles "
@@ -1459,7 +2012,7 @@ void page_about(Launcher &)
 // A game's own logo (12 December 2026: Cruis'n World's and Off Road Challenge's beside Cruis'n USA's, from the user)
 const char *game_logo(int game)
 {
-	return game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
+	return game == kGameWarGods ? "WARGODS_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
 }
 
 GLuint load_picture(const char *name, int &w, int &h)
@@ -1529,7 +2082,9 @@ bool feed_nav(Launcher &L)
 {
 	ImGuiIO &io = ImGui::GetIO();
 	Controls::MenuNav n;
-	if (L.cap == Launcher::Cap::None) n = L.ctl.menu_nav();      // (while a button is being learnt it belongs to that)
+	// (no stick on the Analog page: trying out a stick there must not move the menu - the d-pad still does)
+	if (L.cap == Launcher::Cap::None) n = L.ctl.menu_nav(!L.analog_shown);
+	L.analog_shown = false;      // (while a button is being learnt it belongs to that)
 	if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
 	io.AddKeyEvent(ImGuiKey_GamepadDpadUp, n.up);
 	io.AddKeyEvent(ImGuiKey_GamepadDpadDown, n.down);
@@ -1559,25 +2114,31 @@ void load_font(float scale)
 
 void choose_game(Launcher &L, int game, HWND hwnd)
 {
-	const bool world = game == kGameWorld, offroad = game == kGameOffroad;
-	std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
+	const bool world = game == kGameWorld, offroad = game == kGameOffroad, wargods = game == kGameWarGods;
+	std::string &path = wargods ? L.s.rom_wargods : offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
 		// (the game's set is not in the ROM folder: another folder, or back to the Home page)
 		std::string pth = exe_relative(L.s.rom_folder);
-		const std::string title = std::string("Choose the folder with ") + Settings::rom_zip_name(game);
+		const std::string title = std::string("Choose the folder with ") + Settings::rom_zip_name(game) + (wargods ? " and its disk folder wargods (wargods_11-07-1996.chd)" : "");
 		if (browse_folder(hwnd, pth, title.c_str())) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 		{
 			L.page = P_HOME;
-			L.status = std::string(Settings::rom_zip_name(game)) + " is not in the ROM folder.";
+			L.status = std::string(Settings::rom_zip_name(game)) + (wargods ? " (with its disk wargods/wargods_11-07-1996.chd)" : "") + " is not in the ROM folder.";
 			return;
 		}
 	}
+	if (wargods && !wargods_disk_there(path))
+	{
+		L.page = P_HOME;
+		L.status = "War Gods' disk wargods/wargods_11-07-1996.chd is not beside wargods.zip.";
+		return;
+	}
 	L.s.rom = path;
-	L.s.version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
+	L.s.version = wargods ? L.s.version_wargods : offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
 	L.s.nvram = default_nvram_for_version(L.s.version);
-	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
+	if (!wargods && !prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
 	{
 		L.status = "Could not prepare this version's save in nvram/.";
 		return;
@@ -1608,7 +2169,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
+	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameWarGods ? "WAR GODS" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -1618,8 +2179,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
-	// the buttons at the bottom: three games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = L.in_game ? 4 : 5;
+	// the buttons at the bottom: four games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
+	const int nb = L.in_game ? 4 : 6;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
@@ -1638,6 +2199,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, kGameUsa, hwnd);
 		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, kGameWorld, hwnd);
 		if (ImGui::Button("Play Off Road", ImVec2(-1, bh))) choose_game(L, kGameOffroad, hwnd);
+		if (ImGui::Button("Play War Gods", ImVec2(-1, bh))) choose_game(L, kGameWarGods, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -1689,6 +2251,12 @@ struct GameMenu::Impl
 	float scale = 1.0f;
 	GLuint logo = 0;
 	int logo_w = 0, logo_h = 0;
+	// the move lists (GameMenu::move_lists)
+	bool lists_drawn = false;
+	GLuint portrait[10] = {};
+	bool portrait_seen[10] = {};
+	uint32_t portrait_count = ~0u;
+	ImFont *list_body = nullptr;
 	Impl(Settings &s, const std::string &ini, InputHub &hub, Controls &ctl) : L(s, ini, hub, ctl) {}
 };
 
@@ -1708,6 +2276,13 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	m_impl->hwnd = hwnd;
 	m_impl->scale = float(dpi) / 96.0f;
 	load_font(m_impl->scale);
+	{   // (the move lists' type, sized for the window's height: 23 pixels in a full HD window)
+		RECT rc{}; GetClientRect(hwnd, &rc);
+		const float h = float(std::max<LONG>(rc.bottom - rc.top, 480));
+		ImGuiIO &io = ImGui::GetIO();
+		const char *body = "C:/Windows/Fonts/segoeui.ttf";
+		if (FILE *f = std::fopen(body, "rb")) { std::fclose(f); m_impl->list_body = io.Fonts->AddFontFromFileTTF(body, std::round(h / 48.0f)); }
+	}
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(m_impl->scale);
 	if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplOpenGL3_Init("#version 330 core"))
@@ -1727,6 +2302,8 @@ void GameMenu::shutdown()
 {
 	if (!m_impl) return;
 	if (m_impl->logo) glDeleteTextures(1, &m_impl->logo);
+	for (GLuint &t : m_impl->portrait) if (t) { glDeleteTextures(1, &t); t = 0; }
+	bezel_free(m_impl->L);
 	ImGui_ImplOpenGL3_Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
@@ -1787,9 +2364,206 @@ GameMenu::Action GameMenu::frame()
 	return a == 1 ? Action::Continue : a == 2 ? Action::Attract : a == 3 ? Action::Exit : Action::None;
 }
 
+// ---- War Gods' move lists ----------------------------------------------------------------------------------------------
+// The moves and combos of the ten fighters, from Patrick McCarron's arcade move list (GameFAQs, "War Gods - Move List and
+// Guide", version 1.35 of January 1997, for the game's version 1.0), the move names in our own words. Directions are the
+// joystick's as seen from a fighter facing right (F towards the opponent, B away); "hold X:" holds X through the rest;
+// "," between steps, "+" together. "Complete combo" is the fighter's own (predefined) combo, started with B, F and a
+// punch or kick; the hits and the damage are the list's. The fatalities' keys agree with the game's move tables
+// (wargods.cpp, MidVUnit::wargods_fatality).
+namespace {
+struct WgMove { const char *name, *input; };
+struct WgFighterList { const char *name; WgMove moves[12]; WgMove combos[10]; };
+const WgFighterList kWgLists[10] = {
+	{"WARHEAD",
+	 {{"Missiles", "D, DB, B, LP"}, {"Seeking missiles", "hold 3D: D, DB, B, LP"}, {"Shock wave", "hold 3D: B, UB, U, UF, F, HP"},
+	  {"Cannonball", "B, F, HK+LK"}, {"Skull crusher (close)", "F, B, HP"}, {"Auto combo (close)", "hold 3D: B, F, HP"},
+	  {"Fatality (past jump distance)", "D, D, LP, LK, HK (fast)"}},
+	 {{"Complete combo: 10 hits, 36%", "B, F, HP, HP, LP, LP, LK, LK, HK, HK, LP"},
+	  {"11 hits, 44%", "Shock wave, complete combo"}, {"11 hits, 44%", "HK, complete combo"},
+	  {"11 hits, 49%", "Deep jump kick, Shock wave, HK, complete combo"},
+	  {"4 hits, 18%", "Shock wave, HP, HP, (wait 1 s) Cannonball"}, {"3 hits, 16%", "Shock wave, HK, Cannonball"}}},
+	{"TAK",
+	 {{"Rock crush", "D, DB, B, HP"}, {"Boulder", "B, DB, D, DF, F, LP"}, {"Quake stomp", "hold 3D: B, UB, U, UF, F, LK"},
+	  {"Overhead throw (close)", "F, B, LP"}, {"Backbreaker (in the throw)", "U, U, D"}, {"Suplex (close)", "F, B, HP"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP"}, {"Fatality (close)", "B, D, B, F, F, 3D+LP+HK"}},
+	 {{"Complete combo: 10 hits, 33%", "B, F, HP, LP, LP, LK, LK, HP, HP, HP, HK"},
+	  {"11 hits, 39%", "HK, complete combo"}, {"11 hits, 42%", "Quake stomp, HK, complete combo"},
+	  {"12 hits, 39%", "Quake stomp, Boulder, complete combo, jump kick"}}},
+	{"VOODOO",
+	 {{"High skull bat", "D, DB, B, HP"}, {"Low skull bat", "D, DB, B, LP"}, {"Snake trap", "B, B, LP"}, {"Funnel teleport", "B, F, LK"},
+	  {"Spinning claw", "B, DB, D, DF, F, HP+LP (tap HP+LP)"}, {"Nails from the sky", "hold 3D: B, U, F, HP"},
+	  {"Grab and slap (close)", "B, F, LP (tap LP)"}, {"Auto combo (close)", "hold 3D: B, F, HP"},
+	  {"Fatality (jump distance)", "U, U, F, HK, BL, LP (fast)"}},
+	 {{"Complete combo: 12 hits, 38%", "B, F, HP, HK, HP, LK, LK, LK, LP, LP, LP, HK, HP"},
+	  {"14 hits, 42% (he jumps in)", "HK, HP, Snake trap, complete combo"},
+	  {"14 hits, 48%", "Deep jump kick, HP, grab, complete combo"}, {"14 hits, 49%", "Deep jump kick, HK, grab, complete combo"},
+	  {"14 hits, 50%", "Jump kick, Snake trap, HK, complete combo"}, {"13 hits, 46% (he jumps in)", "HK, Snake trap, complete combo"},
+	  {"13 hits, 46%", "Deep jump kick, grab, complete combo"}, {"4 hits, 38%", "Deep jump kick, Snake trap, F+HK, B+LP"}}},
+	{"PAGAN",
+	 {{"Skeleton trap", "B, D, F, LP"}, {"Smoke teleport", "D, D, LK"}, {"Electric shock", "D, DB, B, HP"},
+	  {"Heli kick", "B, DB, D, DF, F, HK+LK (tap HK+LK, B / F steer)"}, {"Leg throw", "F, F, HK"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP"}, {"Fatality (jump distance)", "hold 3D+BL: U, U, D, U, D, LP, LP"}},
+	 {{"Complete combo: 10 hits, 31%", "B, F, HP, HK, HP, HK, HK, HK, LK, LK, HP"},
+	  {"10 hits, 39%", "HK, complete combo"}, {"10 hits, 36%", "Deep jump kick, Skeleton trap, complete combo"},
+	  {"5 hits", "Deep jump kick, Skeleton trap, deep jump kick, HK, Leg throw"},
+	  {"4 hits (vs. the CPU)", "Skeleton trap, HP, HP, HK, Leg throw"}, {"3 hits (vs. the CPU)", "Skeleton trap, HP, HP, Leg throw"},
+	  {"3 hits (vs. the CPU)", "Skeleton trap, HP, HK, Leg throw"}, {"3 hits (he jumps in)", "HK, HP, Leg throw"},
+	  {"2 hits", "Deep jump kick, Leg throw in the air"}}},
+	{"KABUKI JO",
+	 {{"Dragon breath", "B, F, LP"}, {"Double breath", "B, B, F, LP"}, {"Triple breath", "B, B, B, F, LP"},
+	  {"Fire trap", "B, DB, D, DF, F, LK"}, {"Dragon staff (3 hits)", "F, DF, D, DB, B, HP, LP, LK"}, {"Dragon star", "D, DF, F, HP"},
+	  {"Star spread", "hold 3D: D, DF, F, HP / LP / HP+LP"}, {"Sword flurry", "F, F, HP+LP (tap F+HP+LP)"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP"}, {"Fatality (sweep range)", "hold 3D: B, F, B, F, 3D+LK, HK, HK"}},
+	 {{"Complete combo: 10 hits, 36%", "B, F, HP, HK, LP, LP, HK+LK, D, F, HK+LK"},
+	  {"11 hits, 44%", "HK, complete combo"}, {"12 hits, 44%", "Deep jump kick, Fire trap, complete combo"},
+	  {"4 hits, 24% (he jumps in, unconfirmed)", "HK, Dragon staff"}}},
+	{"VALLAH",
+	 {{"Gator skull trap", "F, DF, D, DB, B, LP"}, {"Shield slice", "D, DB, B, LP"}, {"Axe throw", "B, DB, D, DF, F, LP"},
+	  {"Double axe", "hold 3D: B, DB, D, DF, F, LP"}, {"Axe chop", "B, B, HP"}, {"Sword slicer", "B, F, HP+LP"},
+	  {"Shield dash", "B, F, LK+HK"}, {"Double sword slice", "hold LP: F, B, HP"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP"}, {"Fatality (close)", "F, F, F, D, B, BL, 3D, LK"}},
+	 {{"Complete combo: 10 hits, 34%", "B, F, HP, HP, LK, LK, HP, LP, LP, HP, B, D, F, HP"},
+	  {"12 hits, 45% (he jumps in)", "HK, HP, Gator trap, complete combo"},
+	  {"11 hits, 39% (he jumps in)", "HK, Gator trap, complete combo"}, {"11 hits, 42%", "HK, complete combo"},
+	  {"4 hits, 29%", "Deep jump kick, Gator trap, deep jump kick, Shield dash"},
+	  {"4 hits, 18% (corner)", "Jump kick, HP, HP, Shield dash"}}},
+	{"AHAU KIN",
+	 {{"Clothesline", "F, F, HK+LK"}, {"Sunburst", "B, F, LP"}, {"Teleport gate", "D, U, LK"},
+	  {"Sword swipe", "F, DF, D, DB, B, HP (F+HP: one more)"}, {"Dagger stab", "B, DB, D, DF, F, LP"}, {"Blow dart", "B, F, HP"},
+	  {"Two darts", "B, B, F, HP"}, {"Three darts", "B, B, B, F, HP"},
+	  {"Auto combo (close)", "hold 3D: B, F, HK"}, {"Fatality (close)", "hold BL: U, D, U, release BL, BL, 3D, HK"}},
+	 {{"Complete combo: 10 hits, 30%", "B, F, HK, LK, HK, LP, LP, HP, HP, HP, HK"},
+	  {"10 hits, 39%", "Jump kick, complete combo"}, {"10 hits, 39%", "HK, complete combo"},
+	  {"4 hits, 18%", "Deep jump kick, Sunburst, HK, Clothesline"}, {"4 hits, 21% (corner)", "Jump kick, HP, HP, Clothesline"}}},
+	{"ANUBIS",
+	 {{"Staff chop", "D, DF, F, HK"}, {"Staff sweep", "F, DF, D, DB, B, LK (F, F: double chop)"}, {"Telestaff", "B, F, LK"},
+	  {"Pyramid trap", "D, DB, B, LP"}, {"Staff bolt", "D, DF, F, HP"}, {"Horn charge", "F, DF, D, DB, B, HK+LK"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP"}, {"Fatality (sweep range)", "F, D, U, D, HP+LK+3D (or hold BL)"}},
+	 {{"Complete combo: 10 hits, 32%", "B, F, HP, HK, HP, LP, BL, F, F, B, F, HK+LK"},
+	  {"4 hits, 32% (he jumps in)", "Jump kick, Trap in the air, HP, Telestaff"},
+	  {"4 hits, 23% (he jumps in)", "HP, Trap, HP, Staff sweep, double chop"},
+	  {"3 hits, 31% (vs. the CPU)", "Trap, Telestaff, Horn charge"}, {"3 hits, 16% (he jumps in)", "HP, HP, Telestaff"},
+	  {"3 hits, 15% (he jumps in, vs. the CPU)", "Trap, HP, Telestaff, Horn charge"},
+	  {"3 hits, 12%", "Trap, Staff sweep, double chop"}, {"2 hits (he jumps in)", "Jump punch, Horn charge"},
+	  {"2 hits", "Deep jump kick, Horn charge"}}},
+	{"CY-5",
+	 {{"Blender", "F, DF, D, DB, B, HP"}, {"Ground laser", "B, DB, D, DF, F, LP"}, {"Overhead laser", "hold 3D: B, U, F, HP"},
+	  {"Teleport", "D, DB, B, LK"}, {"Gain an orbital (up to 4)", "B, B, LP"}, {"Fire the orbitals", "HP+LP"},
+	  {"Auto combo (close)", "hold 3D: B, F, HP (or HK)"},
+	  {"Fatality (jump distance)", "F, F, B, D, D, U, 3D+BL+LK, HP, HP"}},
+	 {{"Complete combo: 5 hits, 23%", "B, F, HP, HP, LP, HP, LP"},
+	  {"Complete combo: 13 hits, 39%", "B, F, HK, F, DF, D, DB, B, HP, HP, LP, LP"},
+	  {"2 hits, 50%", "Deep jump kick, Blender"}}},
+	{"MAXIMUS",
+	 {{"Hammer", "D, DF, F, LP"}, {"Ground slam", "hold 3D: U, D, LP"}, {"Hammer throw", "F, DF, D, DB, B, HP"},
+	  {"Noogie (close)", "F, F, HP (tap HP)"}, {"Net", "B, F, HP+LP"}, {"Head butt (close)", "B, F, LP"},
+	  {"Reversal throw (close, as he attacks)", "F, B, HP"}, {"Auto combo (close)", "hold 3D: B, F, HP"},
+	  {"Fatality (close)", "hold BL: D, D, U, D, D, HP+LP+HK+LK"}},
+	 {{"Complete combo: 10 hits, 39%", "B, F, HP, HP, LP, F, F, LK, LP, HP, HP, LP, B, D, F"},
+	  {"10 hits, 45%", "Deep jump kick, Net, complete combo"},
+	  {"5 hits, 54% (corner)", "Deep jump kick, Net, deep jump kick, HK, Hammer"}}},
+};
+} // namespace
+
+void GameMenu::move_lists(int p1, int p2, const uint32_t *const *portraits, uint32_t count)
+{
+	if (!m_impl) return;
+	Impl &I = *m_impl;
+	I.lists_drawn = false;
+	if (m_open || (p1 < 0 && p2 < 0)) return;
+	if (count != I.portrait_count && portraits)
+	{
+		I.portrait_count = count;
+		for (int i = 0; i < 10; i++)
+		{
+			if (!portraits[i]) continue;
+			I.portrait_seen[i] = (portraits[i][0] >> 24) != 0;
+			if (!I.portrait_seen[i]) continue;
+			if (!I.portrait[i]) glGenTextures(1, &I.portrait[i]);
+			glBindTexture(GL_TEXTURE_2D, I.portrait[i]);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);   // (GL_CLAMP_TO_EDGE)
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 80, 80, 0, GL_RGBA, GL_UNSIGNED_BYTE, portraits[i]);
+		}
+	}
+	ImGuiIO &io = ImGui::GetIO();
+	const ImGuiConfigFlags flags = io.ConfigFlags;
+	io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;   // (the game's mouse pointer stays as the game has it)
+	ImGui_ImplOpenGL3_NewFrame();
+	ImGui_ImplWin32_NewFrame();
+	ImGui::NewFrame();
+	io.ConfigFlags = flags;
+	ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImDrawList *dl = ImGui::GetBackgroundDrawList();
+	ImFont *fb = I.list_body ? I.list_body : ImGui::GetFont();
+	const float W = vp->Size.x, H = vp->Size.y;
+	// The panel's width: a fifth of the window's height, whatever the window's shape - in a 21:9 window the room beside
+	// the 4:3 picture is half the height, and the panels hid the wide picture's sides (the user, 13 December 2026: "viel zu
+	// breit"); in a narrower window they lie over the picture's edges.
+	const float pw = H * 0.2f, pad = H * 0.012f;
+	const float bh = H / 48.0f;   // (the size the font was made for, in a window of the height it had then)
+	auto panel = [&](int id, bool right) {
+		if (id < 0 || id > 9) return;
+		const WgFighterList &F = kWgLists[id];
+		const float x0 = vp->Pos.x + (right ? W - pw : 0.0f), x1 = x0 + pw, y0 = vp->Pos.y;
+		// a dark backing, dark at the window's edge and fading out towards the picture
+		const ImU32 outer = IM_COL32(0, 0, 0, 215), inner = IM_COL32(0, 0, 0, 30);
+		dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y0 + H), right ? inner : outer, right ? outer : inner, right ? outer : inner, right ? inner : outer);
+		const bool portrait = I.portrait_seen[id] && I.portrait[id];
+		// The portrait (the game's own bar above the picture has the name), the moves, then the combos under a heading. A
+		// list taller than the window is drawn smaller as a whole (portrait and text), so that all of it is there.
+		auto lay = [&](float k, bool draw) {
+			const float th = bh * k, in1 = pad * 1.5f, in2 = pad * 3.0f;
+			float y = y0 + pad * 2.0f;
+			if (portrait)
+			{
+				const float ps = std::min(pw - 2.0f * pad, H * 0.2f) * k, px = x0 + (pw - ps) * 0.5f;
+				if (draw)
+				{
+					dl->AddRect(ImVec2(px - 2, y - 2), ImVec2(px + ps + 2, y + ps + 2), IM_COL32(150, 150, 165, 255), 0.0f, 0, 2.0f);
+					dl->AddImage(ImTextureID(intptr_t(I.portrait[id])), ImVec2(px, y), ImVec2(px + ps, y + ps));
+				}
+				y += ps + pad * 2.0f * k;
+			}
+			auto entry = [&](const WgMove &mv) {   // the name, the input under it (wrapped where the panel is narrow)
+				if (draw) dl->AddText(fb, th, ImVec2(x0 + in1, y), IM_COL32(235, 225, 200, 255), mv.name, nullptr, pw - in1 - pad);
+				y += fb->CalcTextSizeA(th, FLT_MAX, pw - in1 - pad, mv.name).y;
+				if (draw) dl->AddText(fb, th, ImVec2(x0 + in2, y), IM_COL32(255, 200, 70, 255), mv.input, nullptr, pw - in2 - pad);
+				y += fb->CalcTextSizeA(th, FLT_MAX, pw - in2 - pad, mv.input).y + th * 0.4f;
+			};
+			for (const WgMove &mv : F.moves) { if (!mv.name) break; entry(mv); }
+			if (F.combos[0].name)
+			{
+				y += th * 0.5f;
+				if (draw) dl->AddText(fb, th, ImVec2(x0 + in1, y), IM_COL32(150, 190, 255, 255), "COMBOS");
+				y += th * 1.3f;
+				for (const WgMove &mv : F.combos) { if (!mv.name) break; entry(mv); }
+			}
+			return y - y0;
+		};
+		// (the largest size that fits, found by halving: the wrapping changes with the size)
+		float k = 1.0f;
+		if (lay(1.0f, false) > H - pad)
+		{
+			float lo = 0.3f, hi = 1.0f;
+			for (int i = 0; i < 10; i++) { const float m = (lo + hi) * 0.5f; (lay(m, false) > H - pad ? hi : lo) = m; }
+			k = lo;
+		}
+		lay(k, true);
+	};
+	panel(p1, false);
+	panel(p2, true);
+	ImGui::Render();
+	I.lists_drawn = true;
+}
+
 void GameMenu::render()
 {
-	if (!m_impl || !m_open) return;
+	if (!m_impl || (!m_open && !m_impl->lists_drawn)) return;
 	if (ImDrawData *dd = ImGui::GetDrawData()) ImGui_ImplOpenGL3_RenderDrawData(dd);
 }
 
@@ -1901,7 +2675,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)
 	const char *logo_name = in_game ? game_logo(game_of_version(settings.version)) :
-	                        g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
+	                        g_app_kind == 4 ? game_logo(kGameWarGods) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
 	const GLuint logo = load_picture(logo_name, logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);
@@ -2001,10 +2775,12 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	}
 
 	g_launcher_tab = nullptr;
+	controls.game_override = -1;   // (the Controls page's choice: the game that is started reads its own inputs)
 	if (!in_game) nv_save(L);
 	else settings.video.renderer = L.pending_renderer;
 	if (L.dirty || L.play) L.s.save(L.ini_path);
 	if (logo) glDeleteTextures(1, &logo);
+	bezel_free(L);
 	if (backdrop) glDeleteTextures(1, &backdrop);
 	if (game_tex) glDeleteTextures(1, &game_tex);
 	ImGui_ImplOpenGL3_Shutdown();

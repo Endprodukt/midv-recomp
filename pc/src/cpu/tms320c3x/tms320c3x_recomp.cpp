@@ -398,6 +398,18 @@ int tms320c3x_device::recomp_exits(uint32_t pc, uint32_t count, const uint32_t *
 	return n;
 }
 
+// a block's words are the ones in memory now
+bool tms320c3x_device::recomp_in_memory(const RecompKey &k) const
+{
+	for (uint32_t w = 0; w < k.count; w++)
+	{
+		const uint32_t a = k.pc + w;
+		const uint32_t *p = a < 0x1000000u ? m_bus->rpage[a >> PAGE_SHIFT] : nullptr;
+		if (!p || p[a & (PAGE_WORDS - 1)] != k.words[w]) return false;
+	}
+	return true;
+}
+
 // The program RAM by stretches of 256 words: 0 data, 1 code, 2 taken as lying between code (see recomp_follow, which
 // says what shows code). `have`: the blocks known there; `far`: gets the full addresses outside the program RAM that
 // the code leads to.
@@ -437,7 +449,31 @@ std::vector<uint8_t> tms320c3x_device::recomp_code_map(const std::vector<RecompK
 			for (int e = 0; e < exits; e++) reach(out[e]);
 		}
 		for (size_t i = 0; i < have.size(); i++)
-			if (reached[i]) for (uint32_t w = 0; w < have[i].count && have[i].pc + w < kJitSpan; w++) code[(have[i].pc + w) / kStretch] = 1;
+			if (recomp_memory_only ? recomp_in_memory(have[i]) : reached[i] != 0)   // (War Gods: every block that ran, wherever from)
+				for (uint32_t w = 0; w < have[i].count && have[i].pc + w < kJitSpan; w++) code[(have[i].pc + w) / kStretch] = 1;
+	}
+	if (recomp_memory_only)
+	{
+		// (War Gods: its data is full of words that read as calls and returns, and the search below took all of the RAM
+		// for code. What ran is code - the recompiler's run translates nothing ahead for it, NOAHEAD - and with it the
+		// stretches with a return near it and what lies between.)
+		const std::vector<uint8_t> ran = code;
+		for (uint32_t a = 0; a < kJitSpan; a++)
+		{
+			const uint32_t *p = word(a);
+			if (!p) { a |= PAGE_WORDS - 1; continue; }
+			if (!returns(*p) || code[a / kStretch]) continue;
+			const size_t st = a / kStretch;
+			for (size_t d = 1; d < kGap && !code[st]; d++)
+				if ((st >= d && ran[st - d]) || (st + d < ran.size() && ran[st + d])) code[st] = 1;
+		}
+		for (size_t a = 0, last = ~size_t(0); a < code.size(); a++)
+		{
+			if (!code[a]) continue;
+			if (last != ~size_t(0) && a - last - 1 < kGap) for (size_t g = last + 1; g < a; g++) code[g] = 2;
+			last = a;
+		}
+		return code;
 	}
 	std::vector<uint8_t> has_return(code.size(), 0);
 	for (uint32_t a = 0; a < kJitSpan; a++) if (const uint32_t *p = word(a)) { if (returns(*p)) code[a / kStretch] = has_return[a / kStretch] = 1; } else a |= PAGE_WORDS - 1;
@@ -615,7 +651,7 @@ void tms320c3x_device::recomp_follow()
 			if (const uint32_t *p = m_bus->rpage[page])
 				for (uint32_t i = 0; i < PAGE_WORDS; i++) if (returns(p[i])) with_return.insert(((page << PAGE_SHIFT) + i) & ~(kStretch - 1));
 		std::vector<uint32_t> seeds = far;
-		for (const RecompKey &k : have) if (k.pc >= kJitSpan) seeds.push_back(k.pc);
+		for (const RecompKey &k : have) if (k.pc >= kJitSpan && (!recomp_memory_only || recomp_in_memory(k))) seeds.push_back(k.pc);
 		for (uint32_t base : with_return)   // (code there that names an address there: it runs where it is)
 			for (uint32_t a = base; a < base + kStretch; a++)
 			{
@@ -653,7 +689,7 @@ void tms320c3x_device::recomp_follow()
 	};
 	size_t ran_outside = 0;
 	for (const RecompKey &k : have) if (k.pc >= kJitSpan) { seen.insert(k.pc); if (!near.count(k.pc & ~(kStretch - 1))) ran_outside++; }
-	for (const RecompKey &k : have) if (k.pc >= kJitSpan) follow(k.pc, k.count, k.words);
+	for (const RecompKey &k : have) if (k.pc >= kJitSpan && (!recomp_memory_only || recomp_in_memory(k))) follow(k.pc, k.count, k.words);
 	for (uint32_t a : far) add(a);
 	for (uint32_t base : near)
 		for (uint32_t a = base; a < base + kStretch; a++)
@@ -812,7 +848,9 @@ bool tms320c3x_device::recomp_write(const char *path, const char *name, int part
 	// a branch gives blocks, also in the tables and texts that fill three quarters of it. They never run, and they were
 	// three quarters of a module. Only the blocks of the stretches recomp_follow() found to be code are written.
 	// A block left out that runs after all is noted when it is reached (the game programs: recomp.log).
-	if (!m_recomp_code.empty())
+	// (War Gods, recomp_memory_only: nothing is translated ahead, every block ran or was made where code was in memory at the
+	// time - also the code the game has since loaded something else over, which it loads again later)
+	if (!m_recomp_code.empty() && !recomp_memory_only)
 	{
 		const size_t stretch = kJitSpan / m_recomp_code.size(), before = keys.size();
 		keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const RecompKey &k) {

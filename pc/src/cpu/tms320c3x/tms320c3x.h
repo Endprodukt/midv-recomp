@@ -80,12 +80,16 @@ public:
 	// After changing hook_pc call refresh_hooks(): the run loop first looks the low 12 bits of the PC up in a table, so the cost
 	// per instruction stays one byte load however many hooks there are. (12 bits, not 8: with 14 hooks one instruction in 18
 	// passed an 8-bit filter and went through the comparison of all hooks, 3.5 % of the interpreter's time in the profile.)
-	static constexpr int kHooks = 80;
+	// (80 to 119: Cruis'n USA's places that a game frame per vblank corrects, MidVUnit::nr_find_sites)
+	static constexpr int kHooks = 128;
 	uint32_t hook_pc[kHooks] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
+	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u,
 	                            ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
 	// The processor's state at an instruction's boundary, to put it back later (the machine runs the game's drawing a
@@ -106,7 +110,7 @@ public:
 	// Hand-written routines (c3x_native.ipp): C++ in place of routines of the game's program, found in it by a hash of
 	// their words. They take the hooks from kNativeFirst on (native_kind: which routine a hook stands for, 0 the
 	// machine's on_hook); native_install() looks for them, after the machine has set its hooks.
-	static constexpr int kNativeFirst = 72;
+	static constexpr int kNativeFirst = 120;
 	uint8_t native_kind[kHooks] = {};
 	bool native_enabled = true;
 	bool native_check = false;                 // every call compared with the program's own code (see c3x_native.ipp)
@@ -163,6 +167,13 @@ public:
 	uint32_t recomp_checked = 0, recomp_unbacked = 0, recomp_unbacked_patched = 0;
 	uint32_t recomp_unbacked_pc[8] = {}, recomp_unbacked_patched_pc[8] = {};
 	const uint32_t *recomp_pristine = nullptr;
+	// (War Gods) the program changes while it runs - the game loads code from its disk over code and data it had: only
+	// the blocks the run made whose words are still in memory show where code is now, and only that is filled with blocks
+	// (the others are kept as they are). Without it a stretch of data where code once ran was filled from the data.
+	bool recomp_memory_only = false;
+	// a word of the program changed from outside (a patch of the machine's): written as the CPU writes, so that what the
+	// translator made from the old word is made again
+	void poke_code(uint32_t addr, uint32_t data) { WMEM(addr, data); }
 	uint32_t recomp_late_pc[16] = {};   // ...the first addresses that happened at (recomp_late_pcs of them)
 	uint32_t recomp_late_pcs = 0;
 	uint64_t recomp_late = 0;   // blocks the translator made while the program ran, for want of a recompiled one (not the search ahead's)
@@ -182,6 +193,7 @@ public:
 	struct RecompKey { uint32_t pc, count; uint32_t words[24]; bool operator<(const RecompKey &o) const; };   // (24: kJitMax)
 	CRUISN_VECTOR(RecompKey) m_recomp_kept;
 	std::vector<uint8_t> recomp_code_map(const std::vector<RecompKey> &have, std::vector<uint32_t> *far) const;
+	bool recomp_in_memory(const RecompKey &k) const;
 	// ...and which words of the program RAM ran as part of a block (one byte per word of the first 128K): what is code for
 	// certain. recomp_write() leaves out the blocks of places nothing shows to be code (data the search ahead took for it).
 	CRUISN_VECTOR(uint8_t) m_recomp_ran;

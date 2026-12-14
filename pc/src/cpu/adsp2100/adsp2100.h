@@ -69,6 +69,8 @@ public:
 	uint32_t get_ibase(int index) const { return m_base[index]; }
 	uint32_t ireg(int i) const { return m_i[i]; }
 	void     set_ireg(int i, uint32_t v) { m_i[i] = v; }
+	// as MAME's set_state_int(ADSP2100_I0 + i) does it: the circular buffer's base follows (update_i). The DCS2 board uses it.
+	void     set_ireg_state(int i, uint32_t v) { m_i[i] = v & 0x3fff; m_base[i] = m_i[i] & m_lmask[i]; }
 	int32_t  mreg(int i) const { return m_m[i]; }
 	uint32_t lreg(int i) const { return m_l[i]; }
 	uint32_t pc() const { return m_pc; }

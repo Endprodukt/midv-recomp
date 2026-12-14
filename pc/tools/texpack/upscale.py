@@ -19,6 +19,9 @@ if os.environ.get('LIST'):   # LIST=<file of 'name class'>, CLASS=<class>: only 
 models = sorted(glob.glob(r'D:\Chainner\*.pth') + glob.glob(r'D:\Chainner\*.safetensors') + glob.glob(r'D:\Chainner\models\HDcube\*.pth')
                 + glob.glob(r'D:\Chainner\*GTAV*.onnx'))
 models = [m for m in models if filt in os.path.basename(m).lower()]
+# (a filter that is a model's whole name is that model alone: "4xHDcube4" is also part of "4xHDcube4Plus-B")
+exact = [m for m in models if os.path.splitext(os.path.basename(m))[0].lower() == filt]
+if exact: models = exact
 
 def read(f):
     im = cv2.imread(os.path.join(src, f), cv2.IMREAD_UNCHANGED)

@@ -347,6 +347,24 @@ public:
 	void set_overlay_offsets(int l, int c, int r) override { m_ovl_off[0] = l; m_ovl_off[1] = c; m_ovl_off[2] = r; }
 	void set_pillarbox(bool on) override { m_pillar = on; }
 	bool m_pillar = false;
+	void set_bezel(const Bezel *b) override
+	{
+		if (m_bezel_tex) { glDeleteTextures(1, &m_bezel_tex); m_bezel_tex = 0; }
+		m_bezel = Bezel{};
+		if (!b || b->rgba.empty()) return;
+		m_bezel.w = b->w; m_bezel.h = b->h; m_bezel.sx = b->sx; m_bezel.sy = b->sy; m_bezel.sw = b->sw; m_bezel.sh = b->sh;   // (not its pixels)
+		glGenTextures(1, &m_bezel_tex);
+		glBindTexture(GL_TEXTURE_2D, m_bezel_tex);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, b->w, b->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, b->rgba.data());
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	}
+	GLuint m_bezel_tex = 0;
+	Bezel m_bezel;   // (the screen's place and the size; the pixels are in m_bezel_tex)
 	// what draw() leaves out: the margins of a page drawn for the 4:3 picture, and the rows below the picture. A few arcade
 	// pixels beyond the picture are drawn all the same, for the output filters that read past its edge
 	static constexpr int kCropSlack = 8;
@@ -779,6 +797,22 @@ public:
 			}
 		}
 		float x0 = (dw - tw) * 0.5f, y0 = (dh - th) * 0.5f;
+		if (m_bezel_tex && m_opt.keep_aspect)
+		{
+			// the bezel: its screen on the rectangle of the picture's shape (the 4:3 picture of a menu lies inside it), drawn
+			// with the present pass as it is (look 0: the averaging when it is made smaller, nothing else)
+			float bw = dw, bh = dh, r[4];
+			const float a = m_opt.aspect;
+			if (dw / dh > a) { bh = dh; bw = dh * a; } else { bw = dw; bh = dw / a; }
+			if (m_opt.integer_scale) { bh = th; bw = bh * a; }
+			bezel_place(m_bezel, (dw - bw) * 0.5f, (dh - bh) * 0.5f, bw, bh, r);
+			set_params({r[0] / dw * 2 - 1, 1 - r[1] / dh * 2, r[2] / dw * 2 - 1, 1 - r[3] / dh * 2}, {0, 0, 1, 1}, {0, 0, 0, 0});
+			glUseProgram(m_prog_present);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, m_bezel_tex);
+			glBindVertexArray(m_vao_empty);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 1);
+		}
 		// GL NDC: +y is up; image row 0 (top) must appear at the top
 		Params p{};
 		float nx0 = x0 / dw * 2 - 1, nx1 = (x0 + tw) / dw * 2 - 1;

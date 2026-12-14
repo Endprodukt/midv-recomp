@@ -1,6 +1,7 @@
 # The modules that come with the programs: the games' programs recompiled from the ROMs (see README.md beside this file).
 #
-#   CRUISN_ROMS       the folder with crusnusa.zip, crusnwld.zip and offroadc.zip (MAME sets: merged, non-merged or split)
+#   CRUISN_ROMS       the folder with crusnusa.zip, crusnwld.zip, offroadc.zip and wargods.zip (MAME sets: merged, non-merged or
+#                     split; War Gods' disk image in the folder wargods beside its zip, as MAME has it)
 #   CRUISN_MODULES    the versions a module is made for: the ones the game programs offer
 #
 # With CRUISN_ROMS set and Zig in third_party/zig, every build makes build/modules/<version>.dll (the headless tool runs
@@ -9,7 +10,7 @@
 # belongs to one build of the program. Without ROMs or without Zig nothing is made, and a program without its module
 # translates the code when the ROMs are loaded.
 set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroadc.zip: the modules that come with the programs are recompiled from them")
-set(CRUISN_MODULES "4.5;world-2.4;world-2.5;offroad-1.63" CACHE STRING "versions a recompiled module is made for")
+set(CRUISN_MODULES "4.5;world-2.4;world-2.5;offroad-1.63;wargods" CACHE STRING "versions a recompiled module is made for")
 set(CRUISN_ZIG "${CMAKE_SOURCE_DIR}/third_party/zig/zig.exe")
 set(CRUISN_MODULE_FILES "")
 
@@ -24,6 +25,8 @@ if(CRUISN_ROMS AND EXISTS "${CRUISN_ZIG}")
       set(zip "${CRUISN_ROMS}/crusnwld.zip")
     elseif(v MATCHES "^offroad")
       set(zip "${CRUISN_ROMS}/offroadc.zip")
+    elseif(v MATCHES "^wargods")
+      set(zip "${CRUISN_ROMS}/wargods.zip")
     else()
       set(zip "${CRUISN_ROMS}/crusnusa.zip")
     endif()

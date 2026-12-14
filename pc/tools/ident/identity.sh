@@ -23,14 +23,15 @@ cd "$bin" || exit 2
 # The reference run also uses the program's own routines (NATIVE=0), the other one the hand-written ones
 # (c3x_native.ipp): a case passes only if they do the same.
 exe=${EXE:-cruisn_headless}
-U=$roms/crusnusa.zip; W=$roms/crusnwld.zip; O=$roms/offroadc.zip
+U=$roms/crusnusa.zip; W=$roms/crusnwld.zip; O=$roms/offroadc.zip; G=$roms/wargods.zip
 fail=0
 filter() { grep -v "^JIT\|^CPUTIME\|^WALL\|^interpreted\|^DCS\|^blocks entered\|^run loop\|^native schedule\|^hand-written\|^module checked\|^  of them in the program RAM" "$1"; }
-run() { # rom version label env...
+run() { # rom version label env...   (BASE: the switches both runs have, PLAY: the inputs - War Gods plays by button presses)
   local rom=$1 ver=$2 label=$3; shift 3
+  local base=${BASE-DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000} play=${PLAY---autoplay}
   rm -f id_a.bin id_b.bin   # (a run that fails leaves nothing to compare)
-  env -u RECOMP_DLL DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" JIT=0 DCSJIT=0 NATIVE=0 RAMDUMP=id_a.bin ./cruisn_headless.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_a.txt 2>&1
-  env DEFAULT_NV=1 NORASTER=1 AUTOPILOT=1 TLOG=50,2000 "$@" ${RECOMP_DLL:+RECOMP_DLL=${RECOMP_DLL//%v/$ver} STATIC=${STATIC:-2}} JIT=1 DCSJIT=1 CPUTIME=1 JITSTAT=1 RAMDUMP=id_b.bin ./$exe.exe --rom "$rom" --ver "$ver" --frames "$frames" --autoplay > id_b.txt 2>&1
+  env -u RECOMP_DLL $base "$@" JIT=0 DCSJIT=0 NATIVE=0 RAMDUMP=id_a.bin ./cruisn_headless.exe --rom "$rom" --ver "$ver" --frames "$frames" $play > id_a.txt 2>&1
+  env $base "$@" ${RECOMP_DLL:+RECOMP_DLL=${RECOMP_DLL//%v/$ver} STATIC=${STATIC:-2}} JIT=1 DCSJIT=1 CPUTIME=1 JITSTAT=1 RAMDUMP=id_b.bin ./$exe.exe --rom "$rom" --ver "$ver" --frames "$frames" $play > id_b.txt 2>&1
   local ok=OK
   [ -s id_a.bin ] && [ -s id_b.bin ] || ok="A-RUN-FAILED"
   [ "$ok" = OK ] && { cmp -s id_a.bin id_b.bin || ok="RAM-DIFFERS"; }
@@ -68,6 +69,10 @@ else
   [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, the native schedule" STEADY=3
   [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, a drive on track 2, full models, the native schedule" STEADY=3 NOLOD=1 POKE=1BECF=2,1BED0=2 POKEFROM=1400
   [ -f "$O" ] && run "$O" offroad-1.63 "off road challenge, a drive without the rubber band" RB=0 STEADY=3 POKE=1BED0=2 POKEFROM=1400
+  # War Gods: power-on, a coin, the first fight (round 1 from about frame 3600). Its program is not static: the game loads
+  # code from its disk as it runs, so the translator may fill in what the module lacks (STATIC=0).
+  [ -f "$G" ] && BASE="NORASTER=1" PLAY="--press coin@2400+6 --press start@2500+6 --press start@2800+6 --press start@3100+6" STATIC=0 \
+    run "$G" wargods "war gods, a coin and the first fight"
 fi
 rm -f id_a.bin id_b.bin id_a.txt id_b.txt id_diff.txt
 exit $fail

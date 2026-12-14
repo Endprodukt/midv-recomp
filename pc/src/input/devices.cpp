@@ -137,6 +137,23 @@ bool is_xinput_device(IDirectInput8A *di, const GUID &instance)
 	return yes;
 }
 
+// A PlayStation pad by its USB ids (Sony 054C): "DualShock 4" (05C4, 09CC, the wireless adapter 0BA0), "DualSense"
+// (0CE6, Edge 0DF2); nullptr for any other device. Both report the same DirectInput layout.
+const char *playstation_kind(IDirectInputDevice8A *dev)
+{
+	DIPROPDWORD p{};
+	p.diph.dwSize = sizeof(p);
+	p.diph.dwHeaderSize = sizeof(p.diph);
+	p.diph.dwHow = DIPH_DEVICE;
+	if (FAILED(dev->GetProperty(DIPROP_VIDPID, &p.diph)) || LOWORD(p.dwData) != 0x054C) return nullptr;
+	switch (HIWORD(p.dwData))
+	{
+	case 0x05C4: case 0x09CC: case 0x0BA0: return "DualShock 4";
+	case 0x0CE6: case 0x0DF2: return "DualSense";
+	}
+	return nullptr;
+}
+
 bool name_contains(const std::string &hay, const std::string &needle)
 {
 	if (needle.empty()) return false;
@@ -277,6 +294,7 @@ void InputHub::refresh()
 				d.info.name = d.info.base = a == std::string::npos ? std::string("device") : nm.substr(a, e - a + 1);
 			}
 			d.info.backend = Backend::DInput;
+			d.info.wheel = GET_DIDEVICE_TYPE(inst->dwDevType) == DI8DEVTYPE_DRIVING;
 			d.guid = inst->guidInstance;
 			d.di = dev;
 			AxisEnum ae{dev, 0};
@@ -303,6 +321,12 @@ void InputHub::refresh()
 				d.info.buttons = int(std::min<DWORD>(caps.dwButtons, 128));
 				d.info.hat = caps.dwPOVs > 0;
 				d.info.ffb = (caps.dwFlags & DIDC_FORCEFEEDBACK) != 0 || d.ff_axis_type != 0;
+			}
+			if (const char *ps = playstation_kind(dev))
+			{
+				d.playstation = true;
+				d.info.name = ps;
+				d.info.kind = ps;
 			}
 			dev->Acquire();
 			hub->m_dev.push_back(std::move(d));
@@ -335,6 +359,23 @@ void InputHub::refresh()
 	}
 	int di_index = 0;
 	for (Dev &d : m_dev) d.info.index = di_index++;
+	// a PlayStation pad as an Xbox pad (its own name, "DualSense #2" for a second one; the base "XInput": the Xbox pad's
+	// bindings are its)
+	for (size_t i = 0; i < m_dev.size(); i++)
+	{
+		Dev &d = m_dev[i];
+		if (!d.playstation) continue;
+		int n = 1;
+		for (size_t k = 0; k < i; k++) n += m_dev[k].playstation && m_dev[k].info.kind == d.info.kind;
+		d.info.name = d.info.kind + (n > 1 ? " #" + std::to_string(n) : std::string());
+		d.info.base = "XInput";
+		d.info.siblings = 0;
+		d.info.xbox_layout = true;
+		d.info.axes.assign(std::begin(kXiAxes), std::end(kXiAxes));
+		d.info.buttons = 11;
+		d.info.hat = true;
+		d.info.ffb = false;
+	}
 
 	// XInput pads (all of them bind as "XInput": slots change between sessions)
 	for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
@@ -343,6 +384,8 @@ void InputHub::refresh()
 		if (XInputGetState(i, &xs) != ERROR_SUCCESS) continue;
 		Dev d;
 		d.info.name = "XInput";
+		d.info.kind = "Xbox pad";
+		d.info.xbox_layout = true;
 		d.info.backend = Backend::XInput;
 		d.info.index = int(i);
 		d.info.ffb = true;           // rumble
@@ -409,10 +452,12 @@ bool InputHub::poll(int i, DeviceState &out)
 		                             XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_BACK,
 		                             XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB, 0x0400 /* Home */};
 		for (int b = 0; b < 11 && size_t(b) < out.button.size(); b++) out.button[size_t(b)] = (g.wButtons & btn[b]) ? 1 : 0;
-		if (g.wButtons & XINPUT_GAMEPAD_DPAD_UP) out.pov = 0;
-		else if (g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) out.pov = 9000;
-		else if (g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) out.pov = 18000;
-		else if (g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) out.pov = 27000;
+		// the d-pad as a hat, diagonals included (two directions held: up and right is 4500 - before 13 December only the
+		// first of them counted, and a jump forward in War Gods was a jump straight up)
+		const int dx = ((g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) ? 1 : 0);
+		const int dy = ((g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_UP) ? 1 : 0);
+		static const int hat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};   // [dy + 1][dx + 1]
+		out.pov = hat[dy + 1][dx + 1];
 		return true;
 	}
 
@@ -421,13 +466,26 @@ bool InputHub::poll(int i, DeviceState &out)
 	if (FAILED(dev->Poll())) { dev->Acquire(); dev->Poll(); }
 	DiState st{};
 	if (FAILED(dev->GetDeviceState(sizeof(st), &st))) { dev->Acquire(); return false; }
-	for (int s = S_X; s < S_COUNT; s++)
-	{
-		if (!d.present[s]) continue;
+	auto slot = [&](int s) {
+		if (!d.present[s]) return 0.0f;
 		float span = float(d.lmax[s] - d.lmin[s]);
 		float f = span > 0 ? (float(slot_value(st, s) - d.lmin[s]) / span) * 2.0f - 1.0f : 0.0f;
-		out.axis[size_t(d.slot_of_axis[s])] = std::clamp(f, -1.0f, 1.0f);
+		return std::clamp(f, -1.0f, 1.0f);
+	};
+	if (d.playstation)
+	{
+		// DirectInput: buttons square cross circle triangle L1 R1 L2 R2 share options L3 R3 PS touchpad; the left stick x y,
+		// the right stick z rz, L2 rx, R2 ry. As the Xbox pad: A = cross, B = circle, X = square, Y = triangle, LB / RB =
+		// L1 / R1, Back = share, Start = options, the stick buttons, Home = PS.
+		static const int from[11] = {1, 2, 0, 3, 4, 5, 8, 9, 10, 11, 12};
+		const float ax[6] = {slot(S_X), slot(S_Y), slot(S_Z), slot(S_RZ), d.present[S_RX] ? slot(S_RX) : -1.0f, d.present[S_RY] ? slot(S_RY) : -1.0f};
+		for (size_t a = 0; a < 6 && a < out.axis.size(); a++) out.axis[a] = ax[a];
+		for (size_t b = 0; b < 11 && b < out.button.size(); b++) out.button[b] = (st.js.rgbButtons[from[b]] & 0x80) ? 1 : 0;
+		out.pov = (st.js.rgdwPOV[0] & 0xFFFF) == 0xFFFF ? -1 : int(st.js.rgdwPOV[0]);
+		return true;
 	}
+	for (int s = S_X; s < S_COUNT; s++)
+		if (d.present[s]) out.axis[size_t(d.slot_of_axis[s])] = slot(s);
 	for (int b = 0; b < d.info.buttons; b++) out.button[size_t(b)] = (st.js.rgbButtons[b] & 0x80) ? 1 : 0;
 	out.pov = (st.js.rgdwPOV[0] & 0xFFFF) == 0xFFFF ? -1 : int(st.js.rgdwPOV[0]);
 	return true;

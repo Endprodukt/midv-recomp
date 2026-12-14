@@ -16,6 +16,8 @@
 #endif
 #include <windows.h>
 
+#include "bezel.h"
+
 // One hardware quad, exactly as the shader wants it (20 words, used as instance data).
 struct GpuQuad
 {
@@ -119,6 +121,9 @@ public:
 	virtual void clear_margins(int page) { (void)page; }
 	// widescreen: show only the arcade's 4:3 picture, black bars beside it (menus and 2D screens)
 	virtual void set_pillarbox(bool on) { (void)on; }
+	// a frame around the picture (video/bezel.h): drawn first, its screen on the rectangle of the picture's shape
+	// (VideoOptions::aspect, also while the 4:3 picture is shown in it), the picture over it; nullptr = none
+	virtual void set_bezel(const Bezel *b) { (void)b; }
 	// something of the application's own drawn over the finished picture, right before the buffer swap (the options menu;
 	// OpenGL only: false = not supported)
 	virtual bool set_overlay(std::function<void()> draw) { (void)draw; return false; }

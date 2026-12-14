@@ -14,6 +14,8 @@
 #include "default_world_nvram.h"
 #include "default_offroad_nvram.h"
 #include "cmos.h"
+#include "ata_disk.h"
+#include "../audio/dcs2.h"
 #include "telemetry.h"
 #include "../perf.h"
 
@@ -181,6 +183,8 @@ MidVUnit::~MidVUnit()
 bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version, std::string &err)
 {
 	m_rom_zip = zip_path;
+	if (version.rfind("wargods", 0) == 0) return load_wargods(zip_path, version, err);
+	m_wargods = false;
 	ZipFile zf;
 	if (!zf.init(zip_path))
 	{
@@ -397,6 +401,7 @@ std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
 void MidVUnit::reset()
 {
 	if (m_twin) tween_free_slot(-1);   // (the twin's thread reads the slots this resets)
+	if (m_wargods) { wargods_reset(); return; }
 	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
 	{
 		std::fill(m_rom.begin() + m_world_dd_table_start,
@@ -675,6 +680,347 @@ bool MidVUnit::sync_governor()
 	return false;
 }
 
+// A game frame per vblank (native_rate): the places in the fast processes that do something once a call where the
+// original's call stands for F = m_nr_factor vblanks. Each is a hook before one instruction; while a fast process
+// runs (NFRAMES 1) the hook changes a register so that F calls do what one call of the original does - a share per
+// call becomes the F-th root of the original's, a step per call the F-th part of it. Read from the source
+// (PERFORMANCE.md, "A game frame per vblank in races"); the words are checked, a place that differs is left out.
+namespace {
+enum NrKind : uint8_t {
+	kNrRecovery = 1,   // GETDIR: the body and the way of travel turn towards each other by a share of the slip a call
+	kNrMomentum,       // GETDIR: the body's turn carries over to the next call by a share (in a skid)
+	kNrSpin,           // CARSPIN: the timed spin turns the body by CARDROT a call
+	kNrSuspension,     // CAR_ROAD_COLL: each suspension point moves by its fall's speed a call
+	kNrAirGravity,     // GETSPD: in the air the fall's speed grows by 4 x NFRAMES, and the car moves by it a call (OVELADD)
+	kNrJoltMark,       // PLYRSPD: an upshift doubles the throttle for one call...
+	kNrJoltApply,      // ...which the original's call holds for F vblanks
+	kNrSoftYaw,        // SOFTCURB: at the curb the body turns towards the road by up to 0.1 a call
+	kNrSoftVel,        // SOFTCURB: the way of travel the same
+	kNrCamRot,         // CAMROT: the camera turns towards the road by up to 0.1 a call
+	kNrCamSmooth,      // CAM3RD: the camera follows the way of travel by a fifth of the difference a call
+	kNrCamAverage,     // CAMMATAVG: the first person camera's matrix keeps a fifth of the one before a call
+	kNrZoom,           // ZOOMUP: a change of view moves the camera by a step a call
+	kNrLeanX,          // LEAN: the body's nod from the change of speed a call, smoothed by a quarter
+	kNrLeanZ,          // LEAN: the body's roll from the change of heading a call, smoothed by a half
+	kNrCollide,        // COLSCC (main loop): all collisions - car against car, signs, trees, debris, animals - are looked
+	                   // for once a frame, at the car's place then: every F-th vblank only, at the original's moments
+	                   // (at every vblank a car met signs that the original's steps of two vblanks pass over)
+	kNrLead,           // PLYRSPD: the car moves along its way of travel after the call has turned it - the original for
+	                   // F vblanks in the new direction: here the direction is led by (F-1)/2 of this call's turn.
+	                   // (The way it moves is the body's direction before the call, turned by CARDROT, and then by the
+	                   // way of travel against the body: what else turned the body this call - its recovery towards
+	                   // the way of travel, the curb - comes into the move one call later, in the original F vblanks.)
+	kNrWall,           // CURBCOL0: a car outside the road's bounds (INBOUNDZ, DRONINBZ) is thrown back, its way of travel
+	                   // reflected with a kick of at least 0.03, a drone loses a fifth of its speed - once a contact
+	                   // the original finds at its steps: here too only at every F-th vblank
+	kNrRacerSteer,     // RACER_LP: an opponent steers by at most 0.09 a call
+	kNrRoadBrake,      // GETRDOFFSET: an opponent close behind the player slows to 80 % and more of its speed a call
+	kNrEveryF,         // a count of calls (an opponent's times for a change of power, a psycho driver's): counted at
+	                   // every F-th vblank only (the decrement is passed over in between)
+	kNrRandom,         // RHO: a weaving oncomer changes its weave by chance, 1 in 100 or 200 a call: no chance in between
+	kNrWeave,          // RHO: its weave's angle steps by RHO_THETA_DELTA a call
+	kNrThrottle,       // RHO, SIGMA: traffic opens its throttle by 1 % a call
+	kNrTrainSpeed,     // RROAD: the train's speed goes up or down by about 1 % a call (THE_TRAIN_SPEED)
+	kNrSignFall,       // COLLA SIGNFALL: a sign hit falls by R7 a call (set once, as the process starts)
+	kNrTextAdd,        // TEXT_ADD: a text lives TEXT_TIKS frames - from a process at the original's pace that many of
+	                   // ITS frames, F vblanks each (BLINK_FREEBE's "FREE GAME FOR 1ST PLACE", added anew each call for
+	                   // 1 frame, was seen at every other vblank only: the user, 12 December 2026, "flackert am Spielstart")
+	kNrTextTik,        // ...so such a text counts a tik at every F-th time it is drawn only. (Not RC x F at TEXT_ADD: then
+	                   // the old copy, still there as the process adds the next, drew its shadow over the new one's face.)
+	kNrSmokeAnim,      // SMOKE_PROC (fast since 12 December 2026: at the original's pace its puffs, placed in the world,
+	                   // stood still for a vblank while the camera went on, and were cut flat at every other vblank):
+	                   // a puff's next picture at every F-th vblank only...
+	kNrSmokeDrift,     // ...its drift back of 50 a call (the rest of its move is by NFRAMES)...
+	kNrSmokeHold,      // ...and the count to the next puff, and the next puff, at every F-th vblank only
+	kNrCamExact,       // DIRQ: the camera's matrix for the picture from its angles exactly. The game makes it with _SINE and
+	                   // _COSI (MATH.ASM), which round the angle to 1/1024 of a turn: in a bend the original turns 3 to 4 of
+	                   // those steps a frame, here 1.8 a vblank - 1 or 2 by turns, and the world on the screen moved by half a
+	                   // step and a whole one in turn (the user, 12 December 2026: "Drehungen so sprunghaft").
+	kNrCamBack,        // ...and back to the game's own matrix when DIRQ is done: the game goes on with it (the drive was
+	                   // another one with the exact matrix left in place).
+};
+}
+
+void MidVUnit::nr_find_sites()
+{
+	for (int i = 80; i < 120; i++) m_cpu->hook_pc[i] = ~0u;
+	m_nr_sites.clear();
+	m_nr_site_lo = ~0u; m_nr_site_hi = 0;
+	m_nr_jolt = 0; m_nr_jolt_now = false;
+	m_nr_text.clear();
+	m_nr_cam_swapped = false;
+	if (m_nr_sleep_pc == ~0u || (m_rom_version != "4.5" && m_rom_version != "4.4")) return;
+	static const struct { const char *label; int off; uint32_t word; uint8_t kind; } sites[] = {
+		{"GETDIR1", 13, 0x0B850002u, kNrRecovery},     // NEGF R2,R5 (after MPYF 0.095,R2)
+		{"GETDIR1", 26, 0x01800004u, kNrMomentum},     // ADDF R4,R0
+		{"CARSPIN", 11, 0x1441052Cu, kNrSpin},         // STF R1,*+AR5(CARYROT)
+		{"PC2B", 0, 0x01C10001u, kNrSuspension},       // ADDF *+AR0(CARPY),R1
+		{"GETSPD", 4, 0x01C00412u, kNrAirGravity},     // ADDF *+AR4(OVELY),R0
+		{"PLYRSPD", 13, 0x04600333u, kNrJoltMark},     // CMPF 1.4,R0 (after MPYF 2,R0)
+		{"PLYRSPD01", 0, 0x0821C8F5u, kNrJoltApply},   // LDI @_MODE,R1
+		{"SOFT11", 0, 0x01C6052Cu, kNrSoftYaw},        // ADDF *+AR5(CARYROT),R6
+		{"SOFT21", 0, 0x01C5052Du, kNrSoftVel},        // ADDF *+AR5(CARVROT),R5
+		{"CAMROT2", 0, 0x20800301u, kNrCamRot},        // ADDF R1,R3,R0
+		{"CAM3RD", 23, 0x01A09807u, kNrCamSmooth},     // ADDF @_CAMERARAD+Y,R0 (after MPYF 0.20,R0)
+		{"CAMAVG", -1, 0x01810000u, kNrCamAverage},    // ADDF R0,R1
+		{"ZOOMUP", 6, 0x0422E89Du, kNrZoom},           // CMPF @ZOOMDG,R2 (the two ways after the delayed branch)
+		{"ZOOMUP1", 0, 0x0422E89Du, kNrZoom},
+		{"LEAN", 6, 0x01860000u, kNrLeanX},            // ADDF R0,R6
+		{"LEAN", 42, 0x01850000u, kNrLeanZ},           // ADDF R0,R5
+		{"COLSCC", 0, 0x0820C8F5u, kNrCollide},        // LDI @_MODE,R0
+		{"PLYRSPD", 77, 0x082A005Bu, kNrLead},         // LDI @MATRIXBI,AR2 (R2 = CARVROT - CARYROT)
+		{"CURBCOL0", 0, 0x0840040Fu, kNrWall},         // LDI *+AR4(OID),R0
+		{"DRONEGO", 19, 0x082A005Bu, kNrLead},         // LDI @MATRIXBI,AR2 (the other cars)
+		{"ROADTRAK1", 40, 0x0FA00000u, kNrRacerSteer}, // PUSHF R0 (after the limits of +-0.09)
+		{"GETRDOFFSET", 32, 0x0A410526u, kNrRoadBrake},// MPYF *+AR5(CARSPEED),R1
+		{"GETPOWER", 2, 0x18600001u, kNrEveryF},       // DEC CATCHTIME
+		{"GETSURGE", 1, 0x18600001u, kNrEveryF},       // DEC SURGETIME
+		{"SIGMA_LP", 11, 0x18600001u, kNrEveryF},      // DEC DELTA_PSTAT
+		{"DONTABORT", 2, 0x6A040009u, kNrRandom},      // BNC (after RANDPER 100)
+		{"III", 2, 0x6A040003u, kNrRandom},            // BNC (after RANDPER 200)
+		{"III4", 2, 0x62009561u, kNrWeave},            // CALL NORMIT (R2 = RHO_THETA + RHO_THETA_DELTA)
+		{"LLL88", 12, 0x0462E333u, kNrThrottle},       // CMPF MIN_THROTTLE,R2 (after MPYF 1.01,R2)
+		{"NOYELL", 64, 0x0462E333u, kNrThrottle},
+		{"CARFLP", 58, 0x05E10118u, kNrTrainSpeed},    // FLOAT TRAIN_SPEED_MAX,R1 (R0 = THE_TRAIN_SPEED x about 1.01)
+		{"SLOWDOWN", 2, 0x05E100AAu, kNrTrainSpeed},   // FLOAT TRAIN_SPEED_MIN,R1 (R0 = THE_TRAIN_SPEED x 0.99)
+		{"SIGNFALL", 0, 0x07668000u, kNrSignFall},     // LDF 0,R6
+		{"TEXT_ADD", 15, 0x155B0007u, kNrTextAdd},     // STI RC,*+AR0(TEXT_TIKS)
+		{"ISFROZEN", 4, 0x18600001u, kNrTextTik},      // SUBI 1,R0 (R0 = TEXT_TIKS of the text in AR4)
+		{"SMPUFFLP1", 3, 0x0849001Eu, kNrSmokeAnim},   // LDI *+AR0(OUSR1),AR1
+		{"SMOKE_PUFFLP", 18, 0x17E05480u, kNrSmokeDrift}, // SUBF 50,R0
+		{"SMOKE_CONT", 0, 0x04E60000u, kNrSmokeHold},  // CMPI 0,R6
+		{"DIRQ", 0, 0x0F240000u, kNrCamExact},         // PUSH R4
+		{"MWAIT", 19, 0x62004F38u, kNrCamBack},        // CALL TIMEREC, after CALL DIRQ (CUSA.ASM)
+	};
+	int slot = 80;
+	for (const auto &s : sites)
+	{
+		const uint32_t base = usa_label(s.label);
+		const uint32_t pc = base ? uint32_t(int64_t(base) + s.off) : ~0u;
+		if (pc >= m_ram0.size() || m_ram0[pc] != s.word || slot >= 120)
+		{
+			if (std::getenv("USAHOOK_LOG")) std::fprintf(stderr, "native rate: %s%+d not found%c", s.label, s.off, 10);
+			continue;
+		}
+		m_nr_sites.push_back({pc, s.kind});
+		m_cpu->hook_pc[slot++] = pc;
+		m_nr_site_lo = std::min(m_nr_site_lo, pc); m_nr_site_hi = std::max(m_nr_site_hi, pc);
+	}
+}
+
+bool MidVUnit::nr_correct(uint8_t kind)
+{
+	if (kind == kNrCollide)
+	{
+		// (to the RETS at COLSCCX)
+		if (m_nr_factor <= 1 || native_rate_frames % m_nr_factor == 0) return false;
+		m_cpu->set_pc(usa_label("COLSCCX"));
+		return true;
+	}
+	if (kind == kNrWall)
+	{
+		// (back to the caller of INBOUNDZ / DRONINBZ: the RETS at CURBCKLX)
+		if (m_nr_factor <= 1 || m_ram0[m_framrate_addr - 2] != 1 || native_rate_frames % m_nr_factor == 0) return false;
+		m_cpu->set_pc(usa_label("CURBCKLX"));
+		return true;
+	}
+	if (kind == kNrSignFall)
+	{
+		// (a new process starts with the NFRAMES of its creator, and runs every vblank from its first SLEEP on)
+		if (m_nr_factor > 1) m_cpu->set_reg_float(7, m_cpu->reg_float(7) / double(m_nr_factor));
+		return false;
+	}
+	if (kind == kNrCamExact)
+	{
+		// (_CAMERARAD at RAM0+6, _CAMERAMATRIX at RAM0+9: DIRQ.EQU. The matrix is put back only where it is the rounded one
+		// FIND_MATRIX makes of the angles - not a camera that smooths its matrix (CAMMATAVG) - and only for the picture: the
+		// game makes it anew from the angles before it uses it next.)
+		if (m_nr_factor <= 1) return false;
+		constexpr uint32_t rad = 0x809806u, mat = 0x809809u;
+		const double kStep = 6.283185307179586 / 1024.0;
+		auto rounded = [&](double x, bool cosine) {
+			double a = cosine ? x + 1.5707963267948966 : x;
+			if (a < 0) a = -a + 3.141592653589793;   // (SINE0: the negative case - sin(-a + pi) is sin(a))
+			const int i = int(std::floor(a / kStep + 0.5)) & 0x3FF;
+			return std::sin(double(i) * kStep);
+		};
+		double s[3], c[3], sq[3], cq[3];
+		for (int k = 0; k < 3; k++)
+		{
+			const double a = c3x_to_double(ram_peek(rad + uint32_t(k)));
+			if (!(std::fabs(a) < 100.0)) return false;
+			s[k] = std::sin(a); c[k] = std::cos(a); sq[k] = rounded(a, false); cq[k] = rounded(a, true);
+		}
+		// (FIND_MATRIX, MATH.ASM: X, Y, Z = 0, 1, 2)
+		auto find_matrix = [](const double *S, const double *C, double *m) {
+			m[0] = C[2] * C[1]; m[1] = S[2] * C[1]; m[2] = -S[1];
+			m[3] = S[0] * S[1] * C[2] - C[0] * S[2]; m[4] = S[0] * S[1] * S[2] + C[0] * C[2]; m[5] = S[0] * C[1];
+			m[6] = C[0] * S[1] * C[2] + S[0] * S[2]; m[7] = C[0] * S[1] * S[2] - S[0] * C[2]; m[8] = C[0] * C[1];
+		};
+		double q[9], e[9];
+		find_matrix(sq, cq, q); find_matrix(s, c, e);
+		for (int k = 0; k < 9; k++) if (std::fabs(c3x_to_double(ram_peek(mat + uint32_t(k))) - q[k]) > 2e-4) return false;
+		for (int k = 0; k < 9; k++)
+		{
+			uint32_t &w = m_iram_page[mat + uint32_t(k) - 0x809000u];   // (on-chip RAM: not ram_poke's)
+			m_nr_cam_round[k] = w; w = c3x_float(e[k]);
+		}
+		m_nr_cam_swapped = true;
+		return false;
+	}
+	if (kind == kNrCamBack)
+	{
+		if (m_nr_cam_swapped) for (int k = 0; k < 9; k++) m_iram_page[0x809809u + uint32_t(k) - 0x809000u] = m_nr_cam_round[k];
+		m_nr_cam_swapped = false;
+		return false;
+	}
+	if (kind == kNrTextAdd)
+	{
+		// (NFRAMES above 1: a process held to the original's pace. Not the main loop's or a fast process's texts.)
+		if (m_nr_factor > 1 && m_ram0[m_framrate_addr - 2] > 1) m_nr_text[m_cpu->reg(8)] = 0;
+		else m_nr_text.erase(m_cpu->reg(8));
+		return false;
+	}
+	if (kind == kNrTextTik)
+	{
+		// (the tik is passed over by adding it to R0 first)
+		const auto it = m_nr_text.find(m_cpu->reg(12));
+		if (it == m_nr_text.end()) return false;
+		if (m_nr_factor <= 1) { m_nr_text.erase(it); return false; }
+		if (++it->second % m_nr_factor != 0) m_cpu->set_reg(0, m_cpu->reg(0) + 1);
+		return false;
+	}
+	// (only in a fast process of a race run a frame per vblank: there NFRAMES is 1, everywhere else the original's)
+	if (m_nr_factor <= 1 || m_ram0[m_framrate_addr - 2] != 1) { if (kind == kNrJoltApply) { m_nr_jolt = 0; m_nr_jolt_now = false; } return false; }
+	const bool between = native_rate_frames % m_nr_factor != 0;   // (a vblank the original has no call at)
+	if (kind == kNrEveryF)
+	{
+		if (!between) return false;
+		m_cpu->set_pc(m_cpu->pc() + 1);   // (BNN / BGE then go by the count as loaded: not below 0)
+		return true;
+	}
+	if (kind == kNrRandom) { if (between) m_cpu->set_reg(21, m_cpu->reg(21) & ~1u); return false; }   // (carry clear: BNC goes)
+	if (kind == kNrSmokeAnim)
+	{
+		// (on to the move: LDI @MATRIXAI,AR2, five words on)
+		if (!between) return false;
+		m_cpu->set_pc(m_cpu->pc() + 5);
+		return true;
+	}
+	if (kind == kNrSmokeHold)
+	{
+		// (with puffs left: to the SLEEP at KLUDGE_MO+1, past the count and the new puff; none left: the process ends)
+		if (!between || m_cpu->reg(6) == 0) return false;
+		m_cpu->set_pc(usa_label("KLUDGE_MO") + 1);
+		return true;
+	}
+	if (kind == kNrSmokeDrift) { m_cpu->set_reg_float(0, m_cpu->reg_float(0) + 50.0 * (1.0 - 1.0 / double(m_nr_factor))); return false; }
+	const double F = double(m_nr_factor);
+	auto rf = [&](int r) { return m_cpu->reg_float(r); };
+	auto setf = [&](int r, double v) { m_cpu->set_reg_float(r, v); };
+	auto memf = [&](uint32_t a) { return c3x_to_double(ram_peek(a)); };
+	auto root = [&](double share) { return std::pow(std::max(0.0, share), 1.0 / F); };   // a share per call, as F calls give it
+	const uint32_t ar5 = m_cpu->reg(13);
+	switch (kind)
+	{
+	case kNrRecovery:
+	{
+		// the slip falls by 1 - 3a a call (a = 0.0475: the body turns back by a, the way of travel by 2a)
+		const double a = 0.095001 / 2, an = (1.0 - root(1.0 - 3.0 * a)) / 3.0;
+		setf(2, rf(2) * an / a);
+		m_nr_vrot_blk = ar5; m_nr_vrot_old = memf(ar5 + 0x2D); m_nr_yrot_old = memf(ar5 + 0x2C);   // (for kNrLead)
+		break;
+	}
+	case kNrMomentum:
+	{
+		// CARDROT' = steering + c x CARDROT, c from the skid and the throttle: c becomes its F-th root, and the steering
+		// that goes into it is cut so that the turn it settles at stays the same (a turn per vblank, CARDROT / F)
+		const double c = memf(ar5 + 0x25) * 0.699951 * ((memf(ar5 + 0x24) * 0.5 + 0.5) * 1.200195);
+		if (c <= 0) break;
+		const double b = root(c), g = std::fabs(1.0 - c) > 1e-9 ? (1.0 - b) / (1.0 - c) : 1.0 / F;
+		setf(4, b * memf(ar5 + 0x2E) + (g - 1.0) * rf(0));
+		break;
+	}
+	case kNrSpin:
+	{
+		const double yrot = memf(ar5 + 0x2C);
+		setf(1, yrot + (rf(1) - yrot) / F);
+		break;
+	}
+	case kNrSuspension:
+	{
+		// The fall's speed v is a way per F vblanks; its growth this call (R2, five times it off the low gravity
+		// pieces) is already scaled by NFRAMES. F steps of v/F + acc (F-1)/2F make the original's step v + F acc.
+		// No further than the road (R0), as the original's limit.
+		const uint32_t oid = m_cpu->reg(4);
+		const double acc = (oid == 0 || oid == 0x330) ? rf(2) : 5.0 * rf(2);
+		setf(1, std::min(rf(1) / F + acc * (F - 1.0) / (2.0 * F), rf(0)));
+		break;
+	}
+	case kNrLead:
+		if (m_nr_vrot_blk == ar5)
+		{
+			const double pi2 = 2.0 * 3.14159265358979;
+			const double turn = std::remainder(memf(ar5 + 0x2D) - m_nr_vrot_old, pi2);
+			const double body = std::remainder(memf(ar5 + 0x2C) - m_nr_yrot_old - memf(ar5 + 0x2E), pi2);   // (not by CARDROT)
+			setf(2, rf(2) + turn * (F - 1.0) / 2.0 - body * (F - 1.0));
+		}
+		m_nr_vrot_blk = 0;
+		break;
+	case kNrRacerSteer: setf(0, std::clamp(rf(0), -0.089996 / F, 0.089996 / F)); break;
+	case kNrRoadBrake: setf(1, root(rf(1))); break;
+	case kNrWeave: setf(2, rf(2) - memf(m_cpu->reg(15) + 0x24) * (1.0 - 1.0 / F)); break;
+	case kNrThrottle: setf(2, rf(2) / 1.009766 * root(1.009766)); break;
+	case kNrTrainSpeed:
+	{
+		const double v = memf(ram_peek(usa_label("SLOWDOWN")) & 0xFFFFu);   // THE_TRAIN_SPEED (LDF @THE_TRAIN_SPEED,R0)
+		if (v > 0) setf(0, v * root(rf(0) / v));
+		break;
+	}
+	case kNrAirGravity: setf(0, rf(0) / F); break;   // (the speed it is added to is a way per vblank here)
+	case kNrJoltMark: m_nr_jolt = m_nr_factor - 1; m_nr_jolt_now = true; break;
+	case kNrJoltApply:
+		if (m_nr_jolt_now) m_nr_jolt_now = false;
+		else if (m_nr_jolt) { setf(0, rf(0) * 2.0); m_nr_jolt--; }
+		break;
+	case kNrSoftYaw:
+		setf(6, std::clamp(rf(6), -0.100006 / F, 0.100006 / F));
+		break;
+	case kNrSoftVel:
+	case kNrCamRot: { const int r = kind == kNrSoftVel ? 5 : 1; setf(r, std::clamp(rf(r), -0.100006 / F, 0.100006 / F)); break; }
+	case kNrCamSmooth: setf(0, rf(0) * (1.0 - root(1.0 - 0.200012)) / 0.200012); break;
+	case kNrCamAverage:
+	{
+		const double w = root(0.200012);
+		setf(0, rf(0) / 0.800049 * (1.0 - w));
+		setf(1, rf(1) / 0.200012 * w);
+		break;
+	}
+	case kNrZoom:
+	{
+		// ZOOMUP: LDF @ZOOMDD,R2 / ... / LDF @ZOOMH,R1 / ADDF @ZOOMHD,R1 / ADDF @ZOOMD,R2 (the addresses from the words)
+		const uint32_t z = usa_label("ZOOMUP");
+		const uint32_t dd = m_ram0[z] & 0xffff, h = m_ram0[z + 3] & 0xffff, hd = m_ram0[z + 4] & 0xffff, d = m_ram0[z + 5] & 0xffff;
+		setf(1, memf(h) + memf(hd) / F);
+		setf(2, memf(d) + memf(dd) / F);
+		break;
+	}
+	case kNrLeanX:
+	case kNrLeanZ:
+	{
+		// x' = k (x + in), in = the change of speed / heading this call: k becomes its F-th root, and the input is
+		// scaled so that the lean it settles at stays the same
+		const double k = kind == kNrLeanX ? 0.25 : 0.5, al = root(k);
+		const int x = kind == kNrLeanX ? 6 : 5;
+		setf(x, rf(x) * al / k);
+		setf(0, rf(0) * F * (1.0 - al) / (1.0 - k));
+		break;
+	}
+	default: break;
+	}
+	return false;
+}
+
 void MidVUnit::sync_hold()
 {
 	m_sync_left = std::max(0, m_cpu->icount());
@@ -867,6 +1213,7 @@ void MidVUnit::pic_write(uint8_t data)
 
 uint32_t MidVUnit::bus_read(offs_t addr)
 {
+	if (m_wargods) { uint32_t v; if (wargods_read(addr, v)) return v; }
 	if (addr >= 0x900000 && addr < 0x980000)
 	{
 		stat_vram_reads++;
@@ -906,6 +1253,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		dma_queue_write(data);
 		return;
 	}
+	if (m_wargods && wargods_write(addr, data)) return;
 	if (addr >= 0x900000 && addr < 0x980000)
 	{
 		stat_vram_writes++;
@@ -941,6 +1289,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		m_textureram[o] = uint8_t(data);
 		m_textureram[o + 1] = uint8_t(data >> 8);
 		m_tex_gen++;
+		texrepl.rows_written(int(o >> 8), int(o >> 8));
 		return;
 	}
 	if (addr >= 0x9c0000 && addr < 0x9c2000)
@@ -951,16 +1300,7 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 	}
 	if (addr >= 0x9e0000 && addr < 0x9e8000)
 	{
-		stat_pal_writes++;
-		if (m_gpu)
-		{
-			if (!m_gseg.empty()) gpu_flush_quads();
-			m_pal_lo = std::min(m_pal_lo, int(addr - 0x9e0000));
-			m_pal_hi = std::max(m_pal_hi, int(addr - 0x9e0000));
-		}
-		m_paletteram[addr - 0x9e0000] = data;
-		m_palette_rgb[addr - 0x9e0000] =
-			(uint32_t(pal5(data >> 10)) << 16) | (uint32_t(pal5(data >> 5)) << 8) | pal5(data);
+		palette_write(addr - 0x9e0000, data);
 		return;
 	}
 	if (addr >= 0x808000 && addr < 0x808080)
@@ -984,6 +1324,19 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 	io_write(addr, data);
 }
 
+void MidVUnit::palette_write(uint32_t index, uint32_t data)
+{
+	stat_pal_writes++;
+	if (m_gpu)
+	{
+		if (!m_gseg.empty()) gpu_flush_quads();
+		m_pal_lo = std::min(m_pal_lo, int(index));
+		m_pal_hi = std::max(m_pal_hi, int(index));
+	}
+	m_paletteram[index] = data;
+	m_palette_rgb[index] = (uint32_t(pal5(data >> 10)) << 16) | (uint32_t(pal5(data >> 5)) << 8) | pal5(data);
+}
+
 uint32_t MidVUnit::io_read(offs_t addr)
 {
 	switch (addr)
@@ -991,6 +1344,22 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	case 0x980000: return 0;                        // dma queue entries: always 0
 	case 0x980082:                                  // FIFO_STATUS (VUNIT.EQU): 1 FIFO not empty, 2 DMA is plotting
 	{
+		// Cruis'n USA's ending with the President (HOTTUB.ASM) sets no governor (FRAMRATE 0) and counts its sequences in
+		// pictures; with the drawing hardware always free a picture takes one vblank and the ending plays twice as fast, as
+		// in MAME (GitHub issue 5, 12 December 2026). Up to 0.1 it had two vblanks a picture throughout, by chance: the
+		// game read every DIP switch as 0, "link present", and did a link's work each frame. That pace is kept for the
+		// ending and nothing else (the user, 12 December 2026): the game waits for the drawing hardware at the top of its
+		// main loop (CUSA.ASM MAINLOOP: FIFO_CLRP, DMA_WT), and there it is busy until the vblank after the page swap -
+		// the pace of a race's governor (FRAMRATE 1). The ending: BONUS_WAVE 14 and RACE_MODE RM_SINGLE, as CLINTON_SHOW
+		// (BONUS.ASM) leaves them, with the sky and water of HOTTUB_SCENE on in _MODE (MINFIN | MWATER).
+		// (In the native schedule the program is held here like at its other waits, until the vblank: sync_hold.)
+		if (!m_world && !m_offroad)
+		{
+			if (!m_usa_wave_addr || m_ram0[m_framrate_addr] != 0 || m_ram0[m_usa_wave_addr] != 14 || m_ram0[m_usa_rmode_addr] != 2 ||
+			    (m_ram0[0xC8F5] & 0xC0u) != 0xC0u || m_ram0[m_framrate_addr - 1] != 0) return 0;
+			if (steady_cadence == 3 && m_sync_chunk > 0) { sync_hold(); m_cpu->skip_rest_of_slice(); }
+			return 3;
+		}
 		if (!m_world || now_cycles() >= m_blit_free) return 0;
 		// (only while the car drives out of the garage: race mode, neither countdown nor race running. See blit_account.)
 		const uint32_t fa = world_flags_addr();
@@ -1302,6 +1671,12 @@ void MidVUnit::dma_trigger()
 		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); }
 		if (x1 - x0 > 400) { m_dma_data_index = 0; return; }
 	}
+	// War Gods reads the video RAM back (its power-up test of the video RAM and the drawing hardware, the operator's
+	// tests): with a graphics card's renderer the polygons are drawn into it too, as without one. (Without, the test
+	// saw other pixels and the game went another way: in a headless run without the drawing, NORASTER, the coin of a
+	// test reached the title screen instead of a fight. So War Gods is always drawn, also with skip_raster.)
+	if (m_wargods && m_gpu && !m_is_twin) draw_quad(q);
+	if (m_wargods && !m_is_twin) wargods_note_portrait(q);
 	if (m_gpu || m_is_twin)
 	{
 		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
@@ -1325,7 +1700,7 @@ void MidVUnit::dma_trigger()
 		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, texrepl.layers() > 0 ? &g : nullptr);
 	}
 	if (texrepl.exporting() && m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi) export_panorama(q);
-	if (!skip_raster)
+	if (!skip_raster || m_wargods)
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
@@ -1368,6 +1743,7 @@ void MidVUnit::sel_release()
 		const int row = int(h.first >> 8);
 		m_tex_lo = std::min(m_tex_lo, row);
 		m_tex_hi = std::max(m_tex_hi, row);
+		texrepl.rows_written(row, row);
 	}
 	m_sel_held.clear();
 	m_tex_gen++;
@@ -1768,6 +2144,7 @@ void MidVUnit::sky_join(int base, uint32_t pix)
 	m_tex_lo = std::min(m_tex_lo, base);
 	m_tex_hi = std::max(m_tex_hi, base + N * 256 - 1);
 	m_tex_gen++;
+	texrepl.rows_written(base, base + N * 256 - 1);
 	m_join_gen = m_tex_gen;
 	m_join_sum = band_sum();
 }
@@ -1822,6 +2199,7 @@ void MidVUnit::sky_cleanup(const VQuad &q)
 			m_tex_hi = std::max(m_tex_hi, int((page + 0xffff) >> 8));
 		}
 		m_tex_gen++;
+		texrepl.rows_written(int(page >> 8), int((page + 0xffff) >> 8));
 	}
 	m_sky_sum[page] = n ? sum() : now;
 }
@@ -2339,6 +2717,7 @@ bool MidVUnit::run_frame()
 		reset();
 	}
 	if (car_log_frames > 0) car_log_frames--;
+	if (m_wargods) { wargods_wide(); wargods_fatality_inputs(); wargods_heap(); wargods_blood(); }
 	if (link.active()) link.poll();
 	if (m_wz.full > 0) world_zone_lookahead();
 	if (m_world && m_wide)
@@ -2365,6 +2744,7 @@ bool MidVUnit::run_frame()
 		        m_wc.quads, m_wc.d3, m_wc.d2, m_wc.bd, m_wc.full_flat, m_wc.full_tex, m_wc.d2_full, m_wc.d2_big, 10);
 		m_wc = WideCount{};
 	}
+	quads_frame_before = quads_last_frame;
 	quads_last_frame = 0;
 	m_frame_cpu0 = perf_cpu_ms - perf_feed_ms;
 	update_clock();
@@ -2553,6 +2933,7 @@ bool MidVUnit::run_frame()
 	}
 	m_frame_count++;
 	dcs_end_frame();
+	if (m_wargods) wargods_sync_sound();
 
 	// convert the indexed frame to RGB with the palette as it is at end of frame
 	for (int y = 0; y < (m_gpu ? 0 : m_vis_h); y++)
@@ -2585,6 +2966,7 @@ void MidVUnit::load_default_nvram()
 
 bool MidVUnit::load_nvram(const std::string &path)
 {
+	if (m_wargods) return wargods_load_nvram(path);
 	FILE *f = std::fopen(path.c_str(), "rb");
 	if (!f)
 		return false;
@@ -2621,6 +3003,7 @@ bool MidVUnit::load_nvram(const std::string &path)
 
 bool MidVUnit::save_nvram(const std::string &path) const
 {
+	if (m_wargods) return wargods_save_nvram(path);
 	FILE *f = std::fopen(path.c_str(), "wb");
 	if (!f)
 		return false;
@@ -2891,11 +3274,17 @@ uint32_t MidVUnit::board_picture(const uint16_t *d)
 	return b.mark;
 }
 
-bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
+// The HUD's pictures (hud: a polygon of the 2D routine) have such texels as well: Cruis'n World's rev counter has one
+// solid texel in the top left corner of its picture, a dark dot standing on the road beside it in every race (the user,
+// 12 December 2026; it is in the game's data and shows at the arcade's settings too). The picture itself reaches the
+// rectangle's edges, so no box leaves the texel out: the polygon is drawn twice, once without the corner's row and once
+// that row alone without the corner (lo2 / hi2: the second box, or 0). Only a single texel in a corner of the
+// rectangle, beside a picture of 400 texels or more, is taken out this way: a letter's dot stays.
+bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi, bool hud, uint32_t &lo2, uint32_t &hi2)
 {
 	if ((d[0] & 0x2f00) != 0x0900) return false;   // textured, keyed (texel 0 see-through), not dithered
-	const uint32_t id = ram_peek(m_cpu->reg(8) + 0xF);
-	if (id == 0xDEADBEEFu || ((id & 0xF00u) != 0x100u && (id & 0xF00u) != 0x200u)) return false;   // a car's (see car_quad_z)
+	const uint32_t id = hud ? 0u : ram_peek(m_cpu->reg(8) + 0xF);
+	if (!hud && (id == 0xDEADBEEFu || ((id & 0xF00u) != 0x100u && (id & 0xF00u) != 0x200u))) return false;   // a car's (see car_quad_z)
 	int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
 	for (int i = 0; i < 4; i++)
 	{
@@ -2903,11 +3292,11 @@ bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
 		u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
 	}
 	const int w = u1 - u0 + 1, h = v1 - v0 + 1;
-	if (w < 4 || h < 4 || w > 96 || h > 96 || d[14] >= 0x4000) return false;
+	if (w < 4 || h < 4 || (!hud && (w > 96 || h > 96)) || d[14] >= 0x4000) return false;
 	Cutout &c = m_cutouts[(uint64_t(d[14]) << 32) | uint64_t(u0) | (uint64_t(u1) << 8) | (uint64_t(v0) << 16) | (uint64_t(v1) << 24)];
 	if (c.gen != m_tex_gen)
 	{
-		c = Cutout{m_tex_gen, 0, 0, false};
+		c = Cutout{m_tex_gen, 0, 0, false, 0, 0};
 		// the groups of solid texels in the rectangle
 		std::vector<int> lab(size_t(w) * h, 0), stack;
 		struct Grp { int n = 0, x0 = 999, x1 = -1, y0 = 999, y1 = -1; bool edge = false; };
@@ -2951,7 +3340,23 @@ bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
 			x0 = std::min(x0, g.x0); x1 = std::max(x1, g.x1); y0 = std::min(y0, g.y0); y1 = std::max(y1, g.y1);
 		}
 		// (only when what is left stands clear of what was dropped: the box must not cut the part itself)
-		if (dropped && x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1))
+		if (hud)
+		{
+			for (size_t i = 1; i < grp.size() && largest >= 400; i++)
+			{
+				const Grp &g = grp[i];
+				if (g.n != 1 || (g.x0 != 0 && g.x0 != w - 1) || (g.y0 != 0 && g.y0 != h - 1)) continue;
+				const int ya = g.y0 == 0 ? 1 : 0, xb = g.x0 == 0 ? 1 : 0;   // (the rows without the corner's; the corner's row without it)
+				c.clip = true;
+				c.lo = uint32_t(u0) | (uint32_t(v0 + ya) << 8);
+				c.hi = uint32_t(u1) | (uint32_t(v0 + ya + h - 2) << 8);
+				c.lo2 = uint32_t(u0 + xb) | (uint32_t(v0 + g.y0) << 8);
+				c.hi2 = uint32_t(u0 + xb + w - 2) | (uint32_t(v0 + g.y0) << 8);
+				if (c.hi == 0 || c.hi2 == 0) c.clip = false;
+				break;
+			}
+		}
+		else if (dropped && x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1))
 		{
 			c.clip = true;
 			c.lo = uint32_t(u0 + x0) | (uint32_t(v0 + y0) << 8);
@@ -2959,7 +3364,7 @@ bool MidVUnit::cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi)
 			if (c.hi == 0) c.clip = false;
 		}
 	}
-	lo = c.lo; hi = c.hi;
+	lo = c.lo; hi = c.hi; lo2 = c.lo2; hi2 = c.hi2;
 	return c.clip;
 }
 
@@ -3032,6 +3437,35 @@ bool MidVUnit::quad_z(const VQuad &q, float z[4]) const
 bool MidVUnit::quad_points(const VQuad &q, float z[4], float *xy) const
 {
 	if (xy) for (int v = 0; v < 4; v++) { xy[v * 2] = float(int16_t(q.dma[2 + v * 2])) + 0.5f; xy[v * 2 + 1] = float(int16_t(q.dma[3 + v * 2])) + 0.5f; }
+	if (m_wargods)
+	{
+		// War Gods (11-07-1996: the loop in the CPU's own RAM that sends the polygons, 809A7x): an object's projected
+		// points are x, y and the depth, three floats each, in the game's RAM (10000-1FFFF), and AR3 points at the
+		// polygon's last corner. The other corners are points of the same object: found near it, by their place on the
+		// screen. (Measured in a fight: x and y round down to the pixels sent; the depth about 11,000 for the gods.)
+		const uint32_t a3 = m_cpu->reg(11);
+		if (a3 < 0x10000u || a3 + 2 >= 0x20000u) return false;
+		for (int v = 0; v < 4; v++)
+		{
+			const float x = float(int16_t(q.dma[2 + v * 2])), y = float(int16_t(q.dma[3 + v * 2]));
+			bool found = false;
+			for (int k = 0; k <= 1024 && !found; k++)
+				for (int sgn = 0; sgn < (k ? 2 : 1) && !found; sgn++)
+				{
+					const uint32_t a = sgn ? a3 - 3u * uint32_t(k) : a3 + 3u * uint32_t(k);
+					if (a < 0x10000u || a + 2 >= 0x20000u) continue;
+					const float fx = float(c3x_to_double(ram_peek(a))), fy = float(c3x_to_double(ram_peek(a + 1)));
+					if (std::floor(fx) != x || std::floor(fy) != y) continue;
+					const float fz = float(c3x_to_double(ram_peek(a + 2)));
+					if (!(fz > 1.0f) || !(fz < 1e7f)) return false;
+					z[v] = fz;
+					if (xy) { xy[v * 2] = fx; xy[v * 2 + 1] = fy; }
+					found = true;
+				}
+			if (!found) return false;
+		}
+		return true;
+	}
 	if (m_offroad)
 	{
 		// Off Road Challenge (1.63: the loops at 1F80 and 1FC0): the projected points are x, y and the depth, three words
@@ -3383,8 +3817,8 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	if (texrepl.active() && (d[0] & 0x300) == 0x100 && (d[0] & 0xc00) != 0x400)
 		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);   // (fills edge and the high half of texbase)
 	g.texbase |= board;
-	uint32_t clo = 0, chi = 0;
-	if (clean_cutouts && !modern && cutout_clip(d, clo, chi)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
+	uint32_t clo = 0, chi = 0, clo2 = 0, chi2 = 0;
+	if (clean_cutouts && !modern && cutout_clip(d, clo, chi, is2d, clo2, chi2)) { g.flags |= clo << 16; g.pixdata |= chi << 16; }
 	if (m_world && m_wide && !is2d && !m_gnd_fill && (d[0] & 0x2f00) == 0x0100 && d[14] < 0x4000)
 	{
 		// (a ground polygon: opaque, textured, below the horizon, beside the road)
@@ -3513,6 +3947,14 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 	m_gseg.back().count++;
 	dst.push_back(g);
 	if (scene_depth && (kind == 0 || kind == 3)) { m_gq_z.resize(m_gq.size() - 1, {0.0f, 0.0f, 0.0f, 0.0f}); m_gq_z.push_back(depth); }
+	if (chi2)
+	{   // (a HUD picture with a stray texel in its corner: the second box, see cutout_clip)
+		GpuQuad g2 = g;
+		g2.flags = (g.flags & 0xffffu) | clo2 << 16; g2.pixdata = (g.pixdata & 0xffffu) | chi2 << 16;
+		m_gseg.back().count++;
+		dst.push_back(g2);
+		if (scene_depth && (kind == 0 || kind == 3)) m_gq_z.push_back(depth);
+	}
 	// (whose shadow it is: the car's object, as the cars' own quads have it)
 	if (scene_depth && kind == 1)
 	{
@@ -3523,6 +3965,7 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		m_gs_depth.push_back(own);
 	}
 	if (interpolate) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));
+	if (interpolate && chi2) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));   // (the second box's)
 	if (m_gq.size() + m_gs.size() + m_gz.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
 		gpu_flush_quads();
 }
@@ -3654,6 +4097,13 @@ void MidVUnit::text_begin()
 			e->place = 0;
 			if (!e->moving && (cy < float(kHudTop) || cy >= float(kHudBottom)))
 				e->place = (x1 <= 256 && mid < 171) ? -1 : (x0 >= 256 && mid > 341) ? 1 : 0;
+			// The speed and the gear slide in with their panels at the start (4.5: from x -94 and 602 to their places) and
+			// were drawn in the 4:3 picture on the way, beside panels already at the edges: a "0" and an "N" there for half a
+			// second (the user, 12 December 2026). A narrow string (a number, the gear: at most 48 pixels) that moves in those
+			// rows in the left or right third goes to its corner on the way as well; the track's name (200 pixels, through
+			// the middle) does not.
+			else if (e->moving && w > 0 && w <= 48 && (cy < float(kHudTop) || cy >= float(kHudBottom)))
+				e->place = mid < 171 ? -1 : mid > 341 ? 1 : 0;
 		}
 		if (e->place < 0) m_text_shift = float(m_wide) * (1.0f - m_hud_spread);
 		else if (e->place > 0) m_text_shift = float(m_wide) * (1.0f + m_hud_spread);
@@ -4912,20 +5362,25 @@ void MidVUnit::setup_idle_hooks()
 	m_cpu->hook_pc[29] = m_nr_exec_pc;
 	m_cpu->hook_pc[30] = m_nr_done_pc;
 	m_nr_factor = 1;
+	nr_find_sites();
 	if (native_rate_fast.empty() && m_nr_sleep_pc != ~0u)
 	{
 		// The processes that run every frame: the ones that move what is on the road, each a "SLEEP 1" loop (the address
-		// is the one after the call; ROM 4.4 / 4.5, found with the source's labels). Their steps are scaled by NFRAMES.
+		// is the one after the call; ROM 4.4 / 4.5, found with the source's labels). Their steps are scaled by NFRAMES, or
+		// corrected where they are not (nr_find_sites). Not here, so at the game's own pace: what counts its steps in calls
+		// and is only to be seen - sparks (SMOKE.ASM SPARK_PROC), a shaking tree (COLLA.ASM TREESHAK), a falling coconut
+		// (DRONES.ASM DROPLP), the helicopter (CHOPPER.ASM: FSL_MOVE moves by a speed a call). The tyre smoke is here
+		// again (12 December 2026), with its steps corrected: at the game's pace its puffs behind the car were cut flat
+		// at every other vblank.
 		static const uint32_t fast[] = {
 			0x2982, 0x2B60,                                   // PLYR.ASM: the player's car
 			0x51E6, 0x5218, 0x5244, 0x5249, 0x5260,           // RACER.ASM: the opponents
-			0x6645, 0x667D, 0x67D6, 0x6904, 0x6909,           // DRONES.ASM: traffic
+			0x6645, 0x667D, 0x67D6,                           // DRONES.ASM: traffic
 			0xA42E, 0xA518, 0xA532, 0x98BB, 0x990C,           // SIGMA.ASM, RHO.ASM: traffic of the other kinds
 			0xA722, 0xA757,                                   // COMMDRNE.ASM: the other cabinets' cars
 			0x8FD4, 0x9066, 0x9069,                           // UTIL.ASM: a car's body and wheels (CARSLP), SCAN_OBJECTS
-			0x2380, 0x23AC, 0x23B9, 0x23C4, 0x24CE, 0x2542, 0x254E, 0x2586,   // COLLA.ASM: what a collision sends flying
-			0x84FF, 0x865A,                                   // SMOKE.ASM: smoke, sparks
-			0x7CBE, 0x7D32, 0x7E40, 0x7E60,                   // CHOPPER.ASM
+			0x84FF,                                           // SMOKE.ASM: the tyre smoke (SMOKE_PROC, KLUDGE_MO)
+			0x2380, 0x23AC, 0x24CE, 0x2542, 0x254E, 0x2586,   // COLLA.ASM: what a collision sends flying
 			0x6A19, 0x6A33, 0x6A4E, 0x6AF6, 0x6B41, 0x6BC8, 0x6C08, 0x6C3A, 0x6C61,   // ROADKILL.ASM: animals
 			0x9C14, 0x9C66, 0x9CD2, 0x9CDC, 0x9D09,           // RROAD.ASM: the train
 		};
@@ -4935,6 +5390,17 @@ void MidVUnit::setup_idle_hooks()
 	}
 	m_sync_in_addr = m_framrate_addr ? m_framrate_addr - 1 : 0; m_sync_rate_addr = m_framrate_addr; m_sync_rate_imm = 0;
 	m_sync_ready = m_mwait0_pc && m_framrate_addr && m_idle_flag_addr;
+	// the ending's state (io_read, FIFO_STATUS): CLINTON_SHOW begins LDI RM_SINGLE,R0 / STI R0,@RACE_MODE, and after the
+	// hot tub scene it sets BONUS_WAVE to 15 (LDI 15,R0 / STI R0,@BONUS_WAVE)
+	m_usa_wave_addr = m_usa_rmode_addr = 0;
+	if (const uint32_t cs = usa_label("CLINTON_SHOW"); cs && m_framrate_addr && cs + 120 < m_ram0.size() && m_ram0[cs] == 0x08600002u && (m_ram0[cs + 1] & 0xffff0000u) == 0x15200000u)
+		for (uint32_t i = cs + 2; i < cs + 120; i++)
+			if (m_ram0[i] == 0x0860000Fu && (m_ram0[i + 1] & 0xffff0000u) == 0x15200000u)
+			{
+				m_usa_rmode_addr = m_ram0[cs + 1] & 0xffff; m_usa_wave_addr = m_ram0[i + 1] & 0xffff;
+				break;
+			}
+	if (std::getenv("USAHOOK_LOG")) std::fprintf(stderr, "USA ending: BONUS_WAVE %04X, RACE_MODE %04X%c", m_usa_wave_addr, m_usa_rmode_addr, 10);
 	// The native schedule's other waits, by their names in the source. MWAIT and C_WAIT: until the interrupt has swapped
 	// the pages (CLEARRDY). COMM_MASTER's WTLPMI: the link's answer or a number of vblanks (the branch back, 11 words on).
 	const uint32_t mwait_pc = usa_label("MWAIT") ? usa_label("MWAIT") : ~0u, cwait_pc = usa_label("C_WAIT") ? usa_label("C_WAIT") : ~0u;
@@ -5065,6 +5531,8 @@ void MidVUnit::setup_idle_hooks()
 			}
 			return false;
 		}
+		if (pc >= m_nr_site_lo && pc <= m_nr_site_hi)
+			for (const NrSite &s : m_nr_sites) if (s.pc == pc) return nr_correct(s.kind);
 		if (pc == mwait_pc || pc == cwait_pc)
 		{
 			if (steady_cadence != 3 || m_sync_chunk <= 0 || m_ram0[m_idle_flag_addr] == 0) return false;
