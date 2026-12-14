@@ -246,6 +246,7 @@ void MidZeus2::reset()
 	std::copy(m_maindata.begin(), m_maindata.begin() + 0x40000, m_ram0.begin());
 	m_ram0[0] <<= 1;
 	find_menu_blink();
+	find_wide_cull();
 	m_cpu->refresh_hooks();   // (the program is in memory: the translator's search ahead, the module's check)
 	m_cmos_protected = true;
 	std::memset(m_disk_asic_jr, 0, sizeof(m_disk_asic_jr));
@@ -309,6 +310,56 @@ void MidZeus2::reset()
 // Found by these words (the addresses in them masked), so in every version. The object holds its texture at 13h and its
 // model at 11h: at the head of the first pass the hook notes both; before each store, if either has changed the object
 // belongs to another screen now and the hook sends the process to its end, as after the eighth pass.
+// The object loop's screen test (2.4: 6880-689C). With x, y the object's position seen from the camera, r its radius and
+// k the 1/z table's entry: culled when k*y + k*r + c_y < 0, k*y - k*r > c_y, k*x + k*r + c_x < 0 or k*x - k*r + c_x > right
+// (c_x = 256 at 67D0, c_y = 200 at 67D1, right = 511 at 67CE). So an object reaching into the 4:3 picture by one column is
+// drawn, one beside it is not - with widescreen the margins showed the sky where hills and ground should be. Found by
+// the words ADDF (c_x),R2 / BLTD / SUBF R4,R2 / SUBF R4,R2 / CMPF (right),R2. apply_wide_cull() moves both edges out each
+// frame: c_x by the margin, right by twice it. (c_x is also the centre of the 2D markers at C372, which a race draws only
+// over flagged cars.)
+void MidZeus2::find_wide_cull()
+{
+	m_cull_centre = m_cull_right = 0;
+	int hits = 0;
+	for (uint32_t a = 0; a + 5 < 0x40000; a++)
+	{
+		const uint32_t *w = &m_ram0[a];
+		if ((w[0] & 0xffff0000u) == 0x01a20000u && (w[1] & 0xffff0000u) == 0x6a270000u && w[2] == 0x17820004u &&
+		    w[3] == 0x17820004u && (w[4] & 0xffff0000u) == 0x04220000u)
+		{
+			m_cull_centre = w[0] & 0xffff;
+			m_cull_right = w[4] & 0xffff;
+			hits++;
+		}
+	}
+	if (hits != 1) m_cull_centre = m_cull_right = 0;
+	m_cull_centre_word = m_cull_right_word = 0;
+}
+
+namespace {
+// a positive value in the TMS320C3x's 32-bit float format (exponent, sign, 23-bit fraction)
+uint32_t c3x_word(float v)
+{
+	int e = 0;
+	const float m = std::frexp(v, &e);   // v = m * 2^e, m in [0.5, 1)
+	return (uint32_t(uint8_t(e - 1)) << 24) | (uint32_t((m * 2.0f - 1.0f) * 8388608.0f) & 0x7fffffu);
+}
+}
+
+void MidZeus2::apply_wide_cull()
+{
+	if (!m_cull_centre) return;
+	uint32_t &c = m_ram0[m_cull_centre], &r = m_ram0[m_cull_right];
+	// (the game's own words: the first seen, and again whenever the game writes others)
+	const uint32_t wc = m_wide_cull ? c3x_word(256.0f + float(m_wide_cull)) : 0, wr = m_wide_cull ? c3x_word(511.0f + 2.0f * float(m_wide_cull)) : 0;
+	if (c != wc) m_cull_centre_word = c;
+	if (r != wr) m_cull_right_word = r;
+	if (!m_cull_centre_word || !m_cull_right_word) return;
+	const bool on = m_wide_cull > 0 && m_cull_centre_word == c3x_word(256.0f) && m_cull_right_word == c3x_word(511.0f);
+	c = on ? wc : m_cull_centre_word;
+	r = on ? wr : m_cull_right_word;
+}
+
 void MidZeus2::find_menu_blink()
 {
 	m_blink_head = m_blink_second = m_blink_end = ~0u;
@@ -398,6 +449,7 @@ bool MidZeus2::run_frame()
 	// MAME's run loop: timeslices until the screen's VBLANK begins (the video manager's frame update)
 	m_frame_done = false;
 	m_zeus->m_hud_shown = peek(0x78) == 1;   // (RAM 0x78: a race is on, machine/zeus2_telemetry.cpp)
+	apply_wide_cull();
 	for (int guard = 0; guard < 10000000 && !m_frame_done; guard++)
 		m_sched->timeslice();
 	m_vis_w = std::min(m_screen->visible_area().width(), FRAME_STRIDE);

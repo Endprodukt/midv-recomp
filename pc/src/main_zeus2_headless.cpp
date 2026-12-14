@@ -105,7 +105,8 @@ int main(int argc, char **argv)
 	if (dips >= 0) m.inputs.dips = uint16_t(dips);
 	m.fixed_clock = fixed;
 	if (std::getenv("NOBLINKFIX")) m.fix_menu_blink = false;
-	if (std::getenv("NOLIGHT")) m.zeus().m_vertex_light = false;   // the quads unlit, as MAME draws them   // the game's program as it is (MidZeus2::fix_menu_blink), as MAME runs it
+	if (std::getenv("NOLIGHT")) m.zeus().m_vertex_light = false;
+	if (std::getenv("WIDE") && !std::getenv("NOWCULL")) m.set_wide_cull(std::atoi(std::getenv("WIDE")));   // (NOWCULL=1: the game's own screen test)   // the quads unlit, as MAME draws them   // the game's program as it is (MidZeus2::fix_menu_blink), as MAME runs it
 	std::string err;
 	if (!m.load_roms(zip, version, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
 	// (the cruisn_headless switches: JIT=1 the main CPU translated, DCSJIT=0 the sound CPU interpreted)

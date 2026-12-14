@@ -77,6 +77,9 @@ public:
 	int display_h() const;
 	int display_stride() const;
 	void set_hud_spread(float f);   // 0 = HUD in the 4:3 centre, 1 = at the screen edges (with the margin)
+	// Widescreen: the game's object screen test (find_wide_cull) lets objects through up to `columns` beyond each side
+	// of its 512 columns, so the margins are filled; 0 = the game's own test.
+	void set_wide_cull(int columns) { m_wide_cull = std::max(0, columns); }
 	int screen_w() const { return m_vis_w; }
 	int screen_h() const { return m_vis_h; }
 	static constexpr int FRAME_STRIDE = 1024;
@@ -189,6 +192,11 @@ private:
 	bool menu_blink_hook();
 	uint32_t m_blink_head = ~0u, m_blink_second = ~0u, m_blink_end = ~0u;
 	uint32_t m_blink_obj = 0, m_blink_tex = 0, m_blink_model = 0;
+	// the object screen test's left edge (the picture's centre column, 256) and right edge (511) (set_wide_cull)
+	void find_wide_cull();
+	void apply_wide_cull();
+	uint32_t m_cull_centre = 0, m_cull_right = 0, m_cull_centre_word = 0, m_cull_right_word = 0;
+	int m_wide_cull = 0;
 
 	// the picture
 	std::vector<uint32_t> m_frame;

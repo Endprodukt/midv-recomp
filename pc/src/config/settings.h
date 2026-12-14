@@ -34,7 +34,9 @@ struct VideoSettings
 	bool export_variants = false;             // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
 	bool texture_mipmaps = true;              // a pack's smaller levels and the anisotropic filter for what is far away (off: the full level alone; flickers in motion)
 	int texture_pack_mb = 2048;               // GPU memory for the replacement textures; a larger pack is loaded at half its scale
-	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists
+	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists (the game started:
+	                                          // its own switch below, chosen when it starts)
+	bool replace_textures_usa = true, replace_textures_world = true, replace_textures_offroad = true;   // per game (14 Dec 2026)
 	int supersampling = 2;                    // 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
 	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
 	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)

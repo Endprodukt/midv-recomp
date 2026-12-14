@@ -330,8 +330,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     without it a message and the end. GDI picture at the chosen aspect (4:3 the cabinet's; HALFTONE with smooth output), F11 / Alt+Enter fullscreen, F12
     screenshot, Esc quits. Paced at the board's 57.13 Hz (1142 frames in 19.8 s measured). Sound: DCS2 stereo through
     `AudioOut::push_stereo` (new; mono callers unchanged). Inputs through Controls: the V-Unit actions map to SYSTEM/IN1
-    (coins, start, test, service, volume, radio, views 1-3), new actions `view4` and the keypad (`keypad0`-`9`, `_hash`,
-    `_star`, on the number pad by default); gear, wheel and pedals as MachineInputs. Force feedback: the wheel motor byte
+    (coins, start, test, service, volume, radio, views 1-3), new actions for the keypad (`keypad0`-`9`, `_hash`,
+    `_star`, on the number pad by default; a `view4` action was taken out 14 Dec: the cabinet has three view buttons, the
+    lamp test knows VIEW 1-3, bit 0x80 stays released); gear, wheel and pedals as MachineInputs. Force feedback: the wheel motor byte
     (signed, -40..+37 in a race) to `Controls::ffb_update`, the same format as WHLCTLZ. Save: folder
     `nvram/cruisn_exotica_2_4/` (nvram, m48t35, ioasic, as MAME's). Without one the program does what a new cabinet's
     owner does once: the wheel calibration with the extremes (wheel 0x10/0xf0, pedals 0/0xff), the board test, then saves.
@@ -432,6 +433,34 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     71 / 64 (TeknoParrot 48 / 60); the rest is likely that picture's brightness, as no single factor fits both. The day
     tracks' roads use 0x40 = 000000 and are untouched. The scale 0x200 = 1 is inferred (the floor's largest value 0x1fc),
     not read from a document.
+  - 21:9 margins (14 Dec, the user: "massive Probleme links und rechts bei 21:9", seen when driving the tracks): the
+    object loop's screen test (2.4: 6880-689C) lets an object through only while it reaches into the 512 columns (left
+    edge: the centre column 256 at 67D0, right: 511 at 67CE), so at 21:9 hills, trees and the castle were missing in the
+    margins and the sky showed there. MidZeus2::find_wide_cull finds the test by its words (one hit in 2.4), and
+    apply_wide_cull writes 256 + margin and 511 + 2 x margin there every frame while widescreen is on (the game's own
+    values otherwise; headless `WIDE=<cols>` does it, `NOWCULL=1` not). 67D0 is also the centre of the 2D markers at
+    C372, drawn over flagged cars only (none seen in a race). Strict run at 21:9: 0 blocks translated, but the module
+    check counts 24 words "without a block" (the two data words written lie inside the code range); without
+    widescreen 0. The attract's full-screen 2D panels (Club Exotica, the screens between races) covered only the 4:3
+    middle with the 3D scene beside them: a picture in which one unblended 2D polygon covers the whole render window
+    (zeus2_device::m_full2d_shown) is now shown 4:3, as the selection screens.
+  - Aspect and resolution switched in the pause menu apply at once in Exotica (apply_live: margin to the object test,
+    the CPU display buffer or the GPU pages, render_scale). The V-Unit games still take them at the next start: their
+    margin is built into the program patches and the hooks chosen at reset, and the modules exist per margin.
+  - Force feedback, air and landing (14 Dec, the user: "In der Luft hat man noch Widerstand, Aufprall macht nichts bei
+    Landung"). Exotica's telemetry saw a jump as airborne for 1-3 frames only: over a crest the game still finds the
+    ground polygon under the wheels, but the suspension reads +100 (on the ground -35..+24) for the whole flight. A wheel
+    now counts as in the air with that too (Hong Kong: 15 frames). FfbModern: in the air the steering force, centring,
+    damper, ground and tyre effects fade out completely (they kept 10 %, the damper all); the landing grows with the
+    time in the air (a hop light, from half a second a slam: a slow 8 Hz knock, a quicker one on top, a push to the side
+    of the front wheel that hit first, the ground's effects held down for a moment). All four games.
+  - Replacement textures per game (14 Dec): replace_textures_usa / _world / _offroad (an older ini's replace_textures
+    stands for all three), three switches on the Video page. Exotica has no texture replacement.
+  - Research of differences from the original (14 Dec, a read-only survey; not acted on yet): Cruis'n USA's default DIP
+    0xf9bf clears bit 0x40, which the game's MOTION.ASM reads as "motion seat on" (MAME's default has it set), so the
+    game talks to the absent motion controller; the V-Unit timer counts at 25 MHz where the C3x's internal timer runs at
+    CLKIN/4 = 12.5 MHz (MAME's midzeus uses /4; in USA it only feeds a profiling value); the per-corner light covers
+    12-word quads only, Exotica's 14-word quads (microcode 0x136) carry words 10-13 that are still ignored.
   - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
     (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an
@@ -471,8 +500,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     even when row 0 is seen first. Sky polygons clearing depth are excluded from HUD spread.
     No intermittent flicker reproduced in the eleven sampled countdown frames. Check longer moving sequences.
   - Not done: draw distance (see above; it already draws far) and with it the fade-in at the draw distance (the V-Unit games fade the extra band
-    they draw beyond the setting; without that band a fade would shorten what is seen). With widescreen the game still
-    leaves out what lies outside its own 4:3 view at the far edges (a hill cut off at the side, seen at 21:9), nicer shadows (Exotica draws its own; no replacement made), per-game settings in the
+    they draw beyond the setting; without that band a fade would shorten what is seen). With widescreen a few slivers of
+    sky still show below the horizon at the far edge of 21:9 (14 Dec, after the object test below was widened; probably
+    the ground pieces' own test), nicer shadows (Exotica draws its own; no replacement made), per-game settings in the
     launcher (the user plans a rework for more games), lamps/tachometer LEDs on screen, the link between cabinets
     (FireWire answers as an unconnected node), the "Play Exotica" button only checked in code, not clicked. Sound is not
     compared with MAME yet (RAM and timing being identical, the DSP's output should be). The launcher's ROM-folder

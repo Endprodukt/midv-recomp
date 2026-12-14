@@ -280,7 +280,7 @@ void z_map_inputs(const MachineInputs &mi, const Controls &c, const ZScript &scr
 	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0010);
 	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0020);
 	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0040);
-	low(in1, c.action_active("view4"), 0x0080);
+	// (0x0080, MAME's "View 4": the cabinet has three view buttons, the lamp test knows VIEW 1-3; left released)
 	uint16_t keypad = 0xffff;
 	static const struct { const char *id; uint16_t bit; } keys[] = {
 		{"keypad3", 0x0001}, {"keypad1", 0x0002}, {"keypad2", 0x0004}, {"keypad6", 0x0010}, {"keypad4", 0x0020},
@@ -303,9 +303,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	const char *const game_name = "Cruis'n Exotica";
 	const std::string version = S.version_exotica, rom = exe_relative(S.rom_exotica);
 	// test switches: --shot <png> --shot-frames N (a picture at frame N, then the program ends, unpaced), --frames N (end at N, at the game's pace),
-	// --inputs FILE (the headless tool's input script), --nvram DIR (another save)
+	// --inputs FILE (the headless tool's input script), --nvram DIR (another save), --shot-every K (with --shot: also a
+	// picture every K frames before N, <png>.<frame>.png)
 	const std::string shot = z_arg(a, "--shot");
 	const int shot_frames = z_arg(a, "--shot-frames").empty() ? 0 : std::atoi(z_arg(a, "--shot-frames").c_str());
+	const int shot_every = z_arg(a, "--shot-every").empty() ? 0 : std::atoi(z_arg(a, "--shot-every").c_str());
 	const int end_frames = z_arg(a, "--frames").empty() ? 0 : std::atoi(z_arg(a, "--frames").c_str());
 	std::string nv_dir = z_arg(a, "--nvram");
 	if (nv_dir.empty())
@@ -422,6 +424,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	// (with the GPU the backend's page has the margin; the CPU's display buffer is not needed then)
 	auto hud_spread = [&]() { return S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f; };
 	m.set_display(1, video ? 0 : wide_margin_for(S.video));
+	m.set_wide_cull(wide_margin_for(S.video));   // (the game's object screen test as wide as the picture)
 	m.set_hud_spread(hud_spread());
 	zgpu.set_margin(vopt.wide_margin);
 	zgpu.set_hud_spread(hud_spread());
@@ -513,16 +516,31 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	};
 	load_bezel();
 
-	// what the menu changed, at once (the margin and the aspect stay as the game was started with, as in main_win.cpp)
-	const VideoOptions vopt_start = vopt;
+	// what the menu changed, at once - the aspect and the resolution too (the user, 14 December 2026: switched in the menu,
+	// they are to be seen at once). The margin goes to the game's object screen test, to the CPU's display buffer or the
+	// GPU's pages, and the internal resolution follows the window as at the start (render_scale).
 	bool selection = false;
+	int live_margin = wide_margin_for(S.video);
+	float live_aspect = vopt.aspect;      // (the race's shape; the selection screens show 4:3, below)
+	bool live_keep = vopt.keep_aspect;
 	auto apply_live = [&]() {
+		const int margin = wide_margin_for(S.video);
+		if (margin != live_margin)
+		{
+			live_margin = margin;
+			m.set_wide_cull(margin);
+			if (!video) m.set_display(1, margin);
+		}
+		m.set_hud_spread(hud_spread());
+		load_bezel();
 		if (!video) return;
 		VideoOptions o = make_video_options(S.video);
-		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
+		o.scale = render_scale(S.video, o.wide_margin);
+		live_aspect = o.aspect; live_keep = o.keep_aspect;
+		if (selection) { o.aspect = 4.0f / 3.0f; o.keep_aspect = true; }
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
+		zgpu.set_margin(vopt.wide_margin);
 		zgpu.set_hud_spread(hud_spread());
-		load_bezel();
 	};
 
 	// controls, force feedback, sound
@@ -580,6 +598,23 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			if (z_h != g_view_h) { g_view_h = z_h; apply_live(); }
 		}
 		frame++;
+		// (testing: --aspect-at <frame>=<4:3|16:9|21:9>,... changes the aspect at those frames as the pause menu does)
+		{
+			static const std::string aspect_at = z_arg(a, "--aspect-at");
+			static size_t aspect_next = 0;
+			if (aspect_next < aspect_at.size())
+			{
+				const size_t eq = aspect_at.find('=', aspect_next), end = std::min(aspect_at.find(',', aspect_next), aspect_at.size());
+				if (eq == std::string::npos || eq > end) aspect_next = aspect_at.size();
+				else if (frame >= std::atoi(aspect_at.c_str() + aspect_next))
+				{
+					const std::string v = aspect_at.substr(eq + 1, end - eq - 1);
+					S.video.aspect = v == "16:9" ? AspectMode::Wide169 : v == "21:9" ? AspectMode::Wide219 : AspectMode::Native43;
+					apply_live();
+					aspect_next = end + 1;
+				}
+			}
+		}
 		// (with a script only the script plays: the devices attached do not take part in a test)
 		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
 		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
@@ -708,9 +743,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (video)
 		{
 			zgpu.latch(m.zeus_device(), m.frame_rgb(), MidZeus2::FRAME_STRIDE, m.screen_w(), m.screen_h());
-			video->set_pillarbox(selection);
-			const float aspect = selection ? 4.0f / 3.0f : vopt_start.aspect;
-			const bool keep = selection || vopt_start.keep_aspect;
+			// (and the 2D pictures over the whole screen: the attract's panels; zeus2_device::m_full2d_shown)
+			const bool narrow = selection || m.zeus_device().m_full2d_shown;
+			video->set_pillarbox(narrow);
+			const float aspect = narrow ? 4.0f / 3.0f : live_aspect;
+			const bool keep = narrow || live_keep;
 			if (vopt.aspect != aspect || vopt.keep_aspect != keep)
 			{
 				vopt.aspect = aspect;
@@ -722,7 +759,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		else
 		{
 			RECT cr; GetClientRect(hwnd, &cr);
-			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, selection ? 4.0f / 3.0f : shown_aspect(), selection);
+			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, (selection || m.zeus_device().m_full2d_shown) ? 4.0f / 3.0f : shown_aspect(), selection || m.zeus_device().m_full2d_shown);
 		}
 		if (z_shot)
 		{
@@ -731,11 +768,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			SYSTEMTIME t; GetLocalTime(&t);
 			char name[96];
 			std::snprintf(name, sizeof name, "screenshots/exotica_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-			z_save_png(m, video.get(), exe_relative(name), selection);
+			z_save_png(m, video.get(), exe_relative(name), selection || m.zeus_device().m_full2d_shown);
 		}
+		if (!shot.empty() && shot_every > 0 && frame > 0 && frame < shot_frames && frame % shot_every == 0)
+			z_save_png(m, video.get(), shot + "." + std::to_string(frame) + ".png", selection || m.zeus_device().m_full2d_shown);
 		if (!shot.empty() && frame == shot_frames)
 		{
-			z_save_png(m, video.get(), shot, selection);
+			z_save_png(m, video.get(), shot, selection || m.zeus_device().m_full2d_shown);
 			if (video) z_save_png(m, nullptr, shot + ".cpu.png");   // (a test's picture: the board's own beside it, to compare)
 			break;
 		}

@@ -63,6 +63,8 @@ void zeus2_device::vsync_stop(int32_t)
 
 void zeus2_device::vsync_start(int32_t)
 {
+	m_full2d_shown = m_full2d;   // (the picture just drawn: one 2D picture over all of it, render_poly)
+	m_full2d = false;
 	m_vsync(ASSERT_LINE);
 	vsync_stop_timer->adjust(time_until_line(m_zeusbase[0x36] & 0xffff, screen().time_until_vblank_end()));
 }
@@ -1909,6 +1911,23 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		break;
 	}
 
+	// A 2D picture over the whole render window (the attract's panels, Club Exotica, the screens between races): with
+	// widescreen its sides would show the 3D scene still drawn under it. Noted per picture (m_full2d_shown), the game
+	// program then shows the 4:3 middle as on the selection screens.
+	// (Blended ones too outside a race - the panel fading into the next race; in a race a blended one is a flash.)
+	if (!m_state->m_full2d)
+	{
+		bool flat = true;
+		float lo = 1e9f, hi = -1e9f, top = 1e9f, bottom = -1e9f;
+		for (int i = 0; i < numverts; i++)
+		{
+			flat = flat && clipvert[i].p[0] == 0.0f;
+			lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); top = std::min(top, clipvert[i].y); bottom = std::max(bottom, clipvert[i].y);
+		}
+		const auto &c = m_state->zeus_cliprect;
+		if (extra.hud_candidate(flat) && (!extra.blend_enable || !m_state->m_hud_shown) && lo <= float(c.min_x) + 1 && hi >= float(c.max_x) - 1 && top <= float(c.min_y) + 1 && bottom >= float(c.max_y) - 1)
+			m_state->m_full2d = true;
+	}
 	extra.hd = false;
 	render_triangle_fan<5>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
 	if (m_state->m_gpu)

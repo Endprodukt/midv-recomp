@@ -296,9 +296,21 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 			m_impact_decay = 10.0f;
 		}
 
-		// touching down
+		// touching down: the longer the flight, the harder. A heavy, slow knock as the springs bottom out, a quicker one on
+		// top, and the wheel thrown to the side whose front wheel hit first (it is pressed in more). The user, 14 December
+		// 2026: "Aufprall macht nichts bei Landung" - a hop over a seam (a few frames) stays light, a real jump is a slam.
 		bool was_air = p.air_front || p.air_rear, now_air = t.air_front || t.air_rear;
-		if (was_air && !now_air) add_jolt(m_c.landing * (0.35f + 0.5f * v), 20.0f, 7.0f / m_c.len_landing);
+		if (was_air && !now_air && !t.wreck)
+		{
+			const float hang = std::clamp((m_air_time - 0.04f) / 0.45f, 0.0f, 1.0f);   // (0 for a hop, 1 from half a second)
+			const float amp = m_c.landing * std::clamp(0.25f + 0.30f * std::min(v, 1.0f) + 0.55f * hang, 0.0f, 1.0f);
+			add_jolt(amp, 8.0f, 5.0f / m_c.len_landing);
+			add_jolt(amp * 0.45f, 22.0f, 9.0f / m_c.len_landing);
+			const float tilt = std::clamp((t.susp_dy[1] - t.susp_dy[2]) / 30.0f, -1.0f, 1.0f);   // (right front pressed in more: < 0)
+			if (std::fabs(tilt) > 0.15f && amp > std::fabs(m_impact)) { m_impact = (tilt < 0 ? 1.0f : -1.0f) * amp * 0.5f * std::fabs(tilt); m_impact_decay = 9.0f / m_c.len_landing; }
+			m_duck = std::max(m_duck, 0.15f + 0.2f * hang);
+		}
+		if (!now_air) m_air_time = 0;
 	}
 	m_prev = t;
 	m_prev_slip = m_slip;
@@ -332,8 +344,12 @@ float FfbModern::step(double dt)
 		m_damper = std::clamp(0.55f * still * m_c.standstill, 0.0f, 1.0f);
 		bool air_all = t.air_front && t.air_rear;
 		bool air_front = t.air_front != 0;
-		m_air = smooth(m_air, (air_all || air_front) ? 1.0f : 0.0f, fdt, (air_all || air_front) ? 0.08f : 0.03f);
-		float airs = 1.0f - std::min(0.9f, m_air * std::min(1.0f, m_c.air));
+		if (air_all || air_front) m_air_time += fdt;
+		// In the air the front wheels carry no load: no aligning torque, no centring, no resistance - the wheel goes light
+		// and free (the user, 14 December 2026: "In der Luft hat man noch Widerstand"). It kept 10 % before, and the damper
+		// and the ground's effects ran on. `air` (the setting) is how much of it goes: 1 all of it.
+		m_air = smooth(m_air, (air_all || air_front) ? 1.0f : 0.0f, fdt, (air_all || air_front) ? 0.05f : 0.03f);
+		float airs = 1.0f - std::min(1.0f, m_air * std::min(1.0f, m_c.air));
 		out += m_c.master * (m_sat + centre) * airs * (t.wreck ? 0.0f : 1.0f);
 
 		// somersault: the front wheels slam onto the road, leave it, slam down the other way round: the wheel is torn to one
@@ -385,14 +401,14 @@ float FfbModern::step(double dt)
 		m_duck = std::max(0.0f, m_duck - fdt);
 		const float under = m_duck > 0 ? 0.20f : 1.0f;   // (a hit stands alone)
 		surf *= under;
-		out += m_c.master * (m_scrape + m_pull + m_terrain * under);
-		m_damper = std::max(m_damper, m_drag * 0.5f * std::clamp(v / 0.1f, 0.0f, 1.0f) * m_c.surface);
-		m_surface_amp = smooth(m_surface_amp, surf, fdt, 0.06f);
+		out += m_c.master * (m_scrape + m_pull + m_terrain * under) * airs;
+		m_damper = std::max(m_damper, m_drag * 0.5f * std::clamp(v / 0.1f, 0.0f, 1.0f) * m_c.surface) * airs;
+		m_surface_amp = smooth(m_surface_amp, surf * airs, fdt, 0.06f);
 		m_surface_hz = hz;
 
 		float skid = t.skid > 0.25f ? (0.10f + 0.12f * t.skid) * t.skid * m_c.skid : 0.0f;
 		if (v < 0.05f) skid = 0;
-		m_skid_amp = smooth(m_skid_amp, skid, fdt, 0.05f);
+		m_skid_amp = smooth(m_skid_amp, skid * airs, fdt, 0.05f);
 
 		float eng = (0.008f + 0.04f * std::clamp(t.rpm / 50.0f, 0.0f, 1.0f)) * m_c.engine;
 		m_engine_amp = smooth(m_engine_amp, eng, fdt, 0.15f);

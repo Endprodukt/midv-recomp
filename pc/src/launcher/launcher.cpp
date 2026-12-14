@@ -602,7 +602,12 @@ void page_video(Launcher &L)
 	     "and as foliage is two; the replacement is chosen by the palette in use, which gives the right colours. Off: one file per set of "
 	     "texels in the first colours seen - fewer files, but a replacement then shows those colours everywhere the texels are drawn.");
 	ImGui::BeginDisabled(!gpu);
-	edited(L, ImGui::Checkbox("Use replacement textures", &v.replace_textures));
+	ImGui::TextUnformatted("Use replacement textures in:");
+	edited(L, ImGui::Checkbox("Cruis'n USA##rtex", &v.replace_textures_usa));
+	ImGui::SameLine();
+	edited(L, ImGui::Checkbox("Cruis'n World##rtex", &v.replace_textures_world));
+	ImGui::SameLine();
+	edited(L, ImGui::Checkbox("Off Road Challenge##rtex", &v.replace_textures_offroad));
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py) in textures/usa/replace or textures/world/replace, the picture's proportions), together with pictures.txt from the export, "
 	     "are drawn instead of the original textures. Takes effect at the next start of the game. See docs/TEXTURES.md.");
 	edited(L, ImGui::Checkbox("Smooth replacement textures in the distance (mipmaps, anisotropic filter)", &v.texture_mipmaps));
@@ -845,8 +850,8 @@ void controls_bindings(Launcher &L)
 		if (id == "neutral") return c.shifter == ShifterMode::Sticky;
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
-		// Cruis'n Exotica's fourth view and keypad: in a running V-Unit game's menu they are only clutter
-		if ((id == "view4" || id.rfind("keypad", 0) == 0) && L.in_game) return game_of_version(L.s.version) == kGameExotica;
+		// Cruis'n Exotica's keypad: in a running V-Unit game's menu it is only clutter
+		if (id.rfind("keypad", 0) == 0 && L.in_game) return game_of_version(L.s.version) == kGameExotica;
 		return true;
 	};
 	const char *group = "";

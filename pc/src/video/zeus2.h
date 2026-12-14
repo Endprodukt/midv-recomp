@@ -287,6 +287,7 @@ public:
 	float m_hud_spread = 0.0f;   // with the margin: 0 = HUD in the 4:3 centre, 1 = at the screen edges
 	// The light each corner of a gouraud quad brings (zeus2_draw_quad); off draws them unlit, as MAME does.
 	bool m_vertex_light = true;
+	bool m_full2d = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
 	bool m_hud_shown = false;    // the machine says a race is on (so the 2D polygons are the HUD)
 	static constexpr int HD_COLS = 512;   // frame-buffer columns shown (crusnexo's rows are 512 long)
 	struct HdRow { std::unique_ptr<uint32_t[]> c; std::unique_ptr<int32_t[]> z; };

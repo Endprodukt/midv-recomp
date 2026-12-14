@@ -70,8 +70,12 @@ bool ZeusTelemetry::read(MidZeus2 &m, Telemetry &t)
 		t.susp_yv[i] = std::clamp(f(rec + 5), -100.0f, 100.0f);
 		ground[i] = poly && poly < 0x3fff0 ? int(m.peek(poly + 14) & 0xff0) : 0;
 	}
-	t.air_front = t.road_poly[1] == 0 && t.road_poly[2] == 0;
-	t.air_rear = t.road_poly[3] == 0 && t.road_poly[4] == 0;
+	// A wheel is in the air when no ground is under it - or, over a jump, when it hangs at full stretch: the game still
+	// finds the ground polygon below, but the suspension reads +100 (on the ground -35..+24) for as long as the car flies
+	// (measured on Hong Kong's crests: 8 to 10 frames at 400 km/h, the ground under the wheels the whole time).
+	auto up = [&](int i) { return t.road_poly[i] == 0 || t.susp_dy[i] > 40.0f; };
+	t.air_front = up(1) && up(2);
+	t.air_rear = up(3) && up(4);
 	// the ground: the centre's, else a wheel's that is on the ground
 	t.onroad = ground[0];
 	for (int i = 1; i < 5 && !t.onroad; i++) t.onroad = ground[i];

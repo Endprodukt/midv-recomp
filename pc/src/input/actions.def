@@ -33,7 +33,6 @@ ACTION(radio,      "Radio",                  "R",        "XInput | pov left",  C
 ACTION(view1,      "View 1",                 "A",        "XInput | pov up",    Cabinet)
 ACTION(view2,      "View 2",                 "S",        "XInput | pov right", Cabinet)
 ACTION(view3,      "View 3",                 "D",        "XInput | pov down",  Cabinet)
-ACTION(view4,      "View 4 (Exotica)",       "F",        "XInput | 10", Cabinet)
 
 ACTION(gear1,      "Gear 1",                 "Z",        "XInput | 3", Shifter)
 ACTION(gear2,      "Gear 2",                 "X",        "XInput | 1", Shifter)

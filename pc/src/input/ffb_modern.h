@@ -92,5 +92,6 @@ private:
 	float m_terrain_target = 0, m_terrain = 0; // ...and moved by the ground: the two front wheels' suspension against each other
 	float m_lean_ref = 0;                      // Off Road Challenge: the slope across the track the lean has got used to (frame())
 	float m_duck = 0;                          // seconds for which a hit stands alone: the ground's effects are held down
+	float m_air_time = 0;                      // seconds the car has been in the air (step()); the landing's weight
 	float m_fx = 0, m_vib_level = 0;
 };
