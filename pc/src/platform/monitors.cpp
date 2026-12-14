@@ -82,7 +82,9 @@ int find_monitor(const std::vector<MonitorDesc> &mons, const std::string &device
 	if (!device.empty())
 		for (size_t i = 0; i < mons.size(); i++)
 			if (mons[i].device == device) return int(i);
-	if (index >= 0 && index < int(mons.size()) && device.empty()) return index;
+	// (no device and position 0: nothing was ever chosen - the main display, not the first one Windows lists, which on a
+	// two-monitor desk can be the other one; GitHub issue 7)
+	if (index > 0 && index < int(mons.size()) && device.empty()) return index;
 	for (size_t i = 0; i < mons.size(); i++)
 		if (mons[i].primary) return int(i);
 	return 0;

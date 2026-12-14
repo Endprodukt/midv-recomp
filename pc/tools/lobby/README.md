@@ -19,7 +19,7 @@ opens it on the router by UPnP; a connection without a public address of its own
 
    The second command prints an `id`. Put it into `wrangler.toml` in place of `PUT-THE-ID-OF-YOUR-KV-NAMESPACE-HERE`.
 3. `npx wrangler deploy` - it prints the lobby's address, like `https://midv-lobby.<your name>.workers.dev`.
-4. Put that address into the launcher (Network / Link, "Lobby (web address)") or `cruisn.ini`, `[network] lobby = ...`.
+4. Put that address into the launcher (Network / Link, "Lobby (web address)") or `midvunit.ini`, `[network] lobby = ...`.
    Everyone who is to see the list needs the same address.
 
 Test: open the address with `/rooms` at the end in a browser - an empty page is right. With a room open in a game it

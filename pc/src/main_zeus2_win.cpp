@@ -29,6 +29,7 @@
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
 #include "audio/dcs2.h"
+#include "video/bezel.h"
 #include "video/png_io.h"
 #include "video/video_backend.h"
 #include "video/zeus2_gpu.h"
@@ -377,7 +378,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	Splash splash;
 	auto say = [&](const char *text) {
 		if (!shot.empty()) return;   // (a test's picture run shows none)
-		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, true);
+		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, false, true);
 	};
 	pump();
 	say("Loading Cruis'n Exotica...");
@@ -479,6 +480,24 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (menu.init(hwnd, S, ini, hub, controls)) z_menu = &menu;
 		else video->set_overlay(nullptr);
 	}
+	// The bezel (video/bezel.h, VideoSettings::bezel_exotica), as main_win.cpp shows it: drawn by the OpenGL or Vulkan
+	// backend where the window is wider than the picture, when its screen has the picture's shape; the menu can choose another.
+	std::string bezel_shown = "-";
+	auto load_bezel = [&]() {
+		const std::string &file = S.video.bezel_exotica;
+		if (!video || file == bezel_shown) return;
+		bezel_shown = file;
+		Bezel b;
+		std::string why;
+		const bool ok = !file.empty() && vopt.keep_aspect && bezel_load(bezel_path(file), b, &why);
+		if (ok && !bezel_fits(b.screen_aspect(), vopt.aspect)) why = "its screen is " + bezel_shape(b.screen_aspect()) + ", the picture " + bezel_shape(vopt.aspect);
+		const bool show = ok && why.empty();
+		if (!file.empty() && !show)
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s bezel %s not shown: %s\n", S.version.c_str(), file.c_str(), why.empty() ? "the picture fills the window (stretch)" : why.c_str()); std::fclose(f); }
+		video->set_bezel(show ? &b : nullptr);
+	};
+	load_bezel();
+
 	// what the menu changed, at once (the margin and the aspect stay as the game was started with, as in main_win.cpp)
 	const VideoOptions vopt_start = vopt;
 	auto apply_live = [&]() {
@@ -487,6 +506,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
 		zgpu.set_hud_spread(hud_spread());
+		load_bezel();
 	};
 
 	// controls, force feedback, sound

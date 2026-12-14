@@ -1,4 +1,4 @@
-# mkpack.py <textures/<game> folder> [--scale 1|2|4] [--from upscaled|dump] [--texconv <texconv.exe>] [--keep]
+# mkpack.py <textures/<game> folder> [--scale 1|2|4] [--from upscaled|dump] [--texconv <texconv.exe>] [--keep] [--each]
 #
 # Builds textures/<game>/replace/pack.ctp, the texture pack the game loads, from the export (dump/, with pictures.txt)
 # and the upscaled pictures (upscaled/, same names). The atlas is laid out like the texture strip: every picture sits at its
@@ -29,6 +29,8 @@ texconv = opt('--texconv', r'D:\Chainner\resources\src\texconv\texconv.exe')
 force = int(opt('--scale', '0'))
 source = opt('--from', 'upscaled')
 keep = '--keep' in args
+each = '--each' in args   # every picture alone, repeats shared, packed in two dimensions (War Gods; see below)
+if each: args.remove('--each')
 if keep: args.remove('--keep')
 game = args[0]
 dump, src, out = os.path.join(game, 'dump'), os.path.join(game, source), os.path.join(game, 'replace', 'pack.ctp')
@@ -76,47 +78,111 @@ MIPS = 1 if k == 1 else k.bit_length() + 2
 # ---- runs: pictures that touch in the strip, without overlapping (overlapping ones are other tracks' at the same place)
 def touches(a, b): return a[1] <= b[1] + b[3] - 1 + 1 + GAP and b[1] <= a[1] + a[3] - 1 + 1 + GAP and a[2] <= b[2] + b[4] - 1 + 1 + GAP and b[2] <= a[2] + a[4] - 1 + 1 + GAP
 def overlaps(a, b): return a[1] <= b[1] + b[3] - 1 and b[1] <= a[1] + a[3] - 1 and a[2] <= b[2] + b[4] - 1 and b[2] <= a[2] + a[4] - 1
-parent = list(range(len(pics)))
-members = {i: [i] for i in range(len(pics))}
-def find(i):
-    while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
-    return i
-for i in range(len(pics)):
-    for j in range(i + 1, len(pics)):
-        if pics[j][2] > pics[i][2] + pics[i][4] + GAP: break
-        if not touches(pics[i], pics[j]) or overlaps(pics[i], pics[j]): continue
-        a, b = find(i), find(j)
-        if a == b: continue
-        if any(overlaps(pics[x], pics[y]) for x in members[a] for y in members[b]): continue
-        r0 = min(pics[x][2] for x in members[a] + members[b]); r1 = max(pics[x][2] + pics[x][4] for x in members[a] + members[b])
-        if r1 - r0 + 4 > REF_H: continue
-        parent[b] = a; members[a] += members.pop(b)
-runs = []
-for root, ms in members.items():
-    r0 = min(pics[x][2] for x in ms); r1 = max(pics[x][2] + pics[x][4] for x in ms)
-    runs.append((r0, r1, ms))
-runs.sort(key=lambda r: -(r[1] - r[0]))
-
-# ---- layers: runs stacked by rows, first fit (a run takes its rows across the whole width)
-layers = []   # list of lists of (y0, y1)
 place = {}    # picture index -> (layer, dy)
-for r0, r1, ms in runs:
-    h = r1 - r0
-    done = False
-    for li, used in enumerate(layers):
-        y = 0
-        for (u0, u1) in sorted(used):
-            if y + h <= u0: break
-            y = max(y, (u1 + 4 + 3) & ~3)   # (4 rows between runs: the lookup lets a polygon reach 4 texels past a run)
-        if y + h + 4 <= REF_H:
-            used.append((y, y + h)); done = True
-            for x in ms: place[x] = (li, y - r0)
-            break
-    if not done:
-        layers.append([(0, h)])
-        assert h + 4 <= REF_H
-        for x in ms: place[x] = (len(layers) - 1, -r0)
-if len(layers) > 255: sys.exit('the pack needs %d layers at %dx; 255 is the most (use --scale %d)' % (len(layers), k, k // 2))
+shared = set()   # pictures whose place in the atlas is another picture's (--each): not composed again
+if each:
+    # --each (War Gods): the game loads the same pictures into many rows of its texture memory (3,700 pictures at 18,468
+    # places), so runs laid out like the strip need five times the layers the pack can hold. Every picture stands alone
+    # instead, a picture with the same texels at the same column is in the atlas once (each place its own dy), and the
+    # pictures are packed in two dimensions at their columns: pictures side by side in the strip may share rows. A polygon
+    # that reads across two pictures keeps the original texture.
+    # A picture that lies inside a larger one at the same place in the strip, with the same pixels there (colour and
+    # see-through), is drawn from the larger one's place in the atlas: its own entry stays (its own texel hash: the game
+    # finds it while only it is loaded - War Gods loads its fighters piece by piece, 14 December 2026), its texels are not
+    # in the atlas twice. merge.py left such pictures out before, and the game missed them.
+    part_of = {}
+    cache = {}
+    def lo_img(n):
+        if n not in cache:
+            if len(cache) > 800: cache.clear()
+            cache[n] = np.asarray(Image.open(os.path.join(dump, n)).convert('RGBA'))
+        return cache[n]
+    by_band = {}
+    for i, q in enumerate(pics):
+        for b in range(q[2] // 256, (q[2] + q[4] - 1) // 256 + 1): by_band.setdefault(b, []).append(i)
+    for j, (nj, c0, r0, w, h, _) in enumerate(pics):
+        best = -1
+        for i in by_band.get(r0 // 256, []):
+            ni, C0, R0, W, H, _ = pics[i]
+            if i == j or W * H <= w * h or W * H <= (pics[best][3] * pics[best][4] if best >= 0 else 0): continue
+            if not (C0 <= c0 and c0 + w <= C0 + W and R0 <= r0 and r0 + h <= R0 + H): continue
+            a, b = lo_img(nj), lo_img(ni)[r0 - R0:r0 - R0 + h, c0 - C0:c0 - C0 + w]
+            if a.shape != b.shape or not np.array_equal(a[:, :, 3] > 0, b[:, :, 3] > 0): continue
+            vis = a[:, :, 3] > 0
+            if np.array_equal(a[:, :, :3][vis], b[:, :, :3][vis]): best = i
+        if best >= 0: part_of[j] = best
+    print('%d pictures drawn from a larger one around them' % len(part_of), flush=True)
+    occ = []      # per layer: rows x 256 columns taken (with the 4 texels around a picture the lookup may reach)
+    at = {}       # (texels, column, width, height) -> (layer, atlas row)
+    order = sorted(range(len(pics)), key=lambda i: (-pics[i][4], -pics[i][3]))
+    for i in order:
+        if i in part_of: continue
+        name, c0, r0, w, h, th = pics[i]
+        key = (th, c0, w, h)
+        if key in at:
+            li, y = at[key]; place[i] = (li, y - r0); shared.add(i); continue
+        x0, x1 = max(0, c0 - 4), min(256, c0 + w + 4)
+        need = h + 4
+        assert need <= REF_H
+        done = False
+        for li, o in enumerate(occ + [None]):
+            if o is None: o = np.zeros((REF_H, 256), bool); occ.append(o)
+            busy = o[:, x0:x1].any(axis=1)
+            # the first rows (from a multiple of 4) where need rows are free
+            free = np.concatenate([[0], np.cumsum(~busy)])
+            fits = np.flatnonzero((free[need::4][:(REF_H - need) // 4 + 1] - free[:REF_H - need + 1:4]) == need)
+            if len(fits):
+                y = int(fits[0]) * 4
+                o[y:y + need, x0:x1] = True
+                at[key] = (li, y); place[i] = (li, y - r0); done = True
+                break
+    for j in part_of:
+        i = j
+        while i in part_of: i = part_of[i]
+        place[j] = place[i]; shared.add(j)
+    layers = [[(0, int(o.any(axis=1).sum()))] for o in occ]
+    runs = list(range(len(pics) - len(shared)))
+else:
+    parent = list(range(len(pics)))
+    members = {i: [i] for i in range(len(pics))}
+    def find(i):
+        while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
+        return i
+    for i in range(len(pics)):
+        for j in range(i + 1, len(pics)):
+            if pics[j][2] > pics[i][2] + pics[i][4] + GAP: break
+            if not touches(pics[i], pics[j]) or overlaps(pics[i], pics[j]): continue
+            a, b = find(i), find(j)
+            if a == b: continue
+            if any(overlaps(pics[x], pics[y]) for x in members[a] for y in members[b]): continue
+            r0 = min(pics[x][2] for x in members[a] + members[b]); r1 = max(pics[x][2] + pics[x][4] for x in members[a] + members[b])
+            if r1 - r0 + 4 > REF_H: continue
+            parent[b] = a; members[a] += members.pop(b)
+    runs = []
+    for root, ms in members.items():
+        r0 = min(pics[x][2] for x in ms); r1 = max(pics[x][2] + pics[x][4] for x in ms)
+        runs.append((r0, r1, ms))
+    runs.sort(key=lambda r: -(r[1] - r[0]))
+
+    # ---- layers: runs stacked by rows, first fit (a run takes its rows across the whole width)
+    layers = []   # list of lists of (y0, y1)
+    for r0, r1, ms in runs:
+        h = r1 - r0
+        done = False
+        for li, used in enumerate(layers):
+            y = 0
+            for (u0, u1) in sorted(used):
+                if y + h <= u0: break
+                y = max(y, (u1 + 4 + 3) & ~3)   # (4 rows between runs: the lookup lets a polygon reach 4 texels past a run)
+            if y + h + 4 <= REF_H:
+                used.append((y, y + h)); done = True
+                for x in ms: place[x] = (li, y - r0)
+                break
+        if not done:
+            layers.append([(0, h)])
+            assert h + 4 <= REF_H
+            for x in ms: place[x] = (len(layers) - 1, -r0)
+if len(layers) > 255: sys.exit('the pack needs %d layers at %dx; 255 is the most' % (len(layers), k) + ('' if each else ' (--each, if the game loads the same pictures into many places)'))
 used_rows = sum(u1 - u0 for used in layers for (u0, u1) in used)
 print('%d runs in %d layers of %d x %d at %dx (%.0f %% of the layers used); %d MB of graphics memory' %
       (len(runs), len(layers), HD_W, HD_H, k, 100.0 * used_rows / (len(layers) * REF_H), len(layers) * (HD_W * HD_H + 256 * REF_H * 4) / 1e6), flush=True)
@@ -126,7 +192,8 @@ t0 = time.time()
 tmp = tempfile.mkdtemp(prefix='ctp')
 try:
     by_layer = {}
-    for i, (li, dy) in place.items(): by_layer.setdefault(li, []).append((i, dy))
+    for i, (li, dy) in place.items():
+        if i not in shared: by_layer.setdefault(li, []).append((i, dy))
     refs = []
     opaque = {}   # picture index -> the export has no see-through pixel (it was only ever seen drawn without the key)
     for li in range(len(layers)):
@@ -170,6 +237,13 @@ try:
             hd[fill] = hd[iy[fill], ix[fill]]
         Image.fromarray(hd).save(os.path.join(tmp, 'l%03d.png' % li), compress_level=1)
         refs.append(zlib.compress(ref.tobytes(), 6))
+    # (a picture sharing a place: opaque as the picture drawn there - the same texels, so the same export)
+    first = {}
+    for i in range(len(pics)):
+        if i not in shared: first.setdefault((pics[i][5], pics[i][3], pics[i][4]), i)
+    for i in shared: opaque[i] = opaque.get(first.get((pics[i][5], pics[i][3], pics[i][4]), -1), False)
+    if each:
+        for j in part_of: opaque[j] = not (lo_img(pics[j][0])[:, :, 3] == 0).any()
     print('layers composed, %.0f s' % (time.time() - t0), flush=True)
     r = subprocess.run([texconv, '-nologo', '-y', '-f', 'BC7_UNORM', '-m', str(MIPS), '-srgbi', '-srgbo', '-sepalpha', '-keepcoverage', '0.5', '-o', tmp] +
                        [os.path.join(tmp, 'l%03d.png' % li) for li in range(len(layers))], capture_output=True)
@@ -192,6 +266,29 @@ try:
             z = zlib.compress(blocks, 6)
             o.write(struct.pack('<I', len(z))); o.write(z)
             o.write(struct.pack('<I', len(refs[li]))); o.write(refs[li])
+        if each:
+            # --each: "FPR2", u32 places, then per place its fingerprint: i16 row (-1: none), u16 0, u32 0, u64 signature. The
+            # game finds a picture by it where the pack does not list it (TexRepl::find_by_content): War Gods loads a fighter's
+            # parts into whatever rows its loader has free. The row is the picture's row with the most changes from texel to
+            # texel; the signature is the polynomial sum(v_i * B^(w-1-i)) mod 2^64, B = 0x100000001b3, over one value per texel
+            # of it, v = 1 + (bit 0: the same as the texel to its left - both see-through, or neither and the same colour;
+            # bit 1: see-through, only where the place is not opaque); polynomial, so that the game reads it for any columns
+            # of a row from one pass over the row.
+            o.write(b'FPR2' + struct.pack('<I', len(pics)))
+            for i, (name, c0, r0, w, h, th) in enumerate(pics):
+                lo = np.asarray(Image.open(os.path.join(dump, name)).convert('RGBA'))
+                rgb = (lo[:, :, 0].astype(np.uint32) << 16) | (lo[:, :, 1].astype(np.uint32) << 8) | lo[:, :, 2]
+                t = (lo[:, :, 3] == 0) & (not opaque.get(i))
+                same = np.zeros(t.shape, bool)
+                same[:, 1:] = np.where(t[:, 1:] | t[:, :-1], t[:, 1:] & t[:, :-1], rgb[:, 1:] == rgb[:, :-1])
+                changes = (~same[:, 1:]).sum(axis=1) if w > 1 else np.zeros(h, int)
+                row, sig = -1, 0
+                if changes.max() > 0:
+                    row = int(np.argmax(changes))
+                    sig = 0
+                    for b in (t[row].astype(np.uint8) * 2 | same[row]).tolist():
+                        sig = (sig * 0x100000001b3 + b + 1) & 0xffffffffffffffff
+                o.write(struct.pack('<hHIQ', row, 0, 0, sig))
     print('%s: %.0f MB, %.0f s' % (out, os.path.getsize(out) / 1e6, time.time() - t0))
 finally:
     if keep: print('kept', tmp)

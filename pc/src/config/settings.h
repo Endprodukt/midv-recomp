@@ -1,4 +1,4 @@
-// All user settings: one ini file (cruisn.ini) next to the executable, edited by the launcher.
+// All user settings: one ini file (midvunit.ini; cruisn.ini until 13 December 2026) next to the executable, edited by the launcher.
 #pragma once
 
 #include <cstdint>
@@ -28,7 +28,7 @@ struct VideoSettings
 	AspectMode aspect = AspectMode::Native43;
 	bool integer_scale = false;
 	bool vsync = true;
-	bool display_sync = true;                 // one game frame per display refresh (game speed follows the display, within 6 %); implies vsync
+	bool display_sync = false;                // one game frame per display refresh (game speed follows the display, within 6 %); implies vsync. Off by default and in both presets (the user, 13 Dec 2026: the game then does not run at its own speed)
 	bool texture_filter = false;              // bilinear texture filtering on the GPU
 	bool export_textures = false;
 	bool export_variants = false;             // a picture per texel region and palette (false: one per region, coloured with the first palette seen)             // write every drawn texture to textures/<usa|world>/dump
@@ -41,6 +41,7 @@ struct VideoSettings
 	int look = 0;                             // the finished picture: 0 as rendered, 2 picture tube (scanlines, mask). (1 was "modern", a glow: taken out)
 	int look_strength = 50;                   // percent
 	bool smooth_output = true;                // linear scaling of the final image
+	bool move_lists = true;                   // War Gods: in a fight, each player's fighter, portrait and moves at the side of the picture (OpenGL)
 	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)
 	bool hide_mouse = true;                   // no mouse pointer over the game (it is shown while the options menu is open)
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
@@ -67,6 +68,9 @@ struct VideoSettings
 	ShadowMode shadows = ShadowMode::Modern;
 	int shadow_strength = 55;                 // percent darkness of modern shadows
 	int shadow_softness = 30;                 // penumbra radius in tenths of an arcade pixel
+	// A frame around the picture where the window is wider than it (video/bezel.h): a PNG of the folder "bezels" beside the
+	// programs, one per game, by file name; empty = none. Not part of the presets: a picture the player chose.
+	std::string bezel_usa, bezel_world, bezel_offroad, bezel_wargods, bezel_exotica;
 };
 
 struct AudioSettings
@@ -100,7 +104,17 @@ struct ControlSettings
 	AnalogKeys steer_keys{25, 20, 20}, accel_keys{25, 20, 20}, brake_keys{25, 20, 20};
 	int steer_deadzone = 3;    // percent
 	int steer_range = 100;     // percent of the axis travel that maps to full lock
-	int pedal_deadzone = 2;
+	// accelerator and brake from a pedal or a trigger (0..1): nothing up to the deadzone, full from 'full', and between
+	// them straight (linearity 100) or finer at the start (lower; exponent 1 + (100 - x) / 50)
+	int accel_deadzone = 2, accel_full = 100, accel_linearity = 100;
+	int brake_deadzone = 2, brake_full = 100, brake_linearity = 100;
+	// Steering with a controller's stick (not a wheel; the user, 12 December 2026: a stick steered like a self-centring
+	// wheel). Direct: the stick's position is the wheel's. Relative: the stick turns the wheel, which stays where it is
+	// when the stick is let go, or returns at stick_return. The defaults leave the stick as it always was.
+	int stick_mode = 0;           // 0 direct, 1 relative
+	int stick_sensitivity = 100;  // percent: direct - the lock at a given push; relative - the turning speed
+	int stick_linearity = 100;    // percent: 100 straight, lower = finer near the centre (exponent 1 + (100 - x) / 50)
+	int stick_return = 0;         // percent: relative - how fast the wheel returns to the centre with the stick let go
 	ShifterMode shifter = ShifterMode::Sticky;
 	bool background_input = false;
 	bool allow_duplicate_devices = false;
@@ -115,7 +129,7 @@ struct FfbSettings
 	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
 	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100;
 	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica)
-	int game_strength() const { return strength * (game == 3 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int game_strength() const { return strength * (game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
 	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
 	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
@@ -152,21 +166,25 @@ struct Settings
 	// paths / game
 	std::string rom;           // path of crusnusa.zip; empty until the user has pointed to it (asked for at the first start)
 	std::string version = "4.5";
-	// One folder holds the ROM sets of all games (crusnusa.zip, crusnwld.zip, offroadc.zip): "roms" beside the programs
+	// One folder holds the ROM sets of all games (crusnusa.zip, crusnwld.zip, offroadc.zip, wargods.zip with War Gods' disk in
+	// the folder "wargods" beside it): "roms" beside the programs
 	// unless another one is chosen. rom_usa / rom_world / rom_offroad are the zips in it (resolve_roms); a configuration
 	// from before the folder existed, which named each zip, is read as the folder of the first one it names.
 	std::string rom_folder = "roms";
-	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip";
+	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip", rom_wargods = "roms/wargods.zip";
 	std::string rom_exotica = "roms/crusnexo.zip";   // (Cruis'n Exotica, the Zeus 2 board: src/main_zeus2_win.cpp)
 	void resolve_roms();
-	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad -> the MAME set's file name
-	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4";
+	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameWarGods / kGameExotica -> the MAME set's file name
+	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_wargods = "wargods", version_exotica = "exotica-2.4";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
 	int rubberband_usa = 100, rubberband_world = 100, rubberband_offroad = 100;
+	bool wargods_fatality_button = true;   // War Gods: a button per player for the fighter's fatality (MidVUnit::wargods_fatality)
+	bool wargods_more_polygon_memory = true;   // War Gods: the polygon memory in RAM of its own, big objects not left out (MidVUnit::wargods_heap)
+	bool wargods_blood_stays = true;       // War Gods: the blood's splats stay on the floor for the fight (MidVUnit::wargods_blood)
 	// Cruis'n USA 4.5: a game frame per refresh in a race instead of every second one - the game's own pictures, 57.9 a
 	// second, nothing in between (MidVUnit::native_rate; a try of 11 December 2026, so off in both presets until it has
 	// been played). Needs the native schedule, which the game program then takes whatever steady_cadence says.
@@ -200,6 +218,9 @@ struct Settings
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off
 	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec, dsw_offroad = 0xfffd;
+	// War Gods' DIPS port (MAME's wargods): medium resolution, blood on, normal graphics, coinage from the switches
+	// USA-1, the test switch off - every switch off, as MAME's defaults
+	uint16_t dsw_wargods = 0xffff;
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 
 	Settings();
@@ -232,12 +253,12 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-// the game a version string names ("4.5", "world-2.4", "offroad-1.63")
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 3 };
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "wargods", "exotica-2.4")
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameWarGods = 3, kGameExotica = 4 };
 inline int game_of_version(const std::string &version)
 {
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
-	       version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
+	       version.rfind("wargods", 0) == 0 ? kGameWarGods : version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
 }
 
 // list of actions (from actions.def)

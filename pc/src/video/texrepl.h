@@ -35,6 +35,7 @@
 //             fade or another car colour is another palette, and all of them show on the replacement as on the original.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -86,6 +87,16 @@ public:
 	// polygon's replacement fields in `g` (GpuQuad: `edge` and the high half of `texbase`, see there) when a replacement
 	// picture holds its rectangle; `g` may be null. In export mode it also records the rectangle.
 	void lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pal, uint64_t tex_gen, GpuQuad *g);
+	// texture RAM rows lo..hi were written (every write the machine makes; see m_row_stamp)
+	void rows_written(int lo, int hi)
+	{
+		if (m_row_stamp.empty()) return;
+		lo = std::max(lo, 0); hi = std::min(hi, 16383);
+		if (lo > hi) return;
+		++m_stamp;
+		for (int r = lo; r <= hi; r++) m_row_stamp[size_t(r)] = m_stamp;
+		for (int b = lo >> 6; b <= hi >> 6; b++) m_blk_stamp[size_t(b)] = m_stamp;
+	}
 
 	// once per frame: writes the pictures nothing was added to for a while. A picture whose texels have changed in the
 	// meantime (the game streams textures in over several frames) waits until they stand still.
@@ -94,6 +105,7 @@ public:
 
 	int dumped() const { return int(m_written); }
 	bool m_log_misses = false;   // diagnostic: report every polygon rectangle without a replacement (stderr)
+	void report_misses(std::FILE *out, int top) const;   // (diagnostic) the rectangles missed most often
 
 
 private:
@@ -134,7 +146,7 @@ private:
 	bool m_index_loaded = false;
 	void record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_t tex_gen, const uint8_t *ram);
 	void flush_pending(const uint8_t *ram, const uint32_t *pal, bool all);
-	void forget_file(const std::string &file);
+	void forget_file(const std::string &file, const Rect &at);   // a place's line of pictures.txt (and the file, if nothing else uses it)
 	void write_index();
 	struct DumpWriter;                    // one background thread that encodes and writes the PNG files
 	std::unique_ptr<DumpWriter> m_writer;
@@ -147,15 +159,46 @@ private:
 		Rect r{};
 		uint64_t hash = 0;                // of its texels
 		uint32_t edge = 0;                // what the polygon carries (GpuQuad::edge): the layer and the row offset of the picture's run
-		uint64_t checked = ~0ull;         // tex_gen for which `ok` was decided (the strip holds the exported texels there)
+		uint64_t checked = 0;             // m_stamp when `ok` was decided (the strip holds the exported texels there); 0: never
 		bool ok = false;
 		bool opaque = false;              // the export had no see-through texel: drawn with the key, texel 0 of the original decides
 	};
 	std::vector<Place> m_places;
 	std::vector<std::vector<int>> m_bands;   // the places touching each band of 512 strip rows
-	struct Found { uint64_t gen = 0; uint32_t edge = 0; };   // what lookup found for a polygon rectangle
+	// What lookup found for a polygon rectangle, and when (m_stamp): it stands while none of the rows lo..hi (the rectangle,
+	// the places it was decided by, the rows a search by content read) has been written since; a "nothing" also only while
+	// no place has been found by content since (n_places).
+	struct Found { uint64_t stamp = 0; uint32_t edge = 0; int lo = 0, hi = -1; size_t n_places = 0; };
 	std::unordered_map<uint64_t, Found> m_cache;             // (texbase, texture rectangle) -> last answer
-	std::unordered_set<uint64_t> m_missed;                    // (diagnostic) rectangles reported without a replacement
+	// The last write to each texture RAM row, and to each block of 64 rows (the most recent of its rows), counted by m_stamp:
+	// a place is checked again, and a rectangle looked up again, only when rows of its own were written. With the game's
+	// tex_gen (every write of the whole memory) everything was decided again in every picture the game loaded textures in:
+	// War Gods at a fight's start and at "PROVE YOURSELF!", 200 to 280 ms a picture (measured 14 December 2026, the user:
+	// "ruckelt stark ... mit den Highres-Texturen").
+	std::vector<uint64_t> m_row_stamp, m_blk_stamp;
+	uint64_t m_stamp = 1;
+	struct RectHash { uint64_t stamp = 0, hash = 0; };
+	std::unordered_map<uint64_t, RectHash> m_rect_hash;      // a place's rectangle -> the hash of its texels, and when (m_stamp)
+	struct HashPool;                                          // threads for lookup's big checks
+	std::unique_ptr<HashPool> m_pool;
+	uint64_t written_since(int lo, int hi) const;            // the newest stamp of rows lo..hi
+	struct Miss { uint64_t n = 0; uint32_t first = 0; std::string what; };
+	std::unordered_map<uint64_t, Miss> m_missed;              // (diagnostic) rectangles without a replacement: polygons, first frame, what
+	// ---- by content (packs built with mkpack.py --each carry a fingerprint per picture; see find_by_content)
+	struct Shape { int c0, w, h, fp_row; uint64_t hash; uint32_t layer; int atlas_row; bool opaque; };
+	std::vector<Shape> m_shapes;
+	std::unordered_map<uint64_t, std::vector<int>> m_by_fp;   // (column, width, opaque, signature of the fingerprint row) -> shapes
+	struct Span { int c0, w, maxh; };                          // the columns the shapes sit at, and the tallest there
+	std::vector<Span> m_spans;
+	std::vector<uint64_t> m_rowsig;                            // find_by_content: the rows' signature sums (kept, not to allocate each time)
+	std::unordered_set<uint64_t> m_place_keys;                // places known (rectangle, texels, atlas position): none twice
+	std::unordered_map<uint64_t, uint64_t> m_searched;        // rectangle (and palette) searched in vain -> frame of the last search, searches (high half)
+	bool find_by_content(const Rect &r, const uint8_t *ram, const uint32_t *pal, uint32_t pix);
+	static uint64_t fp_key(int c0, int w, bool opaque, uint64_t sig);
+	static uint64_t place_key(const Rect &r, uint64_t hash, uint32_t edge);
+public:
+	uint64_t stat_found = 0, stat_search_ns = 0, stat_search_max_ns = 0;   // places found by content, time spent searching, the longest search (headless statistics)
+private:
 	static bool overlaps(const Rect &a, const Rect &b) { return a.c0 <= b.c1 && b.c0 <= a.c1 && a.r0 <= b.r1 && b.r0 <= a.r1; }
 
 	Config m_c;

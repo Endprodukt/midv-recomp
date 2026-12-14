@@ -27,6 +27,7 @@ int main(int argc, char **argv)
 		FILE *f = std::fopen(argv[1], "rb");
 		if (!f) return 2;
 		uint32_t w;
+		if (const char *base = std::getenv("IRAMBASE")) words.resize(std::strtoul(base, nullptr, 16), 0u);   // (a dump of memory that starts there: the CPU's own RAM, 809800)
 		while (std::fread(&w, 4, 1, f) == 1) words.push_back(w);
 		std::fclose(f);
 	}

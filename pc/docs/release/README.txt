@@ -1,5 +1,5 @@
-MidV Recomp: Cruis'n USA, Cruis'n World and Off Road Challenge for Windows
-==========================================================================
+MidV Recomp: Cruis'n USA, Cruis'n World, Off Road Challenge, War Gods and Cruis'n Exotica for Windows
+=====================================================================================================
 
 Windows version by Endprodukt, 2026. The original arcade programs are recompiled: the code of both processors of the
 board, written as C++ from the ROMs and compiled, is in the modules folder (one file per version) and is loaded when a
@@ -8,23 +8,37 @@ games' source.  https://github.com/Endprodukt/midv-recomp
 
 What you need
   * crusnusa.zip for USA, crusnwld.zip for World and offroadc.zip for Off Road Challenge. ROM sets are NOT included (MAME sets: merged, non-merged or split).
+  * War Gods: wargods.zip and its hard disk image as MAME keeps it, in the folder "wargods" beside the zip
+    (roms\wargods\wargods_11-07-1996.chd).
+  * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
-    launcher (one folder for all three; the launcher shows which sets it finds there).
+    launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
   * Keep the modules folder beside the programs: it holds the games' recompiled programs, and a game does not start
     without its version's module (nothing is translated on your PC). recomp.log beside the programs has a line for
-    each start.
+    each start. War Gods is the exception: it loads more of its program from its disk while it runs, and what its
+    module does not hold is translated.
 
 Start
-  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe and Off Road Challenge.exe start
+  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, War Gods.exe and Cruis'n Exotica.exe start
   their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
-  Settings are shared in cruisn.ini. Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
+  Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
+  War Gods keeps its own save there too (nvram\wargods.nv: its adjustments, set in the game's menu with F2, and its records).
+  Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them).
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 
 Keys in the game (defaults)
   5 coin, 1 start, Left / Right steer, Left Ctrl accelerate, Left Alt brake, Z X C V gears (Up / Down with the sequential
   shifter), R radio, A S D views, F2 test menu, Esc quit.
+  Pad (Xbox, or a PlayStation DualShock 4 / DualSense, read as an Xbox pad): left stick steers, RT / R2 gas, LT / L2
+  brake, X A Y B (square cross triangle circle) gears 1-4, RB / LB shift up / down, Back coin, Start start, Home menu,
+  d-pad up / right / down views 1-3, d-pad left radio.
+  Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME.
+  War Gods (MAME's keys): 1 / 2 start player 1 / 2. Player 1: arrow keys; high punch Left Alt, low punch Z, high kick
+  Left Ctrl, low kick Left Shift, block Space, 3D X, fatality C. Xbox pad: d-pad or left stick; X high punch, A low punch,
+  Y high kick, B low kick, RB / RT block, LB / LT 3D, right stick button fatality, Home menu. Player 2: R F D G; high
+  punch S, low punch E, high kick A, low kick W, block Q, 3D T, fatality Y.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go
   back to the game; RETURN TO ATTRACT and EXIT GAME are there too. The pause button can be bound to a wheel or pad button
@@ -72,6 +86,8 @@ The picture (launcher > Video; all on by default, each can be turned off)
 Folders the program creates when asked to
   textures/usa/dump, textures/world/dump        the game's pictures, exported while playing (Video > Textures)
   textures/usa/replace, textures/world/replace  a texture pack (pack.ctp) that is drawn in their place
+  bezels                                        frames for beside the picture, PNGs with a transparent screen
+                                                (Video > Bezel, one per game; none included)
   No texture pack is included: a pack is made of the games' own pictures. How to build one from your export
   (upscale the PNGs, then tools/texpack/mkpack.py from the repository): pc/docs/TEXTURES.md on GitHub.
 

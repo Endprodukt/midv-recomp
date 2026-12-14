@@ -33,6 +33,10 @@ struct MachineInputs
 	uint8_t  accel = 0x00;    // ADC ch2
 	uint8_t  brake = 0x00;    // ADC ch3
 	int      gear  = 0;       // 0 = neutral/none, 1..4  (H-pattern emulation on IN0)
+	// War Gods: the I/O ASIC's ports (MAME's wargods inputs; dsw above is its DIPS port, all off = 0xffff there)
+	uint16_t wg_system = 0xffff;   // coins, starts, slam, test, service, volume (active low)
+	uint16_t wg_in1 = 0xffff;      // both players' joysticks and buttons 1-3 (active low)
+	uint16_t wg_in2 = 0xffff;      // both players' buttons 4-6 (active low)
 };
 
 // IN0 bit assignments
@@ -111,6 +115,45 @@ public:
 	// Off Road Challenge (1997): the board of Cruis'n World (the security PIC, the control register, 12 MB of image ROMs)
 	// without its protection device at 0x9d0000. m_world stays false: that is the game Cruis'n World and what was found in it.
 	bool is_offroad() const { return m_offroad; }
+	// War Gods (1996): MAME's midvplus board - the same CPU and drawing hardware, an I/O ASIC instead of the racing
+	// boards' input ports, the game on a hard disk, DCS2 sound. load_roms with version "wargods" (wargods.cpp).
+	// wargods_disk: the hard disk image (.chd) when it is not where MAME keeps it (RecompLauncher's --disk); empty: the
+	// folder "wargods" beside the zip, or beside the zip itself.
+	std::string wargods_disk;
+	// The player's copy of War Gods against MAME's set (RecompLauncher's setup step, --prepare): u41.rom and u2.rom by their
+	// CRC, the hard disk by the SHA1 in its header (MAME's DISK_IMAGE value). Empty: MAME's set; otherwise why not, with
+	// disk_wrong set when the disk is the reason.
+	static std::string wargods_check_copy(const std::string &zip_path, const std::string &version, const std::string &disk, bool &disk_wrong);
+	// War Gods' fighters, for the move lists beside the picture (wargods.cpp). fight: a round is on; p1 / p2: the
+	// fighter, 0..9 (Warhead, Tak, Voodoo, Pagan, Kabuki Jo, Vallah, Ahau Kin, Anubis, CY-5, Maximus), -1 none or a
+	// fighter the list does not know; p2_human: the second player is a person, not the computer.
+	struct WgFighters { bool fight = false; int p1 = -1, p2 = -1; bool p1_human = false, p2_human = false; };
+	WgFighters wargods_fighters() const;
+	static constexpr int kWgFighters = 10, kWgPortrait = 80;
+	// the fighters' portraits as the selection screen draws them (80 x 80, 0xAABBGGRR, alpha 0: not seen yet); the
+	// count goes up whenever one is taken
+	const uint32_t *wargods_portrait(int id) const { return id >= 0 && id < kWgFighters ? &m_wg_portraits[size_t(id) * kWgPortrait * kWgPortrait] : nullptr; }
+	uint32_t wargods_portrait_count() const { return m_wg_portrait_count; }
+	void wargods_set_portrait(int id, const uint32_t *rgba);   // (from a file of an earlier session)
+	// One-button fatality (Settings::wargods_fatality_button): at "PROVE YOURSELF!" the player's fighter does his
+	// fatality, from any distance (wargods.cpp); at any other time nothing happens.
+	void wargods_fatality(int player);
+	bool wargods_fatality_running(int player) const { return player >= 0 && player < 2 && m_wg_fat[player].active; }
+	// Blood stays on the floor (Settings::wargods_blood_stays; wargods.cpp): the splats are kept (and kWgBloodExtra more
+	// around each), the oldest go when there
+	// are more than kWgBloodKept. Takes effect from the next start of the game's program (its objects are made then).
+	bool wargods_blood_stays = false;
+	// More polygon memory (Settings::wargods_more_polygon_memory; wargods.cpp wargods_heap): the game's polygon memory is
+	// made in 64K words of RAM it does not use instead of what is left of RAM 0 after a fight's loads, so a big object
+	// (Maximus' fatality columns) is not left out. Takes effect when the game makes its polygon memory (every fight).
+	bool wargods_more_polygon_memory = false;
+	static constexpr int kWgBloodKept = 436;   // (the most the program's pool can be made of: wargods.cpp)
+	static constexpr int kWgBloodExtra = 2;   // splats added around each one the game throws (wargods_blood)
+	int wargods_blood_kept() const { return int(m_wg_blood.size()); }
+	bool is_wargods() const { return m_wargods; }
+	// MAME's two speedups of War Gods' waits: the sound board's idle poll (0x3839) eats cycles, and so does the CPU's read of
+	// an empty sound latch. The real boards do neither; they change how long the sound board's self-tests take at power-on.
+	bool wargods_mame_speedups = false;
 	bool native_routines = true;           // the hand-written routines in place of the program's (c3x_native.ipp); set before reset()
 	int native_routines_found = 0;         // ...how many of them the program has
 	bool native_schedule_ready() const { return m_sync_ready; }   // the game's waits were found (reset): steady_cadence 3 can be used
@@ -250,7 +293,7 @@ public:
 	double dbg_blit_pixels = 0; uint64_t dbg_blit_polygons = 0;   // diagnostics (headless BLITLOG): what was given to it since the last report
 	int dbg_cpu_div = 1;                   // diagnostics (headless CPUDIV): the main CPU gets one n-th of its instructions
 	int cpu_overclock = 1;                 // 1..4: more main CPU instructions per emulated time (the game's heavy frames finish sooner)
-	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU
+	bool skip_raster = false;              // benchmarking: do not rasterise quads on the CPU (not War Gods: it reads its pictures back)
 	bool world_hold_track_textures = true; // World: see sel_hold in midvunit.cpp
 	int clock_q4() const { return m_oc_q4; }
 	// 0: the machine as it is. 1: a game frame that would miss the vblank it is due at gets the instructions it still needs
@@ -274,6 +317,21 @@ public:
 	const char *usa_label_at(uint32_t addr, uint32_t &off) const;   // the source's label at or before an address (4.4 / 4.5)
 	uint32_t m_nr_sleep_pc = ~0u, m_nr_exec_pc = ~0u, m_nr_done_pc = ~0u;   // PRC_SLEEP, EXEC and DISPPRCX of MPROC.ASM
 	uint32_t m_nr_factor = 1;                                // FRAMRATE + 1 (the original's vblanks a frame) while a frame per vblank is run, else 1
+	// The places in the fast processes that do something once a call, not by NFRAMES (PERFORMANCE.md, "A game frame per
+	// vblank in races"): each on a hook of its own (nr_correct), corrected while a fast process runs with the option on.
+	// Set whether the option is on or not, like the other hooks: a recompiled module is made with the hooks of its run.
+	struct NrSite { uint32_t pc; uint8_t kind; };
+	std::vector<NrSite> m_nr_sites;
+	uint32_t m_nr_site_lo = ~0u, m_nr_site_hi = 0;
+	uint32_t m_nr_jolt = 0;                                  // the upshift's jolt: calls it still lasts
+	bool m_nr_jolt_now = false;
+	uint32_t m_nr_vrot_blk = 0;                              // the car block whose way of travel GETDIR turned this call...
+	double m_nr_vrot_old = 0, m_nr_yrot_old = 0;             // ...and the way and the body's direction before
+	std::unordered_map<uint32_t, uint32_t> m_nr_text;        // texts added by a process at the original's pace: times drawn
+	uint32_t m_nr_cam_round[9] = {};   // the camera matrix the game made, while the picture is drawn with the exact one
+	bool m_nr_cam_swapped = false;
+	void nr_find_sites();
+	bool nr_correct(uint8_t kind);   // true: the program goes on elsewhere
 	uint64_t sync_frames = 0, sync_unheld = 0;   // mode 3: vblanks run that way / of which the program did not reach a wait in
 	bool run_to_hold(int64_t budget);
 	bool sync_governor();
@@ -425,8 +483,10 @@ public:
 	uint64_t total_cycles() const { return m_cycles_total; }
 	uint64_t frames() const { return m_frame_count; }
 	uint64_t quads_last_frame = 0;
+	uint64_t quads_frame_before = 0;       // ...those of the whole frame before (War Gods draws a picture over two frames, after the vblank)
 	uint64_t stat_vram_reads = 0, stat_vram_writes = 0, stat_pal_writes = 0, stat_tex_writes = 0;
 	Dcs1 *dcs() { return m_dcs.get(); }
+	class Dcs2 *dcs2() { return m_dcs2.get(); }   // (War Gods' sound board; dcs() is null there)
 	const uint8_t *texture_ram() const { return m_textureram.data(); }
 	const uint32_t *palette_rgb() const { return m_palette_rgb.data(); }
 	const uint16_t *video_ram() const { return m_videoram.data(); }
@@ -522,6 +582,7 @@ private:
 	void sky_cleanup(const VQuad &q);
 	void world_backdrop(VQuad q);
 	void blit_account(const VQuad &q);
+	uint32_t m_usa_wave_addr = 0, m_usa_rmode_addr = 0;   // Cruis'n USA: BONUS_WAVE and RACE_MODE in RAM (the ending, io_read FIFO_STATUS)
 	uint64_t m_blit_free = 0;                 // emulated time (CPU cycles) at which the drawing hardware has finished what it was given
 	// Cruis'n World's backdrop routine (sky and sea tiles behind the race), see world_backdrop
 	uint32_t m_bd_lo = 0, m_bd_hi = 0;        // its code
@@ -846,8 +907,8 @@ private:
 	std::vector<uint32_t> m_piece_quads;              // (their places in m_gq)
 	uint32_t m_piece_key[3] = {0, 0, 0};
 	void pieces_flush();
-	bool cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi);
-	struct Cutout { uint64_t gen = 0; uint32_t lo = 0, hi = 0; bool clip = false; };
+	bool cutout_clip(const uint16_t *d, uint32_t &lo, uint32_t &hi, bool hud, uint32_t &lo2, uint32_t &hi2);
+	struct Cutout { uint64_t gen = 0; uint32_t lo = 0, hi = 0; bool clip = false; uint32_t lo2 = 0, hi2 = 0; };
 	std::unordered_map<uint64_t, Cutout> m_cutouts;   // (texture base, rectangle) -> the window found
 	// (a HUD picture with a checkerboard in itself - every other texel dark, the others see-through: gpu_add_quad)
 	uint32_t board_picture(const uint16_t *d);
@@ -913,6 +974,47 @@ public:
 	std::vector<uint8_t> sound_rom;         // 16 MB DCS data region (16-bit LE words, high byte 0xff)
 
 private:
+	// War Gods (wargods.cpp)
+	bool m_wargods = false;
+	std::vector<uint32_t> m_wg_boot;             // u41.rom, MAME's "maindata": copied to RAM at 0 on reset
+	std::unique_ptr<class AtaDisk> m_ata;        // the hard disk (a CHD)
+	std::unique_ptr<class Dcs2> m_dcs2;          // the sound board
+	uint64_t m_dcs2_synced = 0;                  // the CPU cycle the sound board has run to
+	void wargods_sync_sound();
+	// the wide picture (m_wide > 0): the polygons' tests for the picture's edges moved out by the margin (wargods.cpp)
+	void wargods_wide();
+	int m_wg_wide_done = 0;                      // the margin the tests are set for now (0: the game's own)
+	std::vector<uint32_t> m_wg_portraits = std::vector<uint32_t>(size_t(kWgFighters) * kWgPortrait * kWgPortrait, 0u);
+	uint32_t m_wg_portrait_count = 0;
+	void wargods_note_portrait(const VQuad &q);
+	struct WgFatality { bool active = false; uint16_t in1 = 0, in2 = 0; int t = 0; uint32_t patched = 0, saved[3] = {}, fighter = 0; } m_wg_fat[2];
+	void wargods_fatality_inputs();   // (run_frame: the button on the player's port, the fatality entry back afterwards)
+	void wargods_heap();              // (run_frame: the polygon memory made in RAM of its own, wargods_more_polygon_memory)
+	void wargods_blood();             // (run_frame: the object pool moved and enlarged at the program's start, splats kept)
+	int m_wg_pool_state = 0;          // 0 the game's program not seen, 1 seen and its pool not made yet, 2 moved, 3 the game's own
+	struct WgSplat { uint32_t obj, poly; };
+	std::vector<WgSplat> m_wg_blood;  // the kept splats, oldest first
+	uint32_t m_wg_rng = 0x5EED;       // (the extra splats' places)
+	std::vector<uint32_t> m_wg_spare; // free objects of the pool set aside: the game sees the free list of a pool of 60
+	uint32_t m_ioasic_reg[16] = {};
+	bool     m_ioasic_unlocked = false;          // MAME's shuffle_active: registers take writes only after the unlock
+	uint16_t m_ioasic_sound_irq = 0;
+	bool     m_ioasic_irq = false;
+	uint32_t m_wg_misc[16] = {};                 // 0x9d0000
+	int      m_wg_xf1 = 0;                       // the XF1 pin's last level: its falling edge copies fast RAM to RAM 0
+	bool load_wargods(const std::string &zip_path, const std::string &version, std::string &err);
+	void wargods_reset();
+	// its saved state: the PIC's NVRAM (the settings, the audits, the winning streaks) and the sectors the game wrote to the disk
+	bool wargods_load_nvram(const std::string &path);
+	bool wargods_save_nvram(const std::string &path) const;
+	bool wargods_read(offs_t addr, uint32_t &data);
+	bool wargods_write(offs_t addr, uint32_t data);
+	uint32_t ioasic_read(int reg);
+	void ioasic_write(int reg, uint32_t data);
+	void ioasic_update_irq();
+	void palette_write(uint32_t index, uint32_t data);
+	uint64_t emu_ns() const { return now_cycles() * 40; }   // emulated time (25 MHz instruction clock)
+
 	// control
 	uint16_t m_control_data = 0;
 	uint8_t  m_cmos_protected = 0;

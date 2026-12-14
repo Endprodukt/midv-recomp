@@ -11,6 +11,7 @@
 #include "machine/cmos.h"
 #include <algorithm>
 #include "machine/recomp_module.h"
+#include "audio/dcs2.h"
 #include <chrono>
 #include <thread>
 #include <cmath>
@@ -34,7 +35,7 @@ int main(int argc, char **argv)
 	int frames = 300;
 	std::string wav, makenv, savenv, loadnv;
 	bool autoplay = false; int seq = 0;
-	struct Ev { int at, dur; uint16_t bit; bool in1 = false; };
+	struct Ev { int at, dur; uint16_t bit; bool in1 = false; int wg = 0; };   // wg: War Gods' port (1 IN1, 2 IN2, 3 SYSTEM)
 	std::vector<Ev> evs;
 	struct Ax { int at; char which; int val; };
 	std::vector<Ax> axes;
@@ -55,7 +56,21 @@ int main(int argc, char **argv)
 				else if (nm == "start") b = in0bit::START; else if (nm == "voldn") b = in0bit::VOLDN; else if (nm == "volup") b = in0bit::VOLUP; else if (nm == "service") b = in0bit::SERVICE;
 				// (the view buttons and the radio button are on the second input port)
 				const uint16_t b1 = nm == "view1" ? in1bit::VIEW1 : nm == "view2" ? in1bit::VIEW2 : nm == "view3" ? in1bit::VIEW3 : nm == "radio" ? in1bit::RADIO : uint16_t(0);
-				evs.push_back({at, dur, b1 ? b1 : b, b1 != 0});
+				// War Gods' players: p1up p1down p1left p1right p1b1..p1b6, the same with p2, and start2
+				int wg = 0; uint16_t wb = 0;
+				if (nm == "p1fat" || nm == "p2fat") { wg = 4; wb = nm == "p2fat" ? 1 : 0; }   // (the one-button fatality, at the press's first frame)
+				else if (nm.size() >= 4 && nm[0] == 'p' && (nm[1] == '1' || nm[1] == '2'))
+				{
+					const int sh = nm[1] == '2' ? 8 : 0, sh2 = nm[1] == '2' ? 4 : 0; const std::string k = nm.substr(2);
+					static const char *const dirs[4] = {"up", "down", "left", "right"};
+					for (int d = 0; d < 4; d++) if (k == dirs[d]) { wg = 1; wb = uint16_t(1u << (d + sh)); }
+					if (k == "b1") { wg = 1; wb = uint16_t(0x40u << sh); } else if (k == "b2") { wg = 1; wb = uint16_t(0x10u << sh); }
+					else if (k == "b3") { wg = 1; wb = uint16_t(0x20u << sh); } else if (k == "b4") { wg = 2; wb = uint16_t(2u << sh2); }
+					else if (k == "b5") { wg = 2; wb = uint16_t(1u << sh2); } else if (k == "b6") { wg = 2; wb = uint16_t(4u << sh2); }
+				}
+				else if (nm == "start2") { wg = 3; wb = 0x0020; }
+				if (wg) evs.push_back({at, dur, wb, false, wg});
+				else evs.push_back({at, dur, b1 ? b1 : b, b1 != 0});
 			}
 		}
 		else if (!strcmp(argv[i], "--axis") && i + 1 < argc)
@@ -101,11 +116,27 @@ int main(int argc, char **argv)
 		fflush(stderr);
 		return EXCEPTION_EXECUTE_HANDLER;
 	});
+	if (getenv("WGHEAP")) m.wargods_more_polygon_memory = atoi(getenv("WGHEAP")) != 0;   // War Gods: the polygon memory in RAM of its own
+	if (getenv("WGBLOOD")) m.wargods_blood_stays = atoi(getenv("WGBLOOD")) != 0;   // War Gods: blood stays on the floor
+	if (getenv("WGMAME")) m.wargods_mame_speedups = atoi(getenv("WGMAME")) != 0;   // War Gods: MAME's speedups (timing as MAME)
 	if (!m.load_roms(rom, ver, err)) { fprintf(stderr, "ROM error: %s\n", err.c_str()); return 1; }
 	if (m.is_world()) m.inputs.dsw = 0xf9ec;
 	if (m.is_offroad()) m.inputs.dsw = 0xfffd;   // (MAME's defaults: no link, USA coinage, the gear switch normally open)
-	std::vector<int16_t> pcm; double rate = 0; int blocks = 0;
-	m.on_audio = [&](const int16_t *b, int n, double r) { pcm.insert(pcm.end(), b, b + n); if (rate == 0) rate = r; blocks++; };
+	std::vector<int16_t> pcm; double rate = 0, last_rate = 0; int blocks = 0;
+	// (War Gods: the sound board changes its rate; its stereo frames are taken to 48 kHz, held from one to the next)
+	double wg_phase = 0;
+	m.on_audio = [&](const int16_t *b, int n, double r) {
+		if (m.is_wargods())
+		{
+			// (the board is silent while its output is off: those stretches are filled in by the emulated time, as a speaker hears them)
+			const double due = double(m.total_cycles()) / 25000000.0 * 48000.0 - double(n / 2) * 48000.0 / r;
+			while (double(pcm.size() / 2) + 480 < due) { pcm.push_back(0); pcm.push_back(0); }
+			for (int i = 0; i < n / 2; i++)
+				for (wg_phase += 48000.0 / r; wg_phase >= 1.0; wg_phase -= 1.0) { pcm.push_back(b[i * 2]); pcm.push_back(b[i * 2 + 1]); }
+			rate = last_rate = 48000.0; blocks++;
+			return;
+		}
+		pcm.insert(pcm.end(), b, b + n); if (rate == 0) rate = r; last_rate = r; blocks++; };
 	if (const char *sc = getenv("STEADY")) { m.steady_cadence = atoi(sc); m.rom_patches.cruise_leg_rate = atoi(sc) != 0; }   // (0 = the machine as it is)
 	if (const char *lr = getenv("LEGRATE")) m.rom_patches.cruise_leg_rate = atoi(lr) != 0;
 	// (STEADY: 0 machine, 1 due frames only (default), 2 before every vblank, 3 the native schedule)
@@ -249,6 +280,7 @@ int main(int argc, char **argv)
 	if (getenv("DCSPROF") && m.dcs()) { dcs_hist.assign(0x4000, 0); m.dcs()->cpu_debug().pc_hist = dcs_hist.data(); m.dcs_thread = 0; }   // DCSPROF=1: where the sound CPU's instructions go
 	if (getenv("DCSNOSKIP") && m.dcs()) m.dcs()->cpu_debug().skip_wait_loops = false;   // every pass of the sound CPU's wait loops is executed
 	if (getenv("DCSJIT") && m.dcs()) m.dcs()->cpu_debug().jit_enabled = atoi(getenv("DCSJIT")) != 0;   // DCSJIT=0: the sound CPU interpreted (the reference)
+	if (getenv("DCSJIT") && m.dcs2()) m.dcs2()->cpu_debug().jit_enabled = atoi(getenv("DCSJIT")) != 0;   // (War Gods' sound board)
 	if (getenv("JITSTAT")) m.cpu_debug().jit_stats = true;
 	if (getenv("JITFLOAT")) m.cpu_debug().jit_float = atoi(getenv("JITFLOAT")) != 0;   // JITFLOAT=0: the floating point routines called, not written out   // JITSTAT=1: how many of the executed instructions are x86 code of their own
 	if (getenv("LINKSTAT")) m.cpu_debug().jit_linkstat = true;
@@ -274,6 +306,18 @@ int main(int argc, char **argv)
 	// they are written as C++ to <path>_0.cpp .. <path>_<RECOMP_PARTS - 1>.cpp, named RECOMP_NAME (default: the version).
 	if (getenv("RECOMP_OUT")) { m.cpu_debug().jit_enabled = true; m.cpu_debug().recomp_collect = true; m.cpu_debug().recomp_enabled = false; }
 	if (getenv("RECOMP_OUT")) m.cpu_debug().jit_link = false;   // (every block through the run loop, which notes that it ran: what is code for certain)
+	// ...with subpixel and idle_skip on, whose hooks are only set when they are on (setup_*_hooks): a module holds the
+	// hooks of the run that made it - a block begins at each hook, and a hook inside a block is never asked. Until
+	// 12 December 2026 the modules were made with subpixel off, and in a game program the backdrop between whole pixels
+	// did nothing (the user: "Drehungen so sprunghaft"; the sky in steps of about 3 of the arcade's pixels). A block that
+	// begins at a hook is the same code for a player who has the setting off: that game sets no hook there. (Not so the
+	// wide picture's margin and a draw distance above 100 %: they patch the program, and a module made with them did not
+	// hold the program of other settings - "no recompiled code for address 0000D0". Their hooks: STATUS.md, open.)
+	if (getenv("RECOMP_OUT"))
+	{
+		m.subpixel = true;
+		m.idle_skip = true;
+	}
 	// (the sound program too: <path>_dcs_<k>.cpp, RECOMP_DCS_PARTS files)
 	if (getenv("RECOMP_OUT") && m.dcs()) { m.dcs()->cpu_debug().jit_enabled = true; m.dcs()->cpu_debug().recomp_collect = true; m.dcs()->cpu_debug().recomp_enabled = false; }
 	if (const char *il = getenv("INTROLONG")) m.intro_long_window = atoi(il) != 0;   // INTROLONG=0: the original active window during the drive out of the garage
@@ -353,7 +397,90 @@ int main(int argc, char **argv)
 		for (auto &g : gears) if (g.at == f) m.inputs.gear = g.val;
 		m.inputs.in0 = 0xffff;
 		m.inputs.in1 = 0x007f;
-		for (auto &e : evs) if (f >= e.at && f < e.at + e.dur) (e.in1 ? m.inputs.in1 : m.inputs.in0) &= ~e.bit;
+		for (auto &e : evs) if (!e.wg && f >= e.at && f < e.at + e.dur) (e.in1 ? m.inputs.in1 : m.inputs.in0) &= ~e.bit;
+		// (War Gods: its SYSTEM port has coins, start, slam, test and service where IN0 has them; the volume buttons move)
+		if (m.is_wargods())
+		{
+			m.inputs.wg_system = uint16_t(0xe700 | (m.inputs.in0 & 0xff) | ((m.inputs.in0 & 0x300) << 3));
+			m.inputs.wg_in1 = m.inputs.wg_in2 = 0xffff;
+			for (auto &e : evs)
+				if (e.wg == 4) { if (f == e.at) m.wargods_fatality(int(e.bit)); }
+				else if (e.wg && f >= e.at && f < e.at + e.dur) (e.wg == 1 ? m.inputs.wg_in1 : e.wg == 2 ? m.inputs.wg_in2 : m.inputs.wg_system) &= uint16_t(~e.bit);
+		}
+		// WGTOUR=<fighters, e.g. 0,1,2,..9>: War Gods played through to the end with each of them in turn (a texture export of
+		// every arena, opponent and fatality). Player 1 cannot lose: his energy (+68 of his block, RAM ($3A5B), 4096 full) is
+		// kept above full, the opponent's (RAM ($3A5C)) at 1. He picks the fighter (the cursor: RAM 2A2A row * 2, 2A2C column * 2), punches and kicks, and at
+		// "PROVE YOURSELF!" does the fatality (the one-button fatality). A game is done once the last boss (11) has been fought
+		// and no fight has started for a while; the next fighter is picked with a new coin.
+		if (m.is_wargods() && getenv("WGTOUR") && f >= 2400)   // (from frame 2400: the program has started up)
+		{
+			static std::vector<int> tour; static size_t ti = 0; static int phase = 0, pt = 0, idle = 0, last_p2 = -1, fights = 0, fats = 0;
+			static bool was_fight = false, fat_seen = false;
+			if (tour.empty()) for (const char *q = getenv("WGTOUR"); *q;) { tour.push_back(atoi(q)); q = strchr(q, ','); if (!q) break; q++; }
+			if (ti >= tour.size()) { fprintf(stderr, "WGTOUR done at frame %d: %d fights, %d fatalities%c", f, fights, fats, 10); break; }
+			static constexpr int kRow[10] = {0, 1, 3, 1, 0, 2, 3, 3, 0, 2}, kCol[10] = {0, 0, 1, 2, 1, 0, 0, 2, 2, 2};
+			const int want = tour[ti];
+			// (a fight of the attract mode is no fight here: player 1 is played by the computer there, +8 of his block)
+			const bool fight = m.ram_peek(0x3A04) == 1 && (m.ram_peek(0x2AF5) & 0xFF00u) == 0x1000u && m.ram_peek(0x2AF5 + 8) == 0;
+			pt++;
+			if (phase == 0)
+			{   // a coin, start
+				if (pt >= 10 && pt < 15) m.inputs.wg_system &= uint16_t(~0x0001u);
+				if (pt >= 120 && pt < 125) m.inputs.wg_system &= uint16_t(~0x0004u);
+				if (pt > 240) { phase = 1; pt = 0; }
+			}
+			else if (phase == 1)
+			{   // the fighter: the cursor moved a step every 24 frames (held for 4), then start
+				const int row = int(m.ram_peek(0x2A2A)) / 2, col = int(m.ram_peek(0x2A2C)) / 2;
+				const bool there = row == kRow[want] && col == kCol[want];
+				static int dir = 0, wait_sel = 0;
+				if (pt == 1) wait_sel = 0;
+				if ((row > 3 || col > 2) && wait_sel < 3000) { wait_sel++; pt = 50; }   // (not the selection screen yet: the words are something else)
+				if (pt % 24 == 0) dir = there ? -1 : row < kRow[want] ? 1 : row > kRow[want] ? 0 : col < kCol[want] ? 3 : 2;   // down, up, right, left
+				if (pt < 100) dir = -1;   // (the selection screen comes up)
+				if (dir >= 0 && pt % 24 < 4 && pt < 1200) m.inputs.wg_in1 &= uint16_t(~(1u << dir));
+				if ((there && pt > 150 && pt % 24 == 12) || pt >= 1200)
+				{
+					m.inputs.wg_system &= uint16_t(~0x0004u);
+					fprintf(stderr, "WGTOUR f%d picked row %d col %d for fighter %d%c", f, row, col, want, 10);
+					phase = 2; pt = 0; idle = 0;
+				}
+			}
+			else
+			{
+				if (fight)
+				{
+					idle = 0;
+					if (!was_fight) { fights++; last_p2 = int(m.ram_peek(0x2B12)); fat_seen = false; fprintf(stderr, "WGTOUR f%d fight: player %u against %d%c", f, m.ram_peek(0x2AF6), last_p2, 10); }
+					const uint32_t b = m.ram_peek(0x3A5B);
+					// (7 times full, below 8000h; the opponent at 1, so that a hit ends the round - a round won on time has no
+					// "PROVE YOURSELF!". Vallah still loses to Grox, cause not found.)
+					if (b > 0 && b < 0x1FF00) m.ram_poke(b + 0x68, 4096 * 7);
+					if (const uint32_t b2 = m.ram_peek(0x3A5C); b2 > 0 && b2 < 0x1FF00 && int32_t(m.ram_peek(b2 + 0x68)) > 1) m.ram_poke(b2 + 0x68, 1);
+					static int fat_done = -1;   // (the fight in which the fatality, move 101E, was seen: +33 of the fighter, high half)
+					if (b > 0 && b < 0x1FF00 && fat_done != fights) if (const uint32_t o = m.ram_peek(b + 0x41); o > 0 && o < 0x1FF00 && (m.ram_peek(o + 0x33) >> 16) == 0x101E)
+					{ fat_done = fights; fprintf(stderr, "WGTOUR f%d fatality by %u on %d%c", f, m.ram_peek(0x2AF6), last_p2, 10); }
+					if (m.ram_peek(0x324B))
+					{
+						if (!fat_seen) { fat_seen = true; fats++; fprintf(stderr, "WGTOUR f%d prove yourself%c", f, 10); }
+						m.wargods_fatality(0);
+					}
+					else if (f % 24 < 4) m.inputs.wg_in1 &= uint16_t((f / 24) % 2 ? ~0x10u : ~0x40u);   // high punch, high kick
+				}
+				else
+				{
+					idle++;
+					if (f % 120 < 5) m.inputs.wg_system &= uint16_t(~0x0004u);   // start now and then: on through the screens between the fights
+					if (idle > 5000)
+					{
+						if (last_p2 == 11) { fprintf(stderr, "WGTOUR f%d fighter %d done%c", f, want, 10); ti++; last_p2 = -1; }
+						else fprintf(stderr, "WGTOUR f%d no fight for a while (last opponent %d): a coin again%c", f, last_p2, 10);
+						phase = 0; pt = 0; idle = 0;
+					}
+				}
+				was_fight = fight;
+			}
+		}
 		if (autoplay)
 		{
 			int af = f - 1355;
@@ -379,6 +506,49 @@ int main(int argc, char **argv)
 				m.ram_poke(0xE664, uint32_t(atoi(tr)));
 				if (getenv("USA")) m.ram_poke(0xE666, 1);   // RACE_MODE = RM_USA: the legs follow each other
 				if (m.read_telemetry(t) && t.speed > 30) rolling = true;
+			}
+		}
+		// RACEAXIS=w@n=v,a@n=v,b@n=v,...: wheel, throttle, brake set n vblanks after the player's car first moves, so that
+		// two runs whose races start at different vblanks get the same drive (Cruis'n USA; the time limit is held as the
+		// autopilot holds it). Each vblank of the race then gives an "RA" line: n, position, speed, heading, travel direction.
+		// RAOFF=k: each input k vblanks later (a frame per vblank sees the car move one vblank later than the original).
+		if (const char *ra = getenv("RACEAXIS"); ra && !m.is_world() && !m.is_offroad())
+		{
+			static int start = -1;
+			Telemetry t;
+			const bool in_race = m.read_telemetry(t);
+			if (start < 0 && in_race && t.speed > 0.5f) start = f;
+			if (start >= 0)
+			{
+				for (const char *q = ra; *q;)
+				{
+					char c; int at, v, n = 0;
+					if (sscanf(q, "%c@%d=%d%n", &c, &at, &v, &n) != 3) break;
+					if (f - start >= at + (getenv("RAOFF") ? atoi(getenv("RAOFF")) : 0)) { if (c == 'w') m.inputs.wheel = uint8_t(v); else if (c == 'a') m.inputs.accel = uint8_t(v); else if (c == 'b') m.inputs.brake = uint8_t(v); }
+					q += n; if (*q == ',') q++;
+				}
+				if (m.ram_peek(0xE634) < 40) m.ram_poke(0xE634, 60);
+				if (in_race)
+				{
+					const uint32_t blk = m.ram_word(0xE8A8);
+					auto cf = [&](int o) { return blk ? c3x_to_double(m.ram_peek(blk + uint32_t(o))) : 0.0; };
+					fprintf(stderr, "RA %d %.3f %.3f %.3f %.4f %.5f %.5f %.5f %.4f %d %u/%u/%u/%u/%u/%u%c", f - start, cf(0), cf(1), cf(2), t.speed, t.y_rot, t.v_rot, t.d_rot, t.skid, t.onroad,
+					        t.hits_light, t.hits_object, t.hits_wall, t.hits_animal, t.hits_hard, t.car_hits, 10);
+					// every 30th: "RO n" and each opponent (RACER_PTR, at E8D3 in 4.5: the drive needs 4.5) as x z speed
+					if ((f - start) % 30 == 0)
+					{
+						fprintf(stderr, "RO %d", f - start);
+						for (uint32_t i = 0; i < 10; i++)
+						{
+							const uint32_t o = m.ram_word(0xE8D3 + i);
+							if (!o) continue;
+							const uint32_t cb = m.ram_word(o + 0x1B);
+							fprintf(stderr, " %u:%.0f,%.0f,%.1f", i, c3x_to_double(m.ram_peek(o + 1)), c3x_to_double(m.ram_peek(o + 3)),
+							        cb ? c3x_to_double(m.ram_peek(cb + 0x26)) : 0.0);
+						}
+						fprintf(stderr, "%c", 10);
+					}
+				}
 			}
 		}
 		// AUTOPILOT=1 / -1 (steering sign): keeps the car near the middle of the road at full throttle, time limit frozen
@@ -538,6 +708,7 @@ int main(int argc, char **argv)
 			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 			static double worst = 0; static int slow = 0;
 			worst = std::max(worst, ms); if (ms > 6.0) slow++;
+			if (const char *sm = getenv("SLOWMS"); sm && ms > atof(sm)) fprintf(stderr, "SLOW f%d %.2f ms%c", f, ms, 10);   // (SLOWMS=<ms>: each frame that took longer)
 			if (f % 600 == 599) { fprintf(stderr, "PACE f%d worst %.2f ms, %d frames > 6 ms%c", f, worst, slow, 10); worst = 0; slow = 0; }
 		}
 		else
@@ -669,7 +840,7 @@ int main(int argc, char **argv)
 			if (sscanf(cd, "%d,%d,%d", &n, &from, &to) == 3) m.dbg_cpu_div = f >= from && f < to ? n : 1;
 		}
 		m.dbg_rects_all = getenv("RECTALL") != nullptr;
-		if (const char *rl = getenv("RECTLOG")) m.dbg_rects = f >= atoi(rl) && f < atoi(rl) + 2;   // RECTLOG=<frame>: the wide textured quads of two frames and the code that sent them
+		if (const char *rl = getenv("RECTLOG")) m.dbg_rects = f >= atoi(rl) && f < atoi(rl) + (getenv("RECTN") ? atoi(getenv("RECTN")) : 2);   // RECTLOG=<frame>: the wide textured quads of two frames (RECTN=<n>: n frames) and the code that sent them
 		if (const char *pw = getenv("PIXWHY"))
 		{   // PIXWHY=<x>,<y>,<frame>: which polygon, texel and palette colour make that pixel (CPU rasterizer), for eight frames
 			int x = 0, y = 0, fr = 0;
@@ -849,8 +1020,8 @@ int main(int argc, char **argv)
 			}
 		}
 		if (const char *tl = getenv("TELEMLOG")) { Telemetry t; if (m.read_telemetry(t) && f % atoi(tl) == 0) fprintf(stderr, "T %d spd=%.2f skid=%.2f thr=%.2f brk=%.2f turn=%.3f trac=%.2f rpm=%.1f yv=%.3f xm=%.3f zm=%.3f xl=%.3f zl=%.3f d2c=%.1f road=%d onroad=%d bump=%d spin=%d air=%d/%d gear=%d yv0=%.2f dy0=%.2f poly=%d\n", f, t.speed, t.skid, t.throttle, t.brake, t.turn, t.traction, t.rpm, t.y_vel, t.x_mom, t.z_mom, t.x_lean, t.z_lean, t.dist_to_center, (int)t.road_friction, t.onroad, t.bump, t.spin, t.air_front, t.air_rear, t.gear, t.susp_yv[0], t.susp_dy[0], t.road_poly[0]); }
-		if (getenv("REPLACE") && f % 600 == 0 && f) { fprintf(stderr, "REPL f%d replaced %llu of %llu textured polygons%c", f, (unsigned long long)m.texrepl.stat_hit, (unsigned long long)(m.texrepl.stat_hit + m.texrepl.stat_miss), 10); m.texrepl.stat_hit = m.texrepl.stat_miss = 0; }
-		if (f % 60 == 0) fprintf(stderr, "frame %d free=%d mode=%X pc=%06X quads=%llu vis=%dx%d\n", f, m.free_objects(), m.ram_word(0xC8F5) | (m.ram_word(0xE49C) << 16), m.cpu_pc(), (unsigned long long)m.quads_last_frame, m.screen_w(), m.screen_h());
+		if (getenv("REPLACE") && f % 600 == 0 && f) { fprintf(stderr, "REPL f%d replaced %llu of %llu textured polygons (found by content %llu, %.1f ms, longest %.2f ms)%c", f, (unsigned long long)m.texrepl.stat_hit, (unsigned long long)(m.texrepl.stat_hit + m.texrepl.stat_miss), (unsigned long long)m.texrepl.stat_found, m.texrepl.stat_search_ns / 1e6, m.texrepl.stat_search_max_ns / 1e6, 10); m.texrepl.stat_hit = m.texrepl.stat_miss = m.texrepl.stat_found = m.texrepl.stat_search_ns = m.texrepl.stat_search_max_ns = 0; }
+		if (f % 60 == 0) fprintf(stderr, "frame %d free=%d mode=%X pc=%06X quads=%llu (frame before %llu) vis=%dx%d\n", f, m.free_objects(), m.ram_word(0xC8F5) | (m.ram_word(0xE49C) << 16), m.cpu_pc(), (unsigned long long)m.quads_last_frame, (unsigned long long)m.quads_frame_before, m.screen_w(), m.screen_h());
 	}
 	if (const uint64_t *h = m.cpu_hits()) { std::vector<std::pair<uint64_t, int>> v; uint64_t tot = 0; for (int i = 0; i < 2048; i++) { v.push_back({h[i], i}); tot += h[i]; } std::sort(v.rbegin(), v.rend()); fprintf(stderr, "OPS total %llu%c", (unsigned long long)tot, 10); for (int i = 0; i < 2048 && v[i].first > 0; i++) fprintf(stderr, "OP %03X %llu (%.1f%%)%c", v[i].second, (unsigned long long)v[i].first, 100.0 * v[i].first / double(tot), 10); }
 	if (m.quad_stats && m.poly_race_frames)
@@ -876,6 +1047,7 @@ int main(int argc, char **argv)
 	if (m.poly_log) fclose(m.poly_log);
 	if (getenv("PROFILE")) prof.stop_and_report(getenv("PROFILE_TOP") ? atoi(getenv("PROFILE_TOP")) : 40);
 	if (getenv("CPUTIME")) fprintf(stderr, "CPUTIME main cpu %.1f ms, dsp %.1f ms over %d frames (%.3f ms/frame)%c", m.perf_cpu_ms, m.perf_dcs_ms, frames, m.perf_cpu_ms / frames, 10);
+	if (getenv("CPUTIME") && m.dcs2()) fprintf(stderr, "DCS translated: %d, blocks made %llu, instructions interpreted %llu%c", int(m.dcs2()->cpu_debug().jit_enabled), (unsigned long long)m.dcs2()->cpu_debug().jit_compiled, (unsigned long long)m.dcs2()->cpu_debug().jit_interpreted, 10);
 	if (getenv("CPUTIME") && m.dcs()) fprintf(stderr, "DCS translated: %d, blocks made %llu, instructions interpreted %llu%c", int(m.dcs()->cpu_debug().jit_enabled), (unsigned long long)m.dcs()->cpu_debug().jit_compiled, (unsigned long long)m.dcs()->cpu_debug().jit_interpreted, 10);
 	if (getenv("CPUTIME")) fprintf(stderr, "blocks entered from the run loop: %llu, one-step %llu%c", (unsigned long long)m.cpu_debug().jit_blocks_run, (unsigned long long)m.cpu_debug().jit_single_run, 10);
 	if (getenv("LINKSTAT")) { const uint64_t *w = m.cpu_debug().jit_linkwhy; fprintf(stderr, "run loop entries: repeat mode %llu, compared block %llu, not published %llu, page written %llu, one-step %llu, other %llu, hook page %llu%c", (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3], (unsigned long long)w[4], (unsigned long long)w[5], (unsigned long long)w[6], 10); }
@@ -990,11 +1162,26 @@ int main(int argc, char **argv)
 		for (uint32_t a = 0; a < 0x20000; ++a) { uint32_t v = m.ram_peek(a); fwrite(&v, 4, 1, file); }
 		fclose(file);
 	}
+	if (const char *path = getenv("HIRAMDUMP"))   // War Gods: its RAM at C00000 (4M words; scripts and data loaded from the disk)
+	{
+		FILE *file = fopen(path, "wb");
+		if (!file) return 2;
+		for (uint32_t a = 0xC00000; a < 0x1000000; ++a) { uint32_t v = m.mem_peek(a); fwrite(&v, 4, 1, file); }
+		fclose(file);
+	}
+	if (const char *path = getenv("IRAMDUMP"))   // the CPU's own RAM, 809800-809FFF (War Gods runs its loops there; tools/romdis reads it with IRAMBASE)
+	{
+		FILE *file = fopen(path, "wb");
+		if (!file) return 2;
+		for (uint32_t a = 0x809800; a < 0x80A000; ++a) { uint32_t v = m.ram_peek(a); fwrite(&v, 4, 1, file); }
+		fclose(file);
+	}
 	if (getenv("CPUTIME"))
 	{
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0).count();
 		fprintf(stderr, "WALL %.1f ms over %d frames (%.3f ms/frame)%c", ms, frames, ms / frames, 10);
 	}
+	if (getenv("REPLMISS")) m.texrepl.report_misses(stderr, 40);
 	if (getenv("EXPORT")) m.texrepl.flush(m.texture_ram(), m.palette_rgb());
 	if (getenv("EXPORT")) fprintf(stderr, "exported %d textures%c", m.texrepl.dumped(), 10);
 	if (const char *tr = getenv("TEXRAW")) { FILE *tf = fopen(tr, "wb"); fwrite(m.texture_ram(), 1, 0x400000, tf); fclose(tf); }
@@ -1011,8 +1198,10 @@ int main(int argc, char **argv)
 	if (!wav.empty() && !pcm.empty())
 	{
 		FILE *wf = fopen(wav.c_str(), "wb");
-		uint32_t sr = uint32_t(rate + 0.5), dl = uint32_t(pcm.size() * 2), br = sr * 2, rl = 36 + dl;
-		uint16_t fmt = 1, ch = 1, ba = 2, bps = 16; uint32_t fl = 16;
+		// (War Gods: stereo, at the rate the sound board ended with - its power-on test tone has a lower one)
+		const uint16_t ch = m.is_wargods() ? 2 : 1;
+		uint32_t sr = uint32_t((m.is_wargods() ? last_rate : rate) + 0.5), dl = uint32_t(pcm.size() * 2), br = sr * 2 * ch, rl = 36 + dl;
+		uint16_t fmt = 1, ba = uint16_t(2 * ch), bps = 16; uint32_t fl = 16;
 		fwrite("RIFF", 1, 4, wf); fwrite(&rl, 4, 1, wf); fwrite("WAVEfmt ", 1, 8, wf); fwrite(&fl, 4, 1, wf);
 		fwrite(&fmt, 2, 1, wf); fwrite(&ch, 2, 1, wf); fwrite(&sr, 4, 1, wf); fwrite(&br, 4, 1, wf);
 		fwrite(&ba, 2, 1, wf); fwrite(&bps, 2, 1, wf); fwrite("data", 1, 4, wf); fwrite(&dl, 4, 1, wf);

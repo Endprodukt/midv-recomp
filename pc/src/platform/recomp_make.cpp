@@ -168,7 +168,14 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		                                        "RECOMP_OUT=" + work + "\\p", "RECOMP_NAME=" + version,
 		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
 		if (play) extra.push_back("AUTOPILOT=1");
-		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + (play ? " --frames 4000 --autoplay" : " --frames 1200"), work, environment(extra), work + "\\recompile.log");
+		// War Gods: the boot ROM loads the game from the disk after its self-tests, and more of it for each scene - the run
+		// watches the attract mode's fights (other gods, other arenas), then puts in a coin and plays a fight. What code it
+		// never saw is translated when the game runs. Nothing is translated ahead (NOAHEAD): its data reads as code.
+		const bool wargods = version.rfind("wargods", 0) == 0;
+		if (wargods) extra.push_back("NOAHEAD=1");
+		const std::string run = wargods ? " --frames 26000 --press coin@20000+6 --press start@20100+6 --press start@20400+6 --press start@20700+6"
+		                                : play ? " --frames 4000 --autoplay" : " --frames 1200";
+		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + run, work, environment(extra), work + "\\recompile.log");
 		if (!h) return fail("the recompiler could not be started");
 		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");
 	}

@@ -15,7 +15,7 @@ struct Picture
 	std::string caption;
 };
 Picture g_pic;
-int g_pic_kind = -1;   // 0 the program's own picture, 1 Cruis'n World's, 2 Off Road Challenge's
+int g_pic_kind = -1;   // 0 the program's own picture, 1 Cruis'n World's, 2 Off Road Challenge's, 3 War Gods'
 
 void paint(HWND wnd, HDC dc)
 {
@@ -28,7 +28,7 @@ void paint(HWND wnd, HDC dc)
 		const double wa = double(cr.right) / cr.bottom, pa = double(g_pic.w) / g_pic.h;
 		int sx = 0, sy = 0, sw = g_pic.w, sh = g_pic.h;
 		if (wa > pa) { sh = int(g_pic.w / wa); sy = (g_pic.h - sh) / 2; }
-		else { sw = int(g_pic.h * wa); sx = (g_pic.w - sw) / 2; }
+		else { sw = int(g_pic.h * wa); sx = g_pic_kind == 3 ? 0 : (g_pic.w - sw) / 2; }   // (War Gods': its god stands at the left edge)
 		BITMAPINFO bi{};
 		bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
 		bi.bmiHeader.biWidth = g_pic.w;
@@ -114,18 +114,18 @@ LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 } // namespace
 
-void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool exotica)
+void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool wargods, bool exotica)
 {
 	hide();
 	HINSTANCE hi = GetModuleHandleA(nullptr);
 	// The picture of the game that is loaded, whichever program loads it (the launcher's program and Cruis'n USA's have
 	// Cruis'n USA's as BACKGROUND: Off Road Challenge started from them loaded with that one, the user, 11 December 2026).
-	const int kind = exotica ? 3 : offroad ? 2 : world ? 1 : 0;
+	const int kind = exotica ? 4 : wargods ? 3 : offroad ? 2 : world ? 1 : 0;
 	if (g_pic.w == 0 || g_pic_kind != kind)
 	{
 		g_pic = Picture{};
 		g_pic_kind = kind;
-		HRSRC res = FindResourceA(nullptr, kind == 3 ? "EXOTICA_BACKGROUND" : kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
+		HRSRC res = FindResourceA(nullptr, kind == 4 ? "EXOTICA_BACKGROUND" : kind == 3 ? "WARGODS_BACKGROUND" : kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
 		if (!res) res = FindResourceA(nullptr, "BACKGROUND", MAKEINTRESOURCEA(10));
 		if (res)
 		{

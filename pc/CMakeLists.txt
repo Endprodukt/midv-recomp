@@ -26,17 +26,25 @@ add_library(cpu_c3x STATIC src/cpu/tms320c3x/tms320c3x.cpp src/cpu/tms320c3x/tms
 target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
+# libchdr (BSD, third_party/libchdr: include, src, deps and unity.c of commit 47d7941, unchanged, as the Konami Viper
+# recompilation carries it): reads MAME's CHD hard disk images (War Gods)
+add_library(chdr STATIC third_party/libchdr_static.c)
+target_include_directories(chdr PUBLIC third_party/libchdr/include)
+target_compile_definitions(chdr PRIVATE Z7_ST)   # (the LZMA decoder single-threaded, as the Viper build has it)
+if(MSVC)
+  target_compile_options(chdr PRIVATE /w)
+endif()
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/wargods.cpp src/machine/ata_disk.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
 target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
 target_include_directories(machine PUBLIC src)
-target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
+target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz chdr)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
 target_link_libraries(cruisn_headless PRIVATE machine)
 # the Zeus 2 board (Cruis'n Exotica): its own machine beside the V-Unit's, and a headless runner for it
-add_library(machine_zeus2 STATIC src/machine/midzeus2.cpp src/machine/zeus2_telemetry.cpp src/video/zeus2.cpp src/video/zeus2_gpu.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
+add_library(machine_zeus2 STATIC src/machine/midzeus2.cpp src/machine/zeus2_telemetry.cpp src/video/zeus2.cpp src/video/zeus2_gpu.cpp)
 target_include_directories(machine_zeus2 PUBLIC src)
-target_link_libraries(machine_zeus2 PUBLIC cpu_c3x cpu_adsp miniz)
+target_link_libraries(machine_zeus2 PUBLIC machine cpu_c3x cpu_adsp miniz)   # (DCS2 and the MAME scheduler: in machine)
 add_executable(exotica_headless src/main_zeus2_headless.cpp src/video/png_io.cpp src/machine/recomp_module.cpp src/input/ffb_modern.cpp)
 target_link_libraries(exotica_headless PRIVATE machine_zeus2)
 
@@ -54,7 +62,7 @@ target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 set(CRUISN_GUI_SOURCES
   src/main_win.cpp src/main_zeus2_win.cpp
   src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp
-  src/video/gl_backend.cpp src/video/vk_backend.cpp
+  src/video/gl_backend.cpp src/video/vk_backend.cpp src/video/bezel.cpp
   src/config/settings.cpp
   src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp
   src/outputs/outputs.cpp
@@ -64,13 +72,13 @@ set(CRUISN_GUI_SOURCES
 # from the ROMs - and puts them beside the programs. A program without its module translates the code when the ROMs are
 # loaded.
 include(tools/recomp/recompile.cmake)
-# ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe
-# and Off Road Challenge.exe are small starters with the game's name and icon: each starts it with --app <game>
+# ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe,
+# Off Road Challenge.exe and War Gods.exe are small starters with the game's name and icon: each starts it with --app <game>
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
 add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
 target_include_directories(cruisn_launcher PRIVATE assets)
 target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 volk imgui)
-foreach(game IN ITEMS usa world offroad exotica)
+foreach(game IN ITEMS usa world offroad wargods exotica)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
   # (no symbols for the starter: a few lines)
@@ -82,12 +90,13 @@ set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launch
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
+set_target_properties(cruisn_wargods PROPERTIES OUTPUT_NAME "War Gods")
 set_target_properties(cruisn_exotica PROPERTIES OUTPUT_NAME "Cruis'n Exotica")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
-# main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the three starters, the recompiled
+# main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, the recompiled
 # modules, the two documents and recomplauncher.json - and nothing else: whatever an earlier build or a test left there is removed
-# (bundle.cmake), except what a player's own use of it writes (cruisn.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
+# (bundle.cmake), except what a player's own use of it writes (midvunit.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
 execute_process(COMMAND git rev-parse --path-format=absolute --git-common-dir WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 OUTPUT_VARIABLE cruisn_git_dir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -96,7 +105,10 @@ if(cruisn_git_dir)
 else()
   get_filename_component(cruisn_main_dir "${CMAKE_SOURCE_DIR}" DIRECTORY)
 endif()
-set(CRUISN_RELEASE_DIR "${cruisn_main_dir}/RELEASE" CACHE PATH "the folder every build puts the package into")
+# (not a cache setting: a worktree build once kept its own RELEASE from an old cache, and the user wants the package
+# in the main folder's RELEASE always, 12 December 2026)
+unset(CRUISN_RELEASE_DIR CACHE)
+set(CRUISN_RELEASE_DIR "${cruisn_main_dir}/RELEASE")
 set(CRUISN_RELEASE_DIRS "${CRUISN_RELEASE_DIR}")
 # CRUISN_BUNDLE_COMPILER: also what a game program needs to make a module itself (the headless machine, the cores'
 # sources, Zig: about 320 MB). Not needed with the modules beside the programs.
@@ -115,7 +127,7 @@ if(NOT C3X_PROFILE)
 endif()
 if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    foreach(game IN ITEMS launcher usa world offroad exotica)
+    foreach(game IN ITEMS launcher usa world offroad wargods exotica)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"
@@ -131,6 +143,8 @@ add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp src/cpu/adsp2100/adsp2
 target_include_directories(cpu_adsp PUBLIC src)
 
 # development tool: disassembles the game ROM to find patch sites
+add_executable(chdinfo tools/chdinfo/chdinfo.cpp)
+target_link_libraries(chdinfo PRIVATE chdr)
 add_executable(romdis tools/romdis/romdis.cpp src/cpu/tms320c3x/tms320c3x_dasm.cpp)
 target_include_directories(romdis PRIVATE tools/romdis/stub)
 target_link_libraries(romdis PRIVATE miniz)

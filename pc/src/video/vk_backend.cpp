@@ -237,7 +237,7 @@ public:
 		vkDeviceWaitIdle(m_dev);
 		destroy_swapchain();
 		destroy_pages();
-		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref, &m_ztex_wave, &m_ztex_pal, &m_ztex_blit}) destroy_img(*i);
+		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref, &m_bezel_img, &m_ztex_wave, &m_ztex_pal, &m_ztex_blit}) destroy_img(*i);
 		for (VkPipeline &zp : m_pipe_zeus) vkDestroyPipeline(m_dev, zp, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_zblit, nullptr);
 		for (Buf *b : {&m_instbuf, &m_stage, &m_ubo}) destroy_buf(*b);
@@ -415,6 +415,23 @@ public:
 	void set_overlay_offsets(int l, int c, int r) override { m_ovl_off[0] = l; m_ovl_off[1] = c; m_ovl_off[2] = r; }
 	void set_pillarbox(bool on) override { m_pillar = on; }
 	bool m_pillar = false;
+	void set_bezel(const Bezel *b) override
+	{
+		if (m_bezel_img.img) { vkDeviceWaitIdle(m_dev); destroy_img(m_bezel_img); }
+		m_bezel = Bezel{};
+		if (!b || b->rgba.empty()) return;
+		std::string err;
+		if (!make_image(m_bezel_img, b->w, b->h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err)) { m_bezel_img = Img{}; return; }
+		m_bezel.w = b->w; m_bezel.h = b->h; m_bezel.sx = b->sx; m_bezel.sy = b->sy; m_bezel.sw = b->sw; m_bezel.sh = b->sh;   // (not its pixels)
+		begin_cb();
+		barrier(m_bezel_img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
+		upload_layer(m_bezel_img, b->w, b->h, size_t(b->w) * 4, 0, b->rgba.data());
+		write_set(m_set_bezel, m_bezel_img.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
+	}
+	Img m_bezel_img;
+	Bezel m_bezel;   // (the screen's place and the size; the pixels are in m_bezel_img)
+	VkDescriptorSet m_set_bezel = VK_NULL_HANDLE;
 
 	void upload_overlay(int page, const uint16_t *layer, int first, int last) override
 	{
@@ -856,6 +873,19 @@ public:
 		Params p{{x0 / dw * 2 - 1, y0 / dh * 2 - 1, (x0 + tw) / dw * 2 - 1, (y0 + th) / dh * 2 - 1},
 		         {pillar ? float(m_opt.wide_margin) / page_w_px() : 0.0f, 0, float(vis_w + (pillar ? 1 : 2) * m_opt.wide_margin) / page_w_px(), float(vis_h) / 512.0f}, {0, float(m_opt.look), m_opt.look_strength, 0}};
 		uint32_t dyn = write_params(p);
+		// the bezel: its screen on the rectangle of the picture's shape (the 4:3 picture of a menu lies inside it), drawn first
+		// with the present pass as it is (look 0). (Its parameters before the render pass: write_params may hand the frame over.)
+		uint32_t dyn_bezel = 0;
+		const bool bezel = m_bezel_img.img && m_opt.keep_aspect;
+		if (bezel)
+		{
+			float bw = dw, bh = dh, r[4];
+			const float a = m_opt.aspect;
+			if (dw / dh > a) { bh = dh; bw = dh * a; } else { bw = dw; bh = dw / a; }
+			if (m_opt.integer_scale) { bh = th; bw = bh * a; }
+			bezel_place(m_bezel, (dw - bw) * 0.5f, (dh - bh) * 0.5f, bw, bh, r);
+			dyn_bezel = write_params(Params{{r[0] / dw * 2 - 1, r[1] / dh * 2 - 1, r[2] / dw * 2 - 1, r[3] / dh * 2 - 1}, {0, 0, 1, 1}, {0, 0, 0, 0}});
+		}
 
 		VkClearValue clear{};
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -869,6 +899,11 @@ public:
 		vkCmdSetViewport(m_cb, 0, 1, &vp);
 		vkCmdSetScissor(m_cb, 0, 1, &sc);
 		vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_present);
+		if (bezel)
+		{
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_bezel, 1, &dyn_bezel);
+			vkCmdDraw(m_cb, 4, 1, 0, 0);
+		}
 		vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_present[page], 1, &dyn);
 		vkCmdDraw(m_cb, 4, 1, 0, 0);
 		vkCmdEndRenderPass(m_cb);
@@ -1285,16 +1320,16 @@ private:
 		VKCHECK(vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_pl), "pipeline layout");
 
 		// (two sets more for Cruis'n Exotica's, made when it first draws: zeus_resources)
-		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 40}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8}};
+		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 45}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 9}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		pi.maxSets = 8; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
+		pi.maxSets = 9; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
 		VKCHECK(vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_dpool), "descriptor pool");
-		VkDescriptorSetLayout layouts[6] = {m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl};
-		VkDescriptorSet sets[6];
+		VkDescriptorSetLayout layouts[7] = {m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl};
+		VkDescriptorSet sets[7];
 		VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-		ai.descriptorPool = m_dpool; ai.descriptorSetCount = 6; ai.pSetLayouts = layouts;
+		ai.descriptorPool = m_dpool; ai.descriptorSetCount = 7; ai.pSetLayouts = layouts;
 		VKCHECK(vkAllocateDescriptorSets(m_dev, &ai, sets), "vkAllocateDescriptorSets");
-		m_set_quad = sets[0]; m_set_ovl = sets[1]; m_set_present[0] = sets[2]; m_set_present[1] = sets[3]; m_set_shadow = sets[4]; m_set_shadow2 = sets[5];
+		m_set_quad = sets[0]; m_set_ovl = sets[1]; m_set_present[0] = sets[2]; m_set_present[1] = sets[3]; m_set_shadow = sets[4]; m_set_shadow2 = sets[5]; m_set_bezel = sets[6];
 
 		write_set(m_set_quad, m_tex_ram.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
 		write_set(m_set_ovl, m_tex_ovl.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
@@ -1331,6 +1366,7 @@ private:
 		if (m_mask.view) write_set(m_set_shadow, m_mask.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_mask2.view) write_set(m_set_shadow2, m_mask2.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_disp.view) write_set(m_set_present[0], m_disp.view, s, m_tex_pal.view, m_samp_nearest);
+		if (m_bezel_img.view) write_set(m_set_bezel, m_bezel_img.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 	}
 
 	VkShaderModule make_module(const uint32_t *code, size_t bytes)

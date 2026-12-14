@@ -13,6 +13,19 @@ int mame_key_to_vk(const std::string &name);          // 0 = NONE / unknown
 std::string vk_to_mame_key(int vk);                   // "" if the key has no MAME name
 std::string key_display_name(const std::string &mame);   // "Left Ctrl"
 
+// A controller stick's push (-1..1, after the deadzone) through the stick steering's sensitivity and linearity (percent,
+// ControlSettings): the wheel's position in direct mode (clamp it to -1..1), the turning speed's share in relative mode.
+float stick_shape(float v, int sensitivity, int linearity);
+// What steers: nothing analog, a wheel (1:1), a bound axis of another device (a stick), an Xbox pad's left stick unbound.
+enum SteerSource { kSteerNone = 0, kSteerWheel, kSteerStick, kSteerPadStick };
+// The steering's answer to a raw axis value (-1..1, the direction already turned): the wheel's position, or in relative
+// mode with a stick the turning speed's share; with the deadzone, range, and for a stick sensitivity and linearity.
+float steer_response(float raw, int source, const ControlSettings &c);
+// A pedal's or trigger's answer to its travel (0..1): deadzone, full point, linearity (percent, ControlSettings).
+float pedal_response(float p, int deadzone, int full, int linearity);
+// relative mode: the wheel's travel per emulated frame at a shaped push of 1 (centre to full lock in about a quarter second)
+constexpr float kStickTurnRate = 1.0f / 14.5f;
+
 // role of an analog control that is being learnt
 enum class AxisRole { Steer, Accel, Brake };
 
@@ -21,19 +34,30 @@ class Controls
 public:
 	Controls(Settings &s, InputHub &hub) : m_s(s), m_hub(hub) {}
 
-	// one emulated frame: polls the devices once and fills the machine's inputs
-	void update(MachineInputs &out, bool window_focused);
+	// one emulated frame: polls the devices once and fills the machine's inputs. menu: the game is paused under the options
+	// menu, whose stick moves the cursor - the relative stick steering keeps the wheel where it is.
+	void update(MachineInputs &out, bool window_focused, bool menu = false);
+	// the game whose inputs update() makes (kGameWarGods or a racing game); -1: the configuration's game. The launcher's
+	// Controls page sets the one it shows, so that its live marks follow that game's actions.
+	int game_override = -1;
 
 	// ---- live monitor for the launcher ---------------------------------------------------------
 	int gear() const { return m_gear; }                       // 0 = neutral
 	float steer_value() const { return m_steer_out; }        // -1..1 as sent to the game
+	bool stick_steering() const { return m_steer_src == kSteerStick || m_steer_src == kSteerPadStick; }   // a stick (not a wheel) steers
+	int steer_source() const { return m_steer_src; }         // SteerSource
+	float steer_raw() const { return m_steer_raw; }          // the steering axis as read, -1..1 (direction turned)
+	bool accel_analog() const { return m_accel_src; }        // a pedal or trigger works the accelerator
+	bool brake_analog() const { return m_brake_src; }
+	float accel_raw() const { return m_accel_raw; }          // its travel as read, 0..1
+	float brake_raw() const { return m_brake_raw; }
 	float accel_value() const { return m_accel_out; }
 	float brake_value() const { return m_brake_out; }
 	bool action_active(const std::string &id) const;
 	// what moves the options menu, from the last update(): the hat / d-pad of every attached device and an Xbox pad's left
 	// stick for the directions, the "menu_accept" and "menu_back" actions (keyboard or button, as bound)
 	struct MenuNav { bool up = false, down = false, left = false, right = false, accept = false, back = false; };
-	MenuNav menu_nav() const;
+	MenuNav menu_nav(bool sticks = true) const;   // sticks: false - the d-pad and hats only (a stick being tried out)
 	const DeviceState *device_state(int i) const { return i >= 0 && i < int(m_states.size()) ? &m_states[size_t(i)] : nullptr; }
 
 	// ---- binding capture (launcher) -------------------------------------------------------------
@@ -82,6 +106,10 @@ private:
 	bool m_prev_gear[4] = {};
 
 	float m_steer_out = 0, m_accel_out = 0, m_brake_out = 0;
+	float m_stick_wheel = 0;    // the wheel the relative stick steering turns
+	float m_steer_raw = 0, m_accel_raw = 0, m_brake_raw = 0;
+	int m_steer_src = kSteerNone;
+	bool m_accel_src = false, m_brake_src = false;
 	std::vector<std::string> m_active;
 
 	// capture

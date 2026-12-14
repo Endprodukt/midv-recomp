@@ -1,11 +1,14 @@
 # merge.py <out dir> <dump dir> [<dump dir> ...]: the exports of several runs into one folder.
 # A file name is the picture's texels and palette, so equal names are equal pictures. A picture that another run saw more of
-# (its rectangle lies inside a larger one's, and its visible pixels are the larger one's there) is left out: the larger one
-# serves its polygons as well.
+# (its rectangle lies inside a larger one's, and its visible pixels are the larger one's there) is left out only with
+# --drop-parts: the larger one serves its polygons only while all of it is in texture memory, and War Gods loads its
+# fighters' pictures piece by piece (leaving them out cost 0.3 % of its polygons, 14 December 2026).
 import sys, os, shutil
 import numpy as np
 from PIL import Image
-out, dirs = sys.argv[1], sys.argv[2:]
+args = [x for x in sys.argv[1:] if x != '--drop-parts']
+drop_parts = len(args) != len(sys.argv) - 1
+out, dirs = args[0], args[1:]
 os.makedirs(out, exist_ok=True)
 ents = {}   # (file, c0, r0) -> line fields
 src = {}    # file -> path
@@ -32,7 +35,7 @@ kept, by_band, dropped = [], {}, 0
 for k, f, w, h in items:
     c0, r0 = k[1], k[2]
     inside = False
-    for j in set(by_band.get(r0 // 512, []) + by_band.get((r0 + h - 1) // 512, [])):
+    for j in [] if not drop_parts else set(by_band.get(r0 // 512, []) + by_band.get((r0 + h - 1) // 512, [])):
         K, F, W, H = kept[j]
         if K[0] == k[0] or not (K[1] <= c0 and c0 + w <= K[1] + W and K[2] <= r0 and r0 + h <= K[2] + H): continue
         a = img(k[0]); b = img(K[0])[r0 - K[2]:r0 - K[2] + h, c0 - K[1]:c0 - K[1] + w]

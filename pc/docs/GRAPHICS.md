@@ -548,7 +548,8 @@ Video page (and of the game's options menu), `--preset original | modern` on a g
 Neither touches window, monitor, sound, controls or the picture-tube look, and every switch can be changed after.
 The button of the preset the configuration has is lit.
 
-Since the package after 14:27 on 29 November "Modern" also sets Display sync and the steady game timing. Before,
+Since 13 December Display sync is in neither preset and both set it off (the user: with it the game does not run at
+its own speed); "Modern" sets the steady game timing. From 29 November to then "Modern" set Display sync on. Before,
 "Original" switched both off and "Modern" left them as they were: after trying one and then the other the
 pictures in between ran without display sync, and about every thirteenth game picture stood for three refreshes
 instead of two - the user's "der Hintergrund in Offroad ist NULL smooth" (their `recomp.log`: "display sync off"

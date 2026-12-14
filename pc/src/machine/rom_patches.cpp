@@ -8,6 +8,15 @@
 uint32_t c3x_float(double v)
 {
 	if (v == 0.0) return 0x80000000u;
+	if (v < 0.0)
+	{
+		// (negative: v = (-2 + f) * 2^e with 0 <= f < 1, sign bit 23 set; |v| in (2^e, 2^(e+1)])
+		int e = int(std::ceil(std::log2(-v))) - 1;
+		long m = std::lround((v / std::ldexp(1.0, e) + 2.0) * double(1 << 23));
+		if (m >= (1 << 23)) { e--; m = std::lround((v / std::ldexp(1.0, e) + 2.0) * double(1 << 23)); }
+		if (m < 0) { e++; m = std::lround((v / std::ldexp(1.0, e) + 2.0) * double(1 << 23)); }
+		return (uint32_t(e & 0xff) << 24) | 0x00800000u | uint32_t(m & 0x7FFFFF);
+	}
 	int e;
 	double m = std::frexp(v, &e);           // v = m * 2^e, 0.5 <= |m| < 1
 	e -= 1;

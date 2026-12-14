@@ -7,6 +7,7 @@ std::string default_nvram_for_version(const std::string &version)
 {
 	std::string name = version.rfind("world-", 0) == 0 ? "cruisn_world_" + version.substr(6) :
 	                   version.rfind("offroad-", 0) == 0 ? "offroad_" + version.substr(8) :
+	                   version.rfind("wargods", 0) == 0 ? version :
 	                   version.rfind("exotica-", 0) == 0 ? "cruisn_exotica_" + version.substr(8) : "cruisn_usa_" + version;
 	std::replace(name.begin(), name.end(), '.', '_');
 	return "nvram/" + name + ".nv";
@@ -198,13 +199,14 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.no_lod, modern);
 	field(v.shadows, modern ? ShadowMode::Modern : ShadowMode::Original);
 	field(v.clean_sky, modern);
+	field(v.move_lists, modern);
 	field(v.clean_cutouts, modern);
 	field(v.car_depth, modern);
-	// The pace. Original: the cabinet's, 57.9 pictures a second with its slowdowns. Modern: one game frame per refresh
-	// and no slowdowns - both, set and not left as they are: after "Original" and then "Modern" the display sync stayed
-	// off with the pictures in between on, and every thirteenth game picture stood for three refreshes instead of two
-	// (the user, 29 November 2026, Off Road Challenge: "der Hintergrund ist NULL smooth").
-	field(v.display_sync, modern);
+	// The pace. Original: the cabinet's, 57.9 pictures a second with its slowdowns. Modern: no slowdowns. Display sync
+	// (one game frame per refresh) is in neither preset and set off by both: it makes the game run at the display's pace,
+	// not its own (the user, 13 December 2026). (From 29 November Modern had set it on, after "der Hintergrund ist NULL
+	// smooth" in Off Road Challenge: without it about every thirteenth game picture stands for three refreshes.)
+	field(v.display_sync, false);
 	field(s.steady_cadence, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -212,6 +214,9 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 		// the opponents as the game sets them, its own textures
 		field(v.replace_textures, false);
 		field(s.rubberband_usa, 100); field(s.rubberband_world, 100); field(s.rubberband_offroad, 100);
+		field(s.wargods_fatality_button, false);
+		field(s.wargods_blood_stays, false);
+		field(s.wargods_more_polygon_memory, false);
 	}
 }
 }
@@ -241,7 +246,7 @@ void Settings::reset_controls_to_defaults()
 
 const char *Settings::rom_zip_name(int game)
 {
-	return game == kGameExotica ? "crusnexo.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
+	return game == kGameExotica ? "crusnexo.zip" : game == kGameWarGods ? "wargods.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
 }
 
 void Settings::resolve_roms()
@@ -252,6 +257,7 @@ void Settings::resolve_roms()
 	rom_usa = folder + sep + rom_zip_name(kGameUsa);
 	rom_world = folder + sep + rom_zip_name(kGameWorld);
 	rom_offroad = folder + sep + rom_zip_name(kGameOffroad);
+	rom_wargods = folder + sep + rom_zip_name(kGameWarGods);
 	rom_exotica = folder + sep + rom_zip_name(kGameExotica);
 }
 
@@ -301,11 +307,16 @@ bool Settings::load(const std::string &path)
 	if (version_usa != "4.5") version_usa = "4.5";
 	if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
 	version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
+	version_wargods = "wargods";        // (War Gods: 11-07-1996, the dual resolution set; the older two are for development)
 	version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
-	if (version.rfind("world-", 0) == 0) version = version_world; else if (version.rfind("offroad-", 0) == 0) version = version_offroad;
-	else if (version.rfind("exotica-", 0) == 0) version = version_exotica; else version = version_usa;
-	rom = version.rfind("world-", 0) == 0 ? rom_world : version.rfind("offroad-", 0) == 0 ? rom_offroad :
-	      version.rfind("exotica-", 0) == 0 ? rom_exotica : rom_usa;
+	switch (game_of_version(version))
+	{
+	case kGameWorld: version = version_world; rom = rom_world; break;
+	case kGameOffroad: version = version_offroad; rom = rom_offroad; break;
+	case kGameWarGods: version = version_wargods; rom = rom_wargods; break;
+	case kGameExotica: version = version_exotica; rom = rom_exotica; break;
+	default: version = version_usa; rom = rom_usa; break;
+	}
 	r.str("game", "nvram", nvram);
 	r.boolean("game", "show_launcher", show_launcher);
 	r.boolean("game", "fast_boot", fast_boot);
@@ -314,6 +325,9 @@ bool Settings::load(const std::string &path)
 	r.integer("game", "rubberband_usa", rubberband_usa, 0, 300);
 	r.integer("game", "rubberband_world", rubberband_world, 0, 300);
 	r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
+	r.boolean("game", "wargods_fatality_button", wargods_fatality_button);
+	r.boolean("game", "wargods_blood_stays", wargods_blood_stays);
+	r.boolean("game", "wargods_more_polygon_memory", wargods_more_polygon_memory);
 	r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 	r.boolean("game", "steady_cadence", steady_cadence);
 	r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
@@ -336,6 +350,7 @@ bool Settings::load(const std::string &path)
 	if (!VideoSettings::kInterpolateAvailable) video.interpolate = false; // switched off for now (settings.h)
 	r.boolean("video", "hide_mouse", video.hide_mouse);
 	r.boolean("video", "clean_sky", video.clean_sky);
+	r.boolean("video", "move_lists", video.move_lists);
 	r.integer("video", "supersampling", video.supersampling, 1, 2);
 	r.boolean("video", "perspective", video.perspective);
 	r.boolean("video", "distance_fade", video.distance_fade);
@@ -354,6 +369,11 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "scene_depth", video.scene_depth);
 	r.boolean("video", "clean_cutouts", video.clean_cutouts);
 	r.choice("video", "hud", video.hud, kHud);
+	r.str("video", "bezel_usa", video.bezel_usa);
+	r.str("video", "bezel_world", video.bezel_world);
+	r.str("video", "bezel_offroad", video.bezel_offroad);
+	r.str("video", "bezel_wargods", video.bezel_wargods);
+	r.str("video", "bezel_exotica", video.bezel_exotica);
 	r.integer("video", "draw_distance", video.draw_distance, 25, 600);
 	r.choice("video", "shadows", video.shadows, kShadow);
 	r.integer("video", "shadow_strength", video.shadow_strength, 0, 100);
@@ -375,7 +395,25 @@ bool Settings::load(const std::string &path)
 	if (auto v = r.get("analog", "brake_axis")) controls.brake = parse_axis(*v);
 	r.integer("analog", "steer_deadzone", controls.steer_deadzone, 0, 50);
 	r.integer("analog", "steer_range", controls.steer_range, 10, 200);
-	r.integer("analog", "pedal_deadzone", controls.pedal_deadzone, 0, 50);
+	{
+		std::string m = controls.stick_mode ? "relative" : "direct";
+		r.str("analog", "stick_mode", m);
+		controls.stick_mode = m == "relative" ? 1 : 0;
+	}
+	r.integer("analog", "stick_sensitivity", controls.stick_sensitivity, 10, 300);
+	r.integer("analog", "stick_linearity", controls.stick_linearity, 0, 100);
+	r.integer("analog", "stick_return", controls.stick_return, 0, 300);
+	{   // (pedal_deadzone: one deadzone for both pedals, before 12 December 2026)
+		int old = -1;
+		r.integer("analog", "pedal_deadzone", old, 0, 50);
+		if (old >= 0) controls.accel_deadzone = controls.brake_deadzone = old;
+	}
+	r.integer("analog", "accel_deadzone", controls.accel_deadzone, 0, 90);
+	r.integer("analog", "accel_full", controls.accel_full, 10, 100);
+	r.integer("analog", "accel_linearity", controls.accel_linearity, 0, 100);
+	r.integer("analog", "brake_deadzone", controls.brake_deadzone, 0, 90);
+	r.integer("analog", "brake_full", controls.brake_full, 10, 100);
+	r.integer("analog", "brake_linearity", controls.brake_linearity, 0, 100);
 	struct { const char *p; AnalogKeys *k; } ak[] = {{"steer", &controls.steer_keys}, {"accel", &controls.accel_keys}, {"brake", &controls.brake_keys}};
 	for (auto &e : ak)
 	{
@@ -452,6 +490,9 @@ bool Settings::load(const std::string &path)
 	int du = dsw_usa, dw = dsw_world, dor = dsw_offroad;
 	r.integer("dip", "switches_offroad", dor, 0, 0xffff);
 	dsw_offroad = uint16_t(dor);
+	int dwg = dsw_wargods;
+	r.integer("dip", "switches_wargods", dwg, 0, 0xffff);
+	dsw_wargods = uint16_t(dwg);
 	adjustments_offroad.clear();
 	for (int i = 1; i < 48; ++i)
 	{
@@ -488,11 +529,14 @@ bool Settings::save(const std::string &path) const
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
 	o << "; MidV Recomp -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip and offroadc.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
+	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip, offroadc.zip and wargods.zip, War Gods' disk in its folder\n; wargods (wargods/wargods_11-07-1996.chd; \"roms\": beside the programs)\nrom_folder = " << rom_folder
 	  << "\nversion = " << version
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
+	  << "\n; War Gods: the controls' \"P1 / P2 fatality\" button does the fighter's fatality at \"PROVE YOURSELF!\", from any distance\nwargods_fatality_button = " << b(wargods_fatality_button)
+	  << "\n; War Gods: the blood's splats stay on the floor for the fight, two more around each (the newest 436; from the game's next start)\nwargods_blood_stays = " << b(wargods_blood_stays)
+	  << "\n; War Gods: more memory for the objects' polygons, so big ones are not left out (Maximus' fatality columns)\nwargods_more_polygon_memory = " << b(wargods_more_polygon_memory)
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
@@ -513,6 +557,7 @@ bool Settings::save(const std::string &path) const
 	  << "\n; the graphics driver may be at most one frame behind the game (false: it queues several, which adds about 35 ms of input lag)\nframe_ahead_limit = " << b(video.frame_ahead_limit)
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
+	  << "\n; War Gods: in a fight, the fighter, his portrait and his moves at the side of the picture - the first player's on the left,\n; the second's on the right when a person plays him (OpenGL)\nmove_lists = " << b(video.move_lists)
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
 	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
@@ -521,7 +566,9 @@ bool Settings::save(const std::string &path) const
 	  << "\n; clean_cutouts: cars' cut-out parts (wing mirrors) without the stray texels of the parts next to them on the texture sheet\nclean_cutouts = " << b(video.clean_cutouts)
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)
-	  << "\nshadow_strength = " << video.shadow_strength << "\nshadow_softness = " << video.shadow_softness << "\n\n";
+	  << "\nshadow_strength = " << video.shadow_strength << "\nshadow_softness = " << video.shadow_softness
+	  << "\n; bezel_usa / bezel_world / bezel_offroad / bezel_wargods / bezel_exotica: a frame around the picture, a PNG in the folder \"bezels\" beside the programs with a\n; transparent screen in the middle (shown where the window is wider than the picture; empty = none)"
+	  << "\nbezel_usa = " << video.bezel_usa << "\nbezel_world = " << video.bezel_world << "\nbezel_offroad = " << video.bezel_offroad << "\nbezel_wargods = " << video.bezel_wargods << "\nbezel_exotica = " << video.bezel_exotica << "\n\n";
 
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms << "\n\n";
 
@@ -543,7 +590,15 @@ bool Settings::save(const std::string &path) const
 	o << "\n[analog]\n; <device> | <axis>[ inverted][ half]   written by the launcher's Bind\n"
 	  << "steer_axis = " << format_axis(controls.steer) << "\naccel_axis = " << format_axis(controls.accel)
 	  << "\nbrake_axis = " << format_axis(controls.brake) << "\nsteer_deadzone = " << controls.steer_deadzone
-	  << "\nsteer_range = " << controls.steer_range << "\npedal_deadzone = " << controls.pedal_deadzone << "\n\n";
+	  << "\nsteer_range = " << controls.steer_range
+	  << "\n; accelerator and brake (pedal or trigger), percent of the travel: nothing up to _deadzone, full from _full,"
+	     "\n; between them straight (_linearity 100) or finer at the start (lower)"
+	  << "\naccel_deadzone = " << controls.accel_deadzone << "\naccel_full = " << controls.accel_full << "\naccel_linearity = " << controls.accel_linearity
+	  << "\nbrake_deadzone = " << controls.brake_deadzone << "\nbrake_full = " << controls.brake_full << "\nbrake_linearity = " << controls.brake_linearity
+	  << "\n; steering with a controller's stick (wheels stay 1:1): direct = the stick's position is the wheel's,"
+	     "\n; relative = the stick turns the wheel, which stays put when let go (or returns at stick_return percent)"
+	  << "\nstick_mode = " << (controls.stick_mode ? "relative" : "direct") << "\nstick_sensitivity = " << controls.stick_sensitivity
+	  << "\nstick_linearity = " << controls.stick_linearity << "\nstick_return = " << controls.stick_return << "\n\n";
 
 	o << "[keyboard_analog]\n; MAME analog-input semantics for keyboard steering and pedals\n";
 	struct { const char *p; const AnalogKeys *k; } ak[] = {{"steer", &controls.steer_keys}, {"accel", &controls.accel_keys}, {"brake", &controls.brake_keys}};
@@ -578,11 +633,13 @@ bool Settings::save(const std::string &path) const
 
 	char dsw_hex[16];
 	std::snprintf(dsw_hex, sizeof(dsw_hex), "0x%04X", dsw);
-	char usa_hex[16], world_hex[16], offroad_hex[16];
+	char usa_hex[16], world_hex[16], offroad_hex[16], wargods_hex[16];
 	std::snprintf(offroad_hex, sizeof(offroad_hex), "0x%04X", dsw_offroad);
+	std::snprintf(wargods_hex, sizeof(wargods_hex), "0x%04X", dsw_wargods);
 	std::snprintf(usa_hex, sizeof(usa_hex), "0x%04X", dsw_usa);
 	std::snprintf(world_hex, sizeof(world_hex), "0x%04X", dsw_world);
-	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\nswitches_offroad = " << offroad_hex << "\n";
+	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\nswitches_offroad = " << offroad_hex
+	  << "\n; War Gods: bit 0 resolution (1 medium), 3 blood (1 on), 4 graphics (1 normal, 0 family), 8 coinage from the switches,\n; 9-13 coinage, 15 test switch (1 off)\nswitches_wargods = " << wargods_hex << "\n";
 	o << "\n[adjustments_usa]\n";
 	for (const auto &[index, value] : adjustments_usa) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_world]\nschema = 2\n";
