@@ -245,6 +245,7 @@ void MidZeus2::reset()
 	// midzeus_state::machine_reset: the first 0x40000 words of the program ROM are the RAM's image
 	std::copy(m_maindata.begin(), m_maindata.begin() + 0x40000, m_ram0.begin());
 	m_ram0[0] <<= 1;
+	find_menu_blink();
 	m_cpu->refresh_hooks();   // (the program is in memory: the translator's search ahead, the module's check)
 	m_cmos_protected = true;
 	std::memset(m_disk_asic_jr, 0, sizeof(m_disk_asic_jr));
@@ -294,6 +295,62 @@ void MidZeus2::reset()
 	// (the sound board was reset when it was made, as MAME's device_reset does; the I/O ASIC does not hold it in reset)
 	// midzeus_state::machine_reset resets the CPU again, after every device
 	m_exec->reset();
+}
+
+// The menu blink (fix_menu_blink). In 2.4 at D24C:
+//   LDI (1160),AR4          the chosen item's object
+//   LDI 7,AR5               8 times:
+//   LDI 14h,R0 / CALL pal / STI R0,*+AR4(12h)     the first palette into the object
+//   LDI 6,AR2 / CALL wait                          6 pictures
+//   LDI 13h,R0 / CALL pal / STI R0,*+AR4(12h)     the second
+//   LDI 6,AR2 / CALL wait
+//   DBU AR5,head
+//   BR end                                         the process ends
+// Found by these words (the addresses in them masked), so in every version. The object holds its texture at 13h and its
+// model at 11h: at the head of the first pass the hook notes both; before each store, if either has changed the object
+// belongs to another screen now and the hook sends the process to its end, as after the eighth pass.
+void MidZeus2::find_menu_blink()
+{
+	m_blink_head = m_blink_second = m_blink_end = ~0u;
+	m_cpu->hook_pc[0] = m_cpu->hook_pc[1] = ~0u;
+	m_cpu->on_hook = nullptr;
+	if (!fix_menu_blink) return;
+	static const uint32_t kWords[14][2] = {
+		{0x082C0000, 0xffff0000}, {0x086D0007, 0xffffffff}, {0x08600000, 0xffff0000}, {0x62000000, 0xff000000},
+		{0x15400412, 0xffffffff}, {0x086A0006, 0xffffffff}, {0x62000000, 0xff000000}, {0x08600000, 0xffff0000},
+		{0x62000000, 0xff000000}, {0x15400412, 0xffffffff}, {0x086A0006, 0xffffffff}, {0x62000000, 0xff000000},
+		{0x6F40FFF5, 0xffffffff}, {0x60000000, 0xff000000}};
+	int found = 0;
+	uint32_t at = 0;
+	for (uint32_t a = 0; a + 14 <= m_ram0.size(); a++)
+	{
+		bool ok = true;
+		for (int i = 0; i < 14 && ok; i++) ok = (m_ram0[a + i] & kWords[i][1]) == kWords[i][0];
+		// (the same routines called for both palettes and both waits)
+		if (ok && m_ram0[a + 3] == m_ram0[a + 8] && m_ram0[a + 6] == m_ram0[a + 11]) { found++; at = a; }
+	}
+	if (found != 1) return;
+	m_blink_head = at + 2;
+	m_blink_second = at + 7;
+	m_blink_end = at + 13;
+	m_cpu->hook_pc[0] = m_blink_head;
+	m_cpu->hook_pc[1] = m_blink_second;
+	m_cpu->on_hook = [this]() { return menu_blink_hook(); };
+}
+
+bool MidZeus2::menu_blink_hook()
+{
+	const uint32_t obj = m_cpu->reg(12);   // AR4 (AR0 is register 8)
+	if (m_cpu->pc() == m_blink_head && m_cpu->reg(13) == 7)   // AR5: the first pass
+	{
+		m_blink_obj = obj;
+		m_blink_tex = peek(obj + 0x13);
+		m_blink_model = peek(obj + 0x11);
+		return false;
+	}
+	if (obj == m_blink_obj && peek(obj + 0x13) == m_blink_tex && peek(obj + 0x11) == m_blink_model) return false;
+	m_cpu->set_pc(m_blink_end);
+	return true;
 }
 
 void MidZeus2::host_time(struct tm &t) const

@@ -58,6 +58,12 @@ public:
 	ZeusInputs inputs;
 	ZeusOutputs outputs;
 	bool fixed_clock = false;   // the clocks read a fixed date (runs repeat)
+	// A correction of the game's program (on unless switched off before reset()): the blink of the item chosen on a menu
+	// screen (MANUAL / AUTO on the transmission screen: 8 times two palettes, 6 pictures each) ends when its object no
+	// longer is that item. The game goes on to the next screen before the blink is over and gives the object's place to
+	// the next screen's objects - on the car selection a block of the floor, which then keeps the blink's green palette
+	// (a palette of 36 colours on a texture of 55: green noise in the floor). See find_menu_blink().
+	bool fix_menu_blink = true;
 
 	// the picture: the visible area of the CRTC as the game programmed it (always MAME's)
 	// The picture to show (the PC version's settings, zeus2_device::set_display): `scale` times the resolution and
@@ -177,6 +183,12 @@ private:
 	msched::timer *m_pic_time_timer = nullptr;       // the serial PIC2's time-write window
 	uint64_t m_frames = 0;
 	bool m_frame_done = false;
+
+	// the menu blink (fix_menu_blink): the loop's head and the place after its first wait, and the object it blinks
+	void find_menu_blink();
+	bool menu_blink_hook();
+	uint32_t m_blink_head = ~0u, m_blink_second = ~0u, m_blink_end = ~0u;
+	uint32_t m_blink_obj = 0, m_blink_tex = 0, m_blink_model = 0;
 
 	// the picture
 	std::vector<uint32_t> m_frame;

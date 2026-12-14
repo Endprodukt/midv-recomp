@@ -406,6 +406,16 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     real dark detail elsewhere - Exotica's night road (41 % of a race picture), Off
     Road's garage; USA and World pictures had none. A targeted version (Exotica's 2D overlays and additive
     blends) was built and taken out too: the user's decision is to leave the near-black as it is, no switch.
+  - Green noise in the car select's floor (14 Dec, fixed): one block of 16 floor tiles (between the Corvette and the
+    Hummer) was drawn with a green palette, in MAME as here. Cause, in the game's program: choosing MANUAL / AUTO starts a
+    blink (2.4: D24C) that writes two palettes into the chosen item's object, 8 times 2 x 6 pictures = 96 pictures; the
+    game leaves the transmission screen after about 70, the object's place (RAM 1B7EB) goes to a floor block, and the
+    blink goes on writing there and leaves its last, green palette (36 colours on a texture of 55: green noise). Fixed by
+    MidZeus2::fix_menu_blink (on; headless `NOBLINKFIX=1` = the program as it is, for MAME comparisons): hooks at the
+    loop's head and after its first wait note the object's texture (+13h) and model (+11h) and end the blink once either
+    has changed. Found by its words in all six versions (2.4 D24C, 2.0 D222, 1.6 D126, 1.3 E427, 1.0 E372 / E318).
+    Pictures with and without it identical up to the car select, then only that block differs. Whether the cabinet shows
+    the green too is not known (same program; a correction either way, as the user asked).
   - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
     (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an
