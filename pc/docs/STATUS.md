@@ -643,6 +643,13 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     frames up to 1200 still 100 %, later ones 95-99 %, the differences only at transparent edges. The dark purple boxes
     around the logos and lamp glows are the game's own colour (palette entry 1 = RGB555 0x0401, (8,0,8), index 0 being
     the transparent one), drawn the same in MAME - not a missing transparency.
+  - Near-black boxes (14 Dec): the Exotica logo palette has no true black at all - its darkest entries are (8,0,8),
+    (8,0,16), (8,8,8), (16,0,8): the art converter keeps every opaque colour off 0x0000, the transparent value - so the
+    boxes around logos and the ground of additive lamp glows come out as a 3 % purple, invisible on the cabinet's tube.
+    A global "true black" (every channel <= 12 shown as black) was tried and taken out the same day: near-black is
+    real dark detail elsewhere - Exotica's night road (41 % of a race picture), War Gods' star field and stone, Off
+    Road's garage; USA and World pictures had none. Open: a targeted version (Exotica's 2D overlays and additive
+    blends only), if the user wants it.
   - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
     (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an
