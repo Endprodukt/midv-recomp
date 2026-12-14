@@ -125,7 +125,7 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 		GpuZeusVert q = g;
 		q.x = p.x + float(col0 + m) + dx;
 		q.y = p.y + float(local);
-		q.z = p.p[0]; q.upz = p.p[1]; q.vpz = p.p[2]; q.ooz = p.p[3];
+		q.z = p.p[0]; q.upz = p.p[1]; q.vpz = p.p[2]; q.ooz = p.p[3]; q.lpz = p.p[4];
 		m_tris.push_back(q);
 	};
 	for (int i = 2; i < n; i++) { corner(v[0]); corner(v[i - 1]); corner(v[i]); }

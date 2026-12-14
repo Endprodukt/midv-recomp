@@ -420,6 +420,18 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     has changed. Found by its words in all six versions (2.4 D24C, 2.0 D222, 1.6 D126, 1.3 E427, 1.0 E372 / E318).
     Pictures with and without it identical up to the car select, then only that block differs. Whether the cabinet shows
     the green too is not known (same program; a correction either way, as the user asked).
+  - Corner light, the car select's floor darkening to the back (14 Dec, user report with a TeknoParrot picture): with
+    gouraud shading on (render reg 0x40 bit 0x20000, the floor's 020204, the night roads' 024004) the 12-word quads carry
+    one 16-bit intensity per corner in words 10-11, 0x200 = lit as the texture is. The floor runs from 0x1fc under the lamps
+    to 4 at the back; Hong Kong's road reaches 0x376 (lamp pools, brighter than the texture). MAME ignores the words (its
+    zeus2.cpp, master and every PR up to 14 Dec: regs 0x0a-0x0d and the light only logged), so the floor was lit to the
+    back. Now zeus2_draw_quad passes the light as a fifth vertex value (light/z, interpolated as u/z), multiplied into the
+    palette colour in the software path (render_poly_8bit, zeus2_write_pixel) and the GPU shader (GpuZeusVert.lpz); not on
+    solid fills, RGB555 and alpha textures (none seen lit). zeus2_device::m_vertex_light (on; headless `NOLIGHT=1` = MAME's
+    picture). Against the TeknoParrot picture the floor regions measure: back 8.6 (unlit 53, TeknoParrot 3.7), lamps
+    71 / 64 (TeknoParrot 48 / 60); the rest is likely that picture's brightness, as no single factor fits both. The day
+    tracks' roads use 0x40 = 000000 and are untouched. The scale 0x200 = 1 is inferred (the floor's largest value 0x1fc),
+    not read from a document.
   - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
     (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an

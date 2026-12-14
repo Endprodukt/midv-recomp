@@ -51,7 +51,8 @@ struct GpuZeusVert
 	uint32_t alpha;          // source factor | destination factor << 16 (0x100 = 1)
 	uint32_t flags;          // 1 solid fill, 2 blend, 4 depth to far (depth clear), 8 depth floored at zmin
 	int32_t zmin;            // the floor (render reg 0x15)
-	uint32_t pad[3];
+	float lpz;               // the corner light / z (1 = lit as the texture is)
+	uint32_t pad[2];
 };
 static_assert(sizeof(GpuZeusVert) == 64, "GpuZeusVert layout");
 struct GpuZeusBatch

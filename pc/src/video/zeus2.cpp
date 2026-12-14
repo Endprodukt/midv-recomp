@@ -1604,6 +1604,7 @@ void zeus2_renderer::zeus2_draw_direct_quad(const uint32_t *data, int logit)
 		zeus2_transform_vertex(v, scale, texdata, logit && i == 0);
 		v.p[1] = float(uv & 0xffff) * uvScale;
 		v.p[2] = float(uv >> 16) * uvScale + float(texdata >> 16) * 256.0f;
+		v.p[4] = 1.0f;
 	}
 	zeus2_render_poly(vert, 4, texdata, logit);
 }
@@ -1745,6 +1746,13 @@ void zeus2_renderer::zeus2_draw_quad(const uint32_t *databuffer, uint32_t texdat
 			unknownFloat[0], unknownFloat[1], unknownFloat[2], unknownFloat[3]);
 	}
 
+	// The light: with gouraud shading on (render reg 0x40 bit 0x20000) the 12-word quad's last two words carry a
+	// 16-bit intensity per corner, 0x200 lit as the texture is (the car select's floor runs from 0x1fc under its
+	// lamps to 4 at the back, a night street's lamps reach 0x376). MAME ignores it; without it the floor stays lit
+	// to the back.
+	const bool lit = m_state->m_vertex_light && m_state->zeus_quad_size == 12 && (m_state->m_renderRegs[0x40] & 0x020000);
+	for (int i = 0; i < 4; i++)
+		vert[i].p[4] = lit ? float((databuffer[10 + i / 2] >> (16 * (i & 1))) & 0xffff) / 512.0f : 1.0f;
 	zeus2_render_poly(vert, 4, texdata, logit);
 }
 
@@ -1766,6 +1774,7 @@ void zeus2_renderer::zeus2_draw_mesh_vertex(const uint32_t *databuffer, uint32_t
 	vert.p[1] = float(databuffer[1] & 0xffff);
 	vert.p[2] = float(databuffer[1] >> 16) + float(texdata >> 16) * 256.0f;
 	vert.p[3] = 0.0f;
+	vert.p[4] = 1.0f;
 
 	int intScale = m_state->m_zeusbase[0x66] - 0x8e;
 	zeus2_transform_vertex(vert, pow(2.0f, intScale), texdata, logit);
@@ -1789,7 +1798,7 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 	// crusnexo road segment), matching the Zeus 1 renderer.
 	float clipVal = reinterpret_cast<float&>(m_state->m_zeusbase[0x78]);
 	vertex_t clipvert[8];
-	numverts = zclip_if_less<4>(numverts, vert, clipvert, clipVal);
+	numverts = zclip_if_less<5>(numverts, vert, clipvert, clipVal);
 	if (numverts < 3)
 		return;
 
@@ -1814,6 +1823,7 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		clipvert[i].p[1] *= ooz;
 		clipvert[i].p[2] *= ooz;
 		clipvert[i].p[3] = ooz;
+		clipvert[i].p[4] *= ooz;   // the light, as u and v
 
 		clipvert[i].x += xOrigin;
 		clipvert[i].y += yOrigin;
@@ -1900,12 +1910,12 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 	}
 
 	extra.hd = false;
-	render_triangle_fan<4>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
+	render_triangle_fan<5>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
 	if (m_state->m_gpu)
 	{
 		zeus2_gpu_vertex gv[8];
 		for (int i = 0; i < numverts; i++)
-			gv[i] = {clipvert[i].x, clipvert[i].y, {clipvert[i].p[0], clipvert[i].p[1], clipvert[i].p[2], clipvert[i].p[3]}};
+			gv[i] = {clipvert[i].x, clipvert[i].y, {clipvert[i].p[0], clipvert[i].p[1], clipvert[i].p[2], clipvert[i].p[3], clipvert[i].p[4]}};
 		m_state->m_gpu->poly(*m_state, extra, gv, numverts);
 	}
 	if (!m_state->hd_on())
@@ -1942,7 +1952,7 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 	const rectangle &c = m_state->zeus_cliprect;
 	rectangle clip((rx + c.min_x) * s, std::min((rx + c.max_x + 1 + 2 * m) * s, m_state->m_hd_w) - 1, (ry + c.min_y) * s, (ry + c.max_y + 1) * s - 1);
 	extra.hd = true;
-	render_triangle_fan<4>(clip, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, hv);
+	render_triangle_fan<5>(clip, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, hv);
 }
 
 
@@ -1953,8 +1963,15 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 
 // Blend srcColor into a frame buffer pixel and update depth; shared by the solid-fill and textured paths.
 static inline void zeus2_write_pixel(uint32_t &colorpix, int32_t &depthpix, rgb_t srcColor,
-	bool blend_enable, int32_t srcAlpha, int32_t dstAlpha, bool depth_write_enable, int32_t depthVal)
+	bool blend_enable, int32_t srcAlpha, int32_t dstAlpha, bool depth_write_enable, int32_t depthVal, int32_t light = 256)
 {
+	if (light != 256)
+	{
+		// the corner light (zeus2_draw_quad), 256 = 1
+		const uint32_t c = srcColor;
+		auto ch = [&](int sh) { return uint32_t(std::min(255, int(((c >> sh) & 0xff) * uint32_t(light)) >> 8)) << sh; };
+		srcColor = rgb_t(ch(16) | ch(8) | ch(0));
+	}
 	if (blend_enable) {
 		// If src alpha is 0 don't write
 		if (srcAlpha == 0x00)
@@ -1983,6 +2000,8 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 	float dupzdx = extent.param[1].dpdx;
 	float dvpzdx = extent.param[2].dpdx;
 	float doozdx = extent.param[3].dpdx;
+	float curlpz = extent.param[4].start;   // the light / z
+	float dlpzdx = extent.param[4].dpdx;
 	const uint32_t *texbase = object.texbase;
 	//const void *palbase = object.palbase;
 	uint16_t transcolor = object.transcolor;
@@ -2037,6 +2056,7 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 			float oozInv = 1.0f / curooz;
 			int32_t curu = int32_t(curupz * oozInv);
 			int32_t curv = int32_t(curvpz * oozInv);
+			const int32_t light = int32_t(std::clamp(curlpz * oozInv, 0.0f, 4.0f) * 256.0f + 0.5f);
 			int u0 = (curu >> 8);
 			int v0 = (curv >> 8);
 			if (u0 < 0) u0 = 0;
@@ -2128,7 +2148,7 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 					uint32_t color3 = m_state->m_pal_table[texel3];
 					rgb_t srcColor = rgbaint_t::bilinear_filter(color0, color1, color2, color3, curu, curv);
 					zeus2_write_pixel(colorptr[x], depthptr[x], srcColor, object.blend_enable,
-						srcAlpha, dstAlpha, depth_write_enable, curDepthVal);
+						srcAlpha, dstAlpha, depth_write_enable, curDepthVal, light);
 				}
 				else if ((texel0 != transcolor) || (texel1 != transcolor) || (texel2 != transcolor) || (texel3 != transcolor))
 				{
@@ -2152,7 +2172,7 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 					{
 						const rgb_t srcColor(((r / cover) << 16) | ((g / cover) << 8) | (b / cover));
 						zeus2_write_pixel(colorptr[x], depthptr[x], srcColor, object.blend_enable,
-							srcAlpha, dstAlpha, depth_write_enable, curDepthVal);
+							srcAlpha, dstAlpha, depth_write_enable, curDepthVal, light);
 					}
 				}
 			// Rendering for textures with transparent color
@@ -2173,6 +2193,7 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 		curupz += dupzdx;
 		curvpz += dvpzdx;
 		curooz += doozdx;
+		curlpz += dlpzdx;
 	}
 }
 

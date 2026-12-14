@@ -621,15 +621,17 @@ static const char *const kZeusVert = R"GLSL(
 layout(location = 0) in vec4 a_p;     // x y z u/z
 layout(location = 1) in vec2 a_t;     // v/z 1/z
 layout(location = 2) in uvec4 a_m0;   // texbase tex pal solid
-layout(location = 3) in uvec4 a_m1;   // alpha flags zmin -
+layout(location = 3) in uvec4 a_m1;   // alpha flags zmin light/z
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.x: the page's width in arcade pixels
 layout(location = 0) noperspective out float v_z;
 layout(location = 1) noperspective out vec3 v_t;
 layout(location = 2) flat out uvec4 f_m0;
 layout(location = 3) flat out uvec4 f_m1;
+layout(location = 4) noperspective out float v_l;
 void main()
 {
 	v_z = a_p.z;
+	v_l = uintBitsToFloat(a_m1.w);
 	v_t = vec3(a_p.w, a_t.x, a_t.y);
 	f_m0 = a_m0;
 	f_m1 = a_m1;
@@ -643,6 +645,7 @@ layout(location = 0) noperspective in float v_z;
 layout(location = 1) noperspective in vec3 v_t;
 layout(location = 2) flat in uvec4 f_m0;
 layout(location = 3) flat in uvec4 f_m1;
+layout(location = 4) noperspective in float v_l;   // the corner light / z (zeus2.cpp zeus2_draw_quad)
 layout(BIND(0)) uniform usampler2D u_wave;   // waveram 0: 4M words as 2048 x 2048
 layout(BIND(1)) uniform sampler2D u_zpal;    // the palettes, a row each
 layout(location = 0, index = 0) out vec4 o_color;
@@ -718,6 +721,7 @@ void main()
 		if (t0 == trans && cover < 0.4) discard;
 		w *= o / cover;
 		col = pal(t0) * w.x + pal(t1) * w.y + pal(t2) * w.z + pal(t3) * w.w;
+		col = min(col * clamp(v_l / v_t.z, 0.0, 4.0), vec3(1.0));
 	}
 	if (blend)
 	{
