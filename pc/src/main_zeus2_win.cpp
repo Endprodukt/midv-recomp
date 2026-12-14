@@ -90,7 +90,7 @@ void z_window_mode(HWND hwnd, const VideoSettings &v, WindowMode mode)
 }
 
 // the machine's picture through GDI in the middle of the window at `aspect` (0: the whole window)
-void z_present(HWND hwnd, const MidZeus2 &m, bool smooth, int win_w, int win_h, float aspect)
+void z_present(HWND hwnd, const MidZeus2 &m, bool smooth, int win_w, int win_h, float aspect, bool selection)
 {
 	if (win_w <= 0 || win_h <= 0) return;
 	const int w = m.display_w(), h = m.display_h();   // (with widescreen the display buffer, its margins included)
@@ -111,19 +111,28 @@ void z_present(HWND hwnd, const MidZeus2 &m, bool smooth, int win_w, int win_h, 
 	bi.bmiHeader.biBitCount = 32;
 	bi.bmiHeader.biCompression = BI_RGB;
 	SetStretchBltMode(dc, smooth ? HALFTONE : COLORONCOLOR);
-	StretchDIBits(dc, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h, m.display_rgb(), &bi, DIB_RGB_COLORS, SRCCOPY);
+	const int crop = selection ? std::max(0, (w - m.screen_w()) / 2) : 0;
+	StretchDIBits(dc, x0, y0, x1 - x0, y1 - y0, crop, 0, w - 2 * crop, h, m.display_rgb(), &bi, DIB_RGB_COLORS, SRCCOPY);
 	ReleaseDC(hwnd, dc);
 }
 
 // the picture as shown: the backend's (at the internal resolution) or the machine's
-bool z_save_png(const MidZeus2 &m, IVideoBackend *video, const std::string &path)
+bool z_save_png(const MidZeus2 &m, IVideoBackend *video, const std::string &path, bool selection = false)
 {
 	if (video)
 	{
 		std::vector<uint32_t> px;
 		int w = 0, h = 0;
 		if (!video->read_display(px, w, h) || w <= 0 || h <= 0) return false;
-		h = std::min(h, m.screen_h() * (h / 512));   // (the page is 512 arcade rows high: the rows below the picture left out)
+		const int scale = h / 512;
+		h = std::min(h, m.screen_h() * scale);
+		if (selection && scale > 0 && w > m.screen_w() * scale)
+		{
+			const int width = m.screen_w() * scale;
+			for (int y = 0; y < h; ++y)
+				std::memmove(px.data() + size_t(y) * width, px.data() + size_t(y) * w + (w - width) / 2, width * sizeof(uint32_t));
+			w = width;
+		}
 		std::vector<uint8_t> rgba(size_t(w) * h * 4);
 		for (size_t i = 0; i < size_t(w) * h; i++)
 		{
@@ -506,6 +515,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 
 	// what the menu changed, at once (the margin and the aspect stay as the game was started with, as in main_win.cpp)
 	const VideoOptions vopt_start = vopt;
+	bool selection = false;
 	auto apply_live = [&]() {
 		if (!video) return;
 		VideoOptions o = make_video_options(S.video);
@@ -661,6 +671,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 					make_dirs(nv_dir);
 					m.save_nvram(nv_dir);
 					m.load_nvram(nv_dir);
+					selection = false;
 					m.reset();
 					say("Starting Cruis'n Exotica...");
 					power_up();
@@ -672,7 +683,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			pause_held = ph || controls.action_active("pause");
 		}
 		z_map_inputs(mi, controls, sc, m.inputs);
+		// START is active low. Keep the attract drive wide and follow the
+		// game's race flag through track, car and transmission selection.
+		if (!(m.inputs.system & 4) && m.peek(0x78) != 1) selection = true;
 		m.run_frame();
+		if (m.peek(0x78) == 1) selection = false;
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)
@@ -693,12 +708,21 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (video)
 		{
 			zgpu.latch(m.zeus_device(), m.frame_rgb(), MidZeus2::FRAME_STRIDE, m.screen_w(), m.screen_h());
+			video->set_pillarbox(selection);
+			const float aspect = selection ? 4.0f / 3.0f : vopt_start.aspect;
+			const bool keep = selection || vopt_start.keep_aspect;
+			if (vopt.aspect != aspect || vopt.keep_aspect != keep)
+			{
+				vopt.aspect = aspect;
+				vopt.keep_aspect = keep;
+				video->set_options(vopt);
+			}
 			video->present(m.screen_w(), m.screen_h());
 		}
 		else
 		{
 			RECT cr; GetClientRect(hwnd, &cr);
-			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, shown_aspect());
+			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, selection ? 4.0f / 3.0f : shown_aspect(), selection);
 		}
 		if (z_shot)
 		{
@@ -707,11 +731,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			SYSTEMTIME t; GetLocalTime(&t);
 			char name[96];
 			std::snprintf(name, sizeof name, "screenshots/exotica_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-			z_save_png(m, video.get(), exe_relative(name));
+			z_save_png(m, video.get(), exe_relative(name), selection);
 		}
 		if (!shot.empty() && frame == shot_frames)
 		{
-			z_save_png(m, video.get(), shot);
+			z_save_png(m, video.get(), shot, selection);
 			if (video) z_save_png(m, nullptr, shot + ".cpu.png");   // (a test's picture: the board's own beside it, to compare)
 			break;
 		}

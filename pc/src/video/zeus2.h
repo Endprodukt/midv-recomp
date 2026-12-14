@@ -63,6 +63,7 @@ struct zeus2_poly_extra_data
 	int32_t         zbuf_min;
 	bool            depth_min_enable;
 	bool            depth_test_enable;
+
 	bool            depth_write_enable;
 	bool            depth_clear_enable;
 	bool            hd;     // drawn on the display buffer (zeus2_device::set_display): scanlines are its rows
@@ -70,6 +71,11 @@ struct zeus2_poly_extra_data
 
 	uint8_t (*get_texel)(zeus2_device &state, const uint32_t *, int, int, int);
 	uint8_t (*get_alpha)(zeus2_device &state, const uint32_t *, int, int, int);
+
+	// Exotica's direct shadows disable depth testing but stay on the road
+	// when the widescreen HUD moves to the edges.
+	// The scrolling sky tiles also bypass the depth test, clearing depth as they go.
+	bool hud_candidate(bool flat) const { return !depth_clear_enable && ucode_src != 0x1ba && (!depth_test_enable || flat); }
 };
 
 /*************************************
@@ -96,6 +102,7 @@ public:
 	void render_poly_8bit(int32_t scanline, const extent_t& extent, const zeus2_poly_extra_data& object, int threadid);
 
 	void zeus2_draw_quad(const uint32_t *databuffer, uint32_t texdata, int logit);
+	void zeus2_draw_direct_quad(const uint32_t *data, int logit);
 	void zeus2_draw_mesh_vertex(const uint32_t *databuffer, uint32_t texdata, uint8_t cmd, int logit);
 
 private:

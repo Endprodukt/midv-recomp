@@ -1392,12 +1392,12 @@ bool zeus2_device::zeus2_fifo_process(const uint32_t *data, int numwords)
 				if (((m_zeusbase[0x51] & 0xff) == 2) && log_fifo)
 					log_fifo_command(data, numwords, "\n");
 			}
-			else if (numwords < 12) {
+		else {
+			if (numwords < 12)
 				return false;
-				//print_fifo_command(data, numwords, "\n");
-				if (log_fifo)
-					log_fifo_command(data, numwords, "\n");
-			}
+			if (m_system == CRUSNEXO && m_curUCodeSrc == 0x1ba)
+				poly->zeus2_draw_direct_quad(data, log_fifo);
+		}
 			break;
 
 			// thegrid
@@ -1583,6 +1583,31 @@ void zeus2_renderer::zeus2_transform_vertex(vertex_t &vert, float fScale, uint32
 /*************************************
  *  Draw a quad
  *************************************/
+// Exotica sends the car shadows straight through the FIFO (0x38, microcode 1ba).
+// Two pairs of packed XYZ coordinates, with one UV word per corner and the
+// texture mode / first row in word 8. The game supplies the 50/50 blend.
+void zeus2_renderer::zeus2_draw_direct_quad(const uint32_t *data, int logit)
+{
+	vertex_t vert[4]{};
+	const uint32_t texdata = data[8];
+	const float scale = std::ldexp(1.0f, int(m_state->m_zeusbase[0x66]) - 0x8e);
+	const float uvScale = std::ldexp(256.0f, int(m_state->m_zeusbase[0x68]) - 0x9d);
+	constexpr int uvWord[] = {2, 4, 6, 7};
+	for (int i = 0; i < 4; ++i)
+	{
+		const int shift = (i & 1) * 16;
+		const uint32_t uv = data[uvWord[i]];
+		auto &v = vert[i];
+		v.x = int16_t(data[i < 2 ? 1 : 9] >> shift);
+		v.y = int16_t(data[i < 2 ? 3 : 10] >> shift);
+		v.p[0] = int16_t(data[i < 2 ? 5 : 11] >> shift);
+		zeus2_transform_vertex(v, scale, texdata, logit && i == 0);
+		v.p[1] = float(uv & 0xffff) * uvScale;
+		v.p[2] = float(uv >> 16) * uvScale + float(texdata >> 16) * 256.0f;
+	}
+	zeus2_render_poly(vert, 4, texdata, logit);
+}
+
 void zeus2_renderer::zeus2_draw_quad(const uint32_t *databuffer, uint32_t texdata, int logit)
 {
 	vertex_t vert[4];
@@ -1898,7 +1923,7 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		// test or at depth 0, move with the margin when they lie in the outer thirds of the render window.
 		bool flat = true;
 		for (int i = 0; i < numverts && flat; i++) flat = clipvert[i].p[0] == 0.0f;
-		if ((m_state->m_renderRegs[0x14] & 0x000020) || flat)
+		if (extra.hud_candidate(flat))
 		{
 			float lo = 1e9f, hi = -1e9f;
 			for (int i = 0; i < numverts; i++) { lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); }

@@ -442,6 +442,18 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   - Headless test scripts: the masks of `--inputs` are hex (`SYSTEM 10` is the test switch, `IN1 100` gear 1).
   - Bezel (14 Dec, after the merge): `[video] bezel_exotica`, a fifth row on the launcher's bezel list; drawn by the
     OpenGL / Vulkan backend as for the other games (the software picture of Exotica has none).
+  - Car shadows (14 Dec): the FIFO consumed the 12 words of direct command 0x38 without drawing them.
+    Microcode 0x1ba sends one textured quad per car, using the current matrix and blend registers. The software
+    and GPU paths now draw these through the usual polygon renderer and exclude them from HUD spread.
+    Regression check: Exotica 2.4, calibrated NVRAM, fixed clock, no inputs. Check the cars at frame 3150,
+    the truck at 3300 and the close-up at 3450. The first 20 samples at 150-frame intervals were unchanged.
+    Also checked in a playable race (China, frame 2230, OpenGL 21:9 with HUD at the edges). The shadow code
+    lives in MidV Recomp Launcher.exe. Rebuilding the ROM module alone cannot update the renderer.
+  - Exotica selection screens: START outside a race selects the middle 4:3 view until RAM 0x78 signals the race.
+    With scripted inputs in China, track / transmission / car were 4:3 at frames 1700 / 1840 / 1970,
+    the race flag rose at 2116 and the countdown was wide. The two GPU pages start at rows 0 and 400
+    even when row 0 is seen first. Sky polygons clearing depth are excluded from HUD spread.
+    No intermittent flicker reproduced in the eleven sampled countdown frames. Check longer moving sequences.
   - Not done: draw distance (see above; it already draws far) and with it the fade-in at the draw distance (the V-Unit games fade the extra band
     they draw beyond the setting; without that band a fade would shorten what is seen). With widescreen the game still
     leaves out what lies outside its own 4:3 view at the far edges (a hill cut off at the side, seen at 21:9), nicer shadows (Exotica draws its own; no replacement made), per-game settings in the

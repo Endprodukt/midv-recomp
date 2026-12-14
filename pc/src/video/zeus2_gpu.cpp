@@ -23,7 +23,13 @@ void Zeus2Gpu::attach(IVideoBackend *be)
 // gets a page of the backend, by the row it starts at
 int Zeus2Gpu::page_for(uint32_t row, uint32_t &local)
 {
-	// (the pictures lie closer than a page is high: the nearest start at or above the row)
+	// A 512-row GPU allocation is taller than a 400-row Exotica picture.
+	// Never treat the second picture as the bottom 112 rows of the first.
+	if (row < 800)
+	{
+		local = row % 400;
+		return int(row / 400);
+	}
 	int best = -1;
 	for (int p = 0; p < 2; p++)
 		if (m_base[p] != ~0u && row >= m_base[p] && row < m_base[p] + 512 && (best < 0 || m_base[p] > m_base[best])) best = p;
@@ -96,7 +102,7 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	{
 		bool flat = true;
 		for (int i = 0; i < n && flat; i++) flat = v[i].p[0] == 0.0f;
-		if (!e.depth_test_enable || flat)
+		if (e.hud_candidate(flat))
 		{
 			float lo = 1e9f, hi = -1e9f;
 			for (int i = 0; i < n; i++) { lo = std::min(lo, v[i].x); hi = std::max(hi, v[i].x); }
