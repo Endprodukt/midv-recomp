@@ -13,7 +13,7 @@ public:
 	bool start();                                   // opens the default render device
 	void stop();
 	void push(const int16_t *samples, int count, double rate);   // called from the emulation thread (mono)
-	void push_stereo(const int16_t *samples, int frames, double rate);   // interleaved left, right (War Gods)
+	void push_stereo(const int16_t *samples, int frames, double rate);   // interleaved left, right (Cruis'n Exotica)
 	void clear();
 	void set_volume(float v);                       // 0..2 (1 = unity)
 	void set_latency_ms(int ms);                    // target amount of queued audio

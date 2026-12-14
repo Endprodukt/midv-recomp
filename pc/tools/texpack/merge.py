@@ -1,8 +1,8 @@
 # merge.py <out dir> <dump dir> [<dump dir> ...]: the exports of several runs into one folder.
 # A file name is the picture's texels and palette, so equal names are equal pictures. A picture that another run saw more of
 # (its rectangle lies inside a larger one's, and its visible pixels are the larger one's there) is left out only with
-# --drop-parts: the larger one serves its polygons only while all of it is in texture memory, and War Gods loads its
-# fighters' pictures piece by piece (leaving them out cost 0.3 % of its polygons, 14 December 2026).
+# --drop-parts: the larger one serves its polygons only while all of it is in texture memory, and a game may load
+# its pictures piece by piece (leaving them out cost 0.3 % of the polygons there, 14 December 2026).
 import sys, os, shutil
 import numpy as np
 from PIL import Image

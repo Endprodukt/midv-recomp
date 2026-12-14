@@ -37,8 +37,8 @@ public:
 	// one emulated frame: polls the devices once and fills the machine's inputs. menu: the game is paused under the options
 	// menu, whose stick moves the cursor - the relative stick steering keeps the wheel where it is.
 	void update(MachineInputs &out, bool window_focused, bool menu = false);
-	// the game whose inputs update() makes (kGameWarGods or a racing game); -1: the configuration's game. The launcher's
-	// Controls page sets the one it shows, so that its live marks follow that game's actions.
+	// the game whose inputs update() makes; -1: the configuration's game. The launcher's Controls page sets the one it
+	// shows, so that its live marks follow that game's actions.
 	int game_override = -1;
 
 	// ---- live monitor for the launcher ---------------------------------------------------------

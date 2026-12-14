@@ -23,20 +23,6 @@
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     },
     {
-      "id": "wargods",
-      "label": "Your War Gods ROM set (wargods.zip, MAME)",
-      "help": "The MAME set (11-07-1996). War Gods also needs its hard disk image, wargods_11-07-1996.chd: in the folder wargods beside the zip, as MAME keeps it, or chosen below. Both stay where they are.",
-      "formats": [{ "type": "file", "extensions": ["zip"] }]
-    },
-    {
-      "id": "wargodsdisk",
-      "label": "War Gods' hard disk image (wargods_11-07-1996.chd, MAME)",
-      "help": "Only needed when it is not in the folder wargods beside wargods.zip. The setup checks it against MAME's disk.",
-      "role": "other",
-      "optional": true,
-      "formats": [{ "type": "file", "extensions": ["chd"] }]
-    },
-    {
       "id": "exotica",
       "label": "Your Cruis'n Exotica ROM set (crusnexo.zip, MAME)",
       "help": "The MAME set with the 2.4 revision. It stays where it is: the game reads it from there.",
@@ -48,7 +34,7 @@
   },
   "prepare": {
     "program": ["MidV Recomp Launcher.exe"],
-    "args": ["--prepare", "--check-usa={input:usa}", "--check-world={input:world}", "--check-offroad={input:offroad}", "--check-wargods={input:wargods}", "--disk={input:wargodsdisk}"],
+    "args": ["--prepare", "--check-usa={input:usa}", "--check-world={input:world}", "--check-offroad={input:offroad}"],
     "label": "Checking your ROM sets against MAME's"
   },
   "games": [
@@ -72,13 +58,6 @@
       "args": ["--play", "offroad", "--rom", "{input:offroad}"],
       "inputs": ["offroad"],
       "saves": ["{install}/nvram/offroad_*.nv"]
-    },
-    {
-      "id": "wargods",
-      "name": "War Gods",
-      "args": ["--play", "wargods", "--rom", "{input:wargods}", "--disk={input:wargodsdisk}"],
-      "inputs": ["wargods", "wargodsdisk"],
-      "saves": ["{install}/nvram/wargods*.nv"]
     },
     {
       "id": "exotica",

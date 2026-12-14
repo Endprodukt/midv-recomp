@@ -29,7 +29,7 @@ texconv = opt('--texconv', r'D:\Chainner\resources\src\texconv\texconv.exe')
 force = int(opt('--scale', '0'))
 source = opt('--from', 'upscaled')
 keep = '--keep' in args
-each = '--each' in args   # every picture alone, repeats shared, packed in two dimensions (War Gods; see below)
+each = '--each' in args   # every picture alone, repeats shared, packed in two dimensions (see below)
 if each: args.remove('--each')
 if keep: args.remove('--keep')
 game = args[0]
@@ -81,14 +81,14 @@ def overlaps(a, b): return a[1] <= b[1] + b[3] - 1 and b[1] <= a[1] + a[3] - 1 a
 place = {}    # picture index -> (layer, dy)
 shared = set()   # pictures whose place in the atlas is another picture's (--each): not composed again
 if each:
-    # --each (War Gods): the game loads the same pictures into many rows of its texture memory (3,700 pictures at 18,468
+    # --each: for a game that loads the same pictures into many rows of its texture memory (seen: 3,700 pictures at 18,468
     # places), so runs laid out like the strip need five times the layers the pack can hold. Every picture stands alone
     # instead, a picture with the same texels at the same column is in the atlas once (each place its own dy), and the
     # pictures are packed in two dimensions at their columns: pictures side by side in the strip may share rows. A polygon
     # that reads across two pictures keeps the original texture.
     # A picture that lies inside a larger one at the same place in the strip, with the same pixels there (colour and
     # see-through), is drawn from the larger one's place in the atlas: its own entry stays (its own texel hash: the game
-    # finds it while only it is loaded - War Gods loads its fighters piece by piece, 14 December 2026), its texels are not
+    # finds it while only it is loaded - a game may load a picture piece by piece, 14 December 2026), its texels are not
     # in the atlas twice. merge.py left such pictures out before, and the game missed them.
     part_of = {}
     cache = {}
@@ -268,7 +268,7 @@ try:
             o.write(struct.pack('<I', len(refs[li]))); o.write(refs[li])
         if each:
             # --each: "FPR2", u32 places, then per place its fingerprint: i16 row (-1: none), u16 0, u32 0, u64 signature. The
-            # game finds a picture by it where the pack does not list it (TexRepl::find_by_content): War Gods loads a fighter's
+            # game finds a picture by it where the pack does not list it (TexRepl::find_by_content): a game may load a picture's
             # parts into whatever rows its loader has free. The row is the picture's row with the most changes from texel to
             # texel; the signature is the polynomial sum(v_i * B^(w-1-i)) mod 2^64, B = 0x100000001b3, over one value per texel
             # of it, v = 1 + (bit 0: the same as the texel to its left - both see-through, or neither and the same colour;

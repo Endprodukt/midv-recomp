@@ -41,7 +41,6 @@ struct VideoSettings
 	int look = 0;                             // the finished picture: 0 as rendered, 2 picture tube (scanlines, mask). (1 was "modern", a glow: taken out)
 	int look_strength = 50;                   // percent
 	bool smooth_output = true;                // linear scaling of the final image
-	bool move_lists = true;                   // War Gods: in a fight, each player's fighter, portrait and moves at the side of the picture (OpenGL)
 	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)
 	bool hide_mouse = true;                   // no mouse pointer over the game (it is shown while the options menu is open)
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
@@ -70,7 +69,7 @@ struct VideoSettings
 	int shadow_softness = 30;                 // penumbra radius in tenths of an arcade pixel
 	// A frame around the picture where the window is wider than it (video/bezel.h): a PNG of the folder "bezels" beside the
 	// programs, one per game, by file name; empty = none. Not part of the presets: a picture the player chose.
-	std::string bezel_usa, bezel_world, bezel_offroad, bezel_wargods, bezel_exotica;
+	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica;
 };
 
 struct AudioSettings
@@ -166,25 +165,22 @@ struct Settings
 	// paths / game
 	std::string rom;           // path of crusnusa.zip; empty until the user has pointed to it (asked for at the first start)
 	std::string version = "4.5";
-	// One folder holds the ROM sets of all games (crusnusa.zip, crusnwld.zip, offroadc.zip, wargods.zip with War Gods' disk in
-	// the folder "wargods" beside it): "roms" beside the programs
+	// One folder holds the ROM sets of all games (crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip): "roms" beside the
+	// programs
 	// unless another one is chosen. rom_usa / rom_world / rom_offroad are the zips in it (resolve_roms); a configuration
 	// from before the folder existed, which named each zip, is read as the folder of the first one it names.
 	std::string rom_folder = "roms";
-	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip", rom_wargods = "roms/wargods.zip";
+	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip";
 	std::string rom_exotica = "roms/crusnexo.zip";   // (Cruis'n Exotica, the Zeus 2 board: src/main_zeus2_win.cpp)
 	void resolve_roms();
-	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameWarGods / kGameExotica -> the MAME set's file name
-	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_wargods = "wargods", version_exotica = "exotica-2.4";
+	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica -> the MAME set's file name
+	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
 	int rubberband = 100;      // opponents' catch-up boost in percent of the original (0 = none)
 	int rubberband_usa = 100, rubberband_world = 100, rubberband_offroad = 100;
-	bool wargods_fatality_button = true;   // War Gods: a button per player for the fighter's fatality (MidVUnit::wargods_fatality)
-	bool wargods_more_polygon_memory = true;   // War Gods: the polygon memory in RAM of its own, big objects not left out (MidVUnit::wargods_heap)
-	bool wargods_blood_stays = true;       // War Gods: the blood's splats stay on the floor for the fight (MidVUnit::wargods_blood)
 	// Cruis'n USA 4.5: a game frame per refresh in a race instead of every second one - the game's own pictures, 57.9 a
 	// second, nothing in between (MidVUnit::native_rate; a try of 11 December 2026, so off in both presets until it has
 	// been played). Needs the native schedule, which the game program then takes whatever steady_cadence says.
@@ -218,9 +214,6 @@ struct Settings
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off
 	uint16_t dsw_usa = 0xf9bf, dsw_world = 0xf9ec, dsw_offroad = 0xfffd;
-	// War Gods' DIPS port (MAME's wargods): medium resolution, blood on, normal graphics, coinage from the switches
-	// USA-1, the test switch off - every switch off, as MAME's defaults
-	uint16_t dsw_wargods = 0xffff;
 	// Cruis'n Exotica's DIPS port (MAME's crusnexo, DS1): USA, coin mode 1, dedicated, sit down, link off. The user's
 	// choice (14 Dec 2026): the force feedback needs a dedicated sit-down cabinet; MAME's default (0xffff) is stand up.
 	uint16_t dsw_exotica = 0xfbff;
@@ -257,12 +250,13 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "wargods", "exotica-2.4")
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameWarGods = 3, kGameExotica = 4 };
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4")
+// (3 was War Gods, now a project of its own: the number stays free so that Exotica's stays 4)
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4 };
 inline int game_of_version(const std::string &version)
 {
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
-	       version.rfind("wargods", 0) == 0 ? kGameWarGods : version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
+	       version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
 }
 
 // list of actions (from actions.def)

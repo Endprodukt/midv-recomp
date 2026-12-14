@@ -416,7 +416,7 @@ void TexRepl::record(const Rect &r, uint32_t pix, int solid, bool keyed, uint64_
 		m_pics.erase(std::remove_if(m_pics.begin(), m_pics.end(), [](const Picture &k) { return k.rects.empty() && k.r.c1 < k.r.c0; }), m_pics.end());
 }
 
-// The same picture can sit at several places (two trucks of one model, War Gods' fighters): they share the file, so only
+// The same picture can sit at several places (two trucks of one model): they share the file, so only
 // this place's line goes, and the file only when no other place lists it and no other picture was written under it.
 // (Until 14 December every place of the file went with it: Off Road Challenge lost a truck's parts that the export had
 // seen, at the other truck's place.)
@@ -544,7 +544,7 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 		const auto ready = [&](Place &p) {
 			if (p.checked == 0 || written_since(p.r.r0, p.r.r1) > p.checked)
 			{
-				// (one hash per rectangle: the places of several pictures share one, every fight's own in War Gods)
+				// (one hash per rectangle: the places of several pictures share one)
 				const uint64_t rk = uint64_t(p.r.c0) | (uint64_t(p.r.c1) << 8) | (uint64_t(p.r.r0) << 16) | (uint64_t(p.r.r1) << 32);
 				RectHash &rh = m_rect_hash[rk];
 				if (rh.stamp == 0 || written_since(p.r.r0, p.r.r1) > rh.stamp) { rh.hash = data_hash(ram, p.r); rh.stamp = m_stamp; }
@@ -554,8 +554,8 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 			return p.ok;
 		};
 		const long area = long(r.c1 - r.c0 + 1) * long(r.r1 - r.r0 + 1);
-		// (all of them: War Gods has up to 850 places around one rectangle - the fighters' rows, every fight's own - and a
-		// limit of 256 left out the one that held it, 14 December 2026)
+		// (all of them: a game can have hundreds of places around one rectangle, and a limit of 256 left out the one that
+		// held it, 14 December 2026)
 		static thread_local std::vector<int> cand;
 		int nc = 0;
 		// (a second pass when the first found nothing and the picture was found by its texels elsewhere: the places found
@@ -575,8 +575,8 @@ void TexRepl::lookup(const uint16_t *dma, const uint8_t *ram, const uint32_t *pa
 		nc = int(cand.size());
 		for (int a = 0; a < nc; a++) { f.lo = std::min(f.lo, m_places[size_t(cand[a])].r.r0); f.hi = std::max(f.hi, m_places[size_t(cand[a])].r.r1); }
 		{
-			// Much to check (War Gods at a fight's start: hundreds of places around a rectangle, every fight's own, the rows
-			// they sit at just loaded - up to 18 million texels for one rectangle): their hashes on several threads first.
+			// Much to check (hundreds of places around a rectangle, the rows they sit at just loaded - up to 18 million texels
+			// for one rectangle): their hashes on several threads first.
 			// The same hashes as one by one, only without stopping at the first picture that covers the rectangle.
 			static thread_local std::vector<std::pair<RectHash *, Rect>> todo;
 			todo.clear();
@@ -723,11 +723,11 @@ uint64_t TexRepl::place_key(const Rect &r, uint64_t hash, uint32_t edge)
 	return h ^ (h >> 31);
 }
 
-// War Gods loads a fighter's parts into whatever rows of texture memory its loader has free, and not the same rows from one
-// fight to the next, so an export never sees every place a picture can sit at. A rectangle no place of the pack holds is
+// A game that loads a picture into whatever rows of texture memory its loader has free, and not the same rows each time,
+// shows an export never every place a picture can sit at. A rectangle no place of the pack holds is
 // looked for by content: at the columns of every picture that can hold it, each row near it is reduced to its signature
 // (where a texel differs from its left neighbour, where texel 0 is see-through: the pattern, not the colours themselves,
-// so that a fighter in another palette still matches), and a row whose signature is a picture's fingerprint row
+// so that a picture in another palette still matches), and a row whose signature is a picture's fingerprint row
 // (mkpack.py --each) gives the rows the picture would occupy; its texels there must then hash to the picture's. Each find
 // becomes a place like the pack's: the picture's own atlas position, with the row offset of where it is now.
 bool TexRepl::find_by_content(const Rect &r, const uint8_t *ram, const uint32_t *pal, uint32_t pix)

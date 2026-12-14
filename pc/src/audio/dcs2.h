@@ -1,4 +1,4 @@
-// Midway DCS2 audio board as War Gods has it: ADSP-2115 @ 16 MHz, SDRC ASIC, 32K x 24 SRAM, 2 MB of sound DRAM that the
+// Midway DCS2 audio board, RAM-based: ADSP-2115 @ 16 MHz, SDRC ASIC, 32K x 24 SRAM, 2 MB of sound DRAM that the
 // host fills, a 32 KB boot ROM (u2), stereo output. MAME's dcs2_audio_2115_device with set_dram_in_mb(2), as midvplus
 // configures it. Behaviour follows MAME's dcs.cpp (BSD-3-Clause, copyright-holders: Aaron Giles).
 #pragma once
@@ -15,7 +15,7 @@
 class Dcs2
 {
 public:
-	// rom: the "dcs" region as 16-bit LE words (u2.rom in the low bytes; MAME's War Gods region is 0x8000 words, not erased,
+	// rom: the "dcs" region as 16-bit LE words (u2.rom in the low bytes; such a region is 0x8000 words, not erased,
 	// so the high bytes are 0). It must outlive the board.
 	Dcs2(const uint16_t *rom, size_t rom_words);
 	// Cruis'n Exotica (Midway Zeus 2): MAME's dcs2_audio_2104_device - an ADSP-2104 (512 words of internal program RAM), no
@@ -44,7 +44,7 @@ public:
 	// MAME's scheduling (Cruis'n Exotica): the ADSP becomes an executing device of the host's scheduler, added after the
 	// host CPU (MAME's device order), and the board's timers, interrupt lines and host calls go through it as in dcs.cpp -
 	// synchronize, add_quantum, the queued input lines, the host's eat_cycles. advance() is then not used. Without it the
-	// board keeps its own cycle count and the host advances it (War Gods).
+	// board keeps its own cycle count and the host advances it.
 	void attach(msched::scheduler &sched, msched::exec_device &host);
 	msched::exec_device *exec() const { return m_exec; }
 
@@ -55,12 +55,12 @@ public:
 
 	// The I/O ASIC's line callbacks (MAME's set_io_callbacks): its sound status bits 6 (output full) and 7 (input empty)
 	std::function<void(int)> on_output_full, on_input_empty;
-	// The I/O ASIC's sound FIFO (MAME's set_fifo_callbacks). War Gods never writes the FIFO; unset, they answer as the I/O
+	// The I/O ASIC's sound FIFO (MAME's set_fifo_callbacks). Unset, they answer as the I/O
 	// ASIC does with an empty FIFO: status 0x08, data 0.
 	std::function<uint16_t()> fifo_data_r, fifo_status_r;
 
 	// MAME transfers the host's program and sound data uploads itself for a RAM-based DCS2 (ENABLE_HLE_TRANSFERS, on for
-	// War Gods): the words are written into memory and the checksum replies are sent by the board, not by the DSP program.
+	// a RAM-based board): the words are written into memory and the checksum replies are sent by the board, not by the DSP program.
 	bool hle_transfers = true;
 
 	// MAME's speedup at the data word the idle loop polls (set_polling_offset(0x3839)): after five reads without a write

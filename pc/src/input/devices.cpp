@@ -453,7 +453,7 @@ bool InputHub::poll(int i, DeviceState &out)
 		                             XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB, 0x0400 /* Home */};
 		for (int b = 0; b < 11 && size_t(b) < out.button.size(); b++) out.button[size_t(b)] = (g.wButtons & btn[b]) ? 1 : 0;
 		// the d-pad as a hat, diagonals included (two directions held: up and right is 4500 - before 13 December only the
-		// first of them counted, and a jump forward in War Gods was a jump straight up)
+		// first of them counted)
 		const int dx = ((g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) ? 1 : 0);
 		const int dy = ((g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_UP) ? 1 : 0);
 		static const int hat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};   // [dy + 1][dx + 1]

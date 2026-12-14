@@ -378,7 +378,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	Splash splash;
 	auto say = [&](const char *text) {
 		if (!shot.empty()) return;   // (a test's picture run shows none)
-		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, false, true);
+		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, true);
 	};
 	pump();
 	say("Loading Cruis'n Exotica...");

@@ -260,7 +260,7 @@ std::string arg_value(const std::string &a, const char *key)
 	if (p == std::string::npos) return {};
 	const bool quoted_arg = p > 0 && a[p - 1] == '"';
 	p += std::strlen(key);
-	// --key=value, one argument (as RecompLauncher passes a file: "--disk=D:\My ROMs\x.chd", quoted as a whole)
+	// --key=value, one argument (as RecompLauncher passes a file: "--rom=D:\My ROMs\x.zip", quoted as a whole)
 	if (p < a.size() && a[p] == '=')
 	{
 		p++;
@@ -325,7 +325,7 @@ std::string exe_dir()
 }
 
 // --prepare: RecompLauncher's setup step (recomplauncher.json, "prepare"). No window, no question: it checks the copies it
-// is given (--check-usa=, --check-world=, --check-offroad=, --check-wargods= with War Gods' --disk=) as the game will load
+// is given (--check-usa=, --check-world=, --check-offroad=) as the game will load
 // them, in the revision the configuration names, and prints "progress <0..1> <text>" lines. A copy that is wrong: the line
 // "wrong-input <input> <reason>" (the input of recomplauncher.json) and exit code 2. The games read the copies where they
 // are, so nothing is written.
@@ -342,7 +342,6 @@ int prepare_check(const std::string &a, const Settings &S)
 		{"--check-usa", "usa", "Cruis'n USA", S.version_usa},
 		{"--check-world", "world", "Cruis'n World", S.version_world},
 		{"--check-offroad", "offroad", "Off Road Challenge", S.version_offroad},
-		{"--check-wargods", "wargods", "War Gods", S.version_wargods},
 	};
 	int total = 0, done = 0;
 	for (const Copy &c : copies) total += arg_value(a, c.arg).empty() ? 0 : 1;
@@ -353,17 +352,8 @@ int prepare_check(const std::string &a, const Settings &S)
 		if (path.empty()) continue;
 		say("progress " + std::to_string(double(done) / total).substr(0, 4) + " Checking " + c.name);
 		std::string err;
-		const bool wargods = std::strcmp(c.input, "wargods") == 0;
-		const std::string disk = wargods ? arg_value(a, "--disk") : std::string();
-		if (wargods)
-		{
-			bool disk_wrong = false;
-			err = MidVUnit::wargods_check_copy(path, c.version, disk, disk_wrong);
-			if (!err.empty()) { say(std::string("wrong-input ") + (disk_wrong ? "wargodsdisk " : "wargods ") + err); return 2; }
-		}
 		// what the game does with it: every ROM by its CRC (rom_crcs.h), the revision the configuration names
 		auto m = std::make_unique<MidVUnit>();
-		m->wargods_disk = disk;
 		if (!m->load_roms(path, c.version, err)) { say(std::string("wrong-input ") + c.input + " " + c.name + ": " + err); return 2; }
 		done++;
 	}
@@ -397,11 +387,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	}
 	if (std::string v = arg_value(a, "--ini"); !v.empty()) ini = v;
 
-	// Which program this is: the launcher's, or - with --app usa | world | offroad | wargods, which Cruis'n USA.exe, Cruis'n
-	// World.exe, Off Road Challenge.exe and War Gods.exe put in front of their command line (src/platform/game_starter.cpp) - that game's.
+	// Which program this is: the launcher's, or - with --app usa | world | offroad | exotica, which Cruis'n USA.exe, Cruis'n
+	// World.exe, Off Road Challenge.exe and Cruis'n Exotica.exe put in front of their command line (src/platform/game_starter.cpp)
+	// - that game's. (4 was War Gods'.)
 	// (Until 12 December 2026 each was a whole program of its own, built with CRUISN_APP_KIND.)
 	const std::string app = arg_value(a, "--app");
-	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : app == "wargods" ? 4 : app == "exotica" ? 5 : 0;
+	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : app == "exotica" ? 5 : 0;
 	const int app_kind = g_app_kind;
 
 	Settings S;
@@ -409,17 +400,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (app_kind == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (app_kind == 2) { S.version = S.version_world; S.rom = S.rom_world; }
 	if (app_kind == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
-	if (app_kind == 4) { S.version = S.version_wargods; S.rom = S.rom_wargods; }
 	if (app_kind == 5) { S.version = S.version_exotica; S.rom = S.rom_exotica; }   // (Cruis'n Exotica: main_zeus2_win.cpp)
 	if (a.find("--prepare") != std::string::npos) return prepare_check(a, S);   // (RecompLauncher's setup step: no window)
-	// --play usa | world | offroad | wargods | exotica (the launcher's program; RecompLauncher starts the five games this way):
+	// --play usa | world | offroad | exotica (the launcher's program; RecompLauncher starts the four games this way):
 	// that game straight away, in the revision the configuration names, without Home. The game programs take a bare --play.
 	const std::string play_game = app_kind == 0 ? arg_value(a, "--play") : std::string();
-	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad" || play_game == "wargods" || play_game == "exotica";
+	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad" || play_game == "exotica";
 	if (play_game == "usa") { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (play_game == "world") { S.version = S.version_world; S.rom = S.rom_world; }
 	if (play_game == "offroad") { S.version = S.version_offroad; S.rom = S.rom_offroad; }
-	if (play_game == "wargods") { S.version = S.version_wargods; S.rom = S.rom_wargods; }
 	if (play_game == "exotica") { S.version = S.version_exotica; S.rom = S.rom_exotica; }
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
@@ -450,8 +439,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (!arg_value(a, "--rom").empty() || !arg_value(a, "--version").empty())
 	{
 		const int selected = game_of_version(S.version);
-		if (!arg_value(a, "--rom").empty()) (selected == kGameExotica ? S.rom_exotica : selected == kGameWarGods ? S.rom_wargods : selected == kGameOffroad ? S.rom_offroad : selected == kGameWorld ? S.rom_world : S.rom_usa) = S.rom;
-		if (!arg_value(a, "--version").empty()) (selected == kGameExotica ? S.version_exotica : selected == kGameWarGods ? S.version_wargods : selected == kGameOffroad ? S.version_offroad : selected == kGameWorld ? S.version_world : S.version_usa) = S.version;
+		if (!arg_value(a, "--rom").empty()) (selected == kGameExotica ? S.rom_exotica : selected == kGameOffroad ? S.rom_offroad : selected == kGameWorld ? S.rom_world : S.rom_usa) = S.rom;
+		if (!arg_value(a, "--version").empty()) (selected == kGameExotica ? S.version_exotica : selected == kGameOffroad ? S.version_offroad : selected == kGameWorld ? S.version_world : S.version_usa) = S.version;
 	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
 	// (tests) --preset original | modern: the launcher's presets, before the switches that follow on the command line
@@ -491,7 +480,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			S.rom_folder = ".";
 			S.resolve_roms();
-			S.rom = game_of_version(S.version) == kGameExotica ? S.rom_exotica : game_of_version(S.version) == kGameWarGods ? S.rom_wargods : game_of_version(S.version) == kGameOffroad ? S.rom_offroad : game_of_version(S.version) == kGameWorld ? S.rom_world : S.rom_usa;
+			S.rom = game_of_version(S.version) == kGameExotica ? S.rom_exotica : game_of_version(S.version) == kGameOffroad ? S.rom_offroad : game_of_version(S.version) == kGameWorld ? S.rom_world : S.rom_usa;
 		}
 		if (first_start)
 		{
@@ -502,18 +491,18 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			const int need = game_of_version(S.version);
 			const std::string zip = Settings::rom_zip_name(need);
-			const std::string text = std::string(need == kGameExotica ? "Cruis'n Exotica" : need == kGameWarGods ? "War Gods" : need == kGameOffroad ? "Off Road Challenge" : need == kGameWorld ? "Cruis'n World" : "Cruis'n USA") + " needs the " + zip +
-			    (need == kGameWarGods ? " ROM set and its hard disk image wargods/wargods_11-07-1996.chd" : " ROM set") + ", and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
-			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, wargods.zip with War Gods' disk in its folder wargods). The folder can also be set in the launcher.";
+			const std::string text = std::string(need == kGameExotica ? "Cruis'n Exotica" : need == kGameOffroad ? "Off Road Challenge" : need == kGameWorld ? "Cruis'n World" : "Cruis'n USA") + " needs the " + zip +
+			    " ROM set, and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
+			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip). The folder can also be set in the launcher.";
 			const int r = MessageBoxA(nullptr, text.c_str(),
-			    need == kGameExotica ? "Cruis'n Exotica - ROM set needed" : need == kGameWarGods ? "War Gods - ROM set needed" : need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
+			    need == kGameExotica ? "Cruis'n Exotica - ROM set needed" : need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
 			    MB_OKCANCEL | MB_ICONINFORMATION);
 			std::string pth = exe_relative(S.rom_folder);
-			if (r == IDOK && browse_folder(nullptr, pth, ("Choose the folder with " + zip + (need == kGameWarGods ? " and its disk folder wargods (wargods_11-07-1996.chd)" : "")).c_str()))
+			if (r == IDOK && browse_folder(nullptr, pth, ("Choose the folder with " + zip).c_str()))
 			{
 				S.rom_folder = pth;
 				S.resolve_roms();
-				S.rom = need == kGameExotica ? S.rom_exotica : need == kGameWarGods ? S.rom_wargods : need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa;
+				S.rom = need == kGameExotica ? S.rom_exotica : need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa;
 				S.save(ini);
 			}
 			if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES) want_launcher = true;
@@ -524,7 +513,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const char *recomplauncher = std::getenv("RECOMPLAUNCHER");
 		if (first_start && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
-			const char *shortcut_name = app_kind == 5 ? "Cruis'n Exotica" : app_kind == 4 ? "War Gods" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
+			const char *shortcut_name = app_kind == 5 ? "Cruis'n Exotica" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			// (a game's shortcut starts its starter, which has the game's name and icon)
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
 			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
@@ -562,28 +551,19 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (game_of_version(S.version) == kGameExotica) { S.ffb.game = kGameExotica; return exotica_run(hi, a, S, ini, hub, controls); }
 	const bool world = S.version.rfind("world-", 0) == 0;
 	const bool offroad = game_of_version(S.version) == kGameOffroad;
-	// War Gods (MAME's midvplus board): a fighting game with its own inputs (the I/O ASIC), stereo sound and its save on the
-	// hard disk. What the racing games' RAM drives is off for it: force feedback, the steady cadence and the native
-	// schedule, the draw distance, the wide picture and the HUD's placement, the depth and car corrections, linked play,
-	// the test drives of --autoplay.
-	const bool wargods = game_of_version(S.version) == kGameWarGods;
-	S.dsw = wargods ? S.dsw_wargods : offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;
+	S.dsw = offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;
 	S.ffb.game = game_of_version(S.version);
-	S.rubberband = wargods ? 100 : offroad ? S.rubberband_offroad : world ? S.rubberband_world : S.rubberband_usa;
+	S.rubberband = offroad ? S.rubberband_offroad : world ? S.rubberband_world : S.rubberband_usa;
 	if (arg_value(a, "--nvram").empty()) S.nvram = default_nvram_for_version(S.version);
-	const char *const game_name = wargods ? "War Gods" : offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA";
-	const bool game_steady_cadence = !world && !offroad && !wargods && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
+	const char *const game_name = offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA";
+	const bool game_steady_cadence = !world && !offroad && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
 	auto runtime_video = [&]() {
 		VideoSettings v = S.video;
-		// (War Gods without the wide picture: the 4:3 picture as it is, stretched only if asked for. With it the arena is
-		// drawn into the margins - see MidVUnit::wargods_wide - and the 2D screens stay 4:3 between black margins.)
-		if (wargods && !v.widescreen_hack && v.aspect != AspectMode::Stretch) v.aspect = AspectMode::Native43;
 		return v;
 	};
 
 	MidVUnit m;
 	std::string err;
-	m.wargods_disk = arg_value(a, "--disk");   // (War Gods' disk where RecompLauncher's player chose it; empty: beside the zip)
 	if (!m.load_roms(exe_relative(S.rom), S.version, err))
 	{
 		MessageBoxA(nullptr, ("ROM load failed:\n" + err + "\n\nSet the ROM path in the launcher (Home > ROM zip).").c_str(), game_name, MB_ICONERROR);
@@ -608,8 +588,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// steady cadence; steady_cadence = false is the machine as it is, with its slowdowns.
 	// (Not together with the pictures in between: those need the game's own two refreshes a picture.)
 	const bool interpolate_arg = arg_value(a, "--interpolate").empty() ? S.video.interpolate : arg_value(a, "--interpolate") != "0";
-	const bool usa_native_rate = S.native_rate && !interpolate_arg && !world && !offroad && !wargods && S.network.mode == 0 && m.usa_label("MWAIT0");
-	const int game_schedule = usa_native_rate ? 3 : !S.steady_cadence || wargods ? 0 : offroad ? (m.native_schedule_ready() ? 3 : 0) : world || m.usa_label("MWAIT0") ? 3 : 1;
+	const bool usa_native_rate = S.native_rate && !interpolate_arg && !world && !offroad && S.network.mode == 0 && m.usa_label("MWAIT0");
+	const int game_schedule = usa_native_rate ? 3 : !S.steady_cadence ? 0 : offroad ? (m.native_schedule_ready() ? 3 : 0) : world || m.usa_label("MWAIT0") ? 3 : 1;
 	m.steady_cadence = game_schedule;
 	// A game frame per refresh in a race (settings.h): Cruis'n USA 4.5 on the native schedule, and not with linked
 	// cabinets (they exchange their cars once a frame).
@@ -626,7 +606,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (std::string v = arg_value(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
 		if (std::string v = arg_value(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 4);
 		if (std::string v = arg_value(a, "--link-framesync"); !v.empty()) n.framesync = v != "0";
-		if (n.mode && !wargods)   // (War Gods has no link; the settings stay as they are for the other games)
+		if (n.mode)
 		{
 			std::string err;
 			m.link.framesync = n.framesync && !offroad;
@@ -766,41 +746,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.texture_mipmaps = S.video.texture_mipmaps;
 	if (const char *wl = std::getenv("WIDELOG")) m.wide_log_from = std::strtoull(wl, nullptr, 10);   // (testing: a line per picture from that frame on, see MidVUnit::wide_log_from)
 	if (a.find("--no-lod") != std::string::npos) m.rom_patches.no_lod = true;
-	if (wargods)
-	{
-		// (the racing games' corrections: their patches, hooks and car models are not in War Gods' program. Its own: the
-		// texture's perspective and the corners where the game computed them - its projected points, quad_points)
-		m.rom_patches.no_lod = false;
-		m.car_depth = m.scene_depth = m.distance_fade = m.clean_cutouts = false;
-		m.rom_patches.depth_points = false;
-		m.distance_fade_band = 0.0f;
-		m.rom_patches.draw_distance_pct = 100;
-	}
-	// (before the first frame: the game makes its object pool once at its start, in the fast boot - set later, as in the
-	// main loop only, the blood kept nothing in the game program: the pool was the game's own 60)
-	m.wargods_blood_stays = wargods && S.wargods_blood_stays;
-	m.wargods_more_polygon_memory = wargods && S.wargods_more_polygon_memory;
 	m.set_wide_margin(m.rom_patches.wide_margin);
-	m.set_hud_spread(wargods ? 0.0f : S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
+	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
-	if (wargods)
-	{
-		// War Gods' save is its own (the PIC's memory and the sectors the game wrote to its disk, MidVUnit::save_nvram): none
-		// yet, and the game starts as from the factory.
-		CreateDirectoryA(exe_relative("nvram").c_str(), nullptr);
-		m.load_nvram(exe_relative(S.nvram));
-		// the fighters' portraits for the move lists, as an earlier session took them from the selection screen (a strip of
-		// ten, 800 x 80, beside the save): a fight of the attract mode comes before any selection screen
-		int pw = 0, ph = 0; std::vector<uint8_t> px;
-		if (png_read_rgba(exe_relative("nvram/wargods-portraits.png"), pw, ph, px) && pw == 800 && ph == 80)
-			for (int id = 0; id < MidVUnit::kWgFighters; id++)
-			{
-				std::vector<uint32_t> one(80 * 80);
-				for (int y = 0; y < 80; y++) std::memcpy(&one[size_t(y) * 80], &px[(size_t(y) * 800 + size_t(id) * 80) * 4], 320);
-				if (one[0] >> 24) m.wargods_set_portrait(id, one.data());
-			}
-	}
-	else
 	{
 		// The save of this version is brought up to date (calibration, the launcher's adjustments). A save named on the command
 		// line is only created when it does not exist yet. A save that cannot be written or read is no reason not to play:
@@ -810,7 +758,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			prepare_version_nvram(S, S.version, nvp);
 		if (!m.load_nvram(nvp)) m.load_default_nvram();
 	}
-	const uint32_t portraits_loaded = m.wargods_portrait_count();   // (War Gods: written back at the end when one changed)
 	m.inputs.dsw = S.dsw;
 
 	timeBeginPeriod(1);
@@ -822,7 +769,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
-	const char *game_title = wargods ? "War Gods (PC)" : offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
+	const char *game_title = offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
 	HWND hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);
 	ShowWindow(hwnd, SW_SHOW);
@@ -881,7 +828,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			tc.replace = S.video.replace_textures;
 			tc.budget_mb = S.video.texture_pack_mb;
 			// (a folder per game: the two games' pictures.txt would otherwise list each other's places in the strip)
-			const std::string tdir = m.is_wargods() ? "textures/wargods/" : m.is_offroad() ? "textures/offroad/" : m.is_world() ? "textures/world/" : "textures/usa/";
+			const std::string tdir = m.is_offroad() ? "textures/offroad/" : m.is_world() ? "textures/world/" : "textures/usa/";
 			tc.dump_dir = exe_relative(tdir + "dump");
 			tc.repl_dir = exe_relative(tdir + "replace");
 			m.texrepl.configure(tc);
@@ -903,7 +850,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// screen has the picture's shape (the aspect setting); the menu over the game can choose another one.
 	std::string bezel_shown = "-";
 	auto load_bezel = [&]() {
-		const std::string &file = m.is_wargods() ? S.video.bezel_wargods : m.is_offroad() ? S.video.bezel_offroad : m.is_world() ? S.video.bezel_world : S.video.bezel_usa;
+		const std::string &file = m.is_offroad() ? S.video.bezel_offroad : m.is_world() ? S.video.bezel_world : S.video.bezel_usa;
 		if (file == bezel_shown) return;
 		bezel_shown = file;
 		Bezel b;
@@ -920,7 +867,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// ---- input, force feedback, outputs, audio
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices);
-	if (!wargods) controls.ffb_start(hwnd);
+	controls.ffb_start(hwnd);
 	Outputs outputs;
 	if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);
 
@@ -962,9 +909,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	auto hook_audio = [&](bool on) {
 		if (on && audio_ok)
 		{
-			// (War Gods' sound board is stereo: n is twice its frames, left and right in turn; the racing games' is mono)
-			if (wargods) m.on_audio = [&audio, &sync_speed, &pace_samples, &pace_rate](const int16_t *b, int n, double rate) { pace_samples += uint64_t(n / 2); pace_rate = rate; audio.push_stereo(b, n / 2, rate * sync_speed); };
-			else m.on_audio = [&audio, &sync_speed, &pace_samples, &pace_rate](const int16_t *b, int n, double rate) { pace_samples += uint64_t(n); pace_rate = rate; audio.push(b, n, rate * sync_speed); };
+			m.on_audio = [&audio, &sync_speed, &pace_samples, &pace_rate](const int16_t *b, int n, double rate) { pace_samples += uint64_t(n); pace_rate = rate; audio.push(b, n, rate * sync_speed); };
 			m.on_audio_enable = [&audio](bool e) { if (!e) audio.clear(); };
 		}
 		else { m.on_audio = nullptr; m.on_audio_enable = nullptr; }
@@ -1069,7 +1014,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	auto boot_to_attract = [&]() {
 		if (!S.fast_boot) return;
 		Splash splash;
-		if (shot.empty()) splash.show(hwnd, "LOADING ...", world, offroad, wargods);
+		if (shot.empty()) splash.show(hwnd, "LOADING ...", world, offroad);
 		hook_audio(false);
 		m.gpu_hidden = true;   // (no picture per frame: the GPU is not fed what nobody sees)
 		const double boot_t0 = perf_now_ms();
@@ -1080,17 +1025,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.inputs.dsw = S.dsw;
 			m.run_frame();
 			if ((world || f > 400) && m.quads_last_frame > 50) break;
-			// War Gods (frame 1619 of 1.0's power-up: self-tests, the disk check, the game loaded from the disk) draws
-			// each picture over two frames, after the vblank: the polygons of the frame before, and one frame more for
-			// the page the attract mode's first picture is on to be shown
-			if (wargods && f > 400 && m.quads_frame_before > 50) { m.run_frame(); f++; break; }
 			if (f % 45 == 0)
 				while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
 		}
 		prof.boot_frames = f + 1; prof.boot_ms = perf_now_ms() - boot_t0;
 		m.gpu_show();
 		audio.clear();
-		if (video) video->set_pillarbox(wargods ? m.rom_patches.wide_margin == 0 : !m.world_shown());
+		if (video) video->set_pillarbox(!m.world_shown());
 		present();          // the game's first picture is in the window before the loading picture goes
 		splash.hide();
 		SetForegroundWindow(hwnd);
@@ -1104,7 +1045,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		RecompBuildStep step;
 		step.say = [&](const std::string &t) {
 			if (!shot.empty()) return;
-			if (!splash.shown()) splash.show(hwnd, t.c_str(), world, offroad, wargods); else splash.set_caption(t.c_str());
+			if (!splash.shown()) splash.show(hwnd, t.c_str(), world, offroad); else splash.set_caption(t.c_str());
 		};
 		step.idle = [&]() {
 			MSG mm;
@@ -1118,16 +1059,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		// checked against the program in memory when the game has loaded it (recomp.log), and an address it has no code
 		// for ends the game with a message (recomp_stopped, below). The switches that translated ("--translator 1") or
 		// interpreted ("--interpret-missing 1") such code are gone since 11 December 2026: the headless tool has both.
-		// War Gods is the exception: it loads more of its program from its disk while it runs, and a module made from one
-		// run cannot be known to hold all of it - what the module lacks is translated (its sound board, a Dcs2, is not
-		// m.dcs()). Without a module at all it runs translated, and recomp.log says so.
-		if (!wargods)
-		{
-			m.cpu_debug().jit_static = m.cpu_debug().jit_strict = true;
-			if (m.dcs()) m.dcs()->cpu_debug().jit_static = m.dcs()->cpu_debug().jit_strict = true;
-		}
-		else if (!made) { rlog += " - War Gods runs translated"; made = true; }
-		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", S.version.c_str(), made ? (wargods ? "recompiled where the module has the code, the rest translated" : "recompiled, static") : "not started, no recompiled program", rlog.c_str()); std::fclose(f); }
+		m.cpu_debug().jit_static = m.cpu_debug().jit_strict = true;
+		if (m.dcs()) m.dcs()->cpu_debug().jit_static = m.dcs()->cpu_debug().jit_strict = true;
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", S.version.c_str(), made ? "recompiled, static" : "not started, no recompiled program", rlog.c_str()); std::fclose(f); }
 		if (!made)
 		{
 			splash.hide();
@@ -1218,7 +1152,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; if (video) video->set_options(vopt); else cpu.opt = vopt; }
 		m.set_shadow_mode(int(S.video.shadows));
 		load_bezel();
-		m.set_hud_spread(wargods ? 0.0f : S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
+		m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 		audio.set_volume(float(S.audio.volume) / 100.0f);
 		audio.set_latency_ms(S.audio.latency_ms);
 		m.inputs.dsw = S.dsw;
@@ -1342,14 +1276,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			{
 				// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs
 				controls.ffb_stop();
-				if (!wargods) controls.ffb_start(hwnd);
+				controls.ffb_start(hwnd);
 				outputs.stop();
 				if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);
 			}
 			if (choice == 2)
 			{
 				m.save_nvram(exe_relative(S.nvram));
-				if (!wargods) prepare_version_nvram(S, S.version, exe_relative(S.nvram));
+				prepare_version_nvram(S, S.version, exe_relative(S.nvram));
 				m.load_nvram(exe_relative(S.nvram));
 				m.reset();
 				m.inputs.dsw = S.dsw;
@@ -1430,18 +1364,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			const double pi0 = prof.on ? perf_now_ms() : 0.0;
 			bool focused = GetForegroundWindow() == hwnd;
 			controls.update(m.inputs, focused);
-			m.wargods_blood_stays = wargods && S.wargods_blood_stays;
-			m.wargods_more_polygon_memory = wargods && S.wargods_more_polygon_memory;
-			if (wargods && S.wargods_fatality_button)
-			{   // one-button fatality: a press of the player's fatality button at "PROVE YOURSELF!" (MidVUnit::wargods_fatality)
-				static bool fat_held[2] = {};
-				for (int pl = 0; pl < 2; pl++)
-				{
-					const bool on = controls.action_active(pl ? "p2_fatality" : "p1_fatality");
-					if (on && !fat_held[pl] && !m.wargods_fatality_running(pl)) m.wargods_fatality(pl);
-					fat_held[pl] = on;
-				}
-			}
 			if (prof.on) rec.input += float(perf_now_ms() - pi0);
 			if (autoplay)
 			{
@@ -1465,31 +1387,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					}
 					return v; }();
 				for (const Press &p : presses) if (af >= p.at && af < p.at + p.dur) (p.in1 ? m.inputs.in1 : m.inputs.in0) &= ~p.bit;
-				if (wargods)
-				{
-					// War Gods: coin, start and test on its SYSTEM port, and the first player's joystick and buttons
-					// (p1up, p1down, p1left, p1right, p1b1 .. p1b6) and the second's (p2...) for tests
-					static const std::vector<std::pair<Press, int>> wg_presses = [&] {
-						std::vector<std::pair<Press, int>> v;
-						for (size_t p = a.find("--press "); p != std::string::npos; p = a.find("--press ", p + 8))
-						{
-							char n[32]; int at = 0, dur = 0;
-							if (std::sscanf(a.c_str() + p + 8, "%31[a-z0-9]@%d+%d", n, &at, &dur) != 3) continue;
-							const std::string nm = n;
-							static const struct { const char *name; int port; uint16_t bit; } names[] = {
-								{"coin", 0, 0x0001}, {"start", 0, 0x0004}, {"test", 0, 0x0010}, {"start2", 0, 0x0020},
-								{"p1up", 1, 0x0001}, {"p1down", 1, 0x0002}, {"p1left", 1, 0x0004}, {"p1right", 1, 0x0008},
-								{"p1b2", 1, 0x0010}, {"p1b3", 1, 0x0020}, {"p1b1", 1, 0x0040},
-								{"p1b5", 2, 0x0001}, {"p1b4", 2, 0x0002}, {"p1b6", 2, 0x0004},
-								{"p2up", 1, 0x0100}, {"p2down", 1, 0x0200}, {"p2left", 1, 0x0400}, {"p2right", 1, 0x0800},
-								{"p2b2", 1, 0x1000}, {"p2b3", 1, 0x2000}, {"p2b1", 1, 0x4000},
-								{"p2b5", 2, 0x0010}, {"p2b4", 2, 0x0020}, {"p2b6", 2, 0x0040}};
-							for (const auto &e : names) if (nm == e.name) v.push_back({Press{at, dur, e.bit, false}, e.port});
-						}
-						return v; }();
-					for (const auto &[p, port] : wg_presses)
-						if (af >= p.at && af < p.at + p.dur) (port == 0 ? m.inputs.wg_system : port == 1 ? m.inputs.wg_in1 : m.inputs.wg_in2) &= uint16_t(~p.bit);
-				}
 				// --menu-wheel n: wheel position (0..255) held in the selection screens, to test the other choices
 				// (a list "a,b,c" steps through the positions, 60 frames each, and leaves the car selection to its timer)
 				static const std::vector<int> menu_wheel = [&] {
@@ -1627,7 +1524,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			const double pe1 = prof.on ? perf_now_ms() : 0.0;
 			rec.t_emu = pe1;
 			Telemetry tele;
-			const bool tele_ok = !wargods && m.read_telemetry(tele);
+			const bool tele_ok = m.read_telemetry(tele);
 			// no force while the attract mode runs: the game keeps its wheel servo on there, which is felt as a constant drag
 			controls.ffb_update(m.in_attract() ? uint8_t(0) : m.wheel_motor, tele_ok ? &tele : nullptr, m.is_world());
 			outputs.update(m.lamps, m.wheel_motor);
@@ -1658,15 +1555,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		rec.t_top = pr0; rec.t_present = perf_p0;
 		if (prof.on && video) rec.gl_frame = video->present_index();
 		if (!wshot.empty() && wshot_n < int(wshot_at.size()) && m.frames() >= wshot_at[size_t(wshot_n)]) { wshot_pending = wshot_n++; if (wshot_n == int(wshot_at.size())) wshot_quit = true; }
-		if (wargods && S.video.move_lists && menu.available() && !menu.is_open())
-		{   // the move lists beside the picture (GameMenu::move_lists): each player's while a person plays him - not in the
-			// attract mode's fights, where the computer plays both (the user, 14 December 2026: "nur in-game")
-			const MidVUnit::WgFighters fx = m.wargods_fighters();
-			const uint32_t *por[MidVUnit::kWgFighters];
-			for (int i = 0; i < MidVUnit::kWgFighters; i++) por[i] = m.wargods_portrait(i);
-			menu.move_lists(fx.fight && fx.p1_human ? fx.p1 : -1, fx.fight && fx.p2_human ? fx.p2 : -1, por, m.wargods_portrait_count());
-		}
-		if (video) video->set_pillarbox(wargods ? m.rom_patches.wide_margin == 0 : !m.world_shown());   // menus and 2D screens: the arcade's 4:3 picture, black bars beside it
+		if (video) video->set_pillarbox(!m.world_shown());   // menus and 2D screens: the arcade's 4:3 picture, black bars beside it
 		// (experiment --pace 1 / 2: the display's vblank itself is the pace, waited for after the present; 2: a picture that
 		// has not changed is not presented again, so that the GPU has two refreshes for a game picture instead of one)
 		static const int pace_mode = arg_value(a, "--pace").empty() ? 0 : std::atoi(arg_value(a, "--pace").c_str());
@@ -1853,14 +1742,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	audio.stop();
 	if (m.texrepl.active()) m.texrepl.flush(m.texture_ram(), m.palette_rgb());   // the export's pictures still waiting to settle
 	m.save_nvram(exe_relative(S.nvram));
-	if (!wargods) prepare_version_nvram(S, S.version, exe_relative(S.nvram));
-	if (wargods && m.wargods_portrait_count() != portraits_loaded)
-	{
-		std::vector<uint8_t> img(size_t(800) * 80 * 4);
-		for (int id = 0; id < MidVUnit::kWgFighters; id++)
-			for (int y = 0; y < 80; y++) std::memcpy(&img[(size_t(y) * 800 + size_t(id) * 80) * 4], m.wargods_portrait(id) + y * 80, 320);
-		png_write_rgba(exe_relative("nvram/wargods-portraits.png"), 800, 80, img.data());
-	}
+	prepare_version_nvram(S, S.version, exe_relative(S.nvram));
 	if (video) video->shutdown();
 	hub.shutdown();
 	timeEndPeriod(1);

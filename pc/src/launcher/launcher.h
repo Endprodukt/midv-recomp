@@ -39,10 +39,6 @@ public:
 	bool message(void *hwnd, unsigned msg, unsigned long long wp, long long lp);   // window messages while open; true = taken
 	Action frame();               // builds this frame's menu; what was chosen
 	void render();                // draws it (called by the video backend right before the buffer swap)
-	// War Gods' move lists (VideoSettings::move_lists), built for this frame while the menu is closed: a panel for each
-	// fighter that is not -1 (0..9, MidVUnit::WgFighters), the first player's at the left edge of the window, the second's
-	// at the right; `portraits` the ten portraits (80 x 80 RGBA, alpha 0: not seen yet), `count` changes when one does.
-	void move_lists(int p1, int p2, const uint32_t *const *portraits, uint32_t count);
 
 private:
 	struct Impl;

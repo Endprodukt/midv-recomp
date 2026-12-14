@@ -29,23 +29,21 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 | Cruis'n USA | 4.5 | all 14 tracks and the full "Cruise the USA" tour |
 | Cruis'n World | 2.4, 2.5 | all tracks and the world tour to the ending |
 | Off Road Challenge | 1.63 | playable, the newest and least tested ([status](pc/docs/OFFROAD_STATUS.md)) |
-| War Gods | 11-07-1996 | started (December 2026): attract mode and fights, two players; the fighting game of the V-Unit |
+| Cruis'n Exotica | 2.4 | the Zeus 2 board (December 2026): attract mode and races, as MAME runs it |
 
 ## Quick start
 
 1. Download the package from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
-2. Put your own `crusnusa.zip`, `crusnwld.zip` and / or `offroadc.zip` (MAME ROM sets) into the `roms` folder. War Gods:
-   `wargods.zip` there, and its hard disk image as MAME keeps it, `roms/wargods/wargods_11-07-1996.chd`.
+2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip` and / or `crusnexo.zip` (MAME ROM sets) into the `roms`
+   folder.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
 **With [RecompLauncher](https://recomplauncher.com):** the package carries a `recomplauncher.json`. The launcher shows
-the four games as four tiles, asks for each game's ROM set (the zip stays where it is) and, for War Gods, for its hard
-disk image `wargods_11-07-1996.chd` when it is not in the folder `wargods` beside the zip. Its setup step
-(`MidV Recomp Launcher.exe --prepare`, no window) checks every copy against MAME's set: the ROMs by their CRC, War Gods'
-disk by its SHA1, and names a wrong one. The games start with
-`MidV Recomp Launcher.exe --play usa|world|offroad|wargods --rom <zip>` (War Gods also `--disk=<chd>`), straight into
+the four games as four tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
+(`MidV Recomp Launcher.exe --prepare`, no window) checks every copy against MAME's set by the ROMs' CRC and names a
+wrong one. The games start with `MidV Recomp Launcher.exe --play usa|world|offroad|exotica --rom <zip>`, straight into
 the game. Video settings are on each game's page; saves stay in `nvram` beside the programs, and the launcher's save
 backups copy them.
 

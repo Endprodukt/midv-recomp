@@ -30,8 +30,8 @@ struct AudioOut::Impl
 	std::atomic<bool> running{false};
 	UINT32 buffer_frames = 0;
 
-	// source ring: frames of left and right (float); the racing games' mono sound is put in as both. War Gods' sound
-	// board is stereo.
+	// source ring: frames of left and right (float); the V-Unit games' mono sound is put in as both. Cruis'n
+	// Exotica's sound board is stereo.
 	std::mutex mtx;
 	std::vector<float> ring = std::vector<float>(1 << 17);
 	size_t rd = 0, wr = 0;     // frames, monotonically increasing, index modulo the ring's frames

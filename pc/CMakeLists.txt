@@ -26,19 +26,11 @@ add_library(cpu_c3x STATIC src/cpu/tms320c3x/tms320c3x.cpp src/cpu/tms320c3x/tms
 target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
-# libchdr (BSD, third_party/libchdr: include, src, deps and unity.c of commit 47d7941, unchanged, as the Konami Viper
-# recompilation carries it): reads MAME's CHD hard disk images (War Gods)
-add_library(chdr STATIC third_party/libchdr_static.c)
-target_include_directories(chdr PUBLIC third_party/libchdr/include)
-target_compile_definitions(chdr PRIVATE Z7_ST)   # (the LZMA decoder single-threaded, as the Viper build has it)
-if(MSVC)
-  target_compile_options(chdr PRIVATE /w)
-endif()
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/wargods.cpp src/machine/ata_disk.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
 target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
 target_include_directories(machine PUBLIC src)
-target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz chdr)
+target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
 target_link_libraries(cruisn_headless PRIVATE machine)
 # the Zeus 2 board (Cruis'n Exotica): its own machine beside the V-Unit's, and a headless runner for it
@@ -73,12 +65,12 @@ set(CRUISN_GUI_SOURCES
 # loaded.
 include(tools/recomp/recompile.cmake)
 # ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe,
-# Off Road Challenge.exe and War Gods.exe are small starters with the game's name and icon: each starts it with --app <game>
+# Off Road Challenge.exe and Cruis'n Exotica.exe are small starters with the game's name and icon: each starts it with --app <game>
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
 add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
 target_include_directories(cruisn_launcher PRIVATE assets)
 target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 volk imgui)
-foreach(game IN ITEMS usa world offroad wargods exotica)
+foreach(game IN ITEMS usa world offroad exotica)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
   # (no symbols for the starter: a few lines)
@@ -90,7 +82,6 @@ set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launch
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
-set_target_properties(cruisn_wargods PROPERTIES OUTPUT_NAME "War Gods")
 set_target_properties(cruisn_exotica PROPERTIES OUTPUT_NAME "Cruis'n Exotica")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
@@ -127,7 +118,7 @@ if(NOT C3X_PROFILE)
 endif()
 if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    foreach(game IN ITEMS launcher usa world offroad wargods exotica)
+    foreach(game IN ITEMS launcher usa world offroad exotica)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"
@@ -143,8 +134,6 @@ add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp src/cpu/adsp2100/adsp2
 target_include_directories(cpu_adsp PUBLIC src)
 
 # development tool: disassembles the game ROM to find patch sites
-add_executable(chdinfo tools/chdinfo/chdinfo.cpp)
-target_link_libraries(chdinfo PRIVATE chdr)
 add_executable(romdis tools/romdis/romdis.cpp src/cpu/tms320c3x/tms320c3x_dasm.cpp)
 target_include_directories(romdis PRIVATE tools/romdis/stub)
 target_link_libraries(romdis PRIVATE miniz)

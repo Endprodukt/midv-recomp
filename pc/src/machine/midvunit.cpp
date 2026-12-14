@@ -14,8 +14,6 @@
 #include "default_world_nvram.h"
 #include "default_offroad_nvram.h"
 #include "cmos.h"
-#include "ata_disk.h"
-#include "../audio/dcs2.h"
 #include "telemetry.h"
 #include "../perf.h"
 
@@ -183,8 +181,6 @@ MidVUnit::~MidVUnit()
 bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version, std::string &err)
 {
 	m_rom_zip = zip_path;
-	if (version.rfind("wargods", 0) == 0) return load_wargods(zip_path, version, err);
-	m_wargods = false;
 	ZipFile zf;
 	if (!zf.init(zip_path))
 	{
@@ -401,7 +397,6 @@ std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
 void MidVUnit::reset()
 {
 	if (m_twin) tween_free_slot(-1);   // (the twin's thread reads the slots this resets)
-	if (m_wargods) { wargods_reset(); return; }
 	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
 	{
 		std::fill(m_rom.begin() + m_world_dd_table_start,
@@ -1213,7 +1208,6 @@ void MidVUnit::pic_write(uint8_t data)
 
 uint32_t MidVUnit::bus_read(offs_t addr)
 {
-	if (m_wargods) { uint32_t v; if (wargods_read(addr, v)) return v; }
 	if (addr >= 0x900000 && addr < 0x980000)
 	{
 		stat_vram_reads++;
@@ -1253,7 +1247,6 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 		dma_queue_write(data);
 		return;
 	}
-	if (m_wargods && wargods_write(addr, data)) return;
 	if (addr >= 0x900000 && addr < 0x980000)
 	{
 		stat_vram_writes++;
@@ -1671,12 +1664,6 @@ void MidVUnit::dma_trigger()
 		for (int i = 0; i < 4; i++) { const int x = int16_t(q.dma[2 + i * 2]); x0 = std::min(x0, x); x1 = std::max(x1, x); }
 		if (x1 - x0 > 400) { m_dma_data_index = 0; return; }
 	}
-	// War Gods reads the video RAM back (its power-up test of the video RAM and the drawing hardware, the operator's
-	// tests): with a graphics card's renderer the polygons are drawn into it too, as without one. (Without, the test
-	// saw other pixels and the game went another way: in a headless run without the drawing, NORASTER, the coin of a
-	// test reached the title screen instead of a fight. So War Gods is always drawn, also with skip_raster.)
-	if (m_wargods && m_gpu && !m_is_twin) draw_quad(q);
-	if (m_wargods && !m_is_twin) wargods_note_portrait(q);
 	if (m_gpu || m_is_twin)
 	{
 		const bool backdrop = m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi;
@@ -1700,7 +1687,7 @@ void MidVUnit::dma_trigger()
 		texrepl.lookup(q.dma, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, texrepl.layers() > 0 ? &g : nullptr);
 	}
 	if (texrepl.exporting() && m_world && m_bd_lo && m_cpu->pc() >= m_bd_lo && m_cpu->pc() < m_bd_hi) export_panorama(q);
-	if (!skip_raster || m_wargods)
+	if (!skip_raster)
 		draw_quad(q);
 	quads_last_frame++;
 	m_dma_data_index = 0;
@@ -2717,7 +2704,6 @@ bool MidVUnit::run_frame()
 		reset();
 	}
 	if (car_log_frames > 0) car_log_frames--;
-	if (m_wargods) { wargods_wide(); wargods_fatality_inputs(); wargods_heap(); wargods_blood(); }
 	if (link.active()) link.poll();
 	if (m_wz.full > 0) world_zone_lookahead();
 	if (m_world && m_wide)
@@ -2933,7 +2919,6 @@ bool MidVUnit::run_frame()
 	}
 	m_frame_count++;
 	dcs_end_frame();
-	if (m_wargods) wargods_sync_sound();
 
 	// convert the indexed frame to RGB with the palette as it is at end of frame
 	for (int y = 0; y < (m_gpu ? 0 : m_vis_h); y++)
@@ -2966,7 +2951,6 @@ void MidVUnit::load_default_nvram()
 
 bool MidVUnit::load_nvram(const std::string &path)
 {
-	if (m_wargods) return wargods_load_nvram(path);
 	FILE *f = std::fopen(path.c_str(), "rb");
 	if (!f)
 		return false;
@@ -3003,7 +2987,6 @@ bool MidVUnit::load_nvram(const std::string &path)
 
 bool MidVUnit::save_nvram(const std::string &path) const
 {
-	if (m_wargods) return wargods_save_nvram(path);
 	FILE *f = std::fopen(path.c_str(), "wb");
 	if (!f)
 		return false;
@@ -3437,35 +3420,6 @@ bool MidVUnit::quad_z(const VQuad &q, float z[4]) const
 bool MidVUnit::quad_points(const VQuad &q, float z[4], float *xy) const
 {
 	if (xy) for (int v = 0; v < 4; v++) { xy[v * 2] = float(int16_t(q.dma[2 + v * 2])) + 0.5f; xy[v * 2 + 1] = float(int16_t(q.dma[3 + v * 2])) + 0.5f; }
-	if (m_wargods)
-	{
-		// War Gods (11-07-1996: the loop in the CPU's own RAM that sends the polygons, 809A7x): an object's projected
-		// points are x, y and the depth, three floats each, in the game's RAM (10000-1FFFF), and AR3 points at the
-		// polygon's last corner. The other corners are points of the same object: found near it, by their place on the
-		// screen. (Measured in a fight: x and y round down to the pixels sent; the depth about 11,000 for the gods.)
-		const uint32_t a3 = m_cpu->reg(11);
-		if (a3 < 0x10000u || a3 + 2 >= 0x20000u) return false;
-		for (int v = 0; v < 4; v++)
-		{
-			const float x = float(int16_t(q.dma[2 + v * 2])), y = float(int16_t(q.dma[3 + v * 2]));
-			bool found = false;
-			for (int k = 0; k <= 1024 && !found; k++)
-				for (int sgn = 0; sgn < (k ? 2 : 1) && !found; sgn++)
-				{
-					const uint32_t a = sgn ? a3 - 3u * uint32_t(k) : a3 + 3u * uint32_t(k);
-					if (a < 0x10000u || a + 2 >= 0x20000u) continue;
-					const float fx = float(c3x_to_double(ram_peek(a))), fy = float(c3x_to_double(ram_peek(a + 1)));
-					if (std::floor(fx) != x || std::floor(fy) != y) continue;
-					const float fz = float(c3x_to_double(ram_peek(a + 2)));
-					if (!(fz > 1.0f) || !(fz < 1e7f)) return false;
-					z[v] = fz;
-					if (xy) { xy[v * 2] = fx; xy[v * 2 + 1] = fy; }
-					found = true;
-				}
-			if (!found) return false;
-		}
-		return true;
-	}
 	if (m_offroad)
 	{
 		// Off Road Challenge (1.63: the loops at 1F80 and 1FC0): the projected points are x, y and the depth, three words

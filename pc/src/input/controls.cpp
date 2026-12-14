@@ -234,67 +234,6 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 		return on;
 	};
 
-	// War Gods: the I/O ASIC's three ports (MAME's wargods inputs, all active low) from the operator's actions and the War
-	// Gods group; the racing games' actions, the wheel, the pedals and the shifter are not read.
-	if ((game_override >= 0 ? game_override : game_of_version(m_s.version)) == kGameWarGods)
-	{
-		uint16_t sys = 0xffff, p = 0xffff, b = 0xffff;
-		auto hold = [&](uint16_t &port, bool on, uint16_t bit) { if (on) port &= uint16_t(~bit); };
-		hold(sys, active("coin1"), 0x0001);
-		hold(sys, active("coin2"), 0x0002);
-		hold(sys, active("start"), 0x0004);
-		hold(sys, active("test"), 0x0010);
-		hold(sys, active("start2"), 0x0020);
-		hold(sys, active("service"), 0x0040);
-		hold(sys, active("vol_down"), 0x0800);
-		hold(sys, active("vol_up"), 0x1000);
-		active("pause");
-		active("menu_accept");
-		active("menu_back");
-		active("p1_fatality");   // (the game program reads these: MidVUnit::wargods_fatality)
-		active("p2_fatality");
-		// an Xbox pad's left stick moves the first player as its d-pad does (the stick of the cabinet is digital, 8 ways)
-		bool su = false, sd = false, sl = false, sr = false;
-		if (!menu)
-			for (int i = 0; i < m_hub.count() && size_t(i) < m_states.size(); i++)
-			{
-				const DeviceInfo &di = m_hub.info(i);
-				if (!di.xbox_layout) continue;
-				const int lx = InputHub::axis_index(di, "lx"), ly = InputHub::axis_index(di, "ly");
-				const DeviceState &st = m_states[size_t(i)];
-				if (lx >= 0 && size_t(lx) < st.axis.size()) { sl |= st.axis[size_t(lx)] < -0.5f; sr |= st.axis[size_t(lx)] > 0.5f; }
-				if (ly >= 0 && size_t(ly) < st.axis.size()) { su |= st.axis[size_t(ly)] < -0.5f; sd |= st.axis[size_t(ly)] > 0.5f; }
-			}
-		for (int pl = 0; pl < 2; pl++)
-		{
-			const std::string n = pl ? "p2_" : "p1_";
-			const int sh = pl ? 8 : 0, sh2 = pl ? 4 : 0;
-			hold(p, active((n + "up").c_str()) || (pl == 0 && su), uint16_t(0x0001 << sh));
-			hold(p, active((n + "down").c_str()) || (pl == 0 && sd), uint16_t(0x0002 << sh));
-			hold(p, active((n + "left").c_str()) || (pl == 0 && sl), uint16_t(0x0004 << sh));
-			hold(p, active((n + "right").c_str()) || (pl == 0 && sr), uint16_t(0x0008 << sh));
-			hold(p, active((n + "button2").c_str()), uint16_t(0x0010 << sh));
-			hold(p, active((n + "button3").c_str()) | active((n + "block2").c_str()), uint16_t(0x0020 << sh));
-			hold(p, active((n + "button1").c_str()), uint16_t(0x0040 << sh));
-			hold(b, active((n + "button5").c_str()), uint16_t(0x0001 << sh2));
-			hold(b, active((n + "button4").c_str()), uint16_t(0x0002 << sh2));
-			hold(b, active((n + "button6").c_str()) | active((n + "3d2").c_str()), uint16_t(0x0004 << sh2));
-		}
-		m_steer_src = kSteerNone;
-		m_steer_out = m_accel_out = m_brake_out = m_steer_raw = m_accel_raw = m_brake_raw = 0;
-		m_accel_src = m_brake_src = false;
-		out.in0 = 0xffff;
-		out.in1 = 0x007f;
-		out.dsw = m_s.dsw;
-		out.gear = 0;
-		out.wheel = 0x80;
-		out.accel = out.brake = 0;
-		out.wg_system = sys;
-		out.wg_in1 = p;
-		out.wg_in2 = b;
-		return;
-	}
-
 	uint16_t in0 = 0xffff, in1 = 0x007f;
 	auto hold0 = [&](bool on, uint16_t bit) { if (on) in0 &= ~bit; };
 	auto hold1 = [&](bool on, uint16_t bit) { if (on) in1 &= ~bit; };

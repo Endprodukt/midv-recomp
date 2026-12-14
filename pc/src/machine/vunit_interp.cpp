@@ -3556,7 +3556,6 @@ void MidVUnit::tween_twin_make()
 	if (m_is_twin || m_twin || m_twin_failed || !tween || !tween_thread || m_rom_zip.empty() || m_tw_entry == ~0u) return;
 	auto t = std::make_unique<MidVUnit>();
 	t->m_is_twin = true;
-	t->wargods_disk = wargods_disk;
 	std::string err;
 	if (!t->load_roms(m_rom_zip, m_rom_version, err)) { m_twin_failed = true; return; }
 	m_twin = std::move(t);

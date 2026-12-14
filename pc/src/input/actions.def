@@ -16,7 +16,6 @@
 ACTION(coin1,      "Coin 1",                 "5",        "XInput | 7", Operator)
 ACTION(coin2,      "Coin 2",                 "6",        "",           Operator)
 ACTION(start,      "Start player 1",         "1",        "XInput | 8", Operator)
-ACTION(start2,     "Start player 2",         "2",        "",           Operator)   /* (War Gods only: the launcher hides it for the racing games) */
 ACTION(service,    "Service credit",         "9",        "",           Operator)
 ACTION(test,       "Test / Enter (operator)","F2",       "",           Operator)
 ACTION(vol_down,   "Volume down",            "MINUS",    "",           Operator)
@@ -57,37 +56,3 @@ ACTION(keypad8,    "Keypad 8",               "8_PAD",    "",           Keypad)
 ACTION(keypad9,    "Keypad 9",               "9_PAD",    "",           Keypad)
 ACTION(keypad_hash,"Keypad #",               "PLUS_PAD", "",           Keypad)
 ACTION(keypad_star,"Keypad *",               "MINUS_PAD","",           Keypad)
-/* War Gods: two players with a joystick and six buttons each (MAME's wargods inputs and default keys; the second player's
- * buttons 5 and 6 have none in MAME: E and T here). Only War Gods reads this group, and it reads no other group but the
- * operator's and the menu's, so its keys may be the racing games' keys too. The buttons by what they do (the operator's
- * switch test: 1 high kick, 2 high punch, 3 block, 4 low kick, 5 low punch, 6 3D); block and 3D take a second binding
- * each, so that two pad buttons can do them (the Xbox pad's RB and RT, LB and LT). The ini keys stay button1..6.
- * The pad: X high punch, A low punch, Y high kick, B low kick, RB / RT block, LB / LT 3D; the d-pad and the left stick
- * move (the stick is not a binding: controls.cpp), the right stick's button is the fatality, Home the menu.
- */
-ACTION(p1_up,      "P1 up",                  "UP",       "XInput | pov up",    WarGods)
-ACTION(p1_down,    "P1 down",                "DOWN",     "XInput | pov down",  WarGods)
-ACTION(p1_left,    "P1 left",                "LEFT",     "XInput | pov left",  WarGods)
-ACTION(p1_right,   "P1 right",               "RIGHT",    "XInput | pov right", WarGods)
-ACTION(p1_button2, "P1 high punch",          "LALT",     "XInput | 3", WarGods)
-ACTION(p1_button5, "P1 low punch",           "Z",        "XInput | 1", WarGods)
-ACTION(p1_button1, "P1 high kick",           "LCONTROL", "XInput | 4", WarGods)
-ACTION(p1_button4, "P1 low kick",            "LSHIFT",   "XInput | 2", WarGods)
-ACTION(p1_button3, "P1 block",               "SPACE",    "XInput | 6", WarGods)
-ACTION(p1_block2,  "P1 block (second button)", "",       "XInput | rt", WarGods)
-ACTION(p1_button6, "P1 3D",                  "X",        "XInput | 5", WarGods)
-ACTION(p1_3d2,     "P1 3D (second button)",  "",         "XInput | lt", WarGods)
-ACTION(p1_fatality, "P1 fatality (one button)", "C",      "XInput | 10", WarGods)
-ACTION(p2_up,      "P2 up",                  "R",        "",           WarGods)
-ACTION(p2_down,    "P2 down",                "F",        "",           WarGods)
-ACTION(p2_left,    "P2 left",                "D",        "",           WarGods)
-ACTION(p2_right,   "P2 right",               "G",        "",           WarGods)
-ACTION(p2_button2, "P2 high punch",          "S",        "",           WarGods)
-ACTION(p2_button5, "P2 low punch",           "E",        "",           WarGods)
-ACTION(p2_button1, "P2 high kick",           "A",        "",           WarGods)
-ACTION(p2_button4, "P2 low kick",            "W",        "",           WarGods)
-ACTION(p2_button3, "P2 block",               "Q",        "",           WarGods)
-ACTION(p2_block2,  "P2 block (second button)", "",       "",           WarGods)
-ACTION(p2_button6, "P2 3D",                  "T",        "",           WarGods)
-ACTION(p2_3d2,     "P2 3D (second button)",  "",         "",           WarGods)
-ACTION(p2_fatality, "P2 fatality (one button)", "Y",      "",           WarGods)

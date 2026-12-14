@@ -1,4 +1,4 @@
-// DCS2 audio board (War Gods) -- see dcs2.h
+// DCS2 audio board -- see dcs2.h
 #include "dcs2.h"
 
 #include <cmath>
@@ -80,12 +80,12 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 	// MAME transfers uploads itself only for a RAM-based board (m_dram_in_mb != 0)
 	if (m_rom_based)
 		hle_transfers = false;
-	// (the polling speedup is War Gods': MAME's crusnexo sets no polling offset)
+	// (the polling speedup is the RAM-based board's: MAME's crusnexo sets no polling offset)
 	if (m_rom_based)
 		m_polling_on = false;
 	m_cpu->on_sport_tx = [this](int port, uint32_t d) { sound_tx(port, d); };
 	m_cpu->on_timer_enable = [this](int s) { timer_enable(s); };
-	// the recompiled sound programs are the racing games'; War Gods' program is translated as it runs
+	// the recompiled sound programs are the V-Unit games' (Dcs1); this board's program is translated as it runs
 	m_cpu->recomp_enabled = false;
 
 	// power on: MAME's device_start and device_reset reset the board, then the CPU; the board runs from then on (the I/O ASIC
@@ -695,7 +695,7 @@ int Dcs2::preprocess_stage_2(uint16_t data)
 		m_t_state++;
 		m_t_writes_left = m_t_stop - m_t_start + 1;
 		m_t_sum = 0;
-		// (MAME starts its FIFO watchdog here; it only drains the I/O ASIC's FIFO, which War Gods does not use)
+		// (MAME starts its FIFO watchdog here; it only drains the I/O ASIC's FIFO, which is not used here)
 		if (hle_transfers)
 			return 1;
 		break;

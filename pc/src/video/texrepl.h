@@ -173,8 +173,7 @@ private:
 	// The last write to each texture RAM row, and to each block of 64 rows (the most recent of its rows), counted by m_stamp:
 	// a place is checked again, and a rectangle looked up again, only when rows of its own were written. With the game's
 	// tex_gen (every write of the whole memory) everything was decided again in every picture the game loaded textures in:
-	// War Gods at a fight's start and at "PROVE YOURSELF!", 200 to 280 ms a picture (measured 14 December 2026, the user:
-	// "ruckelt stark ... mit den Highres-Texturen").
+	// 200 to 280 ms a picture where a game loaded many textures at once (measured 14 December 2026).
 	std::vector<uint64_t> m_row_stamp, m_blk_stamp;
 	uint64_t m_stamp = 1;
 	struct RectHash { uint64_t stamp = 0, hash = 0; };

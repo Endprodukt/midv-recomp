@@ -168,10 +168,6 @@ public:
 	uint32_t recomp_checked = 0, recomp_unbacked = 0, recomp_unbacked_patched = 0;
 	uint32_t recomp_unbacked_pc[8] = {}, recomp_unbacked_patched_pc[8] = {};
 	const uint32_t *recomp_pristine = nullptr;
-	// (War Gods) the program changes while it runs - the game loads code from its disk over code and data it had: only
-	// the blocks the run made whose words are still in memory show where code is now, and only that is filled with blocks
-	// (the others are kept as they are). Without it a stretch of data where code once ran was filled from the data.
-	bool recomp_memory_only = false;
 	// a word of the program changed from outside (a patch of the machine's): written as the CPU writes, so that what the
 	// translator made from the old word is made again
 	void poke_code(uint32_t addr, uint32_t data) { WMEM(addr, data); }
@@ -194,7 +190,6 @@ public:
 	struct RecompKey { uint32_t pc, count; uint32_t words[24]; bool operator<(const RecompKey &o) const; };   // (24: kJitMax)
 	CRUISN_VECTOR(RecompKey) m_recomp_kept;
 	std::vector<uint8_t> recomp_code_map(const std::vector<RecompKey> &have, std::vector<uint32_t> *far) const;
-	bool recomp_in_memory(const RecompKey &k) const;
 	// ...and which words of the program RAM ran as part of a block (one byte per word of the first 128K): what is code for
 	// certain. recomp_write() leaves out the blocks of places nothing shows to be code (data the search ahead took for it).
 	CRUISN_VECTOR(uint8_t) m_recomp_ran;
