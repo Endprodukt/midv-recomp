@@ -1,6 +1,7 @@
 // Cruis'n Exotica without a window: boots the Zeus 2 board and saves pictures, for comparing with MAME.
 //   exotica_headless <crusnexo.zip> [--version exotica-2.4] [--frames N] [--every N] [--out DIR] [--nvram DIR]
-//                    [--save-nvram DIR] [--fixed-clock] [--trace-pc] [--dump-ram FROM EVERY DIR] [--inputs FILE]
+//                    [--save-nvram DIR] [--fixed-clock] [--trace-pc] [--dump-ram FROM EVERY DIR] [--inputs FILE] [--dips HEX]
+// --dips: the DIP switch block DS1 as MAME's DIPS port (default 0xffff, every switch off; the launcher's [dip] switches_exotica)
 // --inputs: what the player does, applied after the frame named (MAME's Lua does the same from its frame callback):
 //   <frame> <PORT> <mask hex> <0|1>   a switch of SYSTEM, IN1 or KEYPAD (as MAME names the ports), 1 = pressed
 //   <frame> ANALOG<n> <value>         a pedal or the wheel (1 brake, 2 gas, 3 wheel), the value the board reads
@@ -53,6 +54,7 @@ int main(int argc, char **argv)
 	bool fixed = false, trace = false;
 	int dump_from = -1, dump_every = 1;
 	std::string dump_dir, inputs_file;
+	int dips = -1;
 	for (int i = 1; i < argc; i++)
 	{
 		const std::string a = argv[i];
@@ -68,6 +70,7 @@ int main(int argc, char **argv)
 		else if (a == "--fixed-clock") fixed = true;
 		else if (a == "--trace-pc") trace = true;
 		else if (a == "--inputs") inputs_file = next();
+		else if (a == "--dips") dips = int(std::strtoul(next().c_str(), nullptr, 16) & 0xffff);
 		else if (a == "--dump-ram") { dump_from = std::atoi(next().c_str()); dump_every = std::max(1, std::atoi(next().c_str())); dump_dir = next(); }
 		else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
 	}
@@ -98,6 +101,7 @@ int main(int argc, char **argv)
 	}
 
 	MidZeus2 m;
+	if (dips >= 0) m.inputs.dips = uint16_t(dips);
 	m.fixed_clock = fixed;
 	std::string err;
 	if (!m.load_roms(zip, version, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }

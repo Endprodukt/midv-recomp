@@ -254,7 +254,7 @@ void z_output_values(const ZeusOutputs &o, std::vector<long> &v)
 	v.push_back(long(int8_t(o.wheel_motor)));
 }
 
-// the shifter of the cabinet: MachineInputs' gear (Controls) to IN1 bits 8-11, active low (MidZeus2 does that)
+// the shifter of the cabinet: MachineInputs' gear (Controls) to IN1 bits 8-11, active high (MidZeus2 does that)
 void z_map_inputs(const MachineInputs &mi, const Controls &c, const ZScript &script, ZeusInputs &zi)
 {
 	uint16_t sys = 0xffff;
@@ -422,8 +422,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		return S.video.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : S.video.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
 	};
 
-	// the save; without one, the calibration a new cabinet gets (kFirstCalibration), before the window shows the game
+	// the save; without one, the calibration a new cabinet gets (kFirstCalibration), before the window shows the game.
+	// The launcher's DIP switches and Game settings go in before each start (the operator adjustments into the save,
+	// as the V-Unit games' prepare_version_nvram does).
+	m.inputs.dips = S.dsw_exotica;
+	auto apply_adjustments = [&]() { for (const auto &[n, v] : S.adjustments_exotica) m.set_adjustment(n, uint32_t(v)); };
 	const bool have_save = m.load_nvram(nv_dir);
+	apply_adjustments();
 	m.reset();
 	if (!have_save)
 	{
@@ -443,6 +448,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		m.save_nvram(nv_dir);
 		// (from the save, as at every later start: the board starts as it does then)
 		m.load_nvram(nv_dir);
+		apply_adjustments();
 		m.reset();
 	}
 	if (z_quit) return 0;

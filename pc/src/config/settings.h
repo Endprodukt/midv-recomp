@@ -221,7 +221,11 @@ struct Settings
 	// War Gods' DIPS port (MAME's wargods): medium resolution, blood on, normal graphics, coinage from the switches
 	// USA-1, the test switch off - every switch off, as MAME's defaults
 	uint16_t dsw_wargods = 0xffff;
+	// Cruis'n Exotica's DIPS port (MAME's crusnexo, DS1): USA, coin mode 1, dedicated, sit down, link off. The user's
+	// choice (14 Dec 2026): the force feedback needs a dedicated sit-down cabinet; MAME's default (0xffff) is stand up.
+	uint16_t dsw_exotica = 0xfbff;
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
+	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
 
 	Settings();
 	void reset_controls_to_defaults();

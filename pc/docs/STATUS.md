@@ -639,6 +639,25 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an
     earlier stage chooses what is in the list - most likely by track sections, as the V-Unit games do. That stage is
     still to be found; the far limit at 67DA and the 1/z table will have to move with it.
+  - Shifter, DIP switches, Game settings (14 Dec, the user: "man muss einen Dip-Switch umschalten, damit man den
+    Schalthebel bekommt"). The board reported the H shifter's four switches active low (an older MAME). With the
+    polarity DIP switch off the game then sees all four gears at once, takes the shifter for wrongly wired and offers
+    only AUTO on its TRANS SELECT screen. Now active high, as MAME's crusnexo (hshift_helper) and the cabinet: the game
+    offers MANUAL (and preselects it), gears 1-4 work. Steering on that screen picks A or M. The attract run is still
+    28 of 28 MAME-identical. The race script `drive1` now starts in MANUAL and stays in neutral; the old race comparison
+    against `mamenewtest.exe` (built from a source that still had them active low) no longer applies to the race.
+    The DIP switches are `[dip] switches_exotica`, default 0xFBFF: dedicated and sit down (the user: the force feedback
+    needs both; MAME's default 0xFFFF is stand up, the headless tool keeps it) (MAME's DS1 list on the launcher's DIP page, given to the board at
+    start; headless `--dips <hex>`). The operator adjustments are `[adjustments_exotica] adj_<n>`: the game's own
+    numbers (each ADJUSTMENTS MENU entry loads its number before the routines D909 / D92A). They live in the
+    timekeeper's RAM at 4n, four bytes with the highest first (`MidZeus2::adjustment` / `set_adjustment`), and the game
+    program writes them before each start. Ranges and factory values come from the table at A106F1; the game puts a
+    value out of range back at its start. Numbers: 1C free play, 1D first place free race, 1E difficulty, 1F initial
+    time, 20 checkpoint bonus, 21 attract sounds, 22 initial entry, 23 minimum volume, 25 keypad, 26 manual trans
+    disable, 27 KMH, 28 roadkill, 29 ending, 2A girls, 2B high score reset, 2F max credits, 30 multiplayer free race,
+    31 wheel power. Pricing and calibration stay in the game's own menu. Not checked by clicking: the launcher pages
+    themselves; checked headless: the gears and the transmission screen.
+  - Headless test scripts: the masks of `--inputs` are hex (`SYSTEM 10` is the test switch, `IN1 100` gear 1).
   - Bezel (14 Dec, after the merge): `[video] bezel_exotica`, a fifth row on the launcher's bezel list; drawn by the
     OpenGL / Vulkan backend as for the other games (the software picture of Exotica has none).
   - Not done: draw distance (see above; it already draws far) and with it the fade-in at the draw distance (the V-Unit games fade the extra band

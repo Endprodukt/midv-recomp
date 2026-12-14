@@ -351,6 +351,18 @@ bool MidZeus2::run_frame()
 
 // ---- the bus ------------------------------------------------------------------------------------------------------------
 
+uint32_t MidZeus2::adjustment(int n) const
+{
+	if (n < 0 || size_t(4 * n + 3) >= m_tk.size()) return 0;
+	return uint32_t(m_tk[4 * n]) << 24 | uint32_t(m_tk[4 * n + 1]) << 16 | uint32_t(m_tk[4 * n + 2]) << 8 | m_tk[4 * n + 3];
+}
+
+void MidZeus2::set_adjustment(int n, uint32_t v)
+{
+	if (n < 0 || size_t(4 * n + 3) >= m_tk.size()) return;
+	for (int i = 0; i < 4; i++) m_tk[4 * n + i] = uint8_t(v >> (24 - 8 * i));
+}
+
 uint32_t MidZeus2::peek(uint32_t a)
 {
 	const uint32_t *p = m_bus->rpage[(a & 0xffffff) >> tms320c3x_device::PAGE_SHIFT];
@@ -467,10 +479,11 @@ uint32_t MidZeus2::ioasic_r(uint32_t off)
 	case IOASIC_PORT1: result = inputs.system; break;
 	case IOASIC_PORT2:
 	{
-		// the shifter's four switches active low, as the MAME build the port is checked against reads them (neutral 0x0f00;
-		// MAME's newer source, with its H-shifter helper, has them active high - the game then sees all four gears at once)
+		// the shifter's four switches active high, as MAME's crusnexo has them (hshift_helper_device::gears_r: the bit of the
+		// gear engaged, neutral 0). Active low (an older MAME) the game sees all four gears at once with the polarity DIP
+		// switch off, takes the shifter for wrongly wired and offers only AUTO on its transmission screen (14 Dec 2026).
 		const int gear = std::clamp(inputs.gear, 0, 4);
-		result = (inputs.in1 & 0xf0ffu) | (gear ? (0x0f00u & ~(0x100u << (gear - 1))) : 0x0f00u);
+		result = (inputs.in1 & 0xf0ffu) | (gear ? (0x100u << (gear - 1)) : 0u);
 		break;
 	}
 	case IOASIC_PORT3:

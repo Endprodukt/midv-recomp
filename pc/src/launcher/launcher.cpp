@@ -65,6 +65,7 @@ struct Launcher
 	bool settings_world = false;
 	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
 	bool settings_wargods = false;   // (...War Gods; then the other two are false)
+	bool settings_exotica = false;   // (...Cruis'n Exotica; then the other three are false)
 	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
@@ -99,6 +100,7 @@ struct Launcher
 		settings_world = s.version.rfind("world-", 0) == 0;
 		settings_offroad = game_of_version(s.version) == kGameOffroad;
 		settings_wargods = game_of_version(s.version) == kGameWarGods;
+		settings_exotica = game_of_version(s.version) == kGameExotica;
 		ctl_wargods = settings_wargods;
 		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
@@ -111,24 +113,29 @@ void prepare_selected_nvram(Launcher &L);
 void game_selector(Launcher &L)
 {
 	if (L.in_game) return;
-	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad && !L.settings_wargods))
+	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad && !L.settings_wargods && !L.settings_exotica))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = false; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Cruis'n World", L.settings_world))
 	{
-		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.settings_wargods = false; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Off Road Challenge", L.settings_offroad))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.settings_wargods = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.settings_wargods = false; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("War Gods", L.settings_wargods))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = true; L.nv_loaded = false;
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = true; L.settings_exotica = false; L.nv_loaded = false;
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Cruis'n Exotica", L.settings_exotica))
+	{
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_wargods = false; L.settings_exotica = true; L.nv_loaded = false;
 	}
 	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
 }
@@ -1370,9 +1377,9 @@ void page_controls(Launcher &L)
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
 // the game the Game and DIP pages show: its version, its saved adjustments and its switches
-const std::string &selected_version(const Launcher &L) { return L.settings_wargods ? L.s.version_wargods : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
+const std::string &selected_version(const Launcher &L) { return L.settings_exotica ? L.s.version_exotica : L.settings_wargods ? L.s.version_wargods : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
 std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
-uint16_t &selected_dsw(Launcher &L) { return L.settings_wargods ? L.s.dsw_wargods : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_exotica ? L.s.dsw_exotica : L.settings_wargods ? L.s.dsw_wargods : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
 bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
 
 std::string selected_nv_path(const Launcher &L)
@@ -1383,7 +1390,7 @@ std::string selected_nv_path(const Launcher &L)
 
 void prepare_selected_nvram(Launcher &L)
 {
-	if (L.settings_wargods) return;   // (War Gods' save is its own, written by the game: nothing to prepare)
+	if (L.settings_wargods || L.settings_exotica) return;   // (War Gods' and Exotica's saves are their own, written by the game: nothing to prepare)
 	const std::string &version = selected_version(L);
 	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -1476,9 +1483,110 @@ void nv_save(Launcher &L)
 	if (config_ok) { L.nv_dirty = false; L.nv_from_default = false; L.dirty = false; }
 }
 
+// Cruis'n Exotica 2.4: the operator adjustments of its ADJUSTMENTS MENU. The numbers are the game's own (each menu entry
+// loads its number before it calls the adjustment routines D909 / D92A); ranges and factory values from the game's table at
+// A106F1 (minimum, maximum, default per adjustment), which the game also uses at each start to put a value out of range back.
+struct ExoticaAdj
+{
+	int n;
+	const char *label, *help;
+	int min, max, def, step;
+	const char *const *names;   // (a list of choices, min..max, or nullptr: a number)
+	bool inverse = false;       // (a checkbox that is on at 0)
+};
+const std::vector<ExoticaAdj> &exotica_adjustments()
+{
+	static const char *const speed[] = {"MPH", "KMH"};
+	static const char *const entry[] = {"Off", "3", "4", "5", "6"};
+	static const char *const multi[] = {"Off", "2 players", "3 players", "4 players"};
+	static const std::vector<ExoticaAdj> t = {
+		{0x1c, "Free play", "No coins needed.", 0, 1, 0, 1, nullptr},
+		{0x1d, "First place gets free race", "", 0, 1, 1, 1, nullptr},
+		{0x30, "Min players for free race", "Linked play: how many players a race needs for the winner's free race.", 1, 4, 1, 1, multi},
+		{0x1e, "Game difficulty", "0 (easy) to 9 (hard).", 0, 9, 5, 1, nullptr},
+		{0x1f, "Initial time (seconds)", "The time a race starts with: 60 to 90 seconds.", 60, 90, 75, 1, nullptr},
+		{0x20, "Checkpoint time bonus (seconds)", "Seconds added at each checkpoint: 10 to 25.", 10, 25, 20, 1, nullptr},
+		{0x26, "Manual shifter", "Off: the game offers only the automatic transmission (the operator's MANUAL TRANS DISABLE).", 0, 1, 0, 1, nullptr, true},
+		{0x31, "Steering wheel power", "The strength of the wheel's force feedback motor, 1 to 10 (the original force feedback).", 1, 10, 5, 1, nullptr},
+		{0x27, "Speed in MPH or KMH", "", 0, 1, 0, 1, speed},
+		{0x25, "Keypad active", "The keypad on the dashboard: codes for secret cars and tracks, and the player's log-in.", 0, 1, 1, 1, nullptr},
+		{0x28, "Show roadkill", "", 0, 1, 1, 1, nullptr},
+		{0x29, "Show ending", "", 0, 1, 1, 1, nullptr},
+		{0x2a, "Show girls", "", 0, 1, 1, 1, nullptr},
+		{0x21, "Attract mode sounds", "", 0, 1, 0, 1, nullptr},
+		{0x22, "Initial entry", "The high score name entry, as the service menu lists it: off, 3, 4, 5 or 6.", 0, 4, 4, 1, entry},
+		{0x23, "Minimum volume level", "0 to 30.", 0, 30, 12, 1, nullptr},
+		{0x2b, "Plays to high score reset", "1000 to 25000.", 1000, 25000, 5000, 1000, nullptr},
+		{0x2f, "Max credits", "10 to 50.", 10, 50, 30, 1, nullptr},
+	};
+	return t;
+}
+
+// the adjustments as the save holds them (the timekeeper's file in the save folder), the launcher's own values over them
+int exotica_adjustment(Launcher &L, const ExoticaAdj &a, const std::vector<uint8_t> &tk)
+{
+	auto it = L.s.adjustments_exotica.find(a.n);
+	int v = a.def;
+	if (it != L.s.adjustments_exotica.end()) v = it->second;
+	else if (tk.size() >= size_t(4 * a.n + 4)) v = int(uint32_t(tk[4 * a.n]) << 24 | uint32_t(tk[4 * a.n + 1]) << 16 | uint32_t(tk[4 * a.n + 2]) << 8 | tk[4 * a.n + 3]);
+	return (v < a.min || v > a.max) ? a.def : v;   // (as the game does at its start)
+}
+
+void page_game_exotica(Launcher &L)
+{
+	ImGui::TextDisabled("ROM version 2.4");
+	std::string dir = default_nvram_for_version(L.s.version_exotica);
+	if (dir.size() > 3 && dir.compare(dir.size() - 3, 3, ".nv") == 0) dir.resize(dir.size() - 3);
+	std::vector<uint8_t> tk;
+	if (FILE *f = std::fopen(exe_relative(dir + "/m48t35").c_str(), "rb")) { tk.resize(32768); tk.resize(std::fread(tk.data(), 1, tk.size(), f)); std::fclose(f); }
+	ImGui::SeparatorText("Operator adjustments");
+	ImGui::TextWrapped("The operator adjustments of the game's ADJUSTMENTS MENU, so you never need the service menu. They are written "
+	                   "into the save at the next start and then stay; a change made later in the service menu is replaced by them "
+	                   "at the start after. Pricing and calibration stay in the game's own menu (F2).");
+	if (tk.empty()) ImGui::TextDisabled("No save yet: showing the factory values (the save is made at the game's first start).");
+	ImGui::Spacing();
+	for (const ExoticaAdj &a : exotica_adjustments())
+	{
+		ImGui::PushID(a.n);
+		const int v = exotica_adjustment(L, a, tk);
+		int nv = v;
+		ImGui::SetNextItemWidth(260);
+		if (a.names)
+		{
+			if (ImGui::BeginCombo(a.label, a.names[v - a.min]))
+			{
+				for (int i = a.min; i <= a.max; i++) if (ImGui::Selectable(a.names[i - a.min], i == v)) nv = i;
+				ImGui::EndCombo();
+			}
+		}
+		else if (a.max - a.min == 1 && a.min == 0)
+		{
+			bool on = a.inverse ? v == 0 : v != 0;
+			if (ImGui::Checkbox(a.label, &on)) nv = (on != a.inverse) ? 1 : 0;
+		}
+		else if (a.step > 1)
+		{
+			int k = v / a.step;
+			if (ImGui::SliderInt(a.label, &k, a.min / a.step, a.max / a.step, "%d x 1000")) nv = k * a.step;
+		}
+		else ImGui::SliderInt(a.label, &nv, a.min, a.max);
+		if (a.help && *a.help) help(a.help);
+		if (nv != v) { L.s.adjustments_exotica[a.n] = std::clamp(nv, a.min, a.max); L.dirty = true; }
+		ImGui::PopID();
+	}
+	ImGui::Spacing();
+	if (ImGui::Button("Restore factory values")) { for (const ExoticaAdj &a : exotica_adjustments()) L.s.adjustments_exotica[a.n] = a.def; L.dirty = true; }
+	help("Sets every adjustment of this list to the game's factory value (written at the next start).");
+	ImGui::SameLine();
+	if (ImGui::Button("Keep the save's values")) { L.s.adjustments_exotica.clear(); L.dirty = true; }
+	help("The launcher writes nothing: the game keeps what its own service menu set.");
+	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
+}
+
 void page_game(Launcher &L)
 {
 	game_selector(L);
+	if (L.settings_exotica) { page_game_exotica(L); return; }
 	if (L.settings_wargods)
 	{
 		// War Gods keeps its adjustments with its game data (the PIC's memory and its disk, nvram/wargods.nv): they are made
@@ -1702,6 +1810,50 @@ void page_dip(Launcher &L)
 {
 	game_selector(L);
 	uint16_t &dsw = selected_dsw(L);
+	if (L.settings_exotica)
+	{
+		// Cruis'n Exotica (MAME's crusnexo DIPS port, DS1): a bit set is the switch off
+		ImGui::TextWrapped("The cabinet's DIP switch block DS1, as listed by the game's driver. Changes apply at the next start.");
+		ImGui::SeparatorText("DS1");
+		static const struct { uint16_t v; const char *name; } countries[] = {
+			{0x1f, "USA"}, {0x1e, "Germany"}, {0x1d, "France"}, {0x1c, "Canada"}, {0x1b, "Switzerland"}, {0x1a, "Italy"},
+			{0x19, "UK"}, {0x18, "Spain"}, {0x17, "Australia"}, {0x16, "Japan"}, {0x15, "Taiwan"}, {0x14, "Austria"},
+			{0x13, "Belgium"}, {0x0f, "Sweden"}, {0x0e, "Finland"}, {0x0d, "Netherlands"}, {0x0c, "Norway"}, {0x0b, "Denmark"},
+			{0x0a, "Hungary"}, {0x08, "General"}};
+		const char *cur = "Other";
+		for (const auto &c : countries) if (c.v == (dsw & 0x1f)) cur = c.name;
+		ImGui::SetNextItemWidth(220);
+		if (ImGui::BeginCombo("Country code", cur))
+		{
+			for (const auto &c : countries)
+				if (ImGui::Selectable(c.name, c.v == (dsw & 0x1f))) { dsw = uint16_t((dsw & ~0x001f) | c.v); L.dirty = true; }
+			ImGui::EndCombo();
+		}
+		help("The country's pricing and language of the coin texts.");
+		static const char *const modes[] = {"Mode 1", "Mode 2", "Mode 3", "Mode 4"};
+		int mode = 3 - ((dsw >> 5) & 3);
+		ImGui::SetNextItemWidth(220);
+		if (combo(L, "Coin mode", mode, modes)) dsw = uint16_t((dsw & ~0x0060) | ((3 - mode) << 5));
+		help("The coinage set of the country chosen (USA: 1, 3, 7 and 8).");
+		dip_bit(L, "Test switch", 0x0080, "On", "Off", "On: the game starts in its test menu.");
+		dip_bit(L, "Game type", 0x0100, "Kit", "Dedicated", "The manual: must be Dedicated for proper operation.");
+		dip_bit(L, "Seat motion", 0x0200, "On", "Off", "For the sit-down cabinet with the motion seat (there is none here).");
+		dip_bit(L, "Cabinet", 0x0400, "Sit down", "Stand up", "");
+		dip_bit(L, "Invert wheel force feedback / shifter polarity", 0x0800, "On", "Off",
+		        "For a cabinet whose wheel motor and shifter are wired the other way round. Off is right here: the shifter works and the "
+		        "game offers MANUAL on its transmission screen. On, it takes the shifter for wrongly wired and offers only AUTO.");
+		dip_bit(L, "ROM configuration", 0x1000, "16M ROM split active", "32M ROM normal", "Leave at 32M: the board here has the 32M ROMs.");
+		dip_bit(L, "Link", 0x2000, "On", "Off", "Link play is not implemented: on, the game waits for the other cabinets.");
+		static const char *const ids[] = {"Master #1", "Slave #2", "Slave #3", "Slave #4"};
+		int id = 3 - ((dsw >> 14) & 3);
+		ImGui::SetNextItemWidth(220);
+		if (combo(L, "Linking I.D.", id, ids)) dsw = uint16_t((dsw & ~0xc000) | ((3 - id) << 14));
+		ImGui::Spacing();
+		ImGui::Text("DSW = 0x%04X", dsw);
+		if (ImGui::Button("Defaults")) { dsw = Settings().dsw_exotica; L.dirty = true; }
+		help("Dedicated sit-down cabinet (the force feedback needs both), USA, coin mode 1, link off.");
+		return;
+	}
 	if (L.settings_wargods)
 	{
 		// War Gods (MAME's wargods DIPS port): SW1 1 to 8 are bits 0 to 7, SW2 1 to 8 bits 8 to 15; unlisted switches are

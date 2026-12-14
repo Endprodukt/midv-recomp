@@ -493,6 +493,16 @@ bool Settings::load(const std::string &path)
 	int dwg = dsw_wargods;
 	r.integer("dip", "switches_wargods", dwg, 0, 0xffff);
 	dsw_wargods = uint16_t(dwg);
+	int dex = dsw_exotica;
+	r.integer("dip", "switches_exotica", dex, 0, 0xffff);
+	dsw_exotica = uint16_t(dex);
+	adjustments_exotica.clear();
+	for (int i = 1; i < 0x40; ++i)
+	{
+		const std::string key = "adj_" + std::to_string(i);
+		int n = 0;
+		if (r.get("adjustments_exotica", key)) { r.integer("adjustments_exotica", key.c_str(), n, -1000000, 1000000); adjustments_exotica[i] = n; }
+	}
 	adjustments_offroad.clear();
 	for (int i = 1; i < 48; ++i)
 	{
@@ -633,19 +643,23 @@ bool Settings::save(const std::string &path) const
 
 	char dsw_hex[16];
 	std::snprintf(dsw_hex, sizeof(dsw_hex), "0x%04X", dsw);
-	char usa_hex[16], world_hex[16], offroad_hex[16], wargods_hex[16];
+	char usa_hex[16], world_hex[16], offroad_hex[16], wargods_hex[16], exotica_hex[16];
+	std::snprintf(exotica_hex, sizeof(exotica_hex), "0x%04X", dsw_exotica);
 	std::snprintf(offroad_hex, sizeof(offroad_hex), "0x%04X", dsw_offroad);
 	std::snprintf(wargods_hex, sizeof(wargods_hex), "0x%04X", dsw_wargods);
 	std::snprintf(usa_hex, sizeof(usa_hex), "0x%04X", dsw_usa);
 	std::snprintf(world_hex, sizeof(world_hex), "0x%04X", dsw_world);
 	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\nswitches_offroad = " << offroad_hex
-	  << "\n; War Gods: bit 0 resolution (1 medium), 3 blood (1 on), 4 graphics (1 normal, 0 family), 8 coinage from the switches,\n; 9-13 coinage, 15 test switch (1 off)\nswitches_wargods = " << wargods_hex << "\n";
+	  << "\n; War Gods: bit 0 resolution (1 medium), 3 blood (1 on), 4 graphics (1 normal, 0 family), 8 coinage from the switches,\n; 9-13 coinage, 15 test switch (1 off)\nswitches_wargods = " << wargods_hex << "\n"
+	  << "; Cruis'n Exotica: MAME's crusnexo DS1 (bits 0-4 country, 5-6 coin mode, 7 test, 8 dedicated, 9 motion, 10 stand up,\n; 11 force feedback / shifter polarity, 12 ROMs, 13 link, 14-15 link id; a bit set = switch off; default 0xFBFF: sit down)\nswitches_exotica = " << exotica_hex << "\n";
 	o << "\n[adjustments_usa]\n";
 	for (const auto &[index, value] : adjustments_usa) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_world]\nschema = 2\n";
 	for (const auto &[index, value] : adjustments_world) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_offroad]\n";
 	for (const auto &[index, value] : adjustments_offroad) o << "adj_" << index << " = " << value << "\n";
+	o << "\n[adjustments_exotica]\n";
+	for (const auto &[index, value] : adjustments_exotica) o << "adj_" << index << " = " << value << "\n";
 
 	// atomic replace: write a temp file, keep a .bak of the previous one
 	std::string tmp = path + ".tmp", bak = path + ".bak";

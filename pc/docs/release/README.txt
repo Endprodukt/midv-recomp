@@ -34,7 +34,8 @@ Keys in the game (defaults)
   Pad (Xbox, or a PlayStation DualShock 4 / DualSense, read as an Xbox pad): left stick steers, RT / R2 gas, LT / L2
   brake, X A Y B (square cross triangle circle) gears 1-4, RB / LB shift up / down, Back coin, Start start, Home menu,
   d-pad up / right / down views 1-3, d-pad left radio.
-  Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME.
+  Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME. On its
+  transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
   War Gods (MAME's keys): 1 / 2 start player 1 / 2. Player 1: arrow keys; high punch Left Alt, low punch Z, high kick
   Left Ctrl, low kick Left Shift, block Space, 3D X, fatality C. Xbox pad: d-pad or left stick; X high punch, A low punch,
   Y high kick, B low kick, RB / RT block, LB / LT 3D, right stick button fatality, Home menu. Player 2: R F D G; high

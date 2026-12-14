@@ -26,7 +26,7 @@ struct ZeusInputs
 	uint16_t dips   = 0xffff;   // DS1: USA, coin mode 1, test off, dedicated, motion off, stand up, 32M ROMs, link off, master
 	uint16_t system = 0xffff;   // coins, starts, slam, test (0x10), service, volume, coin door, bill
 	uint16_t in1    = 0xffff;   // radio (0x02), views 1-4 (0x10..0x80); bits 8-11 are the gear (below)
-	int      gear   = 0;        // 0 neutral, 1..4: the H shifter's gears 1-4 (IN1 bits 8-11, active low)
+	int      gear   = 0;        // 0 neutral, 1..4: the H shifter's gears 1-4 (IN1 bits 8-11, active high)
 	uint16_t keypad = 0xffff;   // KEYPAD, active low: 3 1 2 . 6 4 5 . 9 7 8 . # * 0
 	uint8_t  wheel  = 0x80;     // ANALOG3, 0x10..0xf0
 	uint8_t  gas    = 0x00;     // ANALOG2
@@ -89,6 +89,11 @@ public:
 	// diagnostics
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
 	uint32_t peek(uint32_t a);
+	// The operator's adjustments (the service menu's ADJUSTMENTS MENU): adjustment n in the timekeeper's RAM at 4n, four
+	// bytes, the highest first (the game's D909 / D92A). At its start the game puts any value outside its range back to
+	// the default. Used by the game program for the launcher's Game settings (Settings::adjustments_exotica).
+	uint32_t adjustment(int n) const;
+	void set_adjustment(int n, uint32_t v);
 	uint64_t cpu_cycles() const { return m_exec->total_cycles(); }   // (since the CPU's last reset)
 	Dcs2 *dcs() { return m_dcs.get(); }
 	zeus2_device &zeus() { return *m_zeus; }
