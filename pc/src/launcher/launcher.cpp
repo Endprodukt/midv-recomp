@@ -2232,7 +2232,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	if (L.focus_req == 2) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
 	L.page_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
 	if (L.in_game && L.page == P_VIDEO)
-		ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Renderer, monitor, aspect ratio, draw distance, display sync and textures: from the next start. The rest applies at once.");
+		ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Renderer, monitor, draw distance, display sync and textures: from the next start; the aspect ratio too in USA, World and Off Road (in Exotica at once). The rest applies at once.");
 	switch (L.page)
 	{
 	case P_HOME: page_home(L); break;
