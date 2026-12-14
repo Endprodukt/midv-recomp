@@ -710,8 +710,14 @@ void main()
 	{
 		uint t0 = texel(fmt, base, v0, u0, width), t1 = texel(fmt, base, v0, u1, width);
 		uint t2 = texel(fmt, base, v1, u0, width), t3 = texel(fmt, base, v1, u1, width);
-		if (t0 == trans || t1 == trans || t2 == trans || t3 == trans) discard;
-		col = mix(mix(pal(t0), pal(t1), uf), mix(pal(t2), pal(t3), uf), vf);
+		// at a transparent edge: drawn when the texel under the sample is opaque or the opaque texels weigh 0.4, in their
+		// colour (zeus2.cpp)
+		vec4 w = vec4((1.0 - uf) * (1.0 - vf), uf * (1.0 - vf), (1.0 - uf) * vf, uf * vf);
+		vec4 o = vec4(t0 != trans, t1 != trans, t2 != trans, t3 != trans);
+		float cover = dot(w, o);
+		if (t0 == trans && cover < 0.4) discard;
+		w *= o / cover;
+		col = pal(t0) * w.x + pal(t1) * w.y + pal(t2) * w.z + pal(t3) * w.w;
 	}
 	if (blend)
 	{

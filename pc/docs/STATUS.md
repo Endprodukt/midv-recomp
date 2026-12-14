@@ -634,6 +634,15 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     list; Exotica sends MAME's crusnexo names - `lamp0..7`, `digit0..6` (the tachometer's digits, 4-6 used), `led0..31`
     (its LEDs, 0-23 used) - and `WHEEL MOTOR`, game name `crusnexo` unless another is set. Checked over the network
     output: `mame_start = crusnexo`, the digits and LEDs change through a race.
+  - Transparent texture edges (14 Dec): MAME drops a pixel when any of the four filtered texels is the transparent
+    colour, which cuts one texel off every transparent edge (on the right and bottom, several pixels where magnified) and
+    left the car select's data (a 2-texel-stroke font, 7-row glyphs drawn 6 pixels high) unreadable, in MAME as here.
+    Now (zeus2.cpp render_poly_8bit, kZeusFrag alike) such a pixel is drawn when the texel under the sample is opaque or
+    the opaque texels' filter weights reach 0.4, in their colour; of the variants tried (half, a quarter, any, texel
+    under the sample alone, rounded) only this reads every character right. MAME comparison of the attract run since:
+    frames up to 1200 still 100 %, later ones 95-99 %, the differences only at transparent edges. The dark purple boxes
+    around the logos and lamp glows are the game's own colour (palette entry 1 = RGB555 0x0401, (8,0,8), index 0 being
+    the transparent one), drawn the same in MAME - not a missing transparency.
   - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
     (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
     Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an

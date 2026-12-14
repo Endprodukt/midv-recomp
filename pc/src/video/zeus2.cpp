@@ -2105,6 +2105,31 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 					zeus2_write_pixel(colorptr[x], depthptr[x], srcColor, object.blend_enable,
 						srcAlpha, dstAlpha, depth_write_enable, curDepthVal);
 				}
+				else if ((texel0 != transcolor) || (texel1 != transcolor) || (texel2 != transcolor) || (texel3 != transcolor))
+				{
+					// At a transparent edge (MAME drops the pixel when any of the four texels is transparent, which thins
+					// every stroke by a texel and leaves Exotica's small font - the car select's data, 2-texel strokes -
+					// unreadable): the pixel is drawn where the texel under the sample is opaque or the opaque texels' filter
+					// weights reach 0.4 (the font's 7-row glyphs are drawn 6 pixels high; with these all read right), in
+					// the opaque texels' colour.
+					const uint32_t fu = curu & 0xff, fv = curv & 0xff;
+					const uint32_t w[4] = { (256 - fu) * (256 - fv), fu * (256 - fv), (256 - fu) * fv, fu * fv };
+					const uint8_t t[4] = { texel0, texel1, texel2, texel3 };
+					uint32_t cover = 0, r = 0, g = 0, b = 0;
+					for (int i = 0; i < 4; i++)
+					{
+						if (t[i] == transcolor) continue;
+						const uint32_t c = m_state->m_pal_table[t[i]];
+						cover += w[i];
+						r += ((c >> 16) & 0xff) * w[i]; g += ((c >> 8) & 0xff) * w[i]; b += (c & 0xff) * w[i];
+					}
+					if (texel0 != transcolor || cover >= 26214)
+					{
+						const rgb_t srcColor(((r / cover) << 16) | ((g / cover) << 8) | (b / cover));
+						zeus2_write_pixel(colorptr[x], depthptr[x], srcColor, object.blend_enable,
+							srcAlpha, dstAlpha, depth_write_enable, curDepthVal);
+					}
+				}
 			// Rendering for textures with transparent color
 			//} else {
 			//  // Add rounding
