@@ -6,8 +6,11 @@
 #include <windows.h>
 #include <string>
 
-// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world or _offroad)
-#if defined(CRUISN_STARTER_offroad)
+// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world, _offroad or _exotica)
+#if defined(CRUISN_STARTER_exotica)
+#define CRUISN_STARTER_GAME L"exotica"
+#define CRUISN_STARTER_NAME L"Cruis'n Exotica"
+#elif defined(CRUISN_STARTER_offroad)
 #define CRUISN_STARTER_GAME L"offroad"
 #define CRUISN_STARTER_NAME L"Off Road Challenge"
 #elif defined(CRUISN_STARTER_world)

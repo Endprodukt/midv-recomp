@@ -30,13 +30,14 @@ struct AudioOut::Impl
 	std::atomic<bool> running{false};
 	UINT32 buffer_frames = 0;
 
-	// source ring (mono float)
+	// source rings (float): left and right; mono sound (push) puts the same samples in both
 	std::mutex mtx;
 	std::vector<float> ring = std::vector<float>(1 << 16);
+	std::vector<float> ring_r = std::vector<float>(1 << 16);
 	size_t rd = 0, wr = 0;     // monotonically increasing, index modulo size
 	double src_rate = 31250.0;
 	double frac = 0;           // fractional read position between ring[rd] and ring[rd+1]
-	float last = 0;
+	float last = 0, last_r = 0;
 	double ratio_adj = 1.0;
 	std::atomic<float> volume{1.0f};
 	std::atomic<float> target_s{0.06f};
@@ -79,29 +80,30 @@ struct AudioOut::Impl
 
 		for (UINT32 i = 0; i < frames; i++)
 		{
-			float s;
+			float s, sr;
 			if (available() >= 2)
 			{
 				float a = ring[rd & mask], b = ring[(rd + 1) & mask];
 				s = a + (b - a) * float(frac);
+				const float ar = ring_r[rd & mask], br = ring_r[(rd + 1) & mask];
+				sr = ar + (br - ar) * float(frac);
 				frac += step;
 				while (frac >= 1.0 && available() >= 2)
 				{
 					frac -= 1.0;
 					rd++;
 				}
-				last = s;
+				last = s; last_r = sr;
 			}
 			else
 			{
 				// underrun: fade to silence
-				last *= 0.995f;
-				s = last;
+				last *= 0.995f; last_r *= 0.995f;
+				s = last; sr = last_r;
 			}
-			s *= vol;
-			int v = int(std::lround(std::clamp(s, -1.0f, 1.0f) * 32767.0f));
-			out[i * 2] = int16_t(v);
-			out[i * 2 + 1] = int16_t(v);
+			s *= vol; sr *= vol;
+			out[i * 2] = int16_t(std::lround(std::clamp(s, -1.0f, 1.0f) * 32767.0f));
+			out[i * 2 + 1] = int16_t(std::lround(std::clamp(sr, -1.0f, 1.0f) * 32767.0f));
 		}
 	}
 };
@@ -177,8 +179,23 @@ void AudioOut::push(const int16_t *samples, int count, double rate)
 	// never let the ring overrun the reader: drop oldest samples instead
 	if (d.available() + size_t(count) >= d.ring.size())
 		d.rd = d.wr + size_t(count) - d.ring.size() + 1024;
-	for (int i = 0; i < count; i++)
-		d.ring[(d.wr++) & mask] = samples[i] * (1.0f / 32768.0f);
+	for (int i = 0; i < count; i++, d.wr++)
+		d.ring[d.wr & mask] = d.ring_r[d.wr & mask] = samples[i] * (1.0f / 32768.0f);
+}
+
+void AudioOut::push_stereo(const int16_t *lr, int frames, double rate)
+{
+	Impl &d = *m_impl;
+	std::lock_guard<std::mutex> lk(d.mtx);
+	if (rate > 1000) d.src_rate = rate;
+	const size_t mask = d.ring.size() - 1;
+	if (d.available() + size_t(frames) >= d.ring.size())
+		d.rd = d.wr + size_t(frames) - d.ring.size() + 1024;
+	for (int i = 0; i < frames; i++, d.wr++)
+	{
+		d.ring[d.wr & mask] = lr[i * 2] * (1.0f / 32768.0f);
+		d.ring_r[d.wr & mask] = lr[i * 2 + 1] * (1.0f / 32768.0f);
+	}
 }
 
 void AudioOut::clear()

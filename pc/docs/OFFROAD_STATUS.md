@@ -125,6 +125,12 @@ through a pointer into the emptied table (`tms320c3x.cpp`, fixed: the slot is lo
     way round. The ground on the way there: 0.13 on the track, 0.20 with one wheel beside it (and a pull of 0.45 to
     that side), 0.27 beside it. A hit by another truck was not produced in the tool. Not felt on a wheel by me.
   The strength can be set for each game (`[ffb] strength_usa / strength_world / strength_offroad`, the launcher's FFB page).
+  14 December 2026 (the user: the wheel sometimes pulls hard and long to one side, "als wäre die Mitte nicht richtig"):
+  the ground force's lean part (left against right front suspension, a slope across the track) was held for as long as
+  the slope lasted - on the six tracks with the autopilot its mean was up to 0.07 to one side and it held 0.3 to 0.44 for
+  seconds. `FfbModern` now takes the lean only as it changes (`m_lean_ref` follows it in about 0.9 s): the means are
+  0.00 to 0.02, the ground's knocks and waves (the push part) are as lively as before (standard deviation of the change
+  per sample unchanged within 3 %). Headless `TLOG` prints `terr=` (that part) and `dyl=` (left front suspension).
 - **Screens**: the entry of the initials and "game over" are mode 4 like the end of a race; a race scene is on only
   while the second state word (0x1BE1C) is 0x10 (`offroad_race_scene`). Before that fix they were shown wide with the
   HUD placement applied (the user's screenshot of the name entry). Checked for "game over"; the name entry itself was

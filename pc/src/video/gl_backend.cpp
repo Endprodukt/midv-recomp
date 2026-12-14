@@ -51,6 +51,8 @@ using GLchar_ = char;
 #define GL_MAX_TEXTURE_SIZE_ 0x0D33
 #define GL_R8 0x8229
 #define GL_TEXTURE_2D_ARRAY 0x8C1A
+#define GL_R32UI 0x8236
+#define GL_SRC1_COLOR 0x88F9
 
 #define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
 #define WGL_CONTEXT_MINOR_VERSION_ARB 0x2092
@@ -959,8 +961,132 @@ public:
 		return true;
 	}
 
+	// ---- Cruis'n Exotica's Zeus 2 (video_backend.h, src/video/zeus2_gpu.cpp): its polygons on the same pages, at the
+	// internal resolution, with their own depth (the hardware's z) and the Zeus 2's texturing in kZeusFrag
+	bool zeus_supported() const override { return true; }
+
+	void zeus_resources()
+	{
+		if (m_prog_zeus) return;
+		std::string err;
+		m_prog_zeus = link(shader_src::kZeusVert, shader_src::kZeusFrag, err);
+		if (!m_prog_zeus) std::fprintf(stderr, "zeus shader: %s\n", err.c_str());
+		new_tex(m_tex_zwave, GL_R32UI, 2048, 2048);
+		new_tex(m_tex_zpal, GL_RGBA8, 256, kZeusPalRows);
+		new_tex(m_tex_zblit, GL_RGBA8, 512, 512);
+		glGenVertexArrays(1, &m_vao_zeus);
+		glGenBuffers(1, &m_vbo_zeus);
+		glBindVertexArray(m_vao_zeus);
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_zeus);
+		glEnableVertexAttribArray(0);
+		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(GpuZeusVert), reinterpret_cast<const void *>(0));
+		glEnableVertexAttribArray(1);
+		glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(GpuZeusVert), reinterpret_cast<const void *>(16));
+		glEnableVertexAttribArray(2);
+		glVertexAttribIPointer(2, 4, GL_UNSIGNED_INT, sizeof(GpuZeusVert), reinterpret_cast<const void *>(24));
+		glEnableVertexAttribArray(3);
+		glVertexAttribIPointer(3, 4, GL_UNSIGNED_INT, sizeof(GpuZeusVert), reinterpret_cast<const void *>(40));
+		glBindVertexArray(0);
+	}
+
+	void zeus_waveram(const uint32_t *wave, uint32_t first, uint32_t words) override
+	{
+		zeus_resources();
+		if (!words) return;
+		const uint32_t r0 = first >> 11, r1 = std::min<uint32_t>((first + words - 1) >> 11, 2047);
+		CallPhase ph("zeus waveram", 0, (long long)(r1 - r0 + 1) * 8192);
+		GpuScope gq(*this, GpuUpload);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_zwave);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, GLint(r0), 2048, GLsizei(r1 - r0 + 1), GL_RED_INTEGER, GL_UNSIGNED_INT, wave + size_t(r0) * 2048);
+	}
+
+	void zeus_palette(int row, const uint32_t *rgb) override
+	{
+		zeus_resources();
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_zpal);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, 256, 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, rgb);
+		glActiveTexture(GL_TEXTURE0);
+	}
+
+	void zeus_draw(int page, const GpuZeusBatch &b, const GpuZeusVert *v, int count) override
+	{
+		zeus_resources();
+		if (count <= 0 || !m_prog_zeus) return;
+		CallPhase ph("zeus polygons", page, (long long)count * (long long)sizeof(GpuZeusVert));
+		GpuScope gq(*this, GpuPolygons);
+		bind_page(page);
+		m_page_cropped[pidx(page)] = false;
+		const int s = m_opt.scale;
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(b.clip_x0 * s, b.clip_y0 * s, (b.clip_x1 - b.clip_x0 + 1) * s, (b.clip_y1 - b.clip_y0 + 1) * s);
+		glEnable(GL_DEPTH_TEST);
+		glDepthFunc(b.depth_test ? GL_LEQUAL : GL_ALWAYS);
+		glDepthMask(b.depth_write ? GL_TRUE : GL_FALSE);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_SRC1_COLOR);
+		glUseProgram(m_prog_zeus);
+		set_params({page_w_px(), 512.0f, 0, 0}, {0, 0, 0, 0});
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_zwave);
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_zpal);
+		glActiveTexture(GL_TEXTURE0);
+		glBindVertexArray(m_vao_zeus);
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_zeus);
+		glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(count) * sizeof(GpuZeusVert), v, GL_DYNAMIC_DRAW);
+		glDrawArrays(GL_TRIANGLES, 0, count);
+		glBindVertexArray(0);
+		glDisable(GL_BLEND);
+		glDepthMask(GL_TRUE);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	void zeus_clear(int page, int row0, int row1, uint32_t rgb, int32_t depth) override
+	{
+		row0 = std::clamp(row0, 0, 512); row1 = std::clamp(row1, 0, 512);
+		if (row1 <= row0) return;
+		CallPhase ph("zeus clear", page);
+		bind_page(page);
+		const int s = m_opt.scale;
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(0, row0 * s, page_w(), (row1 - row0) * s);
+		glDepthMask(GL_TRUE);
+		glClearColor(float((rgb >> 16) & 255) / 255.0f, float((rgb >> 8) & 255) / 255.0f, float(rgb & 255) / 255.0f, 1.0f);
+		glClearDepth(double(std::clamp(depth, 0, 0xffffff)) / 16777216.0);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	void zeus_blit(int page, const uint32_t *rgb, int stride, int w, int h) override
+	{
+		zeus_resources();
+		w = std::clamp(w, 1, 512); h = std::clamp(h, 1, 512);
+		CallPhase ph("zeus blit", page);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_zblit);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, rgb);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		bind_page(page);
+		m_page_cropped[pidx(page)] = false;
+		// the picture over the 4:3 part of the page, its own pixels (look 0: as it is)
+		const float px = page_w_px(), m = float(m_opt.wide_margin);
+		set_params({m / px * 2 - 1, -1.0f, (m + float(w)) / px * 2 - 1, float(h) / 512.0f * 2 - 1}, {0, 0, float(w) / 512.0f, float(h) / 512.0f}, {0, 0, 0, 0});
+		glUseProgram(m_prog_present);
+		glBindVertexArray(m_vao_empty);
+		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 1);
+		glBindVertexArray(0);
+	}
+
 private:
 	static constexpr int MAX_BATCH = 8192;
+	GLuint m_prog_zeus = 0, m_vao_zeus = 0, m_vbo_zeus = 0, m_tex_zwave = 0, m_tex_zpal = 0, m_tex_zblit = 0;
 
 	GLuint compile(GLenum type, const char *body, std::string &err)
 	{

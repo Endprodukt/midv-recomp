@@ -686,10 +686,10 @@ int main(int argc, char **argv)
 			for (int k = 0; k < 4; k++) { osum += fx.step(1.0 / 232.0); on++; }
 			if (ok && every > 0 && f >= from && f % every == 0)
 			{
-				fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f over=%+.4f slip=%+.4f skid=%.2f trac=%.2f thr=%.2f brk=%.2f rpm=%.1f gear=%d on=%X d2c=%+.0f rf=%.2f of=%.2f air=%d%d spin=%d bump=%d wreck=%d yv=%+.1f/%+.1f/%+.1f/%+.1f/%+.1f dy=%.1f/%.1f xl=%+.3f zl=%+.3f hits=%u/%u/%u/%u/%u car=%u out=%+.3f vib=%.2f%c",
+				fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f over=%+.4f slip=%+.4f skid=%.2f trac=%.2f thr=%.2f brk=%.2f rpm=%.1f gear=%d on=%X d2c=%+.0f rf=%.2f of=%.2f air=%d%d spin=%d bump=%d wreck=%d yv=%+.1f/%+.1f/%+.1f/%+.1f/%+.1f dy=%.1f/%.1f xl=%+.3f zl=%+.3f hits=%u/%u/%u/%u/%u car=%u out=%+.3f terr=%+.3f dyl=%.1f vib=%.2f%c",
 				        f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, t.over_rot, fx.slip(), t.skid, t.traction, t.throttle, t.brake, t.rpm, t.gear, t.onroad, t.dist_to_center,
 				        t.road_friction, t.offroad_friction, t.air_front, t.air_rear, t.spin, t.bump, t.wreck, t.susp_yv[0], t.susp_yv[1], t.susp_yv[2], t.susp_yv[3], t.susp_yv[4], t.susp_dy[1], t.susp_dy[3],
-				        t.x_lean, t.z_lean, t.hits_light, t.hits_object, t.hits_wall, t.hits_animal, t.hits_hard, t.car_hits, osum / float(std::max(1, on)), fx.vibration(), 10);
+				        t.x_lean, t.z_lean, t.hits_light, t.hits_object, t.hits_wall, t.hits_animal, t.hits_hard, t.car_hits, osum / float(std::max(1, on)), fx.terrain(), t.susp_dy[2], fx.vibration(), 10);
 				if (t.game_force)   // (Off Road Challenge: the truck's own values and the ground)
 					fprintf(stderr, "TO f%d lat=%+.1f long=%+.1f latv=%+.1f contact=%d front travel %+.1f / %+.1f ground amp=%.2f hz=%.0f grain=%.2f drag=%.2f pull=%+.2f force=%+.3f%c", f, t.lat_acc, t.long_acc, t.lat_vel, t.contact, t.susp_dy[2], t.susp_dy[1],
 					        t.surf_amp, t.surf_hz, t.surf_grain, t.surf_drag, t.surf_pull, osum / float(std::max(1, on)), 10);

@@ -33,6 +33,31 @@ struct GpuQuad
 };
 static_assert(sizeof(GpuQuad) == 96, "GpuQuad layout");
 
+// Cruis'n Exotica's Zeus 2 (src/video/zeus2_gpu.cpp): one corner of a triangle, in arcade pixels of the page, with the
+// values the hardware interpolates across the screen (z, u/z, v/z, 1/z: MAME's rasterizer, linear in screen space) and the
+// polygon's state repeated at each corner.
+struct GpuZeusVert
+{
+	float x, y;              // page position, arcade pixels (the margin included)
+	float z;                 // depth, 0..0xffffff (MAME's 12.12 value)
+	float upz, vpz, ooz;     // u/z and v/z in 8.8 texels, 1/z
+	uint32_t texbase;        // texture start, 32-bit word in waveram 0
+	uint32_t tex;            // bits 0-3 format (0 4-bit 2x2, 1 8-bit 4x2, 2 8-bit + alpha, 3 RGB555, 4 8-bit 2x2), bits 8-19 width,
+	                         // bits 20-28 the transparent index (0x100 none)
+	uint32_t pal;            // palette row (GpuZeus palette rows)
+	uint32_t solid;          // solid colour 0x00RRGGBB
+	uint32_t alpha;          // source factor | destination factor << 16 (0x100 = 1)
+	uint32_t flags;          // 1 solid fill, 2 blend, 4 depth to far (depth clear), 8 depth floored at zmin
+	int32_t zmin;            // the floor (render reg 0x15)
+	uint32_t pad[3];
+};
+static_assert(sizeof(GpuZeusVert) == 64, "GpuZeusVert layout");
+struct GpuZeusBatch
+{
+	bool depth_test = true, depth_write = true;
+	int clip_x0 = 0, clip_y0 = 0, clip_x1 = 0, clip_y1 = 0;   // arcade pixels of the page, inclusive
+};
+
 struct VideoOptions
 {
 	int  scale = 2;              // internal resolution multiplier, 1..16 (above 8: supersampling, see main_win.cpp)
@@ -138,6 +163,17 @@ public:
 	// ...and the GPU's time by phase for exactly that frame (last_gpu_phase_ms is "a recent frame")
 	virtual bool pop_gpu_phases(uint32_t &present_index, double ms[kGpuPhases]) { (void)present_index; (void)ms; return false; }   // GPU time of the last finished frame (-1 = not measured)
 	virtual bool read_display(std::vector<uint32_t> &out, int &w, int &h) = 0;
+
+	// Cruis'n Exotica (Zeus 2), drawn on the same pages at the internal resolution (src/video/zeus2_gpu.cpp)
+	static constexpr int kZeusPalRows = 4096;
+	virtual bool zeus_supported() const { return false; }
+	virtual void zeus_waveram(const uint32_t *waveram, uint32_t first_word, uint32_t words) { (void)waveram; (void)first_word; (void)words; }   // 4M words
+	virtual void zeus_palette(int row, const uint32_t *rgb256) { (void)row; (void)rgb256; }
+	virtual void zeus_draw(int page, const GpuZeusBatch &b, const GpuZeusVert *tri, int vertices) { (void)page; (void)b; (void)tri; (void)vertices; }
+	// rows [row0, row1) of a page, the margins included, to a colour and a depth (0..0xffffff)
+	virtual void zeus_clear(int page, int row0, int row1, uint32_t rgb, int32_t depth) { (void)page; (void)row0; (void)row1; (void)rgb; (void)depth; }
+	// a picture the board's host drew pixel by pixel (the power-up's screens): `w` x `h` arcade pixels over the 4:3 part of a page
+	virtual void zeus_blit(int page, const uint32_t *rgb, int stride, int w, int h) { (void)page; (void)rgb; (void)stride; (void)w; (void)h; }
 };
 
 std::unique_ptr<IVideoBackend> create_gl_backend();

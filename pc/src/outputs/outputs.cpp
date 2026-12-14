@@ -18,6 +18,7 @@ namespace {
 // 0x10 LEFT TAIL, 0x20 RIGHT TAIL, 0x40 LEFT FRONT, 0x80 RIGHT FRONT.
 const char *const kNames[] = {"START", "VIEW 1", "VIEW 2", "VIEW 3", "LEFT TAIL", "RIGHT TAIL", "LEFT FRONT", "RIGHT FRONT", "WHEEL MOTOR"};
 constexpr size_t kCount = sizeof(kNames) / sizeof(kNames[0]);
+constexpr size_t kMaxOut = Outputs::kMax;
 constexpr size_t kClients = 16;
 
 } // namespace
@@ -28,7 +29,9 @@ struct Outputs::Impl
 	std::thread thread;
 	std::atomic<bool> quit{false};
 	std::atomic<bool> up{false};
-	std::atomic<long> value[kCount];
+	std::atomic<long> value[kMaxOut];
+	const char *const *names = kNames;   // the game's outputs (start)
+	size_t count = kCount;
 	std::atomic<bool> started_ok{false};
 
 	// windows protocol
@@ -45,7 +48,7 @@ struct Outputs::Impl
 	const char *out_name(LPARAM id) const
 	{
 		if (id == 0) return cfg.game_name.c_str();
-		if (id >= 1 && size_t(id) <= kCount) return kNames[id - 1];
+		if (id >= 1 && size_t(id) <= count) return names[id - 1];
 		return "";
 	}
 
@@ -144,7 +147,7 @@ struct Outputs::Impl
 			if (c >= kClients) { closesocket(s); continue; }
 			socks[c] = s;
 			net_line(c, "mame_start", 0, true);
-			for (size_t i = 0; i < kCount; i++) net_line(c, kNames[i], value[i], false);
+			for (size_t i = 0; i < count; i++) net_line(c, names[i], value[i], false);
 		}
 	}
 
@@ -164,15 +167,15 @@ struct Outputs::Impl
 		started_ok = ok;
 		up = true;
 		if (!ok) return;
-		long sent[kCount];
-		for (size_t i = 0; i < kCount; i++) sent[i] = value[i];
+		long sent[kMaxOut];
+		for (size_t i = 0; i < count; i++) sent[i] = value[i];
 		while (!quit)
 		{
 			MSG m;
 			MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
 			while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
 			if (cfg.mode == OutputMode::Network) net_poll();
-			for (size_t i = 0; i < kCount; i++)
+			for (size_t i = 0; i < count; i++)
 			{
 				long v = value[i];
 				if (v == sent[i]) continue;
@@ -180,7 +183,7 @@ struct Outputs::Impl
 				if (cfg.mode == OutputMode::Windows)
 					for (size_t c = 0; c < client_count; c++) PostMessageA(clients[c].hwnd, om_update, WPARAM(i + 1), LPARAM(v));
 				else
-					for (size_t c = 0; c < sock_count; c++) net_line(c, kNames[i], v, false);
+					for (size_t c = 0; c < sock_count; c++) net_line(c, names[i], v, false);
 			}
 		}
 		if (cfg.mode == OutputMode::Windows) win_close(); else net_close();
@@ -200,7 +203,7 @@ LRESULT CALLBACK Outputs::Impl::wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 			if (i < kClients)
 			{
 				s->clients[i] = {HWND(wp), lp};
-				for (size_t k = 0; k < kCount; k++) PostMessageA(HWND(wp), s->om_update, WPARAM(k + 1), LPARAM(long(s->value[k])));
+				for (size_t k = 0; k < s->count; k++) PostMessageA(HWND(wp), s->om_update, WPARAM(k + 1), LPARAM(long(s->value[k])));
 			}
 			return 1;
 		}
@@ -220,10 +223,14 @@ Outputs::~Outputs() { stop(); }
 
 const char *const *Outputs::names(size_t &count) { count = kCount; return kNames; }
 
-bool Outputs::start(const OutputSettings &cfg)
+bool Outputs::start(const OutputSettings &cfg) { return start(cfg, kNames, kCount); }
+
+bool Outputs::start(const OutputSettings &cfg, const char *const *names, size_t count)
 {
 	stop();
 	if (cfg.mode == OutputMode::Off) return false;
+	m_impl->names = names;
+	m_impl->count = count < kMaxOut ? count : kMaxOut;
 	m_impl->cfg = cfg;
 	m_impl->quit = false;
 	m_impl->up = false;
@@ -249,4 +256,9 @@ void Outputs::update(const uint8_t lamps[8], uint8_t wheel_motor)
 {
 	for (size_t i = 0; i < 8; i++) m_impl->value[i] = lamps[i] ? 1 : 0;
 	m_impl->value[8] = long(int8_t(wheel_motor));
+}
+
+void Outputs::update_values(const long *v, size_t n)
+{
+	for (size_t i = 0; i < n && i < kMaxOut; i++) m_impl->value[i] = v[i];
 }

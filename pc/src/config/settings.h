@@ -113,9 +113,9 @@ struct FfbSettings
 	std::string device;        // empty = the device steering is bound to, else the first wheel with a motor
 	int strength = 100;        // (always 100 since 27 November 2026: the strength is set per game)
 	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
-	int strength_usa = 100, strength_world = 100, strength_offroad = 100;
-	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad)
-	int game_strength() const { return strength * (game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100;
+	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica)
+	int game_strength() const { return strength * (game == 3 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
 	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
 	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
@@ -157,9 +157,10 @@ struct Settings
 	// from before the folder existed, which named each zip, is read as the folder of the first one it names.
 	std::string rom_folder = "roms";
 	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip";
+	std::string rom_exotica = "roms/crusnexo.zip";   // (Cruis'n Exotica, the Zeus 2 board: src/main_zeus2_win.cpp)
 	void resolve_roms();
 	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad -> the MAME set's file name
-	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63";
+	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
@@ -232,10 +233,11 @@ std::string exe_relative(const std::string &path);
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
 // the game a version string names ("4.5", "world-2.4", "offroad-1.63")
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2 };
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 3 };
 inline int game_of_version(const std::string &version)
 {
-	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad : kGameUsa;
+	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
+	       version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
 }
 
 // list of actions (from actions.def)

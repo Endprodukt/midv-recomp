@@ -280,14 +280,15 @@ static void emit_block(std::string &o, const adsp21xx_device::RecompKey &k, cons
 			if (i + 1 == n) put("\tc->m_icount -= %s;\n", P().c_str());
 			else put("\tif (to == %d)\n\t{\n\t\tc->m_icount -= pend;\n", i + 1);
 			const char *in = i + 1 == n ? "\t" : "\t\t";
-			if (data_write_op && !pc_current) put("%sif (c->m_jit_break) return;\n", in);
+			if (data_write_op && !pc_current) put("%sif (c->m_jit_break == 1) return;\n", in);   // (2: the slice ended - the block ends here)
 			if (!pc_current) put("%sc->m_pc = 0x%04X;\n", in, a + 1);
 			if (i + 1 != n) o += "\t\treturn;\n\t}\n";
 		}
 		if (i + 1 != n)
 		{
 			if (may_leave) put("\tif (c->m_pc != 0x%04X) { c->m_icount -= %s; return; }\n", a + 1, P().c_str());
-			if (data_write_op) put("\tif (c->m_jit_break) { c->m_icount -= %s; return; }\n", P().c_str());
+			// (m_jit_break 1: the CPU was restarted; 2: the slice ended - on at the next instruction)
+			if (data_write_op) put("\tif (c->m_jit_break) { c->m_icount -= %s; if (c->m_jit_break == 2) c->m_pc = 0x%04X; return; }\n", P().c_str(), a + 1);
 		}
 	}
 	o += "}\n";
@@ -474,6 +475,20 @@ bool adsp21xx_device::recomp_write(const char *path, const char *name, int parts
 		std::memcpy(k.words, b.words, sizeof(k.words));
 		keys.push_back(k);
 	}
+	// The ends of loops are tested where any DO UNTIL of the program names one: the running game marks an end when it first
+	// translates the DO UNTIL, and the marks stay when the program loads other code to the same addresses (Cruis'n
+	// Exotica's sound program boots again and reloads), so a block's own marks depend on what ran before it. With all of
+	// them the block has the same marks or more (recomp_find), whatever ran first; a test where no loop ends does nothing.
+	std::vector<uint8_t> loop_end(0x4000, 0);
+	for (const RecompKey &k : keys)
+		for (uint32_t i = 0; i < k.count; i++)
+		{
+			const uint32_t op = k.words[i], top = (op >> 16) & 0xff;
+			if (top >= 0x14 && top <= 0x17) loop_end[bits(op, 4, 14)] = 1;
+		}
+	for (RecompKey &k : keys)
+		for (uint32_t i = 0; i < k.count; i++)
+			if (loop_end[(k.pc + i) & 0x3fff]) k.loopmask |= 1u << i;
 	std::sort(keys.begin(), keys.end());
 	keys.erase(std::unique(keys.begin(), keys.end(), [](const RecompKey &a, const RecompKey &b) { return !(a < b) && !(b < a); }), keys.end());
 	if (keys.empty() || parts < 1) return false;

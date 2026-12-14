@@ -68,6 +68,7 @@ public:
 	void set_input(int inputnum, int state);
 	void eat_cycles(int c) { m_icount -= c; }
 	int  icount() const { return m_icount; }
+	int *icount_ptr() { return &m_icount; }   // (for a scheduler that ends the slice from outside, as MAME's)
 	uint32_t pc() const { return m_pc; }
 	uint32_t reg(int r) const { return m_r[r].i32[0]; }
 	void set_reg(int r, uint32_t v) { m_r[r].i32[0] = v; }   // integer / address registers (hooks)

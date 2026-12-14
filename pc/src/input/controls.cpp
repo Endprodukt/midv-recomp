@@ -220,6 +220,11 @@ void Controls::update(MachineInputs &out, bool focused)
 	hold1(active("view1"), in1bit::VIEW1);
 	hold1(active("view2"), in1bit::VIEW2);
 	hold1(active("view3"), in1bit::VIEW3);
+	// (Cruis'n Exotica's cabinet: a fourth view button and a keypad. Not in MachineInputs, the V-Unit's: its program asks
+	// action_active() for them, src/main_zeus2_win.cpp)
+	for (const char *id : {"view4", "keypad0", "keypad1", "keypad2", "keypad3", "keypad4", "keypad5", "keypad6", "keypad7",
+	                       "keypad8", "keypad9", "keypad_hash", "keypad_star"})
+		active(id);
 
 	// gears: MAME's four shifter types
 	//   sticky      a gear button keeps that gear until another (or Neutral) is pressed

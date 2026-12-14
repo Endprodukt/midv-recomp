@@ -6,7 +6,8 @@
 std::string default_nvram_for_version(const std::string &version)
 {
 	std::string name = version.rfind("world-", 0) == 0 ? "cruisn_world_" + version.substr(6) :
-	                   version.rfind("offroad-", 0) == 0 ? "offroad_" + version.substr(8) : "cruisn_usa_" + version;
+	                   version.rfind("offroad-", 0) == 0 ? "offroad_" + version.substr(8) :
+	                   version.rfind("exotica-", 0) == 0 ? "cruisn_exotica_" + version.substr(8) : "cruisn_usa_" + version;
 	std::replace(name.begin(), name.end(), '.', '_');
 	return "nvram/" + name + ".nv";
 }
@@ -240,7 +241,7 @@ void Settings::reset_controls_to_defaults()
 
 const char *Settings::rom_zip_name(int game)
 {
-	return game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
+	return game == kGameExotica ? "crusnexo.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
 }
 
 void Settings::resolve_roms()
@@ -251,6 +252,7 @@ void Settings::resolve_roms()
 	rom_usa = folder + sep + rom_zip_name(kGameUsa);
 	rom_world = folder + sep + rom_zip_name(kGameWorld);
 	rom_offroad = folder + sep + rom_zip_name(kGameOffroad);
+	rom_exotica = folder + sep + rom_zip_name(kGameExotica);
 }
 
 bool Settings::load(const std::string &path)
@@ -285,7 +287,7 @@ bool Settings::load(const std::string &path)
 	else r.str("game", "rom_folder", rom_folder);
 	if (rom_folder.empty()) rom_folder = "roms";
 	resolve_roms();
-	if (version.rfind("offroad-", 0) == 0) {}
+	if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0) {}
 	else if (version.rfind("world-", 0) == 0)
 	{
 		if (!r.get("game", "version_world")) version_world = version;
@@ -299,8 +301,11 @@ bool Settings::load(const std::string &path)
 	if (version_usa != "4.5") version_usa = "4.5";
 	if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
 	version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
-	if (version.rfind("world-", 0) == 0) version = version_world; else if (version.rfind("offroad-", 0) == 0) version = version_offroad; else version = version_usa;
-	rom = version.rfind("world-", 0) == 0 ? rom_world : version.rfind("offroad-", 0) == 0 ? rom_offroad : rom_usa;
+	version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
+	if (version.rfind("world-", 0) == 0) version = version_world; else if (version.rfind("offroad-", 0) == 0) version = version_offroad;
+	else if (version.rfind("exotica-", 0) == 0) version = version_exotica; else version = version_usa;
+	rom = version.rfind("world-", 0) == 0 ? rom_world : version.rfind("offroad-", 0) == 0 ? rom_offroad :
+	      version.rfind("exotica-", 0) == 0 ? rom_exotica : rom_usa;
 	r.str("game", "nvram", nvram);
 	r.boolean("game", "show_launcher", show_launcher);
 	r.boolean("game", "fast_boot", fast_boot);
@@ -397,12 +402,13 @@ bool Settings::load(const std::string &path)
 	r.integer("ffb", "strength_usa", ffb.strength_usa, 0, 300);
 	r.integer("ffb", "strength_world", ffb.strength_world, 0, 300);
 	r.integer("ffb", "strength_offroad", ffb.strength_offroad, 0, 300);
+	r.integer("ffb", "strength_exotica", ffb.strength_exotica, 0, 300);
 	r.integer("ffb", "device_gain", ffb.device_gain, 0, 100);
 	// One strength per game (27 November 2026): what an older file has as the overall strength and as the device's gain
 	// goes into the three, and both stay at 100 %.
 	if (ffb.strength != 100 || ffb.device_gain != 100)
 	{
-		for (int *g : {&ffb.strength_usa, &ffb.strength_world, &ffb.strength_offroad})
+		for (int *g : {&ffb.strength_usa, &ffb.strength_world, &ffb.strength_offroad, &ffb.strength_exotica})
 			*g = std::clamp(int(int64_t(*g) * ffb.strength * ffb.device_gain / 10000), 0, 300);
 		ffb.strength = ffb.device_gain = 100;
 	}
@@ -554,7 +560,7 @@ bool Settings::save(const std::string &path) const
 	  << "\n; host: ask the router to open the port (UPnP); the room's name in the lists; lobby: the web address of a room list (docs/NETWORK.md)"
 	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
-	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad
+	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)
 	  << "\nrumble_strength = " << ffb.rumble_strength
 	  << "\n; mode: vanilla (the game's own force only) | modern (adds effects from the game's car state, see [ffb_modern])"

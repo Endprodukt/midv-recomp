@@ -21,11 +21,15 @@ public:
 	~Outputs();
 
 	bool start(const OutputSettings &cfg);     // no-op for mode Off
+	// another game's outputs (Cruis'n Exotica: MAME's names for crusnexo), at most kMax; `names` must stay valid
+	static constexpr size_t kMax = 64;
+	bool start(const OutputSettings &cfg, const char *const *names, size_t count);
 	void stop();
 	bool running() const;
 
 	// call once per emulated frame
 	void update(const uint8_t lamps[8], uint8_t wheel_motor);
+	void update_values(const long *values, size_t count);   // (the outputs of start's own list, in its order)
 
 	static const char *const *names(size_t &count);   // lamp names in output order
 

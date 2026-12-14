@@ -230,7 +230,12 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 			if (!(t.air_front && t.air_rear) && !t.wreck)
 			{
 				const float push = std::clamp((dl - dr) / 9.0f, -1.0f, 1.0f);                           // (pressed in = the travel falls)
-				const float lean = std::clamp((t.susp_dy[2] - t.susp_dy[1]) / 26.0f, -1.0f, 1.0f);
+				// The lean only as it changes: a slope across the track held the wheel to one side for as long as it lasted,
+				// seconds on end, "als wäre die Mitte nicht richtig" (the user, 14 December 2026). Now it is felt when the
+				// truck tips into it and fades within about a second; the push above (the ground's knocks) is untouched.
+				const float lean_now = std::clamp((t.susp_dy[2] - t.susp_dy[1]) / 26.0f, -1.0f, 1.0f);
+				m_lean_ref += (lean_now - m_lean_ref) * (1.0f - std::exp(-(2.0f / per2) / 58.0f / 0.9f));
+				const float lean = lean_now - m_lean_ref;
 				m_terrain_target = std::clamp(m_c.bump * 2.5f * (0.80f * push + 0.20f * lean) * (0.30f + 0.70f * std::min(v, 1.0f)), -0.85f, 0.85f);
 			}
 			const float rear = std::max(std::fabs(t.susp_dy[3] - p.susp_dy[3]), std::fabs(t.susp_dy[4] - p.susp_dy[4])) * per2;
@@ -434,7 +439,7 @@ float FfbModern::step(double dt)
 	{
 		m_sat = m_surface_amp = m_skid_amp = m_engine_amp = m_air = m_light = 0;
 		m_kick = m_impact = m_thud = m_wreck_force = m_damper = 0;
-		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = 0;
+		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = m_lean_ref = 0;
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;

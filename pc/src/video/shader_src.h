@@ -614,4 +614,117 @@ void main()
 }
 )GLSL";
 
+// ---- Cruis'n Exotica's Zeus 2 (src/video/zeus2_gpu.cpp): the rules of MAME's rasterizer (src/video/zeus2.cpp,
+// render_poly_8bit), at the page's resolution. Triangles with GpuZeusVert corners; z, u/z, v/z and 1/z are interpolated
+// across the screen as MAME does (noperspective), the texture's perspective is the divide per pixel.
+static const char *const kZeusVert = R"GLSL(
+layout(location = 0) in vec4 a_p;     // x y z u/z
+layout(location = 1) in vec2 a_t;     // v/z 1/z
+layout(location = 2) in uvec4 a_m0;   // texbase tex pal solid
+layout(location = 3) in uvec4 a_m1;   // alpha flags zmin -
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.x: the page's width in arcade pixels
+layout(location = 0) noperspective out float v_z;
+layout(location = 1) noperspective out vec3 v_t;
+layout(location = 2) flat out uvec4 f_m0;
+layout(location = 3) flat out uvec4 f_m1;
+void main()
+{
+	v_z = a_p.z;
+	v_t = vec3(a_p.w, a_t.x, a_t.y);
+	f_m0 = a_m0;
+	f_m1 = a_m1;
+	// (row 0 of the page at -1: the first row of the image in OpenGL's and in Vulkan's framebuffer alike)
+	gl_Position = vec4(a_p.x / u_par.pa.x * 2.0 - 1.0, a_p.y / 512.0 * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+static const char *const kZeusFrag = R"GLSL(
+layout(location = 0) noperspective in float v_z;
+layout(location = 1) noperspective in vec3 v_t;
+layout(location = 2) flat in uvec4 f_m0;
+layout(location = 3) flat in uvec4 f_m1;
+layout(BIND(0)) uniform usampler2D u_wave;   // waveram 0: 4M words as 2048 x 2048
+layout(BIND(1)) uniform sampler2D u_zpal;    // the palettes, a row each
+layout(location = 0, index = 0) out vec4 o_color;
+layout(location = 0, index = 1) out vec4 o_dst;   // the destination's factor (dual-source blending: ONE, SRC1_COLOR)
+
+uint wword(uint w) { return texelFetch(u_wave, ivec2(int(w & 2047u), int((w >> 11) & 2047u)), 0).r; }
+uint wbyte(uint a) { return (wword(a >> 2) >> ((a & 3u) * 8u)) & 0xffu; }
+uint wshort(uint a) { return (wword(a >> 1) >> ((a & 1u) * 16u)) & 0xffffu; }
+
+// zeus2.h's texel accessors: x, y texels, base the texture's first byte, width in texels
+uint texel(uint fmt, uint base, uint y, uint x, uint width)
+{
+	if (fmt == 0u) return (wbyte(base + (y / 4u) * (width * 4u) + ((x / 4u) << 3) + ((y & 3u) << 1) + ((x / 2u) & 1u)) >> (4u * (x & 1u))) & 15u;
+	if (fmt == 1u) return wbyte(base + (y / 2u) * (width * 2u) + ((x / 4u) << 3) + ((y & 1u) << 2) + (x & 3u));
+	if (fmt == 2u) return wbyte(base + (((y / 2u) * (width * 2u) + ((x / 2u) << 2) + ((y & 1u) << 1) + (x & 1u)) << 1));
+	return wbyte(base + (y / 4u) * (width * 4u) + ((x / 2u) << 3) + ((y & 3u) << 1) + (x & 1u));
+}
+uint alpha8(uint base, uint y, uint x, uint width)
+{
+	return wbyte(base + (((y / 2u) * (width * 2u) + ((x / 2u) << 2) + ((y & 1u) << 1) + (x & 1u)) << 1) + 1u);
+}
+vec3 pal(uint i) { return texelFetch(u_zpal, ivec2(int(i), int(f_m0.z)), 0).rgb; }
+
+void main()
+{
+	const uint flags = f_m1.y, fmt = f_m0.y & 15u, width = (f_m0.y >> 8) & 0xfffu, trans = (f_m0.y >> 20) & 0x1ffu;
+	// the depth: the clear's far value, or floored, never below 0
+	int cur = int(v_z);
+	if ((flags & 4u) != 0u) cur = 0xffffff;
+	else if ((flags & 8u) != 0u) cur = max(cur, int(f_m1.z));
+	cur = clamp(cur, 0, 0xffffff);
+	gl_FragDepth = float(cur) / 16777216.0;
+
+	int curu = int(v_t.x / v_t.z), curv = int(v_t.y / v_t.z);
+	uint u0 = uint(max(curu >> 8, 0)), v0 = uint(max(curv >> 8, 0)), u1 = u0 + 1u, v1 = v0 + 1u;
+	float uf = float(curu & 255) / 256.0, vf = float(curv & 255) / 256.0;
+	const uint base = f_m0.x * 4u;
+	float sa = float(f_m1.x & 0xffffu) / 256.0, da = float(f_m1.x >> 16) / 256.0;
+	bool blend = (flags & 2u) != 0u;
+	vec3 col;
+	if ((flags & 1u) != 0u)
+		col = vec3(float((f_m0.w >> 16) & 255u), float((f_m0.w >> 8) & 255u), float(f_m0.w & 255u)) / 255.0;
+	else if (fmt == 3u)
+	{
+		// direct colour: the texel as it is, written over (no blend)
+		uint c = wshort(f_m0.x * 2u + (v0 / 2u) * (width * 2u) + ((u0 / 2u) << 2) + ((v0 & 1u) << 1) + (u0 & 1u));
+		o_color = vec4(float((c >> 10) & 31u) * 8.0 / 255.0, float((c >> 5) & 31u) * 8.0 / 255.0, float(c & 31u) * 8.0 / 255.0, 1.0);
+		o_dst = vec4(0.0);
+		return;
+	}
+	else if (fmt == 2u)
+	{
+		// embedded alpha: filtered colour over the picture by the filtered alpha
+		float a0 = float(alpha8(base, v0, u0, width)), a1 = float(alpha8(base, v0, u1, width));
+		float a2 = float(alpha8(base, v1, u0, width)), a3 = float(alpha8(base, v1, u1, width));
+		float a = floor(mix(mix(a0, a1, uf), mix(a2, a3, uf), vf));
+		if (a <= 0.0) discard;
+		col = mix(mix(pal(texel(fmt, base, v0, u0, width)), pal(texel(fmt, base, v0, u1, width)), uf),
+		          mix(pal(texel(fmt, base, v1, u0, width)), pal(texel(fmt, base, v1, u1, width)), uf), vf);
+		o_color = vec4(col * (a / 256.0), 1.0);
+		o_dst = vec4(vec3((256.0 - a) / 256.0), 0.0);
+		return;
+	}
+	else
+	{
+		uint t0 = texel(fmt, base, v0, u0, width), t1 = texel(fmt, base, v0, u1, width);
+		uint t2 = texel(fmt, base, v1, u0, width), t3 = texel(fmt, base, v1, u1, width);
+		if (t0 == trans || t1 == trans || t2 == trans || t3 == trans) discard;
+		col = mix(mix(pal(t0), pal(t1), uf), mix(pal(t2), pal(t3), uf), vf);
+	}
+	if (blend)
+	{
+		if (sa <= 0.0) discard;
+		o_color = vec4(col * min(sa, 1.0), 1.0);
+		o_dst = vec4(vec3(min(da, 1.0)), 0.0);
+	}
+	else
+	{
+		o_color = vec4(col, 1.0);
+		o_dst = vec4(0.0);
+	}
+}
+)GLSL";
+
 } // namespace shader_src

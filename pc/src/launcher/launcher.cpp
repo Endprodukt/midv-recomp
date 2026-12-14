@@ -183,12 +183,12 @@ void page_home(Launcher &L)
 		}
 		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip (merged, non-merged or split sets). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
-		static const char *const game_names[] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge"};
-		for (int game = 0; game < 3; game++)
+		static const char *const game_names[] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica"};
+		for (int game = 0; game < 4; game++)
 		{
-			const std::string &path = game == 2 ? L.s.rom_offroad : game == 1 ? L.s.rom_world : L.s.rom_usa;
+			const std::string &path = game == 3 ? L.s.rom_exotica : game == 2 ? L.s.rom_offroad : game == 1 ? L.s.rom_world : L.s.rom_usa;
 			const bool there = GetFileAttributesA(exe_relative(path).c_str()) != INVALID_FILE_ATTRIBUTES;
-			const char *zip = Settings::rom_zip_name(game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa);
+			const char *zip = Settings::rom_zip_name(game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa);
 			if (there) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", game_names[game], zip);
 			else ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", game_names[game], zip);
 		}
@@ -661,6 +661,8 @@ void controls_bindings(Launcher &L)
 		if (id == "neutral") return c.shifter == ShifterMode::Sticky;
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
+		// Cruis'n Exotica's fourth view and keypad: in a running V-Unit game's menu they are only clutter
+		if ((id == "view4" || id.rfind("keypad", 0) == 0) && L.in_game) return game_of_version(L.s.version) == kGameExotica;
 		return true;
 	};
 	const char *group = "";
@@ -784,7 +786,7 @@ void controls_ffb(Launcher &L)
 	}
 	int tgt = L.ctl.ffb_target_device();
 	ImGui::TextDisabled("Will use: %s", tgt >= 0 ? L.hub.info(tgt).name.c_str() : "no wheel with a motor found");
-	// (one strength per game: the three games' forces are not equally strong. The overall strength that stood above
+	// (one strength per game: the games' forces are not equally strong. The overall strength that stood above
 	// them and the device gain were two more sliders for the same thing; both are fixed at 100 % now, settings.cpp)
 	ImGui::SeparatorText("Strength");
 	ImGui::SetNextItemWidth(300);
@@ -793,6 +795,8 @@ void controls_ffb(Launcher &L)
 	edited(L, ImGui::SliderInt("Cruis'n World", &f.strength_world, 0, 300, "%d%%"));
 	ImGui::SetNextItemWidth(300);
 	edited(L, ImGui::SliderInt("Off Road Challenge", &f.strength_offroad, 0, 300, "%d%%"));
+	ImGui::SetNextItemWidth(300);
+	edited(L, ImGui::SliderInt("Cruis'n Exotica", &f.strength_exotica, 0, 300, "%d%%"));
 	help("Strength of everything sent to the wheel in that game: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
 	edited(L, ImGui::Checkbox("Invert direction", &f.invert));
 	ImGui::SameLine();
@@ -1456,10 +1460,11 @@ void page_about(Launcher &)
 }
 
 // the launcher's pictures are resources of the program (assets/cruisn_launcher.rc)
-// A game's own logo (12 December 2026: Cruis'n World's and Off Road Challenge's beside Cruis'n USA's, from the user)
+// A game's own logo (12 December 2026: Cruis'n World's and Off Road Challenge's beside Cruis'n USA's, from the user;
+// Cruis'n Exotica's, its loading picture and its icon from the user on 14 December 2026)
 const char *game_logo(int game)
 {
-	return game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
+	return game == kGameExotica ? "EXOTICA_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
 }
 
 GLuint load_picture(const char *name, int &w, int &h)
@@ -1559,8 +1564,8 @@ void load_font(float scale)
 
 void choose_game(Launcher &L, int game, HWND hwnd)
 {
-	const bool world = game == kGameWorld, offroad = game == kGameOffroad;
-	std::string &path = offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
+	const bool world = game == kGameWorld, offroad = game == kGameOffroad, exotica = game == kGameExotica;
+	std::string &path = exotica ? L.s.rom_exotica : offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
 		// (the game's set is not in the ROM folder: another folder, or back to the Home page)
@@ -1575,8 +1580,10 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 		}
 	}
 	L.s.rom = path;
-	L.s.version = offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
+	L.s.version = exotica ? L.s.version_exotica : offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
 	L.s.nvram = default_nvram_for_version(L.s.version);
+	// (Cruis'n Exotica keeps its save as a folder of the board's memories and makes it itself: main_zeus2_win.cpp)
+	if (exotica) { L.play = true; return; }
 	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
 	{
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -1608,7 +1615,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
+	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -1619,7 +1626,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
 	// the buttons at the bottom: three games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = L.in_game ? 4 : 5;
+	const int nb = L.in_game ? 4 : 6;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
@@ -1638,6 +1645,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, kGameUsa, hwnd);
 		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, kGameWorld, hwnd);
 		if (ImGui::Button("Play Off Road", ImVec2(-1, bh))) choose_game(L, kGameOffroad, hwnd);
+		if (ImGui::Button("Play Exotica", ImVec2(-1, bh))) choose_game(L, kGameExotica, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -1901,7 +1909,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)
 	const char *logo_name = in_game ? game_logo(game_of_version(settings.version)) :
-	                        g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
+	                        g_app_kind == 4 ? game_logo(kGameExotica) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
 	const GLuint logo = load_picture(logo_name, logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);
@@ -1920,6 +1928,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	Launcher L(settings, ini_path, hub, controls);
 	L.in_game = in_game;
 	if (in_game) L.page = P_VIDEO;
+	if (in_game && test_action == "controls") L.page = P_CONTROLS;   // (test: --pause-do controls shows that page, then exits)
 	if (const char *pg = std::getenv("CRUISN_PAGE")) L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));      // testing aid
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
 	MachineInputs scratch;
@@ -1977,7 +1986,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		}
 		else draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
 		if (in_game && !test_action.empty() && ++test_frames == 120)
-			L.game_action = test_action == "attract" ? 2 : test_action == "exit" ? 3 : 1;
+			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;
 		ImGui::End();
 
 		ImGui::Render();

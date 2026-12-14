@@ -1,0 +1,714 @@
+// Cruis'n Exotica's game program (see main_zeus2_win.h). The machine is MAME-exact (MAME's scheduler, src/emu) and runs
+// from its recompiled module, static and strict as the V-Unit games' programs do: nothing is translated or interpreted
+// while the game runs. The picture: with the CPU renderer the Zeus 2 software renderer's (MAME's) through GDI, widescreen
+// from its display buffer (src/video/zeus2.cpp); with OpenGL or Vulkan the same polygons drawn by the GPU at the internal
+// resolution, through the V-Unit games' backends (src/video/zeus2_gpu.cpp), with their output filters and the options
+// menu over the game.
+#include "main_zeus2_win.h"
+
+#include <mmsystem.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <vector>
+
+#include "config/settings.h"
+#include "input/controls.h"
+#include "input/devices.h"
+#include "launcher/launcher.h"
+#include "machine/midzeus2.h"
+#include "machine/zeus2_telemetry.h"
+#include "outputs/outputs.h"
+#include "platform/audio_wasapi.h"
+#include "platform/monitors.h"
+#include "platform/recomp_build.h"
+#include "platform/splash.h"
+#include "audio/dcs2.h"
+#include "video/png_io.h"
+#include "video/video_backend.h"
+#include "video/zeus2_gpu.h"
+
+#pragma comment(lib, "winmm.lib")
+
+namespace {
+
+bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false;
+int z_w = 0, z_h = 0;
+GameMenu *z_menu = nullptr;   // the options menu over the game (OpenGL), while it exists
+
+LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+	const bool menu_open = z_menu && z_menu->is_open();
+	if (menu_open && z_menu->message(h, m, w, l)) return 1;
+	switch (m)
+	{
+	case WM_SETCURSOR:
+		if (LOWORD(l) == HTCLIENT && !menu_open) { SetCursor(nullptr); return TRUE; }
+		break;
+	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN:
+		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) z_toggle_fs = true;
+		if (w == VK_F12) z_shot = true;
+		if (w == VK_ESCAPE && !menu_open) z_quit = true;   // (in the options menu Esc is "back")
+		return 0;
+	case WM_SYSCOMMAND:
+		if ((w & 0xfff0) == SC_KEYMENU) return 0;   // (no menu on Alt)
+		break;
+	case WM_SIZE: z_w = LOWORD(l); z_h = HIWORD(l); z_resized = true; return 0;
+	case WM_ERASEBKGND: return 1;
+	case WM_CLOSE: z_quit = true; return 0;
+	case WM_DESTROY: PostQuitMessage(0); return 0;
+	}
+	return DefWindowProcA(h, m, w, l);
+}
+
+// the window mode on the monitor chosen in the launcher (as main_win.cpp's apply_window_mode)
+void z_window_mode(HWND hwnd, const VideoSettings &v, WindowMode mode)
+{
+	const std::vector<MonitorDesc> mons = list_monitors();
+	const RECT mon = mons.empty() ? RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}
+	                              : mons[size_t(find_monitor(mons, v.monitor_device, v.monitor))].rc;
+	const int mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+	if (mode == WindowMode::Fullscreen)
+	{
+		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		return;
+	}
+	const DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+	RECT r{0, 0, std::min<int>(v.window_w, mw), std::min<int>(v.window_h, mh)};
+	AdjustWindowRect(&r, style, FALSE);
+	const int w = r.right - r.left, h = r.bottom - r.top;
+	SetWindowLong(hwnd, GWL_STYLE, style);
+	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
+// the machine's picture through GDI in the middle of the window at `aspect` (0: the whole window)
+void z_present(HWND hwnd, const MidZeus2 &m, bool smooth, int win_w, int win_h, float aspect)
+{
+	if (win_w <= 0 || win_h <= 0) return;
+	const int w = m.display_w(), h = m.display_h();   // (with widescreen the display buffer, its margins included)
+	if (w <= 0 || h <= 0) return;
+	float tw = float(win_w), th = float(win_h);
+	if (aspect > 0) { if (tw / th > aspect) tw = th * aspect; else th = tw / aspect; }
+	const int x0 = int((float(win_w) - tw) / 2), y0 = int((float(win_h) - th) / 2), x1 = x0 + int(tw), y1 = y0 + int(th);
+	HDC dc = GetDC(hwnd);
+	if (x0 > 0) PatBlt(dc, 0, 0, x0, win_h, BLACKNESS);
+	if (x1 < win_w) PatBlt(dc, x1, 0, win_w - x1, win_h, BLACKNESS);
+	if (y0 > 0) PatBlt(dc, x0, 0, x1 - x0, y0, BLACKNESS);
+	if (y1 < win_h) PatBlt(dc, x0, y1, x1 - x0, win_h - y1, BLACKNESS);
+	BITMAPINFO bi{};
+	bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+	bi.bmiHeader.biWidth = m.display_stride();   // (the rows of the machine's picture as they lie: 0x00RRGGBB is BGRA)
+	bi.bmiHeader.biHeight = -h;
+	bi.bmiHeader.biPlanes = 1;
+	bi.bmiHeader.biBitCount = 32;
+	bi.bmiHeader.biCompression = BI_RGB;
+	SetStretchBltMode(dc, smooth ? HALFTONE : COLORONCOLOR);
+	StretchDIBits(dc, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h, m.display_rgb(), &bi, DIB_RGB_COLORS, SRCCOPY);
+	ReleaseDC(hwnd, dc);
+}
+
+// the picture as shown: the backend's (at the internal resolution) or the machine's
+bool z_save_png(const MidZeus2 &m, IVideoBackend *video, const std::string &path)
+{
+	if (video)
+	{
+		std::vector<uint32_t> px;
+		int w = 0, h = 0;
+		if (!video->read_display(px, w, h) || w <= 0 || h <= 0) return false;
+		h = std::min(h, m.screen_h() * (h / 512));   // (the page is 512 arcade rows high: the rows below the picture left out)
+		std::vector<uint8_t> rgba(size_t(w) * h * 4);
+		for (size_t i = 0; i < size_t(w) * h; i++)
+		{
+			const uint32_t c = px[i];
+			rgba[i * 4] = uint8_t(c); rgba[i * 4 + 1] = uint8_t(c >> 8); rgba[i * 4 + 2] = uint8_t(c >> 16); rgba[i * 4 + 3] = 255;
+		}
+		return png_write_rgba(path, w, h, rgba.data());
+	}
+	const int w = m.screen_w(), h = m.screen_h();
+	if (w <= 0 || h <= 0) return false;
+	std::vector<uint8_t> rgba(size_t(w) * h * 4);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+		{
+			const uint32_t p = m.frame_rgb()[size_t(y) * MidZeus2::FRAME_STRIDE + x];
+			uint8_t *o = &rgba[(size_t(y) * w + x) * 4];
+			o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
+		}
+	return png_write_rgba(path, w, h, rgba.data());
+}
+
+// a folder and the folders it lies in
+void make_dirs(const std::string &dir)
+{
+	for (size_t p = dir.find_first_of("\\/", 3); p != std::string::npos; p = dir.find_first_of("\\/", p + 1))
+		CreateDirectoryA(dir.substr(0, p).c_str(), nullptr);
+	CreateDirectoryA(dir.c_str(), nullptr);
+}
+
+std::string z_arg(const std::string &a, const char *key)
+{
+	size_t p = a.find(key);
+	if (p == std::string::npos) return {};
+	p += std::strlen(key);
+	while (p < a.size() && a[p] == ' ') p++;
+	if (p < a.size() && a[p] == '"') { const size_t e = a.find('"', p + 1); return a.substr(p + 1, e == std::string::npos ? e : e - p - 1); }
+	const size_t e = a.find(' ', p);
+	return a.substr(p, e == std::string::npos ? e : e - p);
+}
+
+// The headless tool's input script (src/main_zeus2_headless.cpp): "<frame> SYSTEM|IN1|KEYPAD <mask hex> 0|1" and
+// "<frame> ANALOG1|2|3 <value>". Here for the first start's calibration and for tests (--inputs FILE).
+struct ZEvent { std::string port; uint32_t mask; int value; };
+std::multimap<int, ZEvent> z_parse_inputs(std::istream &in)
+{
+	std::multimap<int, ZEvent> ev;
+	std::string line;
+	while (std::getline(in, line))
+	{
+		std::istringstream ls(line);
+		int frame; std::string port;
+		if (!(ls >> frame >> port) || port[0] == '#') continue;
+		ZEvent e{port, 0, 0};
+		if (port.rfind("ANALOG", 0) == 0) ls >> e.value;
+		else ls >> std::hex >> e.mask >> std::dec >> e.value;
+		ev.emplace(frame, e);
+	}
+	return ev;
+}
+struct ZScript
+{
+	uint16_t system = 0, in1 = 0, keypad = 0;   // bits held down by the script
+	int analog[4] = {-1, -1, -1, -1};          // -1: not set by the script
+	int gear = -1;                             // (IN1 bits 8-11: one gear at a time, as the headless tool takes them)
+	void apply(const ZEvent &e)
+	{
+		if (e.port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(e.port.c_str() + 6); if (n >= 1 && n <= 3) analog[n] = e.value; return; }
+		if (e.port == "IN1" && (e.mask & 0x0f00))
+		{
+			int g = 0;
+			for (int k = 1; k <= 4; k++) if (e.mask == (0x80u << k)) g = k;
+			if (e.value) gear = g; else if (gear == g) gear = 0;
+			return;
+		}
+		uint16_t &bits = e.port == "SYSTEM" ? system : e.port == "IN1" ? in1 : keypad;
+		if (e.value) bits |= uint16_t(e.mask); else bits &= uint16_t(~e.mask);
+	}
+};
+
+// What a cabinet's owner does once with a new board, done here when there is no save yet: the wheel calibration
+// (TEST, wheel centred, left, right, gas, brake - the extremes of what the controls hand the board, so the calibration
+// fits every wheel and pedal), after which the board tests itself and starts the game. The same steps MAME's run
+// takes with a fresh NVRAM; the save then holds the calibration as the game wrote it.
+const char kFirstCalibration[] =
+	"1000 SYSTEM 10 1\n1010 SYSTEM 10 0\n1050 ANALOG3 16\n1100 SYSTEM 10 1\n1110 SYSTEM 10 0\n1150 ANALOG3 240\n"
+	"1200 SYSTEM 10 1\n1210 SYSTEM 10 0\n1250 ANALOG3 128\n1250 ANALOG2 255\n1300 SYSTEM 10 1\n1310 SYSTEM 10 0\n"
+	"1350 ANALOG2 0\n1350 ANALOG1 255\n1400 SYSTEM 10 1\n1410 SYSTEM 10 0\n1450 ANALOG1 0\n";
+constexpr int kFirstCalibrationFrames = 2400;
+
+// whether the picture has colour in it: a tenth of its pixels clearly coloured, red or blue the strongest. The power-up's
+// screens have none of that (grey and white text; the board test's squares are green).
+bool z_colourful(const MidZeus2 &m)
+{
+	const int w = m.screen_w(), h = m.screen_h();
+	if (w <= 0 || h <= 0) return false;
+	int coloured = 0, n = 0;
+	for (int y = 0; y < h; y += 4)
+		for (int x = 0; x < w; x += 4, n++)
+		{
+			const uint32_t p = m.frame_rgb()[size_t(y) * MidZeus2::FRAME_STRIDE + x];
+			const int r = int(p >> 16) & 0xff, g = int(p >> 8) & 0xff, b = int(p) & 0xff;
+			if (std::max({r, g, b}) - std::min({r, g, b}) > 60 && g < std::max(r, b)) coloured++;
+		}
+	return coloured * 10 > n;
+}
+
+// The cabinet's outputs as MAME names them for crusnexo (midzeus.cpp, crusnexo_leds_w): the eight lamps, the tachometer's
+// digits and LEDs, and the wheel's motor (the game's force, a signed byte, as the V-Unit games' "WHEEL MOTOR")
+struct ZOutputNames
+{
+	std::vector<std::string> text;
+	std::vector<const char *> ptr;
+	ZOutputNames()
+	{
+		for (int i = 0; i < 8; i++) text.push_back("lamp" + std::to_string(i));
+		for (int i = 0; i < 7; i++) text.push_back("digit" + std::to_string(i));
+		for (int i = 0; i < 32; i++) text.push_back("led" + std::to_string(i));
+		text.push_back("WHEEL MOTOR");
+		for (auto &t : text) ptr.push_back(t.c_str());
+	}
+};
+void z_output_values(const ZeusOutputs &o, std::vector<long> &v)
+{
+	v.clear();
+	for (int i = 0; i < 8; i++) v.push_back((o.lamps >> i) & 1);
+	for (int i = 0; i < 7; i++) v.push_back(o.digits[i]);
+	for (int i = 0; i < 32; i++) v.push_back(long((o.leds >> i) & 1));
+	v.push_back(long(int8_t(o.wheel_motor)));
+}
+
+// the shifter of the cabinet: MachineInputs' gear (Controls) to IN1 bits 8-11, active low (MidZeus2 does that)
+void z_map_inputs(const MachineInputs &mi, const Controls &c, const ZScript &script, ZeusInputs &zi)
+{
+	uint16_t sys = 0xffff;
+	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
+	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
+	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
+	low(sys, !(mi.in0 & in0bit::START), 0x0004);
+	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
+	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
+	low(sys, !(mi.in0 & in0bit::VOLDN), 0x0800);
+	low(sys, !(mi.in0 & in0bit::VOLUP), 0x1000);
+	uint16_t in1 = 0xffff;
+	low(in1, !(mi.in1 & in1bit::RADIO), 0x0002);
+	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0010);
+	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0020);
+	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0040);
+	low(in1, c.action_active("view4"), 0x0080);
+	uint16_t keypad = 0xffff;
+	static const struct { const char *id; uint16_t bit; } keys[] = {
+		{"keypad3", 0x0001}, {"keypad1", 0x0002}, {"keypad2", 0x0004}, {"keypad6", 0x0010}, {"keypad4", 0x0020},
+		{"keypad5", 0x0040}, {"keypad9", 0x0100}, {"keypad7", 0x0200}, {"keypad8", 0x0400}, {"keypad_hash", 0x1000},
+		{"keypad_star", 0x2000}, {"keypad0", 0x4000}};
+	for (const auto &k : keys) low(keypad, c.action_active(k.id), k.bit);
+	zi.system = uint16_t(sys & ~script.system);
+	zi.in1 = uint16_t(in1 & ~script.in1);
+	zi.keypad = uint16_t(keypad & ~script.keypad);
+	zi.gear = script.gear >= 0 ? script.gear : mi.gear;
+	zi.wheel = script.analog[3] >= 0 ? uint8_t(script.analog[3]) : mi.wheel;
+	zi.gas = script.analog[2] >= 0 ? uint8_t(script.analog[2]) : mi.accel;
+	zi.brake = script.analog[1] >= 0 ? uint8_t(script.analog[1]) : mi.brake;
+}
+
+} // namespace
+
+int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::string &ini, InputHub &hub, Controls &controls)
+{
+	const char *const game_name = "Cruis'n Exotica";
+	const std::string version = S.version_exotica, rom = exe_relative(S.rom_exotica);
+	// test switches: --shot <png> --shot-frames N (a picture at frame N, then the program ends, unpaced), --frames N (end at N, at the game's pace),
+	// --inputs FILE (the headless tool's input script), --nvram DIR (another save)
+	const std::string shot = z_arg(a, "--shot");
+	const int shot_frames = z_arg(a, "--shot-frames").empty() ? 0 : std::atoi(z_arg(a, "--shot-frames").c_str());
+	const int end_frames = z_arg(a, "--frames").empty() ? 0 : std::atoi(z_arg(a, "--frames").c_str());
+	std::string nv_dir = z_arg(a, "--nvram");
+	if (nv_dir.empty())
+	{
+		// the save: a folder (the board keeps three memories, as MAME's files: nvram, m48t35, ioasic)
+		nv_dir = default_nvram_for_version(version);
+		if (nv_dir.size() > 3 && nv_dir.compare(nv_dir.size() - 3, 3, ".nv") == 0) nv_dir.resize(nv_dir.size() - 3);
+	}
+	nv_dir = exe_relative(nv_dir);
+	std::multimap<int, ZEvent> script_events;
+	if (const std::string f = z_arg(a, "--inputs"); !f.empty())
+	{
+		std::ifstream in(f);
+		script_events = z_parse_inputs(in);
+	}
+
+	MidZeus2 m;
+	std::string err;
+	if (!m.load_roms(rom, version, err))
+	{
+		MessageBoxA(nullptr, ("Cruis'n Exotica needs the crusnexo.zip ROM set (MAME's), in the ROM folder:\n" + rom + "\n\n" + err).c_str(), game_name, MB_ICONERROR);
+		return 1;
+	}
+
+	timeBeginPeriod(1);
+	WNDCLASSA wc{};
+	wc.lpfnWndProc = z_wnd_proc;
+	wc.hInstance = hi;
+	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(5));   // (assets/cruisn_launcher.rc)
+	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
+	wc.lpszClassName = "CruisnExotica";
+	RegisterClassA(&wc);
+	HWND hwnd = CreateWindowA("CruisnExotica", "Cruis'n Exotica (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+	WindowMode mode = S.video.window_mode;
+	z_window_mode(hwnd, S.video, mode);
+	ShowWindow(hwnd, SW_SHOW);
+	// The renderer (Video page): OpenGL or Vulkan draw the board's polygons themselves, at the internal resolution, as for
+	// the V-Unit games (Vulkan falls back to OpenGL); the CPU shows MAME's picture.
+	std::unique_ptr<IVideoBackend> video;
+	VideoOptions vopt = make_video_options(S.video);
+	if (S.video.renderer != Renderer::Cpu)
+	{
+		std::string e;
+		if (S.video.renderer == Renderer::Vulkan)
+		{
+			auto be = create_vk_backend();
+			if (be && be->init(hwnd, vopt, e) && be->zeus_supported()) video = std::move(be);
+			if (!video)
+			{
+				// (a window that failed Vulkan setup cannot take an OpenGL pixel format reliably: a fresh one)
+				DestroyWindow(hwnd);
+				hwnd = CreateWindowA("CruisnExotica", "Cruis'n Exotica (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+				z_window_mode(hwnd, S.video, mode);
+				ShowWindow(hwnd, SW_SHOW);
+			}
+		}
+		if (!video)
+		{
+			auto be = create_gl_backend();
+			if (be && be->init(hwnd, vopt, e)) video = std::move(be);
+			else MessageBoxA(hwnd, ("Video backend failed - the CPU shows the picture:\n" + e).c_str(), game_name, MB_ICONWARNING);
+		}
+		if (video)
+		{
+			RECT cr; GetClientRect(hwnd, &cr);
+			video->resize(cr.right, cr.bottom);
+			g_view_h = int(cr.bottom);
+			if (const int sc = render_scale(S.video, vopt.wide_margin); sc != vopt.scale) { vopt.scale = sc; video->set_options(vopt); }
+			if (!shot.empty()) std::fprintf(stderr, "video: %s, %dx\n", video->name(), vopt.scale);   // (a test's picture: which renderer drew it)
+		}
+	}
+	Zeus2Gpu zgpu;
+	auto pump = [&]() {
+		MSG msg;
+		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+	};
+	// the loading picture (the cabinet's marquee, from the user) over the window while the program loads
+	Splash splash;
+	auto say = [&](const char *text) {
+		if (!shot.empty()) return;   // (a test's picture run shows none)
+		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, true);
+	};
+	pump();
+	say("Loading Cruis'n Exotica...");
+
+	// both programs recompiled, from the module of this version, static and strict (as main_win.cpp's games)
+	{
+		RecompBuildStep step;
+		step.say = [&](const std::string &t) { say(t.c_str()); pump(); };
+		step.idle = [&]() { pump(); return !z_quit; };
+		char path[MAX_PATH];
+		GetModuleFileNameA(nullptr, path, MAX_PATH);
+		std::string dir = path;
+		dir = dir.substr(0, dir.find_last_of("\\/"));
+		std::string rlog;
+		const bool made = recomp_ensure(dir, rom, version, 0, step, rlog);
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s %s: %s\n", version.c_str(), made ? "recompiled, static" : "not started, no recompiled program", rlog.c_str()); std::fclose(f); }
+		if (!made)
+		{
+			if (!z_quit && shot.empty())
+				MessageBoxA(hwnd, ("The recompiled program of Cruis'n Exotica is missing or does not belong to this program:\n\n" + rlog +
+				                   "\n\nThe folder \"modules\" comes with the package and has to stay beside the programs. Unpack the package again.").c_str(), game_name, MB_ICONERROR);
+			return 1;
+		}
+		for (auto *c : {&m.cpu_debug().jit_enabled, &m.cpu_debug().recomp_enabled, &m.cpu_debug().jit_static, &m.cpu_debug().jit_strict}) *c = true;
+		auto &d = m.dcs()->cpu_debug();
+		d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true;
+	}
+
+	// The picture's shape (Video page): 4:3 is the cabinet's monitor; 16:9 and 21:9 with "real widescreen" show more of the
+	// world at the sides (the 512 x 400 picture's pixels are 1.04 wider than tall: 384 x A columns for aspect A, the V-Unit
+	// games' wide_margin_for), without it the picture is stretched to them; Stretch fills the window.
+	// (with the GPU the backend's page has the margin; the CPU's display buffer is not needed then)
+	auto hud_spread = [&]() { return S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f; };
+	m.set_display(1, video ? 0 : wide_margin_for(S.video));
+	m.set_hud_spread(hud_spread());
+	zgpu.set_margin(vopt.wide_margin);
+	zgpu.set_hud_spread(hud_spread());
+	auto shown_aspect = [&]() -> float {
+		if (S.video.aspect == AspectMode::Stretch) return 0.0f;
+		if (!video && m.display_w() > 2 * wide_margin_for(S.video) && wide_margin_for(S.video) > 0) return 4.0f / 3.0f * float(m.display_w()) / float(m.display_w() - 2 * wide_margin_for(S.video));
+		return S.video.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : S.video.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
+	};
+
+	// the save; without one, the calibration a new cabinet gets (kFirstCalibration), before the window shows the game
+	const bool have_save = m.load_nvram(nv_dir);
+	m.reset();
+	if (!have_save)
+	{
+		say("Calibrating the controls for the first start...");
+		std::istringstream in(kFirstCalibration);
+		const std::multimap<int, ZEvent> cal = z_parse_inputs(in);
+		ZScript sc;
+		for (int f = 1; f <= kFirstCalibrationFrames && !z_quit; f++)
+		{
+			m.run_frame();
+			for (auto [it, end] = cal.equal_range(f); it != end; ++it) sc.apply(it->second);
+			MachineInputs none;
+			z_map_inputs(none, controls, sc, m.inputs);
+			if (f % 30 == 0) pump();
+		}
+		make_dirs(nv_dir);
+		m.save_nvram(nv_dir);
+		// (from the save, as at every later start: the board starts as it does then)
+		m.load_nvram(nv_dir);
+		m.reset();
+	}
+	if (z_quit) return 0;
+
+	// The power-up: the board tests its ROMs and RAM and initialises (about 25 seconds of grey test screens). With
+	// "hide the power-up tests" (the V-Unit games' setting) they run at full speed behind the loading picture, until the
+	// first picture of the game - the first one with colour in it (the test screens are grey, white and some green).
+	// (the GPU is told what the board draws only once the game shows: the power-up behind the loading picture draws
+	// nothing for it; attaching sends the texture memory as it is then)
+	auto gpu_on = [&](bool on) {
+		m.set_gpu(on && video ? &zgpu : nullptr);
+		if (on && video) zgpu.attach(video.get());
+	};
+	auto power_up = [&]() {
+		if (!(S.fast_boot && script_events.empty() && shot.empty())) return;
+		gpu_on(false);
+		say("Starting Cruis'n Exotica...");
+		for (int f = 0; f < 4000 && !z_quit; f++)
+		{
+			m.run_frame();
+			if (f % 30 == 0) pump();
+			if (f > 300 && z_colourful(m)) break;
+		}
+		gpu_on(true);
+	};
+	power_up();
+	gpu_on(true);
+	splash.hide();
+	if (z_quit) return 0;
+
+	// the options menu over the game (OpenGL, as the V-Unit games); otherwise the pause shows it in a window of its own
+	GameMenu menu;
+	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
+	{
+		if (menu.init(hwnd, S, ini, hub, controls)) z_menu = &menu;
+		else video->set_overlay(nullptr);
+	}
+	// what the menu changed, at once (the margin and the aspect stay as the game was started with, as in main_win.cpp)
+	const VideoOptions vopt_start = vopt;
+	auto apply_live = [&]() {
+		if (!video) return;
+		VideoOptions o = make_video_options(S.video);
+		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
+		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
+		zgpu.set_hud_spread(hud_spread());
+	};
+
+	// controls, force feedback, sound
+	hub.shutdown();
+	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices);
+	controls.ffb_start(hwnd);
+	AudioOut audio;
+	const bool audio_ok = S.audio.enabled && audio.start();
+	audio.set_volume(float(S.audio.volume) / 100.0f);
+	audio.set_latency_ms(S.audio.latency_ms);
+	if (audio_ok) m.on_audio = [&audio](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate); };
+	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is crusnexo unless one is set
+	static const ZOutputNames out_names;
+	Outputs outputs;
+	auto outputs_start = [&]() {
+		OutputSettings oc = S.outputs;
+		if (oc.game_name.empty() || oc.game_name == "crusnusa") oc.game_name = "crusnexo";
+		if (oc.mode != OutputMode::Off) outputs.start(oc, out_names.ptr.data(), out_names.ptr.size());
+	};
+	outputs_start();
+	std::vector<long> out_values;
+
+	LARGE_INTEGER qf;
+	QueryPerformanceFrequency(&qf);
+	auto now_sec = [&]() { LARGE_INTEGER n; QueryPerformanceCounter(&n); return double(n.QuadPart) / double(qf.QuadPart); };
+	auto wait_until = [&](double until) {
+		for (;;)
+		{
+			const double left = until - now_sec();
+			if (left <= 0) return;
+			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
+		}
+	};
+	const bool unpaced = !shot.empty();   // (a picture for a test: as fast as it goes; --frames keeps the game's pace)
+	double next = now_sec();
+	ZScript sc;
+	MachineInputs mi;
+	ZeusTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
+	Telemetry tele;
+	int frame = 0;
+	while (!z_quit)
+	{
+		pump();
+		if (z_toggle_fs)
+		{
+			z_toggle_fs = false;
+			mode = mode == WindowMode::Fullscreen ? WindowMode::Window : WindowMode::Fullscreen;
+			z_window_mode(hwnd, S.video, mode);
+		}
+		if (z_resized && video && z_w > 0 && z_h > 0)
+		{
+			// (another window size: the backend's, and the supersampling's scale may change with the height)
+			z_resized = false;
+			video->resize(z_w, z_h);
+			if (z_h != g_view_h) { g_view_h = z_h; apply_live(); }
+		}
+		frame++;
+		// (with a script only the script plays: the devices attached do not take part in a test)
+		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
+		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
+		// in their own window over the game's last picture (as the V-Unit games' software picture has it). Back to the
+		// attract mode: the board starts again from its save.
+		{
+			// (testing, as the V-Unit games: --pause-at <frame> opens it, --pause-do continue|attract|exit chooses,
+			// --pause-shot <png> saves the menu's picture)
+			static bool pause_held = true;
+			static const int pause_at = z_arg(a, "--pause-at").empty() ? 0 : std::atoi(z_arg(a, "--pause-at").c_str());
+			const bool ph = script_events.empty() && controls.action_active("pause");
+			if ((ph && !pause_held) || frame == pause_at)
+			{
+				audio.clear();
+				controls.ffb_update(0, nullptr);
+				GameMenu::Action act = GameMenu::Action::Continue;
+				if (menu.available())
+				{
+					// OpenGL: the menu over the game's last picture, drawn by the backend with each present
+					menu.open();
+					SetCursor(LoadCursor(nullptr, IDC_ARROW));
+					static const std::string pause_do = z_arg(a, "--pause-do");
+					bool held = true;
+					for (int n = 1; !z_quit; n++)
+					{
+						pump();
+						MachineInputs pin;
+						controls.update(pin, GetForegroundWindow() == hwnd);
+						const bool p2 = controls.action_active("pause");
+						act = menu.frame();
+						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) act = GameMenu::Action::Continue;
+						if (!pause_do.empty() && n == 120) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
+						held = p2;
+						apply_live();
+						if (n == 60 && !z_arg(a, "--pause-shot").empty()) { video->present(m.screen_w(), m.screen_h()); z_save_png(m, video.get(), z_arg(a, "--pause-shot")); }
+						if (act != GameMenu::Action::None) break;
+						video->present(m.screen_w(), m.screen_h());
+						if (!S.video.vsync) Sleep(10);
+					}
+					menu.close();
+					if (z_quit) act = GameMenu::Action::Exit;
+				}
+				else
+				{
+					// Vulkan and CPU: the same pages in a window of their own, over the picture as shown
+					PauseBackdrop bg;
+					std::vector<uint32_t> px;
+					int bw = 0, bh = 0;
+					if (video && video->read_display(px, bw, bh))
+					{
+						bg.width = bw; bg.height = std::min(bh, m.screen_h() * vopt.scale);
+						bg.rgba.resize(size_t(bg.width) * bg.height * 4);
+						for (int y = 0; y < bg.height; y++)
+							for (int x = 0; x < bg.width; x++)
+							{
+								const uint32_t c = px[size_t(y) * bw + x];
+								uint8_t *o = &bg.rgba[(size_t(y) * bg.width + x) * 4];
+								o[0] = uint8_t(c); o[1] = uint8_t(c >> 8); o[2] = uint8_t(c >> 16); o[3] = 255;
+							}
+					}
+					else
+					{
+						bg.width = m.screen_w(); bg.height = m.screen_h();
+						bg.rgba.resize(size_t(bg.width) * bg.height * 4);
+						for (int y = 0; y < bg.height; y++)
+							for (int x = 0; x < bg.width; x++)
+							{
+								const uint32_t p = m.frame_rgb()[size_t(y) * MidZeus2::FRAME_STRIDE + x];
+								uint8_t *o = &bg.rgba[(size_t(y) * bg.width + x) * 4];
+								o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
+							}
+					}
+					act = pause_window_run(hwnd, S, ini, hub, controls, bg, z_arg(a, "--pause-do"), z_arg(a, "--pause-shot"));
+					SetForegroundWindow(hwnd);
+					apply_live();
+				}
+				audio.set_volume(float(S.audio.volume) / 100.0f);
+				audio.set_latency_ms(S.audio.latency_ms);
+				if (!video) m.set_display(1, wide_margin_for(S.video));   // (the Video page's aspect, at once: the CPU's picture)
+				m.set_hud_spread(hud_spread());
+				// (what the menu may have changed and the game reads only at the start: the wheel's motor)
+				controls.ffb_stop();
+				controls.ffb_start(hwnd);
+				outputs.stop();
+				outputs_start();
+				if (act == GameMenu::Action::Exit) break;
+				if (act == GameMenu::Action::Attract)
+				{
+					make_dirs(nv_dir);
+					m.save_nvram(nv_dir);
+					m.load_nvram(nv_dir);
+					m.reset();
+					say("Starting Cruis'n Exotica...");
+					power_up();
+					splash.hide();
+				}
+				next = now_sec();
+				controls.update(mi, GetForegroundWindow() == hwnd);
+			}
+			pause_held = ph || controls.action_active("pause");
+		}
+		z_map_inputs(mi, controls, sc, m.inputs);
+		m.run_frame();
+		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
+		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
+		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)
+		{
+			char text[256];
+			std::snprintf(text, sizeof text, "The recompiled program has no code for %s CPU address %06X: the game cannot go on.",
+			              m.cpu_debug().recomp_stopped ? "the main" : "the sound", m.cpu_debug().recomp_stopped ? m.cpu_debug().recomp_stop_pc : m.dcs()->cpu_debug().recomp_stop_pc);
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s STOPPED at frame %d: %s\n", version.c_str(), frame, text); std::fclose(f); }
+			if (shot.empty()) MessageBoxA(hwnd, text, game_name, MB_ICONERROR);
+			break;
+		}
+		// the game's own wheel force (a signed byte, as the V-Unit games' WHLCTLZ) and, in a race, the car's state: with
+		// the Modern force feedback the wheel then feels the car as in the other games (src/machine/zeus2_telemetry.cpp)
+		const bool tele_ok = telemetry.read(m, tele);
+		controls.ffb_update(m.outputs.wheel_motor, tele_ok ? &tele : nullptr, false);
+		z_output_values(m.outputs, out_values);
+		outputs.update_values(out_values.data(), out_values.size());
+		if (video)
+		{
+			zgpu.latch(m.zeus_device(), m.frame_rgb(), MidZeus2::FRAME_STRIDE, m.screen_w(), m.screen_h());
+			video->present(m.screen_w(), m.screen_h());
+		}
+		else
+		{
+			RECT cr; GetClientRect(hwnd, &cr);
+			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, shown_aspect());
+		}
+		if (z_shot)
+		{
+			z_shot = false;
+			CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
+			SYSTEMTIME t; GetLocalTime(&t);
+			char name[96];
+			std::snprintf(name, sizeof name, "screenshots/exotica_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+			z_save_png(m, video.get(), exe_relative(name));
+		}
+		if (!shot.empty() && frame == shot_frames)
+		{
+			z_save_png(m, video.get(), shot);
+			if (video) z_save_png(m, nullptr, shot + ".cpu.png");   // (a test's picture: the board's own beside it, to compare)
+			break;
+		}
+		if (end_frames > 0 && frame >= end_frames) break;
+		if (!unpaced)
+		{
+			// the board's own rate (57.13 Hz): a frame every 1 / refresh_hz seconds; far behind, the clock starts again
+			next += 1.0 / m.refresh_hz();
+			const double t = now_sec();
+			if (next < t - 0.1) next = t;
+			wait_until(next);
+		}
+	}
+	controls.ffb_stop();
+	outputs.stop();
+	audio.stop();
+	m.on_audio = nullptr;
+	z_menu = nullptr;
+	menu.shutdown();
+	m.set_gpu(nullptr);
+	if (video) { video->set_overlay(nullptr); video->shutdown(); }
+	make_dirs(nv_dir);
+	m.save_nvram(nv_dir);
+	DestroyWindow(hwnd);
+	return 0;
+}

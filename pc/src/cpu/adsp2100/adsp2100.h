@@ -64,11 +64,15 @@ public:
 	void set_input(int inputnum, int state);
 	void eat_cycles(int c) { m_icount -= c; }
 	int  icount() const { return m_icount; }
+	int *icount_ptr() { return &m_icount; }   // (for a scheduler that ends the slice from outside, as MAME's)
+	uint32_t *jit_break_ptr() { return &m_jit_break; }   // (the scheduler's abort: 2, see m_jit_break)
 	void load_boot_data(uint8_t *srcdata, uint32_t *dstdata);
 
 	uint32_t get_ibase(int index) const { return m_base[index]; }
 	uint32_t ireg(int i) const { return m_i[i]; }
 	void     set_ireg(int i, uint32_t v) { m_i[i] = v; }
+	// as MAME's set_state_int(ADSP2100_I0 + i) does it: the circular buffer's base follows (update_i). The DCS2 board uses it.
+	void     set_ireg_state(int i, uint32_t v) { m_i[i] = v & 0x3fff; m_base[i] = m_i[i] & m_lmask[i]; }
 	int32_t  mreg(int i) const { return m_m[i]; }
 	uint32_t lreg(int i) const { return m_l[i]; }
 	uint32_t pc() const { return m_pc; }
@@ -215,7 +219,9 @@ protected:
 	void j_pw2(uint32_t op, int32_t val, int pend);
 	int32_t j_rd3(int reg, int pend);
 	void j_wr3(int reg, int32_t val, int pend);
-	uint32_t m_jit_break = 0;                             // set by reset(): the block that is running leaves
+	uint32_t m_jit_break = 0;                             // set by reset() (1): the block that is running leaves; 2: the time slice was
+	                                                      // ended (abort_timeslice, eat_cycles): it leaves after the instruction, as the
+	                                                      // interpreter does
 
 	// interrupts
 	bool generate_irq(int which, int indx);

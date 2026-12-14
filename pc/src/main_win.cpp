@@ -28,6 +28,7 @@
 #include "platform/stall_watch.h"
 #include "platform/vblank_clock.h"
 #include "machine/midvunit.h"
+#include "main_zeus2_win.h"
 #include "machine/cmos.h"
 #include "machine/nvram_manager.h"
 #include "machine/telemetry.h"
@@ -175,6 +176,8 @@ struct CpuPresenter
 // Supersampling: with an internal resolution above 1x (at 1x the arcade's own pixels are wanted) the picture is rendered
 // finer than asked for, up to twice the window's resolution and at most twice the setting, and averaged down when it is
 // shown (the present pass of the backends): every edge and every texture is smoothed, not only what a post filter finds.
+// (outside the file's own namespace: Cruis'n Exotica's program, src/main_zeus2_win.cpp, takes the same options)
+} // namespace
 int g_view_h = 0;   // the window's client height, once known
 int render_scale(const VideoSettings &v, int wide_margin)
 {
@@ -207,6 +210,7 @@ VideoOptions make_video_options(const VideoSettings &v)
 	o.aspect = v.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : v.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
 	return o;
 }
+namespace {
 
 std::string arg_value(const std::string &a, const char *key)
 {
@@ -293,7 +297,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// and Off Road Challenge.exe put in front of their command line (src/platform/game_starter.cpp) - that game's.
 	// (Until 12 December 2026 each was a whole program of its own, built with CRUISN_APP_KIND.)
 	const std::string app = arg_value(a, "--app");
-	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : 0;
+	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : app == "exotica" ? 4 : 0;
 	const int app_kind = g_app_kind;
 
 	Settings S;
@@ -301,13 +305,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (app_kind == 1) { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (app_kind == 2) { S.version = S.version_world; S.rom = S.rom_world; }
 	if (app_kind == 3) { S.version = S.version_offroad; S.rom = S.rom_offroad; }
+	if (app_kind == 4) { S.version = S.version_exotica; S.rom = S.rom_exotica; }   // (Cruis'n Exotica: main_zeus2_win.cpp)
 	// --play usa | world | offroad (the launcher's program; RecompLauncher starts the three games this way): that game
 	// straight away, in the revision the configuration names, without Home. The game programs take a bare --play.
 	const std::string play_game = app_kind == 0 ? arg_value(a, "--play") : std::string();
-	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad";
+	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad" || play_game == "exotica";
 	if (play_game == "usa") { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (play_game == "world") { S.version = S.version_world; S.rom = S.rom_world; }
 	if (play_game == "offroad") { S.version = S.version_offroad; S.rom = S.rom_offroad; }
+	if (play_game == "exotica") { S.version = S.version_exotica; S.rom = S.rom_exotica; }
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
@@ -378,7 +384,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			S.rom_folder = ".";
 			S.resolve_roms();
-			S.rom = game_of_version(S.version) == kGameOffroad ? S.rom_offroad : game_of_version(S.version) == kGameWorld ? S.rom_world : S.rom_usa;
+			S.rom = game_of_version(S.version) == kGameExotica ? S.rom_exotica : game_of_version(S.version) == kGameOffroad ? S.rom_offroad : game_of_version(S.version) == kGameWorld ? S.rom_world : S.rom_usa;
 		}
 		if (first_start)
 		{
@@ -389,18 +395,18 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			const int need = game_of_version(S.version);
 			const std::string zip = Settings::rom_zip_name(need);
-			const std::string text = std::string(need == kGameOffroad ? "Off Road Challenge" : need == kGameWorld ? "Cruis'n World" : "Cruis'n USA") + " needs the " + zip +
+			const std::string text = std::string(need == kGameExotica ? "Cruis'n Exotica" : need == kGameOffroad ? "Off Road Challenge" : need == kGameWorld ? "Cruis'n World" : "Cruis'n USA") + " needs the " + zip +
 			    " ROM set, and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
-			    "(crusnusa.zip, crusnwld.zip, offroadc.zip). The folder can also be set in the launcher.";
+			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip). The folder can also be set in the launcher.";
 			const int r = MessageBoxA(nullptr, text.c_str(),
-			    need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
+			    need == kGameExotica ? "Cruis'n Exotica - ROM set needed" : need == kGameOffroad ? "Off Road Challenge - ROM set needed" : need == kGameWorld ? "Cruis'n World - ROM set needed" : "Cruis'n USA - ROM set needed",
 			    MB_OKCANCEL | MB_ICONINFORMATION);
 			std::string pth = exe_relative(S.rom_folder);
 			if (r == IDOK && browse_folder(nullptr, pth, ("Choose the folder with " + zip).c_str()))
 			{
 				S.rom_folder = pth;
 				S.resolve_roms();
-				S.rom = need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa;
+				S.rom = need == kGameExotica ? S.rom_exotica : need == kGameOffroad ? S.rom_offroad : need == kGameWorld ? S.rom_world : S.rom_usa;
 				S.save(ini);
 			}
 			if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES) want_launcher = true;
@@ -411,7 +417,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const char *recomplauncher = std::getenv("RECOMPLAUNCHER");
 		if (first_start && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
-			const char *shortcut_name = app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
+			const char *shortcut_name = app_kind == 4 ? "Cruis'n Exotica" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			// (a game's shortcut starts its starter, which has the game's name and icon)
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
 			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
@@ -445,6 +451,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	{
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
 	}
+	// Cruis'n Exotica is another board (Zeus 2): its own program from here on
+	if (game_of_version(S.version) == kGameExotica) { S.ffb.game = kGameExotica; return exotica_run(hi, a, S, ini, hub, controls); }
 	const bool world = S.version.rfind("world-", 0) == 0;
 	const bool offroad = game_of_version(S.version) == kGameOffroad;
 	S.dsw = offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;

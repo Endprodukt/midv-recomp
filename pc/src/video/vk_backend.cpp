@@ -188,6 +188,8 @@ public:
 		want.depthClamp = have.depthClamp;   // (draw_depth: a quad's depth plane may leave 0..1 outside its outline)
 		m_has_clamp = have.depthClamp != 0;
 		m_has_bc = have.textureCompressionBC != 0;
+		want.dualSrcBlend = have.dualSrcBlend;   // (Cruis'n Exotica: the Zeus 2's blend, a factor for the picture of its own)
+		m_has_dual = have.dualSrcBlend != 0;
 		dci.pEnabledFeatures = &want;
 		dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = dext;
 		VKCHECK(vkCreateDevice(m_pd, &dci, nullptr, &m_dev), "vkCreateDevice");
@@ -235,7 +237,9 @@ public:
 		vkDeviceWaitIdle(m_dev);
 		destroy_swapchain();
 		destroy_pages();
-		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref}) destroy_img(*i);
+		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref, &m_ztex_wave, &m_ztex_pal, &m_ztex_blit}) destroy_img(*i);
+		for (VkPipeline &zp : m_pipe_zeus) vkDestroyPipeline(m_dev, zp, nullptr);
+		vkDestroyPipeline(m_dev, m_pipe_zblit, nullptr);
 		for (Buf *b : {&m_instbuf, &m_stage, &m_ubo}) destroy_buf(*b);
 		vkDestroySampler(m_dev, m_samp_nearest, nullptr);
 		vkDestroySampler(m_dev, m_samp_rep, nullptr);
@@ -1280,9 +1284,10 @@ private:
 		pli.setLayoutCount = 1; pli.pSetLayouts = &m_dsl;
 		VKCHECK(vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_pl), "pipeline layout");
 
-		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 30}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 6}};
+		// (two sets more for Cruis'n Exotica's, made when it first draws: zeus_resources)
+		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 40}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		pi.maxSets = 6; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
+		pi.maxSets = 8; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
 		VKCHECK(vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_dpool), "descriptor pool");
 		VkDescriptorSetLayout layouts[6] = {m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl};
 		VkDescriptorSet sets[6];
@@ -1596,6 +1601,169 @@ private:
 	double m_gpu_ms = -1.0;
 	size_t m_inst_base = 0, m_inst_end = 0, m_stage_base = 0, m_stage_end = 0, m_ubo_base = 0, m_ubo_end = 0;
 	std::vector<VkSemaphore> m_sem_rel_img;   // one per swapchain image (the presentation engine may still hold the previous one)
+
+	// ---- Cruis'n Exotica's Zeus 2 (video_backend.h, src/video/zeus2_gpu.cpp), as gl_backend.cpp draws it ----------
+	bool zeus_supported() const override { return m_has_dual; }
+
+	bool zeus_resources()
+	{
+		if (m_zeus_ready) return m_pipe_zeus[0] != VK_NULL_HANDLE;
+		m_zeus_ready = true;
+		std::string err;
+		const VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		if (!make_image(m_ztex_wave, 2048, 2048, VK_FORMAT_R32_UINT, u, err) || !make_image(m_ztex_pal, 256, kZeusPalRows, VK_FORMAT_B8G8R8A8_UNORM, u, err) ||
+		    !make_image(m_ztex_blit, 512, 512, VK_FORMAT_B8G8R8A8_UNORM, u, err))
+		{ std::fprintf(stderr, "zeus images: %s\n", err.c_str()); return false; }
+		begin_cb();
+		for (Img *im : {&m_ztex_wave, &m_ztex_pal, &m_ztex_blit})
+			barrier(im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
+		VkDescriptorSetLayout layouts[2] = {m_dsl, m_dsl};
+		VkDescriptorSet sets[2];
+		VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+		ai.descriptorPool = m_dpool; ai.descriptorSetCount = 2; ai.pSetLayouts = layouts;
+		if (vkAllocateDescriptorSets(m_dev, &ai, sets) != VK_SUCCESS) { std::fprintf(stderr, "zeus descriptor sets\n"); return false; }
+		m_set_zeus = sets[0]; m_set_zblit = sets[1];
+		write_set(m_set_zeus, m_ztex_wave.view, m_samp_nearest, m_ztex_pal.view, m_samp_nearest);
+		write_set(m_set_zblit, m_ztex_blit.view, m_samp_nearest, m_ztex_pal.view, m_samp_nearest);
+		VkShaderModule zv = make_module(spv_zeus_vert, sizeof(spv_zeus_vert)), zf = make_module(spv_zeus_frag, sizeof(spv_zeus_frag));
+		VkShaderModule rv = make_module(spv_rect_vert, sizeof(spv_rect_vert)), pf = make_module(spv_present_frag, sizeof(spv_present_frag));
+		bool ok = make_pipeline(m_pipe_zblit, m_rp_page, rv, pf, false, err);
+		for (int k = 0; k < 4 && ok; k++) ok = make_zeus_pipeline(m_pipe_zeus[k], zv, zf, (k & 1) != 0, (k & 2) != 0, err);
+		for (VkShaderModule m : {zv, zf, rv, pf}) vkDestroyShaderModule(m_dev, m, nullptr);
+		if (!ok) { std::fprintf(stderr, "zeus pipelines: %s\n", err.c_str()); m_pipe_zeus[0] = VK_NULL_HANDLE; }
+		return ok;
+	}
+
+	// triangles with GpuZeusVert corners; the depth test (LEQUAL) and the depth write as the polygon wants them; the blend
+	// ONE, SRC1_COLOR: the fragment shader gives the picture's factor as its second colour
+	bool make_zeus_pipeline(VkPipeline &out, VkShaderModule vs, VkShaderModule fs, bool test, bool write, std::string &err)
+	{
+		VkPipelineShaderStageCreateInfo st[2]{};
+		st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
+		st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
+		VkVertexInputBindingDescription bind{0, sizeof(GpuZeusVert), VK_VERTEX_INPUT_RATE_VERTEX};
+		VkVertexInputAttributeDescription at[4] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 16},
+		                                           {2, 0, VK_FORMAT_R32G32B32A32_UINT, 24}, {3, 0, VK_FORMAT_R32G32B32A32_UINT, 40}};
+		VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+		vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 4; vi.pVertexAttributeDescriptions = at;
+		VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+		ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+		VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+		vp.viewportCount = 1; vp.scissorCount = 1;
+		VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+		rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
+		VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+		ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+		VkPipelineColorBlendAttachmentState cba{};
+		cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+		cba.blendEnable = VK_TRUE;
+		cba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE; cba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR; cba.colorBlendOp = VK_BLEND_OP_ADD;
+		cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC1_ALPHA; cba.alphaBlendOp = VK_BLEND_OP_ADD;
+		VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+		dss.depthTestEnable = VK_TRUE;
+		dss.depthWriteEnable = write ? VK_TRUE : VK_FALSE;
+		dss.depthCompareOp = test ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
+		VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+		cb.attachmentCount = 1; cb.pAttachments = &cba;
+		VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+		VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+		ds.dynamicStateCount = 2; ds.pDynamicStates = dyn;
+		VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+		gp.stageCount = 2; gp.pStages = st; gp.pVertexInputState = &vi; gp.pInputAssemblyState = &ia;
+		gp.pViewportState = &vp; gp.pRasterizationState = &rs; gp.pMultisampleState = &ms; gp.pColorBlendState = &cb;
+		gp.pDepthStencilState = &dss; gp.pDynamicState = &ds; gp.layout = m_pl; gp.renderPass = m_rp_page;
+		VKCHECK(vkCreateGraphicsPipelines(m_dev, VK_NULL_HANDLE, 1, &gp, nullptr, &out), "vkCreateGraphicsPipelines(zeus)");
+		return true;
+	}
+
+	void zeus_waveram(const uint32_t *wave, uint32_t first, uint32_t words) override
+	{
+		if (!zeus_resources() || !words) return;
+		const uint32_t r0 = first >> 11, r1 = std::min<uint32_t>((first + words - 1) >> 11, 2047);
+		CallPhase ph("zeus waveram", 0, (long long)(r1 - r0 + 1) * 8192);
+		for (uint32_t r = r0; r <= r1; r += 256)   // (1/8 of it at a time: the staging buffer)
+		{
+			const uint32_t n = std::min<uint32_t>(256, r1 - r + 1);
+			copy_rows_to_image(m_ztex_wave, wave + size_t(r) * 2048, 2048 * 4, 2048, int(r), int(n));
+		}
+	}
+
+	void zeus_palette(int row, const uint32_t *rgb) override
+	{
+		if (!zeus_resources()) return;
+		copy_rows_to_image(m_ztex_pal, rgb, 256 * 4, 256, row, 1);
+	}
+
+	void zeus_draw(int page, const GpuZeusBatch &b, const GpuZeusVert *v, int count) override
+	{
+		if (count <= 0 || !zeus_resources()) return;
+		CallPhase ph("zeus polygons", page, (long long)count * (long long)sizeof(GpuZeusVert));
+		begin_cb();
+		m_page_cropped[pidx(page)] = false;
+		const int s = m_opt.scale;
+		const VkRect2D sc{{b.clip_x0 * s, b.clip_y0 * s}, {uint32_t((b.clip_x1 - b.clip_x0 + 1) * s), uint32_t((b.clip_y1 - b.clip_y0 + 1) * s)}};
+		const VkPipeline pipe = m_pipe_zeus[(b.depth_test ? 1 : 0) | (b.depth_write ? 2 : 0)];
+		const size_t stride = sizeof(GpuZeusVert);
+		for (int done = 0; done < count;)
+		{
+			size_t room = (m_inst_end - m_instbuf_off) / stride / 3 * 3;
+			if (room < 768) { CallPhase full("inst-full"); submit_wait(); begin_cb(); continue; }
+			const int n = int(std::min<size_t>(size_t(count - done), room));
+			Params p{{page_w_px(), 512.0f, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+			uint32_t dyn = write_params(p);
+			if (m_instbuf_off + size_t(n) * stride > m_inst_end) continue;
+			std::memcpy(m_instbuf.map + m_instbuf_off, v + done, size_t(n) * stride);
+			begin_page_pass(page, &sc);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_zeus, 1, &dyn);
+			VkDeviceSize off = m_instbuf_off;
+			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
+			vkCmdDraw(m_cb, uint32_t(n), 1, 0, 0);
+			vkCmdEndRenderPass(m_cb);
+			m_instbuf_off += size_t(n) * stride;
+			done += n;
+		}
+	}
+
+	void zeus_clear(int page, int row0, int row1, uint32_t rgb, int32_t depth) override
+	{
+		row0 = std::clamp(row0, 0, 512); row1 = std::clamp(row1, 0, 512);
+		if (row1 <= row0) return;
+		CallPhase ph("zeus clear", page);
+		begin_cb();
+		const int s = m_opt.scale;
+		begin_page_pass(page);
+		VkClearAttachment ca[2]{};
+		ca[0].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca[0].colorAttachment = 0;
+		ca[0].clearValue.color = {{float((rgb >> 16) & 255) / 255.0f, float((rgb >> 8) & 255) / 255.0f, float(rgb & 255) / 255.0f, 1.0f}};
+		ca[1].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		ca[1].clearValue.depthStencil = {float(double(std::clamp(depth, 0, 0xffffff)) / 16777216.0), 0};
+		VkClearRect cr{{{0, row0 * s}, {uint32_t(page_w()), uint32_t((row1 - row0) * s)}}, 0, 1};
+		vkCmdClearAttachments(m_cb, 2, ca, 1, &cr);
+		vkCmdEndRenderPass(m_cb);
+	}
+
+	void zeus_blit(int page, const uint32_t *rgb, int stride, int w, int h) override
+	{
+		if (!zeus_resources()) return;
+		w = std::clamp(w, 1, 512); h = std::clamp(h, 1, 512);
+		CallPhase ph("zeus blit", page);
+		m_zblit_rows.resize(size_t(512) * h);
+		for (int y = 0; y < h; y++) std::memcpy(&m_zblit_rows[size_t(y) * 512], rgb + size_t(y) * stride, size_t(w) * 4);
+		copy_rows_to_image(m_ztex_blit, m_zblit_rows.data(), 512 * 4, 512, 0, h);
+		m_page_cropped[pidx(page)] = false;
+		// the picture over the 4:3 part of the page, its own pixels (look 0: as it is)
+		const float px = page_w_px(), m = float(m_opt.wide_margin);
+		draw_rect_pass(page, m_pipe_zblit, m_set_zblit, Params{{m / px * 2 - 1, -1.0f, (m + float(w)) / px * 2 - 1, float(h) / 512.0f * 2 - 1},
+		                                                      {0, 0, float(w) / 512.0f, float(h) / 512.0f}, {0, 0, 0, 0}});
+	}
+
+	bool m_has_dual = false, m_zeus_ready = false;
+	Img m_ztex_wave, m_ztex_pal, m_ztex_blit;
+	VkDescriptorSet m_set_zeus = VK_NULL_HANDLE, m_set_zblit = VK_NULL_HANDLE;
+	VkPipeline m_pipe_zeus[4] = {}, m_pipe_zblit = VK_NULL_HANDLE;   // (zeus: bit 0 the depth test, bit 1 the depth write)
+	std::vector<uint32_t> m_zblit_rows;
 
 	Buf m_instbuf, m_stage, m_ubo;
 	size_t m_instbuf_off = 0, m_stage_off = 0, m_ubo_off = 0;

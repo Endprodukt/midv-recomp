@@ -21,6 +21,12 @@
       "label": "Your Off Road Challenge ROM set (offroadc.zip, MAME)",
       "help": "The MAME set with the 1.63 revision. It stays where it is: the game reads it from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "exotica",
+      "label": "Your Cruis'n Exotica ROM set (crusnexo.zip, MAME)",
+      "help": "The MAME set with the 2.4 revision. It stays where it is: the game reads it from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],
   "start": {
@@ -47,6 +53,13 @@
       "args": ["--play", "offroad", "--rom", "{input:offroad}"],
       "inputs": ["offroad"],
       "saves": ["{install}/nvram/offroad_*.nv"]
+    },
+    {
+      "id": "exotica",
+      "name": "Cruis'n Exotica",
+      "args": ["--play", "exotica", "--rom", "{input:exotica}"],
+      "inputs": ["exotica"],
+      "saves": ["{install}/nvram/cruisn_exotica_*/*"]
     }
   ],
   "config": [

@@ -13,6 +13,7 @@ public:
 	bool start();                                   // opens the default render device
 	void stop();
 	void push(const int16_t *samples, int count, double rate);   // called from the emulation thread
+	void push_stereo(const int16_t *lr, int frames, double rate);  // ...the same, left / right pairs (Cruis'n Exotica's DCS2)
 	void clear();
 	void set_volume(float v);                       // 0..2 (1 = unity)
 	void set_latency_ms(int ms);                    // target amount of queued audio

@@ -114,18 +114,18 @@ LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 } // namespace
 
-void Splash::show(HWND game, const char *caption, bool world, bool offroad)
+void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool exotica)
 {
 	hide();
 	HINSTANCE hi = GetModuleHandleA(nullptr);
 	// The picture of the game that is loaded, whichever program loads it (the launcher's program and Cruis'n USA's have
 	// Cruis'n USA's as BACKGROUND: Off Road Challenge started from them loaded with that one, the user, 11 December 2026).
-	const int kind = offroad ? 2 : world ? 1 : 0;
+	const int kind = exotica ? 3 : offroad ? 2 : world ? 1 : 0;
 	if (g_pic.w == 0 || g_pic_kind != kind)
 	{
 		g_pic = Picture{};
 		g_pic_kind = kind;
-		HRSRC res = FindResourceA(nullptr, kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
+		HRSRC res = FindResourceA(nullptr, kind == 3 ? "EXOTICA_BACKGROUND" : kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
 		if (!res) res = FindResourceA(nullptr, "BACKGROUND", MAKEINTRESOURCEA(10));
 		if (res)
 		{

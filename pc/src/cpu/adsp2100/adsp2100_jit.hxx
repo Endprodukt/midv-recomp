@@ -15,7 +15,8 @@
 // reads the count (its timer and the sample clock are computed from it) when the program reaches its registers: every
 // routine that can get there is told how many instructions of the block are not counted yet and counts them for the
 // duration of the access. And the board can restart the CPU from such a write (the DCS program's "reboot"): after a data
-// memory write the block looks at m_jit_break, which reset() sets, and leaves.
+// memory write the block looks at m_jit_break, which reset() sets, and leaves. The scheduler can also end the time slice
+// there (a latch write is a synchronize, MAME's timer at once): m_jit_break 2, the block leaves after that instruction.
 //
 // The end of a DO UNTIL loop is an address the loop stack holds; only addresses some DO UNTIL instruction names can be
 // there. Those are noted when such an instruction is translated (m_jit_loopend), and only there the test "is this the end
@@ -168,7 +169,8 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 
 	AEmit e{m_jit_mem + m_jit_used};
 	uint8_t *const start = e.p;
-	struct Exit { uint8_t *at; int done; };   // a way out in the middle: `done` instructions have run
+	struct Exit { uint8_t *at; int done; uint32_t next; };   // a way out in the middle: `done` instructions have run; next: the
+	                                                         // address after a data write (the slice ended there: m_jit_break 2)
 	std::vector<Exit> exits;
 	e.b({0x53, 0x56});                   // push rbx / push rsi
 	e.b({0x48, 0x83, 0xEC, 0x28});       // sub rsp, 40
@@ -488,8 +490,9 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 			e.b({0x83, 0xAB}); e.d(ic_off); e.b({uint8_t(pending)});                  // sub dword [rbx + icount], pending
 			if (data_write_op && !pc_current)
 			{
-				e.b({0x83, 0xBB}); e.d(break_off); e.b({0x00});                       // cmp dword [rbx + break], 0
-				e.b({0x0F, 0x85}); exits.push_back({e.p, 0}); e.d(0);                 // jne out     (the CPU was restarted)
+				e.b({0x83, 0xBB}); e.d(break_off); e.b({0x01});                       // cmp dword [rbx + break], 1
+				e.b({0x0F, 0x84}); exits.push_back({e.p, 0, 0}); e.d(0);              // je out      (the CPU was restarted; 2, the
+				                                                                      // slice ended: the block ends here anyway)
 			}
 			if (!pc_current) { e.b({0xC7, 0x83}); e.d(pc_off); e.d(a + 1); }          // mov dword [rbx + pc], a + 1
 		}
@@ -498,12 +501,12 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 			if (may_leave)
 			{
 				e.b({0x81, 0xBB}); e.d(pc_off); e.d(a + 1);   // cmp dword [rbx + pc], a + 1
-				e.b({0x0F, 0x85}); exits.push_back({e.p, pending}); e.d(0);   // jne out     (a loop went back, an interrupt was taken)
+				e.b({0x0F, 0x85}); exits.push_back({e.p, pending, 0}); e.d(0);   // jne out     (a loop went back, an interrupt was taken)
 			}
 			if (data_write_op)
 			{
 				e.b({0x83, 0xBB}); e.d(break_off); e.b({0x00});               // cmp dword [rbx + break], 0
-				e.b({0x0F, 0x85}); exits.push_back({e.p, pending}); e.d(0);   // jne out     (the CPU was restarted)
+				e.b({0x0F, 0x85}); exits.push_back({e.p, pending, a + 1}); e.d(0);   // jne out (the CPU was restarted, the slice ended)
 			}
 		}
 	}
@@ -514,6 +517,12 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 	{
 		land(x.at);
 		e.b({0x83, 0xAB}); e.d(ic_off); e.b({uint8_t(x.done)});         // sub dword [rbx + icount], instructions run
+		if (x.next)
+		{
+			e.b({0x83, 0xBB}); e.d(break_off); e.b({0x02});             // cmp dword [rbx + break], 2
+			e.b({0x75, 0x0A});                                          // jne over
+			e.b({0xC7, 0x83}); e.d(pc_off); e.d(x.next);                // mov dword [rbx + pc], the next instruction
+		}
 		e.b({0xE9}); e.d(uint32_t(int32_t(out - (e.p + 4))));           // jmp out
 	}
 	m_jit_used += size_t(e.p - start);
