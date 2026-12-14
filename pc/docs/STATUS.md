@@ -406,6 +406,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     real dark detail elsewhere - Exotica's night road (41 % of a race picture), Off
     Road's garage; USA and World pictures had none. A targeted version (Exotica's 2D overlays and additive
     blends) was built and taken out too: the user's decision is to leave the near-black as it is, no switch.
+    Hong Kong's sky (14 Dec, user report "in China ist der gesamte Himmel schwarz"): the game clears every picture to
+    (0,0,0) (SGRAM colour register) and draws its night panorama only from row 144 down, its darkest colour (8,0,8);
+    above it only single clouds. MAME the same. So the black sky is the game's, and the line at row 144 is the same
+    near-black purple against true black as the logo boxes. Left as it is (the user's decision above).
   - Green noise in the car select's floor (14 Dec, fixed): one block of 16 floor tiles (between the Corvette and the
     Hummer) was drawn with a green palette, in MAME as here. Cause, in the game's program: choosing MANUAL / AUTO starts a
     blink (2.4: D24C) that writes two palettes into the chosen item's object, 8 times 2 x 6 pictures = 96 pictures; the
