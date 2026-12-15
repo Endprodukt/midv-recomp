@@ -141,6 +141,17 @@ USA / World programs, draw distance up to 400 %, real widescreen (16:9, 21:9) wi
   Now every polygon also lies one unit nearer than the one before it (the drawing order itself as a little depth; a car
   of ninety polygons spans ninety units, still less than a wheel's distance from the body). Checked: the three cars
   with and without the option, USA's first race.
+  15 December: the user's "KING" plate showing only "KI" (World, blue coupé; it reads "KIND", with or without a
+  texture pack, only with `car_depth`). The plate lies 12 units inside the rear face, and the face's right half is the
+  polygon only four places before it. Now each polygon is tested against every earlier one whose screen box overlaps
+  it, at a 5 x 5 grid of points over it; only points strictly inside the earlier quad count. If, at all such points, it
+  lies less than 60 units behind the earlier one's plane as that plane was before any label lift, it is a label on that
+  polygon and is lifted to 3 units in front of the earlier one's plane as it is now (lifted labels on labels follow;
+  planes in 1/z, refitted after every lift; `MidVUnit::car_planes`). The original paints the later polygon over the
+  earlier one anyway; a wheel lies 180 to 300 units behind the body and is not touched. Earlier tries that extrapolated
+  planes to the corners lifted whole faces through shared edges and left a stripe or some frames hidden. Checked: the
+  plate in 72 frames over two starts (all full), USA and World spins (`--swerve`, no wheel through a body), Off Road's
+  truck at the start.
 - **A black block around the trophy girl at the first place** (reported 7 October; World, with a texture pack). The
   export never saw her frames drawn with the key (no export run came first), so their pictures were written opaque, and
   drawn with the key over the race scene the black surround came with them - in the frames whose picture was opaque,

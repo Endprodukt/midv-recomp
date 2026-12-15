@@ -317,6 +317,16 @@ Switch: `texture_mipmaps` in `[video]` (launcher: Video, "Smooth replacement tex
 the full level is loaded and read point by point where it is drawn smaller - the picture of a pack without levels, bit for
 bit (checked: World, Germany, OpenGL, 8x), and a quarter less graphics memory. It has nothing to do with `no_lod`, which
 is about the games' own models and polygon lists.
+## Which palette variant goes into the pack (15 December 2026)
+
+The user: the map on Cruis'n USA's race choice "sieht ganz komisch aus" (speckled, dark dots over the west). The map
+(column 7, row 12570, 200 x 253) was exported in two palettes: the map itself (256 colours) and one that paints
+everything black but the borders and a few specks (62 colours). `mkpack.py` took the variant with the most contrast,
+the black one, and the recolouring cannot give back the detail its base picture never had. Now the variant is chosen
+among those with at least 90 % as many different colours as the richest, by contrast as before. Changed: USA 14 of
+125 pictures with several variants, World 65 of 272 (car sheets in posterised colours, a stone bridge from a
+green-and-black variant, the map). Only `mkpack.py` again; export and upscaled pictures stay.
+
 ## Limitations
 
 1. **Pictures the export did not see** keep the original texture: what only shows for a first place or a record, and

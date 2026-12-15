@@ -5,6 +5,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 
 ## State (15 December 2026)
 
+- **USA's race-choice map and World's "KIND" plate** (the user's report, 15 December): the map came from the wrong
+  palette variant in the pack (`mkpack.py` chooses by colours now; USA and World packs rebuilt, TEXTURES.md); the
+  plate was not a texture fault but `car_depth` (half hidden by the rear face, with or without a pack; WORLD_STATUS.md).
 - **Widescreen switches live in every game** (the user: "Breitbild Umstellung muss in allen Spielen live gehen").
   V-Unit: `set_live_wide_margin`; test switch `--aspect-at <frame>=<aspect>`. Started at 4:3 and switched to 21:9 at
   frame 900, USA, World and Off Road match a 21:9 start at frame 1800 to 0.0 % of pixels. 21:9 drives over five tracks

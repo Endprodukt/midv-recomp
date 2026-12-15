@@ -2399,10 +2399,111 @@ float MidVUnit::car_planes(GpuQuad *g, int count)
 	float zmin = 1e30f;
 	for (int i = 0; i < count; i++)
 		for (int k = 0; k < 4; k++)
-		{
 			g[i].zp[k] = std::max(g[i].zp[k] - float(i) - ((g[i].flags & 0xb00) == 0x900 ? 30.0f : 0.0f), 1.0f);
-			zmin = std::min(zmin, g[i].zp[k]);
+	// Labels that lie on an earlier polygon, a little behind it. One unit per place in the order is not always enough:
+	// World's blue coupé has its plate 12 units inside the rear face, and the right half of that face is the polygon
+	// just four places before the plate - only "KI" of "KIND" showed (15 December 2026). A polygon painted after another
+	// that lies less than kLabel units behind it wherever it lies over it on the screen (looked at in 5 x 5 points) is
+	// taken just in front of it there. In the original the later polygon is
+	// painted over the earlier one anyway; the depth is only there for what lies far apart (a wheel 180 to 300 units
+	// behind the body that should hide it), which this leaves as it was. (Only where it lies over it: a plane carried
+	// beyond its polygon - the boot lid, seen almost edge on - says nothing, and lifted the rear face 60 units away from
+	// the plate in some pictures.)
+	{
+		constexpr float kLabel = 60.0f;
+		struct Fit { double a, b, c; };   // 1/z = a x + b y + c on the screen
+		struct Box { float x0, y0, x1, y1; };
+		static thread_local std::vector<Fit> fit0, fit;   // (fit0: before any of these shifts, fit: after them)
+		static thread_local std::vector<Box> box;
+		fit0.resize(size_t(count));
+		fit.resize(size_t(count));
+		box.resize(size_t(count));
+		for (int j = 0; j < count; j++)
+		{
+			Box &b = box[size_t(j)];
+			b = {1e30f, 1e30f, -1e30f, -1e30f};
+			for (int k = 0; k < 4; k++)
+			{
+				b.x0 = std::min(b.x0, g[j].p[k * 2]); b.x1 = std::max(b.x1, g[j].p[k * 2]);
+				b.y0 = std::min(b.y0, g[j].p[k * 2 + 1]); b.y1 = std::max(b.y1, g[j].p[k * 2 + 1]);
+			}
 		}
+		const auto plane = [&](int j) {
+			double mx = 0, my = 0, mw = 0;
+			for (int k = 0; k < 4; k++) { mx += g[j].p[k * 2]; my += g[j].p[k * 2 + 1]; mw += 1.0 / double(g[j].zp[k]); }
+			mx /= 4; my /= 4; mw /= 4;
+			double sxx = 0, sxy = 0, syy = 0, sxw = 0, syw = 0;
+			for (int k = 0; k < 4; k++)
+			{
+				const double dx = g[j].p[k * 2] - mx, dy = g[j].p[k * 2 + 1] - my, dw = 1.0 / double(g[j].zp[k]) - mw;
+				sxx += dx * dx; sxy += dx * dy; syy += dy * dy; sxw += dx * dw; syw += dy * dw;
+			}
+			const double det = sxx * syy - sxy * sxy;
+			Fit f{0, 0, 0};
+			if (det > 1e-3 * (sxx + syy) * (sxx + syy) && det > 0.05) { f.a = (sxw * syy - syw * sxy) / det; f.b = (syw * sxx - sxw * sxy) / det; }
+			f.c = mw - f.a * mx - f.b * my;
+			return f;
+		};
+		// (is the point inside quad i, not on its edge: a polygon that only meets another at an edge does not lie on it)
+		const auto inside = [&](int i, double x, double y) {
+			const float *q = g[i].p;
+			int pos = 0, neg = 0;
+			for (int k = 0; k < 4; k++)
+			{
+				const int n = (k + 1) & 3;
+				const double c = (q[n * 2] - q[k * 2]) * (y - q[k * 2 + 1]) - (q[n * 2 + 1] - q[k * 2 + 1]) * (x - q[k * 2]);
+				pos += c > 0; neg += c < 0;
+			}
+			return pos == 4 || neg == 4;
+		};
+		for (int j = 0; j < count; j++)
+		{
+			fit0[size_t(j)] = fit[size_t(j)] = plane(j);
+			const Fit fj = fit0[size_t(j)];
+			// (5 x 5 points over the polygon)
+			double sx[25], sy[25];
+			for (int v = 0; v < 5; v++)
+				for (int u = 0; u < 5; u++)
+				{
+					const double fu = u * 0.25, fv = v * 0.25;
+					const float *q = g[j].p;
+					sx[v * 5 + u] = (1 - fv) * ((1 - fu) * q[0] + fu * q[2]) + fv * ((1 - fu) * q[6] + fu * q[4]);
+					sy[v * 5 + u] = (1 - fv) * ((1 - fu) * q[1] + fu * q[3]) + fv * ((1 - fu) * q[7] + fu * q[5]);
+				}
+			float lift = 0.0f;
+			const Box &bj = box[size_t(j)];
+			for (int i = 0; i < j; i++)
+			{
+				const Box &bi = box[size_t(i)];
+				if (bi.x0 > bj.x1 || bj.x0 > bi.x1 || bi.y0 > bj.y1 || bj.y0 > bi.y1) continue;
+				// Whether j lies on i is decided by where both were before these shifts (fit0): a lift of i in front of
+				// something else says nothing about j. How far j goes is measured against i where it is now (fit).
+				float worst = 0.0f;
+				int over = 0;
+				bool onto = true;
+				for (int k = 0; k < 25 && onto; k++)
+				{
+					if (!inside(i, sx[k], sy[k])) continue;
+					const double w0 = fit0[size_t(i)].a * sx[k] + fit0[size_t(i)].b * sy[k] + fit0[size_t(i)].c;
+					const double wn = fit[size_t(i)].a * sx[k] + fit[size_t(i)].b * sy[k] + fit[size_t(i)].c;
+					const double wj = fj.a * sx[k] + fj.b * sy[k] + fj.c;
+					if (w0 <= 0 || wn <= 0 || wj <= 0) { onto = false; break; }
+					onto = 1.0 / wj - 1.0 / w0 < kLabel;
+					worst = std::max(worst, float(1.0 / wj - 1.0 / wn));
+					over++;
+				}
+				// (a little more than the worst point: between the points the part of j over i ends somewhere)
+				if (onto && over > 0 && worst > 0.0f) lift = std::max(lift, worst + 3.0f);
+			}
+			if (lift > 0.0f)
+			{
+				for (int k = 0; k < 4; k++) g[j].zp[k] = std::max(g[j].zp[k] - lift, 1.0f);
+				fit[size_t(j)] = plane(j);   // (labels on labels: the next ones are compared with it where it is now)
+			}
+		}
+	}
+	for (int i = 0; i < count; i++)
+		for (int k = 0; k < 4; k++) zmin = std::min(zmin, g[i].zp[k]);
 	for (int i = 0; i < count; i++)
 	{
 		double w[4];

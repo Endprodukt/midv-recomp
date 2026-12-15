@@ -50,13 +50,20 @@ for l in open(os.path.join(dump, 'pictures.txt')):
 groups = {}
 for e in ents: groups.setdefault(e[1:], []).append(e[0])
 pics = []   # (name, c0, r0, w, h, hash)
+# Which variant: of those that show nearly as many different colours as the richest (90 %), the one with the most
+# contrast. The contrast alone picked palettes that paint most texels one colour: Cruis'n USA's map on the race choice
+# came from a variant that is black but for the borders and a few specks (62 colours against 256), and the recolouring
+# cannot give back what the base picture never had - the map was speckled (15 December 2026); likewise a stone bridge in
+# World from a green-and-black variant, and car sheets from posterised colours.
 for key, names in groups.items():
-    best, bestv = None, -1.0
-    for n in names:
+    stats = {}
+    for n in set(names):
         a = np.asarray(Image.open(os.path.join(dump, n)).convert('RGBA'))
         vis = a[:, :, 3] > 0
-        v = float(a[:, :, :3][vis].std()) if vis.any() else 0.0
-        if v > bestv: best, bestv = n, v
+        px = a[:, :, :3][vis]
+        stats[n] = (len(np.unique(px.reshape(-1, 3), axis=0)) if vis.any() else 0, float(px.std()) if vis.any() else 0.0)
+    most = max(s[0] for s in stats.values())
+    best = max((n for n in names if stats[n][0] >= 0.9 * most), key=lambda n: stats[n][1])
     pics.append((best,) + key)
 pics.sort(key=lambda p: (p[2], p[1]))
 print('%d places, %d pictures (one per texel content)' % (len(ents), len(pics)), flush=True)
