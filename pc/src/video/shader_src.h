@@ -622,15 +622,18 @@ layout(location = 0) in vec4 a_p;     // x y z u/z
 layout(location = 1) in vec2 a_t;     // v/z 1/z
 layout(location = 2) in uvec4 a_m0;   // texbase tex pal solid
 layout(location = 3) in uvec4 a_m1;   // alpha flags zmin light/z
+layout(location = 4) in uvec2 a_m2;   // replacement layer + 1, its rows
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.x: the page's width in arcade pixels
 layout(location = 0) noperspective out float v_z;
 layout(location = 1) noperspective out vec3 v_t;
 layout(location = 2) flat out uvec4 f_m0;
 layout(location = 3) flat out uvec4 f_m1;
 layout(location = 4) noperspective out float v_l;
+layout(location = 5) flat out uvec2 f_m2;
 void main()
 {
 	v_z = a_p.z;
+	f_m2 = a_m2;
 	v_l = uintBitsToFloat(a_m1.w);
 	v_t = vec3(a_p.w, a_t.x, a_t.y);
 	f_m0 = a_m0;
@@ -646,8 +649,10 @@ layout(location = 1) noperspective in vec3 v_t;
 layout(location = 2) flat in uvec4 f_m0;
 layout(location = 3) flat in uvec4 f_m1;
 layout(location = 4) noperspective in float v_l;   // the corner light / z (zeus2.cpp zeus2_draw_quad)
+layout(location = 5) flat in uvec2 f_m2;          // a replacement picture: layer + 1 | its tile (0 none), the texture's first row | rows << 16
 layout(BIND(0)) uniform usampler2D u_wave;   // waveram 0: 4M words as 2048 x 2048
 layout(BIND(1)) uniform sampler2D u_zpal;    // the palettes, a row each
+layout(BIND(2)) uniform sampler2DArray u_repl;   // replacement pictures, in tiles of layers (zeus2_texrepl.h)
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_dst;   // the destination's factor (dual-source blending: ONE, SRC1_COLOR)
 
@@ -688,6 +693,38 @@ void main()
 	vec3 col;
 	if ((flags & 1u) != 0u)
 		col = vec3(float((f_m0.w >> 16) & 255u), float((f_m0.w >> 8) & 255u), float(f_m0.w & 255u)) / 255.0;
+	else if (f_m2.x != 0u)
+	{
+		// a replacement picture over the texture's rows, filtered; its alpha where the original is transparent
+		float tw = float(fmt == 0u ? width * 2u : width);
+		vec2 uv = vec2(v_t.x / v_t.z / 256.0 / tw, (v_t.y / v_t.z / 256.0 - float(f_m2.y & 0xffffu)) / float(max(f_m2.y >> 16, 1u)));
+		// its rectangle in the layers: layer + 1 (11 bits), log2 of its width and height (4 bits each), its place in
+		// rectangles of that size (6 bits each; zeus2_texrepl.cpp)
+		vec2 rs = vec2(float(1u << ((f_m2.x >> 11) & 15u)), float(1u << ((f_m2.x >> 15) & 15u)));
+		vec2 ro = vec2(float((f_m2.x >> 19) & 63u), float((f_m2.x >> 25) & 63u)) * rs;
+		float lsz = float(textureSize(u_repl, 0).x);
+		vec2 tuv = (ro + clamp(uv * rs, vec2(0.5), rs - vec2(0.5))) / lsz;
+		// the level of detail from the unclamped coordinates, at most that of the rectangle two texels across
+		vec2 gx = dFdx(uv) * rs / lsz, gy = dFdy(uv) * rs / lsz;
+		float lim = 0.5 * min(rs.x, rs.y) / lsz, m = max(length(gx), length(gy));
+		if (m > lim) { gx *= lim / m; gy *= lim / m; }
+		vec4 t = textureGrad(u_repl, vec3(tuv, float((f_m2.x & 0x7ffu) - 1u)), gx, gy);
+		if (fmt == 3u)
+		{
+			o_color = vec4(t.rgb, 1.0);
+			o_dst = vec4(0.0);
+			return;
+		}
+		if (fmt == 2u)
+		{
+			if (t.a <= 0.0) discard;
+			o_color = vec4(t.rgb * t.a, 1.0);
+			o_dst = vec4(vec3(1.0 - t.a), 0.0);
+			return;
+		}
+		if (t.a < 0.4) discard;
+		col = min(t.rgb * clamp(v_l / v_t.z, 0.0, 4.0), vec3(1.0));
+	}
 	else if (fmt == 3u)
 	{
 		// direct colour: the texel as it is, written over (no blend)

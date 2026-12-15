@@ -1020,6 +1020,8 @@ public:
 		glVertexAttribIPointer(2, 4, GL_UNSIGNED_INT, sizeof(GpuZeusVert), reinterpret_cast<const void *>(24));
 		glEnableVertexAttribArray(3);
 		glVertexAttribIPointer(3, 4, GL_UNSIGNED_INT, sizeof(GpuZeusVert), reinterpret_cast<const void *>(40));
+		glEnableVertexAttribArray(4);
+		glVertexAttribIPointer(4, 2, GL_UNSIGNED_INT, sizeof(GpuZeusVert), reinterpret_cast<const void *>(56));
 		glBindVertexArray(0);
 	}
 
@@ -1069,6 +1071,8 @@ public:
 		glBindTexture(GL_TEXTURE_2D, m_tex_zwave);
 		glActiveTexture(GL_TEXTURE0 + 1);
 		glBindTexture(GL_TEXTURE_2D, m_tex_zpal);
+		glActiveTexture(GL_TEXTURE0 + 2);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);   // (Exotica's replacement pictures)
 		glActiveTexture(GL_TEXTURE0);
 		glBindVertexArray(m_vao_zeus);
 		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_zeus);

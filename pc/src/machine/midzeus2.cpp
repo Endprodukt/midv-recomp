@@ -478,6 +478,11 @@ uint32_t MidZeus2::peek(uint32_t a)
 	return p ? p[a & (tms320c3x_device::PAGE_WORDS - 1)] : 0xdeadbeefu;
 }
 
+void MidZeus2::poke(uint32_t a, uint32_t v)
+{
+	if (m_bus->wpage[(a & 0xffffff) >> tms320c3x_device::PAGE_SHIFT]) m_cpu->poke_code(a & 0xffffff, v);
+}
+
 uint32_t MidZeus2::bus_read(offs_t a)
 {
 	a &= 0xffffff;

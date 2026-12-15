@@ -98,6 +98,7 @@ public:
 	// diagnostics
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
 	uint32_t peek(uint32_t a);
+	void poke(uint32_t a, uint32_t v);   // (testing: a RAM word, as the program would write it)
 	// The operator's adjustments (the service menu's ADJUSTMENTS MENU): adjustment n in the timekeeper's RAM at 4n, four
 	// bytes, the highest first (the game's D909 / D92A). At its start the game puts any value outside its range back to
 	// the default. Used by the game program for the launcher's Game settings (Settings::adjustments_exotica).

@@ -1356,6 +1356,7 @@ private:
 	void rewrite_sets()
 	{
 		write_set(m_set_quad, m_tex_ram.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
+		if (m_set_zeus != VK_NULL_HANDLE) write_set(m_set_zeus, m_ztex_wave.view, m_samp_nearest, m_ztex_pal.view, m_samp_nearest);   // (its replacement pictures)
 		write_set(m_set_ovl, m_tex_ovl.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
 		write_present_sets();
 	}
@@ -1679,10 +1680,10 @@ private:
 		st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
 		st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
 		VkVertexInputBindingDescription bind{0, sizeof(GpuZeusVert), VK_VERTEX_INPUT_RATE_VERTEX};
-		VkVertexInputAttributeDescription at[4] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 16},
-		                                           {2, 0, VK_FORMAT_R32G32B32A32_UINT, 24}, {3, 0, VK_FORMAT_R32G32B32A32_UINT, 40}};
+		VkVertexInputAttributeDescription at[5] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 16},
+		                                           {2, 0, VK_FORMAT_R32G32B32A32_UINT, 24}, {3, 0, VK_FORMAT_R32G32B32A32_UINT, 40}, {4, 0, VK_FORMAT_R32G32_UINT, 56}};
 		VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-		vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 4; vi.pVertexAttributeDescriptions = at;
+		vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 5; vi.pVertexAttributeDescriptions = at;
 		VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
 		ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 		VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};

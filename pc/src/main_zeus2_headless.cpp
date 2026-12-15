@@ -9,6 +9,10 @@
 // Environment, as cruisn_headless: SCALE=<1..8> internal resolution, WIDE=<columns> widescreen (86 is 16:9, 192 is 21:9); JIT=1 the main CPU translated, DCSJIT=0 the sound CPU interpreted; RECOMP_OUT=<path>
 // the recompiler (RECOMP_NAME, RECOMP_PARTS, RECOMP_DCS_PARTS); RECOMP_DLL=<module> runs the recompiled program, STATIC=1
 // static, STATIC=2 strict as well (a block the module lacks stops the run: STOPPED in the report).
+// EXPORT=<folder>: every texture drawn into it (zeus2_texrepl.h), as the game program's texture export does.
+// AUTOPILOT=<from frame>[,<wheel sense -1>]: the car follows the opponents, menus are passed with START (exotica_pilot.h).
+// POKE=<hex addr>=<hex value>[@<first frame>[-<last frame>]][<<hex limit>][?<hex addr>=<hex value>],...: RAM words written
+//   before every frame of that span; with <limit only while the word is below it, with ?addr=value only while that word holds it.
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -23,6 +27,8 @@
 #include "audio/dcs2.h"
 #include "machine/midzeus2.h"
 #include "video/zeus2.h"
+#include "video/zeus2_gpu.h"
+#include "machine/exotica_pilot.h"
 #include "machine/recomp_module.h"
 #include "machine/zeus2_telemetry.h"
 #include "input/ffb_modern.h"
@@ -138,11 +144,58 @@ int main(int argc, char **argv)
 	}
 	if (!nvram.empty() && !m.load_nvram(nvram)) std::fprintf(stderr, "no NVRAM in %s: starting fresh\n", nvram.c_str());
 	m.reset();
+	Zeus2Gpu zgpu;
+	if (const char *ex = std::getenv("EXPORT"))
+	{
+		Zeus2TexRepl::Config tc;
+		tc.dump = true;
+		tc.dump_dir = ex;
+		zgpu.texrepl.configure(tc);
+		zgpu.texrepl.load(nullptr);
+		zgpu.attach(nullptr);
+		m.set_gpu(&zgpu);
+	}
+	struct Poke { uint32_t addr, value; int from, to; uint32_t below = 0, if_addr = 0, if_value = 0; bool has_if = false; };
+	std::vector<Poke> pokes;
+	if (const char *pk = std::getenv("POKE"))
+	{
+		std::stringstream ss(pk);
+		std::string item;
+		while (std::getline(ss, item, ','))
+		{
+			Poke p{0, 0, 0, 1 << 30};
+			// a condition ?<hex addr>=<hex value> (only while that word holds the value) and a limit <<hex>
+			// (only while the word itself is below it) may follow: "1038=3c<a?78=1" keeps a race's time up
+			const size_t q = item.find('?');
+			if (q != std::string::npos)
+			{
+				unsigned ca = 0, cv = 0;
+				if (std::sscanf(item.c_str() + q + 1, "%x=%x", &ca, &cv) == 2) { p.if_addr = ca; p.if_value = cv; p.has_if = true; }
+				item.erase(q);
+			}
+			unsigned a = 0, v = 0;
+			int f0 = 0, f1 = 1 << 30;
+			const int got = std::sscanf(item.c_str(), "%x=%x@%d-%d", &a, &v, &f0, &f1);
+			if (got < 2) continue;
+			const size_t lt = item.find('<');
+			if (lt != std::string::npos) p.below = uint32_t(std::strtoul(item.c_str() + lt + 1, nullptr, 16));
+			p.addr = a; p.value = v; p.from = got >= 3 ? f0 : 0; p.to = got >= 4 ? f1 : 1 << 30;
+			pokes.push_back(p);
+		}
+	}
 
 	const auto t0 = std::chrono::steady_clock::now();
 	for (int f = 1; f <= frames; f++)
 	{
+		for (const Poke &p : pokes)
+			if (f >= p.from && f <= p.to && (!p.has_if || m.peek(p.if_addr) == p.if_value) && (!p.below || m.peek(p.addr) < p.below))
+				m.poke(p.addr, p.value);
+		static ExoticaPilot pilot;
+		static const int pilot_from = std::getenv("AUTOPILOT") ? std::atoi(std::getenv("AUTOPILOT")) : -1;
+		static const int pilot_sign = std::getenv("AUTOPILOT") && std::strchr(std::getenv("AUTOPILOT"), ',') ? std::atoi(std::strchr(std::getenv("AUTOPILOT"), ',') + 1) : 1;
+		if (pilot_from >= 0 && f >= pilot_from) pilot.step(m, pilot_sign);
 		m.run_frame();
+		zgpu.texrepl.frame_end();
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)
 		{
 			std::printf("STOPPED at frame %d: %s CPU at %06X has no block in the module\n", f, m.cpu_debug().recomp_stopped ? "main" : "sound",
@@ -210,6 +263,7 @@ int main(int argc, char **argv)
 		}
 	}
 	const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	if (std::getenv("EXPORT")) { zgpu.texrepl.frame_end(true); std::printf("export: %d pictures written\n", zgpu.texrepl.written()); }
 	std::printf("%d frames, %.2f s emulated in %.2f s (%.2fx)\n", frames, m.emu_seconds(), secs, m.emu_seconds() / secs);
 	if (m.cpu_debug().jit_enabled)
 		std::printf("main CPU translated: %llu blocks made, %llu blocks run (%llu instructions), %llu one-step blocks\n",

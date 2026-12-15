@@ -596,7 +596,8 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Export textures while playing", &v.export_textures));
 	help("Writes every picture the game draws to textures/usa/dump or textures/world/dump next to the program, each as a PNG of its own size (tex_<hash>.png), and lists "
 	     "where it belongs in pictures.txt. Only what you see gets exported: play every track, car and screen. Upscale the PNGs with any tool, "
-	     "keep their names and proportions. The export is switched here only (there is no key for it in the game).");
+	     "keep their names and proportions. The export is switched here only (there is no key for it in the game). "
+	     "Cruis'n Exotica writes to textures/exotica/dump, a file per picture and palette.");
 	edited(L, ImGui::Checkbox("Export every palette variant (car colours etc.)", &v.export_variants));
 	help("On: a picture is one set of texels in one palette, so a car in five colours is five files, and a cliff that the game paints as rock "
 	     "and as foliage is two; the replacement is chosen by the palette in use, which gives the right colours. Off: one file per set of "
@@ -608,8 +609,11 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Cruis'n World##rtex", &v.replace_textures_world));
 	ImGui::SameLine();
 	edited(L, ImGui::Checkbox("Off Road Challenge##rtex", &v.replace_textures_offroad));
+	ImGui::SameLine();
+	edited(L, ImGui::Checkbox("Cruis'n Exotica##rtex", &v.replace_textures_exotica));
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py) in textures/usa/replace or textures/world/replace, the picture's proportions), together with pictures.txt from the export, "
-	     "are drawn instead of the original textures. Takes effect at the next start of the game. See docs/TEXTURES.md.");
+	     "are drawn instead of the original textures. Cruis'n Exotica takes the upscaled PNGs themselves, under their names, in textures/exotica/replace (no pack). "
+	     "Takes effect at the next start of the game. See docs/TEXTURES.md.");
 	edited(L, ImGui::Checkbox("Smooth replacement textures in the distance (mipmaps, anisotropic filter)", &v.texture_mipmaps));
 	help("On: where a replacement texture is drawn smaller than it is - far away, or at a flat angle like the road - its texels are averaged "
 	     "(smaller levels of the pack, 16x anisotropic filter): calm in motion. Off: the full texture is read point by point there - grainier "

@@ -332,3 +332,80 @@ is about the games' own models and polygon lists.
 `pc/src/video/texrepl.{h,cpp}` (export, index, lookup), the replacement branch of `kQuadFrag` in
 `pc/src/video/shader_src.h` (the layer and the row offset of the picture's run, and the pack's scale, come with the polygon:
 `GpuQuad::edge` and the high half of `GpuQuad::texbase`), `MidVUnit::gpu_add_quad` (the call per polygon).
+
+## Cruis'n Exotica (Zeus 2): export and replacement (14 and 15 December 2026)
+
+The user: "Texture dumping und replacement muss in exotica möglich sein", then "exportiere bitte wie bei den anderen
+Spielen alle Texturen ... versteckte Auto, Profil (Tastenfeld Eingabe), alle Autos und ihre Farben und Charaktere,
+alle level und das Ende. Es darf nichts fehlen."
+
+**How Exotica keeps its textures.** Texture RAM (waveram 0) is 4M 32-bit words. A polygon names a texture by its base
+word, its format (0 to 4) and its width; format 0 holds two texels a word, the others one. Palettes are 256 entries
+(`m_pal_table`). A picture is therefore (base, format, width, the rows the polygons read, the palette), and the file
+name `tex_<hash>.png` is the hash of the decoded RGBA, so equal names are equal pictures.
+
+**Export.** `export_textures = true` (or `--export-textures`) with the OpenGL or Vulkan renderer: every picture drawn
+goes to `textures/exotica/dump/` once it has stood still for 60 frames (`src/video/zeus2_texrepl.{h,cpp}`). The rows
+the polygons read are kept per texture, snapped to 8 and merged; see-through texels get the colour of their visible
+neighbours (alpha stays 0). `pictures.txt`: `tex_<hash>.png base <hex> fmt <n> width <n> rows <first> <count>`.
+
+**Replacement.** `replace_textures_exotica = true` (default; off in "Original"): PNGs in `textures/exotica/replace/`
+with a dump's file names, any size, are loaded at start into one texture array of 2048 × 2048 layers (graphics cards
+take at most 2048 layers, the complete export has 3,224 pictures). Each picture gets a rectangle whose sides are powers
+of two (32 up to the layer) at a place that is a multiple of its size, so the box mipmaps never mix two pictures; all
+rectangles are halved while the array would not fit `texture_pack_mb` or 2048 layers. The complete export fits into 67
+layers. The polygon carries layer, rectangle and the rows (`GpuZeusVert::repl`, `rows`); the fragment shader samples
+the rectangle (clamped half a texel inside, the level of detail limited to the rectangle) instead of waveram.
+
+A texture the game reads only in part at the moment (fewer rows, or rows whose neighbours are still being loaded) has
+another hash than the exported picture. When `textures/exotica/dump/` with its `pictures.txt` is there, such a
+texture is drawn from the exported picture at the same place (base, format, width) whose rows contain it and whose
+texels there are the same (alpha alike, colour alike where visible; up to 5 % different texels for the loading
+edges). Checked 15 December: with the complete export as an inverted replacement, a whole drive is replaced; with an
+older export, every one of the 449 lookups of a drive found its picture. So keep the dump folder next to the
+replacements. OpenGL and Vulkan tested. No pack file (`.ctp`) for Exotica yet.
+
+**The complete export** (`texwork/exotica/dump`, 15 December 2026). Headless (`exotica_headless`, module, `EXPORT=`,
+`AUTOPILOT=`, `POKE=`), the runs' folders joined by name (`tools/texpack/merge_exo.py`):
+
+- **Tour and ending.** "Cruise Exotica" with the autopilot goes on through all twelve tracks (Hong Kong, Las Vegas,
+  Alaska, Atlantis, India, Ireland, Korea, Sahara, Holland, Amazon, Tibet, Mars) to the ending (the seal with the
+  cows); credits keep it going after a lost race. Several tours, one with the race time kept up so that every race
+  runs to its finish line (the later sections of each track only show then).
+- **Tracks by themselves.** The track ring is chosen by the wheel's position (Atlantis 0-40, Vegas 48-60, India 72,
+  Amazon 84-96, Alaska 108-120, Cruise Exotica / Hong Kong ~130, Korea 144-156, Sahara 168-180, Mars 192, Holland
+  204-216, Tibet 228-255). Ireland and Hong Kong have no icon; the tour drives both. Holding View 2 at the track
+  selection (a tip found on the web for "two hidden tracks") changed nothing in version 2.4.
+- **Every car in every colour, every driver.** 12 cars in three sets of four (`FUNKY`, `TRIPPY`, `RUST BUCKET`,
+  `JETCAR 2000`, `ROAD KING`, `MUSCLE`, `ZEPHYR` besides the Jeep, Prowler, Corvette, Hummer and Mustang): the wheel's
+  position picks one of four (0-40, 80-128, 170, 210-255), View 1 steps to the next set, View 3 to the next of five
+  colours, View 2 to the next driver (ten, then the same ten with big heads). 60 runs (each car in each colour, the
+  drivers spread over them, each race with the three camera views) selected in the car selection with its countdown
+  held (RAM 0x1038) and then raced.
+- **The hidden car.** The Zephyr says "Secret car! 5,000 miles" and cannot be chosen without that many miles on a
+  profile. RAM 0xF1 is the car (set × 4 + position); written to 11 after the choice, the race is run with the Zephyr:
+  5 runs, one per colour.
+- **Profile (keypad).** A key at the track selection opens "Enter PIN number"; # accepts, then "Enter name" on a
+  licence plate (the wheel picks a letter, START or the gas takes it; the last symbol ends), then the welcome page
+  (Hot Times, Track Records, Wins, Miles, "Free game every 10,000 miles") and a tour with the plate in the corner.
+  KEYPAD bits: 1 = 0x2, 2 = 0x4, 3 = 0x1, 4 = 0x20, 5 = 0x40, 6 = 0x10, 7 = 0x200, 8 = 0x400, 9 = 0x100, 0 = 0x4000,
+  # = 0x1000, * = 0x2000.
+- **Places.** RAM 0x1077 is the place shown, but the result is counted anew at the finish. Opponents' records: 9 of
+  0xE3 words from 0x10C05, the player's the tenth (0x11400); +0x13 the way along the track (orders the places), +0x53
+  the speed. Speed 0 for all nine (only during a race, RAM 0x78 = 1) gives a real first place, for seven a real third;
+  the race time (also 0x1038) is kept above 20 so the slow autopilot reaches the finish. Seen then: "FINISH", the
+  results with 1st / 2nd / 3rd.
+- **Attract mode** 60,000 frames (Club Exotica, "Register now", the Hot Times tables, "1st place!", "Free race", the
+  demo races), the continue screen ("Continue now!"), the results of lost races.
+
+- **Each track to its finish.** One race per selectable track with the time held (11 runs, 45,000 frames each): the
+  results banners with the track names and "New HOT TIME".
+
+**Result.** 3,224 pictures (3,236 places in `pictures.txt`) from about 100 runs. Check: three new runs with other
+cars, colours, drivers and tracks (Road King / Tibet, Prowler / Alaska, Muscle / Amazon, 30,000 frames each, 1,939
+pictures) found no picture the export lacks except two that are exact parts of exported pictures (0 % different texels;
+the replacement finds those, see above). An earlier check before the track runs found 88 of 2,470 missing: results
+banners and the "New HOT TIME" page, now in the export, and parts of known pictures.
+
+Not seen in any run: the free game for 10,000 miles (it needs 10,000 miles on a profile). One run of about 100 crashed
+(headless, Mars, frame 40,000; see STATUS.md); run again, it did not.

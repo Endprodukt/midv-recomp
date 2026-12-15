@@ -428,6 +428,22 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	m.set_hud_spread(hud_spread());
 	zgpu.set_margin(vopt.wide_margin);
 	zgpu.set_hud_spread(hud_spread());
+	// Texture export and replacement (Video page; zeus2_texrepl.h): textures/exotica/dump and textures/exotica/replace
+	// beside the program. Both need the GPU renderer.
+	if (video)
+	{
+		Zeus2TexRepl::Config tc;
+		tc.dump = S.video.export_textures || a.find("--export-textures") != std::string::npos;
+		tc.replace = S.video.replace_textures_exotica;
+		if (std::string v = z_arg(a, "--replace-textures"); !v.empty()) tc.replace = v != "0";
+		tc.mipmaps = S.video.texture_mipmaps;
+		tc.budget_mb = S.video.texture_pack_mb;
+		tc.dump_dir = exe_relative("textures/exotica/dump");
+		tc.repl_dir = exe_relative("textures/exotica/replace");
+		zgpu.texrepl.configure(tc);
+		const std::string tlog = zgpu.texrepl.load(video.get());
+		if (!tlog.empty()) std::fprintf(stderr, "%s\n", tlog.c_str());
+	}
 	auto shown_aspect = [&]() -> float {
 		if (S.video.aspect == AspectMode::Stretch) return 0.0f;
 		if (!video && m.display_w() > 2 * wide_margin_for(S.video) && wide_margin_for(S.video) > 0) return 4.0f / 3.0f * float(m.display_w()) / float(m.display_w() - 2 * wide_margin_for(S.video));

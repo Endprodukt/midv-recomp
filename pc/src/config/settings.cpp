@@ -211,7 +211,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	{
 		// the opponents as the game sets them, its own textures
 		field(v.replace_textures, false);
-		field(v.replace_textures_usa, false); field(v.replace_textures_world, false); field(v.replace_textures_offroad, false);
+		field(v.replace_textures_usa, false); field(v.replace_textures_world, false); field(v.replace_textures_offroad, false); field(v.replace_textures_exotica, false);
 		field(s.rubberband_usa, 100); field(s.rubberband_world, 100); field(s.rubberband_offroad, 100);
 	}
 }
@@ -350,10 +350,11 @@ bool Settings::load(const std::string &path)
 	r.boolean("video", "export_variants", video.export_variants);
 	r.boolean("video", "replace_textures", video.replace_textures);
 	// (per game since 14 December 2026; an older ini's single switch stands for all three)
-	video.replace_textures_usa = video.replace_textures_world = video.replace_textures_offroad = video.replace_textures;
+	video.replace_textures_usa = video.replace_textures_world = video.replace_textures_offroad = video.replace_textures_exotica = video.replace_textures;
 	r.boolean("video", "replace_textures_usa", video.replace_textures_usa);
 	r.boolean("video", "replace_textures_world", video.replace_textures_world);
 	r.boolean("video", "replace_textures_offroad", video.replace_textures_offroad);
+	r.boolean("video", "replace_textures_exotica", video.replace_textures_exotica);
 	r.integer("video", "texture_pack_mb", video.texture_pack_mb, 64, 4032);
 	r.boolean("video", "texture_mipmaps", video.texture_mipmaps);
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
@@ -547,7 +548,7 @@ bool Settings::save(const std::string &path) const
 	  << ""
 	  << "\n; supersampling 2: with internal_scale above 1 the picture is rendered at up to twice the window's resolution and averaged down (1: off)\nsupersampling = " << video.supersampling
 	  << "\n; perspective: textures follow the polygons' depth. distance_fade: objects fade in at the end of the draw distance\nperspective = " << b(video.perspective) << "\ndistance_fade = " << b(video.distance_fade)
-	  << "\n; look: 0 as rendered | 2 picture tube (scanlines, mask); look_strength in percent\nlook = " << video.look << "\nlook_strength = " << video.look_strength << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures) << "\n; per game (replace_textures above: an older ini's switch for all three)\nreplace_textures_usa = " << b(video.replace_textures_usa) << "\nreplace_textures_world = " << b(video.replace_textures_world) << "\nreplace_textures_offroad = " << b(video.replace_textures_offroad)
+	  << "\n; look: 0 as rendered | 2 picture tube (scanlines, mask); look_strength in percent\nlook = " << video.look << "\nlook_strength = " << video.look_strength << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures) << "\n; per game (replace_textures above: an older ini's switch for all of them)\nreplace_textures_usa = " << b(video.replace_textures_usa) << "\nreplace_textures_world = " << b(video.replace_textures_world) << "\nreplace_textures_offroad = " << b(video.replace_textures_offroad) << "\nreplace_textures_exotica = " << b(video.replace_textures_exotica)
 	  << "\n; texture_pack_mb: graphics memory for the replacement textures; a pack that needs more is loaded at half its scale\ntexture_pack_mb = " << video.texture_pack_mb
 	  << "\n; texture_mipmaps: replacement textures far away are averaged (smaller levels, 16x anisotropic filter); false = the full level alone, sharper in a still picture, flickering in motion\ntexture_mipmaps = " << b(video.texture_mipmaps)
 	  << "\ntexture_filter = " << b(video.texture_filter) << "\nsmooth_output = " << b(video.smooth_output)

@@ -9,6 +9,7 @@
 
 #include "video_backend.h"
 #include "zeus2.h"
+#include "zeus2_texrepl.h"
 
 #include <vector>
 
@@ -19,6 +20,7 @@ public:
 	void attach(IVideoBackend *be);
 	void set_margin(int columns) { m_margin = columns; }   // widescreen: arcade columns more on each side
 	void set_hud_spread(float f) { m_hud = f; }            // with the margin: 0 HUD in the 4:3 centre, 1 at the edges
+	Zeus2TexRepl texrepl;                                   // texture export / replacement (configure, then load after attach)
 	// At the end of the machine's frame: the page the monitor shows is latched. Where the host drew pixels itself (the
 	// power-up's screens) the board's own picture `rgb` (vis_w x vis_h) is put over it.
 	void latch(zeus2_device &z, const uint32_t *rgb, int stride, int vis_w, int vis_h);

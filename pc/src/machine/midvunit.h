@@ -398,6 +398,11 @@ public:
 	void gpu_show();
 	void set_shadow_mode(int m) { m_shadow_mode = m; }
 	void set_wide_margin(int m) { m_wide = m; }
+	// The margin changed while the game runs (the pause menu, 14 December 2026): the program patches are made anew for it and
+	// the words that differ written into the ROM image and, where the game has not changed them, into its RAM copy. With
+	// wide_live the widescreen hooks are installed at reset whatever the margin, and do nothing while it is 0.
+	bool wide_live = false;
+	void set_live_wide_margin(int m);
 	TexRepl texrepl;                         // texture export / replacement (configure + load before attach_video_backend)
 	void set_hud_spread(float f) { m_hud_spread = f; }   // 0 = HUD in the 4:3 centre, 1 = pushed to the screen edges
 	void present_gpu();                       // flush pending draws and present the display page

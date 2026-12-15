@@ -34,7 +34,7 @@ target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
 target_link_libraries(cruisn_headless PRIVATE machine)
 # the Zeus 2 board (Cruis'n Exotica): its own machine beside the V-Unit's, and a headless runner for it
-add_library(machine_zeus2 STATIC src/machine/midzeus2.cpp src/machine/zeus2_telemetry.cpp src/video/zeus2.cpp src/video/zeus2_gpu.cpp)
+add_library(machine_zeus2 STATIC src/machine/midzeus2.cpp src/machine/zeus2_telemetry.cpp src/video/zeus2.cpp src/video/zeus2_gpu.cpp src/video/zeus2_texrepl.cpp)
 target_include_directories(machine_zeus2 PUBLIC src)
 target_link_libraries(machine_zeus2 PUBLIC machine cpu_c3x cpu_adsp miniz)   # (DCS2 and the MAME scheduler: in machine)
 add_executable(exotica_headless src/main_zeus2_headless.cpp src/video/png_io.cpp src/machine/recomp_module.cpp src/input/ffb_modern.cpp)

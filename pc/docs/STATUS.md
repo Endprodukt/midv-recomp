@@ -3,6 +3,26 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
+## State (15 December 2026)
+
+- **Widescreen switches live in every game** (the user: "Breitbild Umstellung muss in allen Spielen live gehen").
+  V-Unit: `set_live_wide_margin`; test switch `--aspect-at <frame>=<aspect>`. Started at 4:3 and switched to 21:9 at
+  frame 900, USA, World and Off Road match a 21:9 start at frame 1800 to 0.0 % of pixels. 21:9 drives over five tracks
+  each: no visible margin faults. The rock in Off Road's second track's sky at 21:9 is a falling boulder event (frame by
+  frame), not compared with MAME.
+- **Exotica: texture export and replacement**, the complete export in `texwork/exotica/dump` (3,224 pictures: every
+  track, every car in every colour, all drivers, the Zephyr, the profile with keypad, places 1 to 3, attract mode, the
+  ending). Method, RAM addresses and the checks: TEXTURES.md. The replacement packs the pictures into rectangles of
+  2048 × 2048 layers and finds textures read in part within the exported pictures (it needs the dump folder).
+- **Headless `POKE=`** takes `addr=val[@from[-to]][<limit][?caddr=cval]`, several separated by commas (a word written
+  only while it is below a limit, only while another word has a value).
+- **Exotica RAM** (version 2.4): 0x1038 countdown and race time; 0xF1 car (set × 4 + position); 0x1133 car set; 0x1077
+  place shown; 0x78 = 1 while racing; 0x119F profile name; opponents 0xE3 words each from 0x10C05 (+0x13 way along
+  the track, +0x53 speed), the player's at 0x11400.
+- Open: one headless Exotica run crashed (Mars, frame ~40,000, module, export on); not reproduced in two reruns to
+  42,000 and about 100 other runs. No Windows event. If it shows again: the module's and the export's state at the
+  frame. The 10,000-mile free game is not in the export.
+
 ## State (14 December 2026)
 
 - Four games in one package: Cruis'n USA, Cruis'n World, Off Road Challenge (V-Unit) and Cruis'n Exotica (Zeus 2

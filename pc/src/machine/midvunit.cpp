@@ -359,6 +359,37 @@ std::vector<std::pair<uint32_t, uint32_t>> MidVUnit::patch_sites() const
 	return site;
 }
 
+void MidVUnit::set_live_wide_margin(int margin)
+{
+	margin = std::max(0, margin);
+	m_wide = margin;
+	if (margin == rom_patches.wide_margin || m_code_orig.empty()) return;
+	RomPatchOptions o = rom_patches;
+	o.wide_margin = margin;
+	// the program patched as reset() did and as it would with the new margin: only the words these two differ in change
+	// (what the game or a hook keeps in the ROM image otherwise, e.g. Cruis'n World's longer distance table, stays)
+	auto patched = [&](const RomPatchOptions &with) {
+		std::vector<uint32_t> r(m_rom.begin(), m_rom.end());
+		std::copy(m_code_orig.begin(), m_code_orig.end(), r.begin());
+		std::string log;
+		apply_game_patches(r, with, log);
+		return r;
+	};
+	const std::vector<uint32_t> before = patched(rom_patches), r = patched(o);
+	int changed = 0;
+	for (size_t i = 0; i < r.size() && i < m_rom.size(); i++)
+	{
+		if (r[i] == before[i] || m_rom[i] != before[i]) continue;
+		const uint32_t was = m_rom[i];
+		m_rom[i] = r[i];
+		// the RAM copy (boot: the first 128K words), unless the game has written that word since
+		if (i < 0x20000 && i < m_ram0.size() && m_ram0[i] == was) m_cpu->poke_code(uint32_t(i), r[i]);
+		changed++;
+	}
+	rom_patches.wide_margin = margin;
+	if (std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "live margin %d: %d words%c", margin, changed, 10);
+}
+
 std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
 {
 	std::vector<std::vector<uint32_t>> images;
@@ -4154,7 +4185,7 @@ void MidVUnit::setup_offroad_hooks()
 	// no free word for "ADDF margin,R1": a hook at the first test adds the margin to the radius. The tests for the
 	// picture's top and bottom that follow get the larger radius too, which only keeps a little more.
 	uint32_t reject[2] = {~0u, ~0u};
-	if (rom_patches.wide_margin > 0)
+	if (rom_patches.wide_margin > 0 || wide_live)
 		for (uint32_t i = 1, k = 0; i + 4 < 0x20000 && k < 2; i++)
 			if ((c[i] & 0xffff0000u) == 0x01A00000u && c[i + 1] == 0x20830001u && (c[i + 2] & 0xffff0000u) == 0x6A280000u && c[i + 3] == 0x26830001u &&
 			    (c[i - 1] & 0xffffff00u) == 0x0A404000u)
@@ -4167,7 +4198,7 @@ void MidVUnit::setup_offroad_hooks()
 	// RAM that rom_patches moves; the left one is the sign. A hook at the branch takes the negative flag back unless all
 	// four corners are left of the margin as well (as in Cruis'n World's clipper).
 	uint32_t left_n = 0;
-	if (rom_patches.wide_margin > 0)
+	if (rom_patches.wide_margin > 0 || wide_live)
 		for (uint32_t i = 2; i + 1 < 0x20000 && left_n < 12; i++)
 			if ((c[i] & 0xffff0000u) == 0x6A270000u && c[i - 1] == 0x02C0C600u && (c[i - 2] == 0x02C0C500u || c[i - 2] == 0x21E0C5C4u))
 				m_cpu->hook_pc[2 + left_n++] = i;
@@ -4216,7 +4247,7 @@ void MidVUnit::setup_offroad_hooks()
 	//  - at the two branches of the choice between two anchors (what stands still keeps the anchors it was given) such
 	//    an object does not win against one that the game would have left on.
 	uint32_t anchor[2] = {~0u, ~0u}, anchor_pick = ~0u;
-	if (rom_patches.draw_distance_pct > 100 || rom_patches.wide_margin > 0)
+	if (rom_patches.draw_distance_pct > 100 || rom_patches.wide_margin > 0 || wide_live)
 	{
 		for (uint32_t i = 2, k = 0; i + 3 < 0x20000 && k < 2; i++)
 			if (c[i] == 0x04C0000Au && c[i - 1] == 0x0840010Au && (c[i + 1] & 0xffff0000u) == 0x6A080000u && (c[i + 2] & 0xffff0000u) == 0x6A200000u && c[i + 3] == 0x15490204u)
@@ -4322,6 +4353,7 @@ void MidVUnit::setup_offroad_hooks()
 		}
 		if (pc == anchor0 || pc == anchor1 || pc == anchor_pick)
 		{
+			if (rom_patches.draw_distance_pct <= 100 && rom_patches.wide_margin <= 0) return false;   // (wide_live at 4:3)
 			// (would the game have left it switched on: 19F1 ADDI radius,number / CMPI -16384 / BGT)
 			auto counts = [this](uint32_t o) {
 				const int32_t number = int32_t(ram_peek(o + 0xA));
@@ -4886,7 +4918,7 @@ void MidVUnit::setup_world_feedback_hooks()
 		// B2 FLOAT R4,R4 / LDF *AR3,R1 / MPYF R1,R4 (radius in pixels) / B5 MPYF3 R1,*AR6,R3 / ADDF3 R3,R4,R2 / ADDF
 		// (half width),R2 / BLTD out ... SUBF R4,R3 / CMPF (half width),R3 / BGTD out). USA has a free delay slot there
 		// for "ADDF margin,R4"; World has none, so the margin is added to R4 at B5 by a hook.
-		if (rom_patches.wide_margin > 0 && reject_pc == ~0u && c[i] == 0x05840004u && c[i + 1] == 0x0741C300u &&
+		if ((rom_patches.wide_margin > 0 || wide_live) && reject_pc == ~0u && c[i] == 0x05840004u && c[i + 1] == 0x0741C300u &&
 		    c[i + 2] == 0x0A040001u && c[i + 3] == 0x24C301C6u && c[i + 4] == 0x20820304u)
 			reject_pc = i + 3;
 		// Widescreen: the polygon clipper (CLIP: every polygon wider or taller than 2,047 pixels - ground and hills near the
@@ -4896,7 +4928,7 @@ void MidVUnit::setup_world_feedback_hooks()
 		// margin the ground and the hills therefore ended with a straight edge wherever such a polygon was cut (China at the
 		// wall, Germany, Italy, Japan). At the branch a hook takes the negative flag back unless all four corners are left of
 		// the margin as well.
-		if (rom_patches.wide_margin > 0 && c[i] == 0x21E040C0u && c[i + 1] == 0x02C00004u && c[i + 2] == 0x02C00006u && (c[i + 3] & 0xffff0000u) == 0x6A270000u)
+		if ((rom_patches.wide_margin > 0 || wide_live) && c[i] == 0x21E040C0u && c[i + 1] == 0x02C00004u && c[i + 2] == 0x02C00006u && (c[i + 3] & 0xffff0000u) == 0x6A270000u)
 		{
 			if (clipl_pc[0] == ~0u) clipl_pc[0] = i + 3;
 			else if (clipl_pc[1] == ~0u) clipl_pc[1] = i + 3;
@@ -5046,6 +5078,7 @@ void MidVUnit::setup_world_feedback_hooks()
 			// (testing. WMREJ=<px>: another margin for this test alone. With car_log_frames (CARZLOG and --shot): every object
 			// that reaches the test - id, flags, where its sphere lies on the screen, and whether the test keeps it)
 			static const char *const wr = std::getenv("WMREJ");
+			if (!wr && rom_patches.wide_margin <= 0) return false;   // (wide_live at 4:3)
 			// (608 pixels more than the picture's margin: the spheres of some large ground pieces are smaller than the pieces,
 			// which on the cabinet shows as a corner of ground missing at the picture's edge now and then, and in the wide
 			// picture as a wedge of horizon colour in the lower corners - Japan, Italy. 3 % more polygons in Japan.)
@@ -5388,7 +5421,7 @@ void MidVUnit::setup_idle_hooks()
 	// in every fourth picture of a drive, and the blue backdrop showed there, at the bottom edge beside the car (the
 	// user: "blaue Sachen auf Hoehe des Autos, am unteren Bildschirmrand").
 	uint32_t clipl_pc[2] = {~0u, ~0u};
-	if (rom_patches.wide_margin > 0)
+	if (rom_patches.wide_margin > 0 || wide_live)
 		for (uint32_t i = 0; i + 4 < 0x20000 && clipl_pc[1] == ~0u; i++)
 			if (c[i] == 0x21E040C0u && c[i + 1] == 0x02C00004u && c[i + 2] == 0x02C00006u && (c[i + 3] & 0xffff0000u) == 0x6A270000u)
 				clipl_pc[clipl_pc[0] == ~0u ? 0 : 1] = i + 3;
@@ -5408,7 +5441,7 @@ void MidVUnit::setup_idle_hooks()
 	// car, in every fourth picture of a drive (the user, 28 November 2026). Where one of these three tests says "out",
 	// a hook asks again with the scale at the sphere's far end, where its edge towards the picture is nearest to it.
 	uint32_t side_pc = ~0u, side_max = 0x1387;
-	if (rom_patches.wide_margin > 0)
+	if (rom_patches.wide_margin > 0 || wide_live)
 		for (uint32_t i = 12; i + 14 < 0x20000 && side_pc == ~0u; i++)
 			if (c[i] == 0x01A20054u && (c[i + 1] & 0xffff0000u) == 0x6A270000u && c[i + 3] == 0x17830004u && c[i + 4] == 0x04230054u && (c[i + 5] & 0xffff0000u) == 0x6A290000u &&
 			    c[i + 8] == 0x01A20053u && (c[i + 9] & 0xffff0000u) == 0x6A270000u && c[i + 12] == 0x04230053u && (c[i + 13] & 0xffff0000u) == 0x6A290000u &&
@@ -5439,6 +5472,7 @@ void MidVUnit::setup_idle_hooks()
 		{
 			// (ST: N 8, Z 4. BLTD goes on N, BGTD on neither N nor Z.)
 			const uint32_t st = m_cpu->reg(21);
+			if (rom_patches.wide_margin <= 0) return false;   // (wide_live at 4:3)
 			const bool left = pc == side_pc + 9;
 			if (left ? !(st & 8u) : (st & 0xCu) != 0) return false;   // (the game keeps the object)
 			const uint32_t at = m_cpu->reg(14);

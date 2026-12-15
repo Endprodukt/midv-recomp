@@ -17,6 +17,7 @@ void Zeus2Gpu::attach(IVideoBackend *be)
 	m_dirty_hi = kWaveWords;
 	m_pal_version = ~0u;
 	m_pal_row = -1;
+	texrepl.forget();   // (waveram may have changed while nothing was told)
 }
 
 // The page for a frame-buffer row: the board keeps its two pictures one above the other (crusnexo: rows 0 and 400); each
@@ -55,7 +56,14 @@ void Zeus2Gpu::flush()
 
 void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2_gpu_vertex *v, int n)
 {
-	if (!m_be || n < 3) return;
+	if (!m_be)
+	{
+		// (no backend: the texture export alone - the headless tool's EXPORT)
+		uint32_t rows;
+		if (n >= 3 && texrepl.active()) texrepl.polygon(z, e, v, n, rows);
+		return;
+	}
+	if (n < 3) return;
 	m_wave = z.waveram0();
 	if (m_dirty_hi > m_dirty_lo && m_tris.empty())
 	{
@@ -121,6 +129,7 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	g.alpha = (e.srcAlpha & 0xffff) | ((e.dstAlpha & 0xffff) << 16);
 	g.flags = (e.solid_enable ? 1u : 0u) | (e.blend_enable ? 2u : 0u) | (e.depth_clear_enable ? 4u : 0u) | (e.depth_min_enable ? 8u : 0u);
 	g.zmin = e.zbuf_min;
+	if (texrepl.active()) g.repl = texrepl.polygon(z, e, v, n, g.rows);
 	auto corner = [&](const zeus2_gpu_vertex &p) {
 		GpuZeusVert q = g;
 		q.x = p.x + float(col0 + m) + dx;
@@ -150,6 +159,7 @@ void Zeus2Gpu::host_write(zeus2_device &z, uint32_t addr)
 
 void Zeus2Gpu::waveram_write(uint32_t word)
 {
+	texrepl.waveram_write(word);
 	if (!m_be) return;
 	if (!m_tris.empty()) flush();
 	word %= kWaveWords;
@@ -159,6 +169,7 @@ void Zeus2Gpu::waveram_write(uint32_t word)
 
 void Zeus2Gpu::latch(zeus2_device &z, const uint32_t *rgb, int stride, int vis_w, int vis_h)
 {
+	texrepl.frame_end();
 	if (!m_be) return;
 	flush();
 	const uint32_t row = z.frame_addr_from_xy(0, 0, false) >> z.frame_row_shift();

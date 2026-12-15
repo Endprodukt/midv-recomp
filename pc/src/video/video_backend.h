@@ -52,7 +52,8 @@ struct GpuZeusVert
 	uint32_t flags;          // 1 solid fill, 2 blend, 4 depth to far (depth clear), 8 depth floored at zmin
 	int32_t zmin;            // the floor (render reg 0x15)
 	float lpz;               // the corner light / z (1 = lit as the texture is)
-	uint32_t pad[2];
+	uint32_t repl;           // a replacement picture: its layer + 1 (0 none; zeus2_texrepl.h)
+	uint32_t rows;           // ...and the texture's rows it stands for: first | count << 16
 };
 static_assert(sizeof(GpuZeusVert) == 64, "GpuZeusVert layout");
 struct GpuZeusBatch

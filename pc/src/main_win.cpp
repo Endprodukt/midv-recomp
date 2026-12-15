@@ -752,6 +752,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (const char *wl = std::getenv("WIDELOG")) m.wide_log_from = std::strtoull(wl, nullptr, 10);   // (testing: a line per picture from that frame on, see MidVUnit::wide_log_from)
 	if (a.find("--no-lod") != std::string::npos) m.rom_patches.no_lod = true;
 	m.set_wide_margin(m.rom_patches.wide_margin);
+	m.wide_live = S.video.renderer != Renderer::Cpu;   // (the margin can change in the pause menu: MidVUnit::set_live_wide_margin)
 	m.set_hud_spread(S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f);
 	m.reset();
 	{
@@ -1145,14 +1146,20 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	}
 	g_hide_mouse = S.video.hide_mouse;
 	m.clean_sky = S.video.clean_sky;
-	// settings the menu changed, applied while it is open (the game keeps the margin and aspect it was started with)
+	// settings the menu changed, applied while it is open - the aspect and the margin too (the user, 14 December 2026: "Breitbild
+	// Umstellung muss in allen Spielen live gehen"; MidVUnit::set_live_wide_margin). The CPU renderer has no margin.
 	const VideoOptions vopt_start = vopt;
 	const Renderer renderer_start = S.video.renderer;
 	auto apply_live = [&]() {
 		VideoSettings running_video = runtime_video();
 		running_video.renderer = renderer_start;
 		VideoOptions o = make_video_options(running_video);
-		o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect;
+		if (renderer_start != Renderer::Cpu)
+		{
+			if (o.wide_margin != m.wide_margin()) m.set_live_wide_margin(o.wide_margin);
+			o.scale = render_scale(running_video, o.wide_margin);
+		}
+		else { o.wide_margin = vopt_start.wide_margin; o.aspect = vopt_start.aspect; o.keep_aspect = vopt_start.keep_aspect; }
 		if (sync_k && fake_hz <= 0 && fake_swap <= 0) o.vsync = true;
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; if (video) video->set_options(vopt); else cpu.opt = vopt; }
 		m.set_shadow_mode(int(S.video.shadows));
@@ -1602,6 +1609,24 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			}
 		}
 
+		// (testing: --aspect-at <frame>=<4:3|16:9|21:9>,... changes the aspect at those frames of the machine as the pause menu does)
+		if (ran)
+		{
+			static const std::string aspect_at = arg_value(a, "--aspect-at");
+			static size_t aspect_next = 0;
+			if (aspect_next < aspect_at.size())
+			{
+				const size_t eq = aspect_at.find('=', aspect_next), end = std::min(aspect_at.find(',', aspect_next), aspect_at.size());
+				if (eq == std::string::npos || eq > end) aspect_next = aspect_at.size();
+				else if (m.frames() >= std::strtoull(aspect_at.c_str() + aspect_next, nullptr, 10))
+				{
+					const std::string v = aspect_at.substr(eq + 1, end - eq - 1);
+					S.video.aspect = v == "16:9" ? AspectMode::Wide169 : v == "21:9" ? AspectMode::Wide219 : AspectMode::Native43;
+					apply_live();
+					aspect_next = end + 1;
+				}
+			}
+		}
 		if (ran && !shot.empty() && ++shot_count >= shot_frames && (shot_count - shot_frames) % shot_step == 0)
 		{
 			std::string path = shot;
