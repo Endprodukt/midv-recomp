@@ -9,12 +9,13 @@
 //    own size, coloured through the palette it was drawn with (the transparent index and the alpha of the 8-bit + alpha
 //    format as alpha 0; see-through texels get the colour of the nearest visible ones, for an upscaler). The hash is that
 //    of the picture: the same texels in another palette are another file, as in the V-Unit games' variants mode;
-//  * replace (textures/exotica/replace): a PNG with the same name, any size, is drawn instead (filtered, with smaller
-//    levels for the distance). The pictures are loaded at the start into the backend's replacement layers, several to
-//    a layer in rectangles (the cards take at most 2048 layers; the complete export has more than 3000 pictures).
+//  * replace: textures/exotica/replace/pack.ctp (built by tools/texpack/mkpack_exo.py from the export and the upscaled
+//    PNGs, 15 December 2026, like the V-Unit games' packs): layers of BC7 with their smaller levels, each holding several
+//    pictures in rectangles (the cards take at most 2048 layers; the complete export has more than 3000 pictures).
 //    A texture the game reads only in part this time (fewer rows, or rows whose neighbours were still loading) has
-//    another hash than the export's larger picture; it is drawn from that picture when the export (dump/pictures.txt
-//    and its PNGs) is there and its texels match (15 December 2026: 74 of 88 pictures a check run missed were such).
+//    another hash than the export's larger picture; it is drawn from that picture when the hashes of its rows, which the
+//    pack holds for every place of the export, match (up to 5 % of them; 15 December: 74 of 88 pictures a check run
+//    missed were such parts).
 #pragma once
 
 #include <cstdint>
@@ -58,8 +59,8 @@ private:
 	struct Range { uint32_t y0, y1; uint64_t changed; };
 	struct Cached { uint64_t gen; uint64_t hash; };
 	struct Pending { std::vector<uint8_t> rgba; int w = 0, h = 0; Key key{}; uint32_t y0 = 0, y1 = 0; };
-	// an exported picture that has a replacement: where it lies, its layer, its texels as exported (read when first needed)
-	struct Orig { uint32_t y0, h, layer; std::string path; std::vector<uint8_t> rgba; int w = 0; bool tried = false; };
+	// a place of the export in the pack: its rows, its picture's rectangle, where its rows' hashes start in m_row_hash
+	struct Orig { uint32_t y0, h, layer; size_t rows_at; };
 	struct Part { uint64_t gen; uint32_t layer, rows; };
 	uint32_t part_of(zeus2_device &z, const Key &k, uint32_t trans, uint32_t y0, uint32_t y1, uint64_t ck, uint64_t gen, uint32_t &rows);
 
@@ -70,7 +71,8 @@ private:
 	std::map<Key, std::vector<Range>> m_ranges;
 	std::unordered_map<uint64_t, Cached> m_cache;      // (key, rows, palette) -> the picture's hash, the waveram's age then
 	std::unordered_map<uint64_t, uint32_t> m_layer;    // picture hash -> replacement layer + 1
-	std::map<Key, std::vector<Orig>> m_origs;          // the exported pictures with a replacement, by where they lie
+	std::map<Key, std::vector<Orig>> m_origs;          // the pack's places, by where they lie
+	std::vector<uint32_t> m_row_hash;                  // their rows' hashes (FNV-1a, see-through texels as 0)
 	std::unordered_map<uint64_t, Part> m_parts;        // (key, rows, palette) -> the larger picture it is part of
 	std::unordered_set<uint64_t> m_dumped;
 	std::unordered_map<uint64_t, Pending> m_pending;

@@ -704,9 +704,10 @@ void main()
 		vec2 ro = vec2(float((f_m2.x >> 19) & 63u), float((f_m2.x >> 25) & 63u)) * rs;
 		float lsz = float(textureSize(u_repl, 0).x);
 		vec2 tuv = (ro + clamp(uv * rs, vec2(0.5), rs - vec2(0.5))) / lsz;
-		// the level of detail from the unclamped coordinates, at most that of the rectangle two texels across
+		// the level of detail from the unclamped coordinates, at most that of the rectangle four texels across (a BC7
+		// block: smaller, a block would hold two pictures)
 		vec2 gx = dFdx(uv) * rs / lsz, gy = dFdy(uv) * rs / lsz;
-		float lim = 0.5 * min(rs.x, rs.y) / lsz, m = max(length(gx), length(gy));
+		float lim = 0.25 * min(rs.x, rs.y) / lsz, m = max(length(gx), length(gy));
 		if (m > lim) { gx *= lim / m; gy *= lim / m; }
 		vec4 t = textureGrad(u_repl, vec3(tuv, float((f_m2.x & 0x7ffu) - 1u)), gx, gy);
 		if (fmt == 3u)

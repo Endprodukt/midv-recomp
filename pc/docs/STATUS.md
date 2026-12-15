@@ -12,8 +12,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   frame), not compared with MAME.
 - **Exotica: texture export and replacement**, the complete export in `texwork/exotica/dump` (3,224 pictures: every
   track, every car in every colour, all drivers, the Zephyr, the profile with keypad, places 1 to 3, attract mode, the
-  ending). Method, RAM addresses and the checks: TEXTURES.md. The replacement packs the pictures into rectangles of
-  2048 × 2048 layers and finds textures read in part within the exported pictures (it needs the dump folder).
+  ending). Method, RAM addresses and the checks: TEXTURES.md. The replacement is a pack like the other games'
+  (`textures/exotica/replace/pack.ctp`, `tools/texpack/mkpack_exo.py`): BC7 layers of 2048 × 2048 with the pictures
+  in rectangles, and the rows' hashes of every place, so textures the game reads only in part are found too.
+- Open: Exotica has no upscaled pictures yet, so RELEASE has no Exotica pack (a pack from the export itself would
+  only show the original).
 - **Headless `POKE=`** takes `addr=val[@from[-to]][<limit][?caddr=cval]`, several separated by commas (a word written
   only while it is below a limit, only while another word has a value).
 - **Exotica RAM** (version 2.4): 0x1038 countdown and race time; 0xF1 car (set × 4 + position); 0x1133 car set; 0x1077

@@ -349,21 +349,27 @@ goes to `textures/exotica/dump/` once it has stood still for 60 frames (`src/vid
 the polygons read are kept per texture, snapped to 8 and merged; see-through texels get the colour of their visible
 neighbours (alpha stays 0). `pictures.txt`: `tex_<hash>.png base <hex> fmt <n> width <n> rows <first> <count>`.
 
-**Replacement.** `replace_textures_exotica = true` (default; off in "Original"): PNGs in `textures/exotica/replace/`
-with a dump's file names, any size, are loaded at start into one texture array of 2048 × 2048 layers (graphics cards
-take at most 2048 layers, the complete export has 3,224 pictures). Each picture gets a rectangle whose sides are powers
-of two (32 up to the layer) at a place that is a multiple of its size, so the box mipmaps never mix two pictures; all
-rectangles are halved while the array would not fit `texture_pack_mb` or 2048 layers. The complete export fits into 67
-layers. The polygon carries layer, rectangle and the rows (`GpuZeusVert::repl`, `rows`); the fragment shader samples
-the rectangle (clamped half a texel inside, the level of detail limited to the rectangle) instead of waveram.
+**Replacement: the pack** (since 15 December, like the V-Unit games). `replace_textures_exotica = true` (default; off
+in "Original") loads `textures/exotica/replace/pack.ctp` (format "CTPZ"). `py tools/texpack/mkpack_exo.py
+textures/exotica [--from upscaled|dump] [--mb 2048]` builds it from `dump/` (with `pictures.txt`) and `upscaled/` (same
+names, any size; a picture missing there is taken from the dump); the file format is described at the top of the tool.
+Loose PNGs in `replace/` are not read any more (the log says to build the pack).
 
-A texture the game reads only in part at the moment (fewer rows, or rows whose neighbours are still being loaded) has
-another hash than the exported picture. When `textures/exotica/dump/` with its `pictures.txt` is there, such a
-texture is drawn from the exported picture at the same place (base, format, width) whose rows contain it and whose
-texels there are the same (alpha alike, colour alike where visible; up to 5 % different texels for the loading
-edges). Checked 15 December: with the complete export as an inverted replacement, a whole drive is replaced; with an
-older export, every one of the 449 lookups of a drive found its picture. So keep the dump folder next to the
-replacements. OpenGL and Vulkan tested. No pack file (`.ctp`) for Exotica yet.
+- **Layers.** Graphics cards take at most 2048 layers and the complete export has 3,224 pictures, so a layer of 2048 ×
+  2048 holds many: each picture is resampled into a rectangle whose sides are powers of two (32 up to the layer) at a
+  place that is a multiple of its size. The tool halves every rectangle while the pack would need more than `--mb` of
+  graphics memory or more than 2048 layers. BC7 with every smaller level down to 4 × 4 (texconv, as for the V-Unit
+  packs); the shader samples the rectangle half a texel inside and never at a level where the rectangle is less than
+  four texels (a BC7 block) across. `texture_mipmaps = false` loads the first level only.
+- **Textures read in part.** A texture the game reads only in part at the moment (fewer rows, or rows whose neighbours
+  are still being loaded) has another hash than the exported picture. The pack holds every place of the export (start
+  word, format, width, rows) with the hash of each row (FNV-1a over the RGBA as the game decodes it, see-through
+  texels as 0); such a texture is drawn from the picture at the same place whose rows contain it and whose rows' hashes
+  match (up to 5 % may differ, the loading edges).
+- **Checked** (15 December): the complete export inverted as a pack (67 layers, 357 MB of graphics memory, 248 MB on
+  disk, built in 90 s): every texture of a drive replaced, OpenGL and Vulkan alike (0.1 % of pixels apart); against the
+  PNG loader before the pack 1.6 % of pixels apart (the BC7 compression). A pack from an older export (3,020 pictures):
+  all 449 lookups of parts during a drive found their picture.
 
 **The complete export** (`texwork/exotica/dump`, 15 December 2026). Headless (`exotica_headless`, module, `EXPORT=`,
 `AUTOPILOT=`, `POKE=`), the runs' folders joined by name (`tools/texpack/merge_exo.py`):
@@ -404,7 +410,7 @@ replacements. OpenGL and Vulkan tested. No pack file (`.ctp`) for Exotica yet.
 **Result.** 3,224 pictures (3,236 places in `pictures.txt`) from about 100 runs. Check: three new runs with other
 cars, colours, drivers and tracks (Road King / Tibet, Prowler / Alaska, Muscle / Amazon, 30,000 frames each, 1,939
 pictures) found no picture the export lacks except two that are exact parts of exported pictures (0 % different texels;
-the replacement finds those, see above). An earlier check before the track runs found 88 of 2,470 missing: results
+the pack finds those, see above). An earlier check before the track runs found 88 of 2,470 missing: results
 banners and the "New HOT TIME" page, now in the export, and parts of known pictures.
 
 Not seen in any run: the free game for 10,000 miles (it needs 10,000 miles on a profile). One run of about 100 crashed

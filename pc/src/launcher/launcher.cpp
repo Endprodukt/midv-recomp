@@ -611,8 +611,8 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Off Road Challenge##rtex", &v.replace_textures_offroad));
 	ImGui::SameLine();
 	edited(L, ImGui::Checkbox("Cruis'n Exotica##rtex", &v.replace_textures_exotica));
-	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py) in textures/usa/replace or textures/world/replace, the picture's proportions), together with pictures.txt from the export, "
-	     "are drawn instead of the original textures. Cruis'n Exotica takes the upscaled PNGs themselves, under their names, in textures/exotica/replace (no pack). "
+	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py, for Cruis'n Exotica mkpack_exo.py) in textures/<game>/replace "
+	     "is drawn instead of the original textures. "
 	     "Takes effect at the next start of the game. See docs/TEXTURES.md.");
 	edited(L, ImGui::Checkbox("Smooth replacement textures in the distance (mipmaps, anisotropic filter)", &v.texture_mipmaps));
 	help("On: where a replacement texture is drawn smaller than it is - far away, or at a flat angle like the road - its texels are averaged "
