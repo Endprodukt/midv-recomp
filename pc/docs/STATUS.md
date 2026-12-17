@@ -3,6 +3,22 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
+## State (17 December 2026)
+
+- **Gamepads through SDL3** (the user, 17 December, after the SDL3 assessment): `src/input/sdl_pads.*`, SDL 3.4.10 in
+  `third_party/SDL3` (headers, the official MinGW `SDL3.dll`, zlib licence; in LICENSES.txt). The DLL is loaded at run
+  time from the program's folder; without it, or with `[controls] sdl_gamepads = false` (launcher, Controllers page),
+  everything is as before. Only SDL's HID drivers, and not its Xbox and Logitech ones: Xbox pads stay XInput, wheels
+  DirectInput with their force feedback (checked: the Fanatec base stays DirectInput). Each SDL pad is an Xbox pad
+  (`Backend::SDL`, base "XInput", buttons by place) named by its kind ("Switch Pro Controller", "DualSense" - the
+  names PlayStation pads had before, so their bindings carry over), with rumble where SDL has it; its DirectInput twin
+  (same USB ids) is left out - meant to end the Switch Pro ghost inputs (GitHub issues 4 / 6). The package carries
+  SDL3.dll (bundle.cmake keeps it). `--list-devices` ends with "; pads through SDL: ...".
+  Tested: build, `--list-devices` with and without the DLL. NOT tested: any real SDL pad (none here), rumble, and a
+  game window's pacing with SDL loaded (no window tests; SDL is told to leave the timer alone).
+  The worktree `exotica-lod-switch-a274ea` has its own, uncommitted Switch Pro reader (`switch_pad.*`, raw HID); SDL3
+  covers that pad as well - when both meet, keep one (SDL3 is the wider one) and drop the other's DirectInput skip.
+
 ## State (15 December 2026)
 
 - **USA's race-choice map and World's "KIND" plate** (the user's report, 15 December): the map came from the wrong
@@ -108,7 +124,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     - It was not played by hand; only headless runs and game-program shots.
     - USA and World: their packs are not on this PC, and their exports from before 14 December lost pictures
       through the export fault. Redo them if wanted.
-- **Ghost inputs with a Switch Pro Controller** (GitHub issue 6, 12 December 2026): not changed yet. Likely cause:
+- **Ghost inputs with a Switch Pro Controller** (GitHub issue 6, 12 December 2026): since 17 December read through
+  SDL3 (above), untested with the pad. Earlier notes:
   Steam (or another tool) puts the controller in its full report mode, which Windows' DirectInput driver reads as
   random input; a pad without the Xbox layout steers the launcher's menu by its hat (`Controls::menu_nav`). Questions
   for the reporter (Steam running? joy.cpl moving by itself?) given to the user; possible fix: skip a Nintendo
@@ -286,7 +303,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   design not replaced by a force (grainy). The window title's `ffb:` and the launcher's "Detect direction" / "Test
   wheel" messages say so (`InputHub::ffb_has_damper`, `kNoDamperNote`). Untested with such a wheel; Exotica shows
   no FFB status in its own window. SDL3 assessed the same day: it would not change this (Wine maps DirectInput to the
-  same Linux effects); only gamepad input (Switch Pro, DualSense) would gain. Not decided.
+  same Linux effects); only gamepad input would gain - done the same day (State, 17 December).
 
 - The translator's code generator and the interpreter's loop are still linked into the game programs (one source of
   the cores for all programs); a game program cannot reach them. Taking them out of the binary needs the cores built

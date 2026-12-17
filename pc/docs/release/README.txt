@@ -27,7 +27,8 @@ Start
 Keys in the game (defaults)
   5 coin, 1 start, Left / Right steer, Left Ctrl accelerate, Left Alt brake, Z X C V gears (Up / Down with the sequential
   shifter), R radio, A S D views, F2 test menu, Esc quit.
-  Pad (Xbox, or a PlayStation DualShock 4 / DualSense, read as an Xbox pad): left stick steers, RT / R2 gas, LT / L2
+  Pad (Xbox; a PlayStation, Switch Pro, Joy-Con, 8BitDo or other pad is read as an Xbox pad through SDL3, by the
+  buttons' places: the bottom face button is A): left stick steers, RT / R2 gas, LT / L2
   brake, X A Y B (square cross triangle circle) gears 1-4, RB / LB shift up / down, Back coin, Start start, Home menu,
   d-pad up / right / down views 1-3, d-pad left radio.
   Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME. On its

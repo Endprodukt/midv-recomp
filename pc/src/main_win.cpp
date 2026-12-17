@@ -534,16 +534,17 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	Controls controls(S, hub);
 	if (a.find("--list-devices") != std::string::npos)
 	{
-		hub.init(nullptr, S.controls.ignore_devices, S.controls.allow_duplicate_devices);
+		hub.init(nullptr, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 		if (FILE *f = std::fopen("devices.txt", "w"))
 		{
 			for (int i = 0; i < hub.count(); i++)
 			{
 				const DeviceInfo &d = hub.info(i);
-				std::fprintf(f, "%s | %s | axes:", d.name.c_str(), d.backend == Backend::XInput ? "XInput" : "DirectInput");
+				std::fprintf(f, "%s | %s | axes:", d.name.c_str(), d.backend == Backend::XInput ? "XInput" : d.backend == Backend::SDL ? "SDL3" : "DirectInput");
 				for (auto &ax : d.axes) std::fprintf(f, " %s", ax.c_str());
 				std::fprintf(f, " | buttons %d | ffb %d | same hardware %d\n", d.buttons, d.ffb ? 1 : 0, d.siblings);
 			}
+			std::fprintf(f, "; pads through SDL: %s\n", hub.sdl_status().c_str());
 			std::fclose(f);
 		}
 		return 0;
@@ -872,7 +873,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 
 	// ---- input, force feedback, outputs, audio
 	hub.shutdown();
-	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices);
+	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 	controls.ffb_start(hwnd);
 	Outputs outputs;
 	if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);

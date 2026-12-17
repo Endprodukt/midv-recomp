@@ -761,7 +761,21 @@ void controls_devices(Launcher &L)
 	ImGui::SetNextItemWidth(260);
 	if (edited(L, ImGui::InputText("Ignore (names, comma separated)", L.ignore_buf, sizeof(L.ignore_buf)))) L.s.controls.ignore_devices = L.ignore_buf;
 	ImGui::SameLine();
-	if (ImGui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices); }
+	if (ImGui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads); }
+	if (edited(L, ImGui::Checkbox("Read Switch, PlayStation and other pads through SDL3", &L.s.controls.sdl_gamepads)))
+	{
+		L.hub.shutdown();
+		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads);
+	}
+	help("SDL3 reads the Switch Pro Controller, Joy-Cons, DualShock 4, DualSense, 8BitDo and other pads that Windows reads badly "
+	     "or without rumble, as Xbox pads with rumble. Xbox pads stay with XInput and wheels with DirectInput. Off: those pads "
+	     "through DirectInput, as before.");
+	ImGui::SameLine();
+	{
+		const std::string s = L.hub.sdl_status();
+		if (L.s.controls.sdl_gamepads && s.rfind("SDL3 ", 0) != 0) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "(%s)", s.c_str());
+		else ImGui::TextDisabled("(%s)", s.c_str());
+	}
 
 	if (ImGui::BeginTable("devs", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 	{
@@ -778,10 +792,10 @@ void controls_devices(Launcher &L)
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			if (ImGui::Selectable(d.name.c_str(), L.selected_device == i, ImGuiSelectableFlags_SpanAllColumns)) L.selected_device = i;
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : d.xbox_layout ? "DirectInput, read as an Xbox pad" : "DirectInput");
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : d.backend == Backend::SDL ? "SDL3, read as an Xbox pad" : d.xbox_layout ? "DirectInput, read as an Xbox pad" : "DirectInput");
 			ImGui::TableNextColumn(); ImGui::Text("%zu", d.axes.size());
 			ImGui::TableNextColumn(); ImGui::Text("%d%s", d.buttons, d.hat ? " + hat" : "");
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.ffb ? (d.backend == Backend::XInput ? "rumble" : "force feedback") : "-");
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.ffb ? (d.backend == Backend::DInput ? "force feedback" : "rumble") : "-");
 			ImGui::TableNextColumn(); if (d.siblings) ImGui::Text("%s (%d devices)", d.base.c_str(), d.siblings + 1); else ImGui::TextDisabled("-");
 		}
 		ImGui::EndTable();
@@ -1283,7 +1297,7 @@ void controls_ffb(Launcher &L)
 		}
 	}
 	ImGui::SeparatorText("Gamepad rumble");
-	edited(L, ImGui::Checkbox("Rumble on XInput pads", &f.rumble));
+	edited(L, ImGui::Checkbox("Rumble on gamepads (XInput and SDL3)", &f.rumble));
 	ImGui::SetNextItemWidth(300);
 	edited(L, ImGui::SliderInt("Rumble strength", &f.rumble_strength, 0, 200, "%d%%"));
 	ImGui::Spacing();
@@ -1292,8 +1306,8 @@ void controls_ffb(Launcher &L)
 		// the gamepads only: the wheel has its own test button above
 		int sent = 0; std::string names;
 		for (int i = 0; i < L.hub.count(); i++)
-			if (L.hub.info(i).backend == Backend::XInput && L.hub.info(i).ffb && L.hub.test_pulse(i)) { names = L.hub.info(i).name; sent = 1; break; }
-		L.status = sent ? "Rumble pulse sent to " + names : "No XInput pad connected.";
+			if (L.hub.info(i).backend != Backend::DInput && L.hub.info(i).ffb && L.hub.test_pulse(i)) { names = L.hub.info(i).name; sent = 1; break; }
+		L.status = sent ? "Rumble pulse sent to " + names : "No gamepad with rumble connected.";
 	}
 	if (!L.status.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", L.status.c_str()); }
 	L.hub.tick();
@@ -2475,7 +2489,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplOpenGL3_Init("#version 130");
 
-	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices); }
+	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices, settings.controls.sdl_gamepads); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)

@@ -419,6 +419,7 @@ bool Settings::load(const std::string &path)
 	r.boolean("controls", "background_input", controls.background_input);
 	r.boolean("controls", "allow_duplicate_devices", controls.allow_duplicate_devices);
 	r.str("controls", "ignore_devices", controls.ignore_devices);
+	r.boolean("controls", "sdl_gamepads", controls.sdl_gamepads);
 
 	r.boolean("ffb", "enabled", ffb.enabled);
 	r.str("ffb", "device", ffb.device);
@@ -570,7 +571,8 @@ bool Settings::save(const std::string &path) const
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms << "\n\n";
 
 	o << "[controls]\n; shifter: sticky | toggling | sequential | h-pattern (MAME's shifter types)\nshifter = " << to_string(controls.shifter) << "\nbackground_input = " << b(controls.background_input) << "\nallow_duplicate_devices = "
-	  << b(controls.allow_duplicate_devices) << "\nignore_devices = " << controls.ignore_devices << "\n\n";
+	  << b(controls.allow_duplicate_devices) << "\nignore_devices = " << controls.ignore_devices
+	  << "\n; Switch, PlayStation and other HID pads through SDL3 (SDL3.dll), as Xbox pads with rumble\nsdl_gamepads = " << b(controls.sdl_gamepads) << "\n\n";
 
 	o << "[digital]\n; MAME key names (LEFT, LCONTROL, SPACE, F2, ...); NONE = unbound\n";
 	for (const ActionInfo &a : action_table())

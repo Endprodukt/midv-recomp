@@ -120,6 +120,9 @@ struct ControlSettings
 	bool background_input = false;
 	bool allow_duplicate_devices = false;
 	std::string ignore_devices = "vJoy";
+	// Switch, PlayStation and other HID pads read through SDL3 (input/sdl_pads.h), as Xbox pads with rumble; off: as before
+	// (DirectInput). Xbox pads and wheels are never read through it.
+	bool sdl_gamepads = true;
 };
 
 struct FfbSettings

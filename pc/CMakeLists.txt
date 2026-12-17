@@ -56,7 +56,7 @@ set(CRUISN_GUI_SOURCES
   src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp
   src/video/gl_backend.cpp src/video/vk_backend.cpp src/video/bezel.cpp
   src/config/settings.cpp
-  src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp
+  src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp src/input/sdl_pads.cpp
   src/outputs/outputs.cpp
   src/launcher/launcher.cpp)
 # The recompilation (tools/recomp/README.md): with CRUISN_ROMS set to the folder that holds crusnusa.zip and crusnwld.zip
@@ -69,6 +69,11 @@ include(tools/recomp/recompile.cmake)
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
 add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
 target_include_directories(cruisn_launcher PRIVATE assets)
+# SDL3 (third_party/SDL3, release 3.4.10, zlib licence): only its headers here - SDL3.dll is loaded at run time
+# (src/input/sdl_pads.cpp), and the program runs without it. It goes beside the program in the build and the package.
+target_include_directories(cruisn_launcher PRIVATE third_party/SDL3/include)
+add_custom_command(TARGET cruisn_launcher POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "$<TARGET_FILE_DIR:cruisn_launcher>/" VERBATIM)
 target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 volk imgui)
 foreach(game IN ITEMS usa world offroad exotica)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
@@ -85,7 +90,7 @@ set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge"
 set_target_properties(cruisn_exotica PROPERTIES OUTPUT_NAME "Cruis'n Exotica")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
-# main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, the recompiled
+# main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, SDL3.dll, the recompiled
 # modules, the two documents and recomplauncher.json - and nothing else: whatever an earlier build or a test left there is removed
 # (bundle.cmake), except what a player's own use of it writes (midvunit.ini, nvram/, textures/) and the player's own roms/ folder, which is never touched.
 # bin/<config>/ in the build tree keeps the development tools, symbols and test output. The profiling build is not copied.
@@ -122,6 +127,7 @@ if(NOT C3X_PROFILE)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "${dir}/"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/release/README.txt" "${CMAKE_SOURCE_DIR}/docs/release/LICENSES.txt" "${dir}/"
         # (RecompLauncher's description of the package, at its top beside the programs: ../recomplauncher.json)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/../recomplauncher.json" "${dir}/"

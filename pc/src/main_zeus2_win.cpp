@@ -561,7 +561,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 
 	// controls, force feedback, sound
 	hub.shutdown();
-	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices);
+	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 	controls.ffb_start(hwnd);
 	AudioOut audio;
 	const bool audio_ok = S.audio.enabled && audio.start();

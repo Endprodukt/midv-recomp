@@ -1,4 +1,5 @@
 #include "devices.h"
+#include "sdl_pads.h"
 
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
@@ -137,16 +138,23 @@ bool is_xinput_device(IDirectInput8A *di, const GUID &instance)
 	return yes;
 }
 
-// A PlayStation pad by its USB ids (Sony 054C): "DualShock 4" (05C4, 09CC, the wireless adapter 0BA0), "DualSense"
-// (0CE6, Edge 0DF2); nullptr for any other device. Both report the same DirectInput layout.
-const char *playstation_kind(IDirectInputDevice8A *dev)
+// A device's USB ids: vendor in the low word, product in the high word; 0 if DirectInput does not say
+DWORD vid_pid(IDirectInputDevice8A *dev)
 {
 	DIPROPDWORD p{};
 	p.diph.dwSize = sizeof(p);
 	p.diph.dwHeaderSize = sizeof(p.diph);
 	p.diph.dwHow = DIPH_DEVICE;
-	if (FAILED(dev->GetProperty(DIPROP_VIDPID, &p.diph)) || LOWORD(p.dwData) != 0x054C) return nullptr;
-	switch (HIWORD(p.dwData))
+	return SUCCEEDED(dev->GetProperty(DIPROP_VIDPID, &p.diph)) ? p.dwData : 0;
+}
+
+// A PlayStation pad by its USB ids (Sony 054C): "DualShock 4" (05C4, 09CC, the wireless adapter 0BA0), "DualSense"
+// (0CE6, Edge 0DF2); nullptr for any other device. Both report the same DirectInput layout.
+// (Used when SDL3 does not read the pad: sdl_pads.h reads it with rumble.)
+const char *playstation_kind(DWORD vidpid)
+{
+	if (LOWORD(vidpid) != 0x054C) return nullptr;
+	switch (HIWORD(vidpid))
 	{
 	case 0x05C4: case 0x09CC: case 0x0BA0: return "DualShock 4";
 	case 0x0CE6: case 0x0DF2: return "DualSense";
@@ -205,6 +213,9 @@ struct InputHub::Impl
 	IDirectInput8A *di = nullptr;
 	std::string ignore;
 	bool allow_dupes = false;
+	// SDL3 pads (sdl_pads.h): running for this hub, or why not
+	bool sdl_on = false;
+	std::string sdl_why = "off";
 
 	// force feedback
 	int ffb_dev = -1;
@@ -237,13 +248,31 @@ void InputHub::shutdown()
 		}
 	m_dev.clear();
 	if (m_impl->di) { m_impl->di->Release(); m_impl->di = nullptr; }
+	if (m_impl->sdl_on) { sdl_pads::stop(); m_impl->sdl_on = false; m_impl->sdl_why = "off"; }
 }
 
-bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates)
+std::string InputHub::sdl_status() const
+{
+	return m_impl->sdl_on ? "SDL3 " + sdl_pads::version() : m_impl->sdl_why;
+}
+
+bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates, bool sdl)
 {
 	m_impl->owner = owner;
 	m_impl->ignore = ignore;
 	m_impl->allow_dupes = allow_duplicates;
+	if (sdl && !m_impl->sdl_on)
+	{
+		std::string why;
+		m_impl->sdl_on = sdl_pads::start(why);
+		m_impl->sdl_why = m_impl->sdl_on ? std::string() : why;
+	}
+	else if (!sdl && m_impl->sdl_on)
+	{
+		sdl_pads::stop();
+		m_impl->sdl_on = false;
+	}
+	if (!sdl) m_impl->sdl_why = "off";
 	if (!m_impl->di)
 	{
 		HRESULT hr = DirectInput8Create(GetModuleHandle(nullptr), DIRECTINPUT_VERSION, IID_IDirectInput8A,
@@ -322,7 +351,8 @@ void InputHub::refresh()
 				d.info.hat = caps.dwPOVs > 0;
 				d.info.ffb = (caps.dwFlags & DIDC_FORCEFEEDBACK) != 0 || d.ff_axis_type != 0;
 			}
-			if (const char *ps = playstation_kind(dev))
+			d.vidpid = vid_pid(dev);
+			if (const char *ps = playstation_kind(d.vidpid))
 			{
 				d.playstation = true;
 				d.info.name = ps;
@@ -333,6 +363,30 @@ void InputHub::refresh()
 			return DIENUM_CONTINUE;
 		};
 		m_impl->di->EnumDevices(DI8DEVCLASS_GAMECTRL, cb, &ctx, DIEDFL_ATTACHEDONLY);
+	}
+
+	// The pads SDL3 reads (sdl_pads.h). Windows lists each of them as a DirectInput device too (the Switch Pro Controller's
+	// with ghost inputs, GitHub issues 4 and 6): that one is left out, one per SDL pad of the same USB ids.
+	std::vector<sdl_pads::Pad> sdl;
+	if (m_impl->sdl_on)
+		for (const sdl_pads::Pad &p : sdl_pads::list())
+			if (!name_in_list(p.name, m_impl->ignore) && !name_in_list(p.kind, m_impl->ignore)) sdl.push_back(p);
+	for (const sdl_pads::Pad &p : sdl)
+	{
+		const DWORD ids = DWORD(p.vendor) | (DWORD(p.product) << 16);
+		if (!p.vendor) continue;
+		for (auto it = m_dev.begin(); it != m_dev.end(); ++it)
+			if (it->vidpid == ids)
+			{
+				if (it->di)
+				{
+					auto *dev = static_cast<IDirectInputDevice8A *>(it->di);
+					dev->Unacquire();
+					dev->Release();
+				}
+				m_dev.erase(it);
+				break;
+			}
 	}
 
 	// One piece of hardware can be several DirectInput devices with the same product name: a Fanatec base is two "FANATEC
@@ -375,6 +429,28 @@ void InputHub::refresh()
 		d.info.buttons = 11;
 		d.info.hat = true;
 		d.info.ffb = false;
+	}
+
+	// SDL pads as Xbox pads, by their kind ("Switch Pro Controller", "DualSense #2"; the base "XInput": the Xbox pad's
+	// bindings are theirs). Counted together with PlayStation pads still read through DirectInput, so names stay unique.
+	int sdl_index = 0;
+	for (const sdl_pads::Pad &p : sdl)
+	{
+		Dev d;
+		int n = 1;
+		for (const Dev &k : m_dev) n += k.info.kind == p.kind;
+		d.info.kind = p.kind;
+		d.info.name = p.kind + (n > 1 ? " #" + std::to_string(n) : std::string());
+		d.info.base = "XInput";
+		d.info.backend = Backend::SDL;
+		d.info.index = sdl_index++;
+		d.info.xbox_layout = true;
+		d.info.axes.assign(std::begin(kXiAxes), std::end(kXiAxes));
+		d.info.buttons = 11;
+		d.info.hat = true;
+		d.info.ffb = p.rumble;
+		d.sdl_id = p.id;
+		m_dev.push_back(std::move(d));
 	}
 
 	// XInput pads (all of them bind as "XInput": slots change between sessions)
@@ -458,6 +534,16 @@ bool InputHub::poll(int i, DeviceState &out)
 		const int dy = ((g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_UP) ? 1 : 0);
 		static const int hat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};   // [dy + 1][dx + 1]
 		out.pov = hat[dy + 1][dx + 1];
+		return true;
+	}
+
+	if (d.info.backend == Backend::SDL)
+	{
+		float ax[6];
+		uint8_t bt[11];
+		if (!sdl_pads::read(d.sdl_id, ax, bt, out.pov)) return false;
+		for (size_t a = 0; a < 6 && a < out.axis.size(); a++) out.axis[a] = ax[a];
+		for (size_t b = 0; b < 11 && b < out.button.size(); b++) out.button[b] = bt[b];
 		return true;
 	}
 
@@ -678,6 +764,7 @@ void InputHub::rumble_all(float left, float right)
 	v.wRightMotorSpeed = WORD(std::clamp(right, 0.0f, 1.0f) * 65535.0f);
 	for (const Dev &d : m_dev)
 		if (d.info.backend == Backend::XInput) XInputSetState(DWORD(d.info.index), &v);
+		else if (d.info.backend == Backend::SDL && d.info.ffb) sdl_pads::rumble(d.sdl_id, left, right);   // (left: the low motor)
 }
 
 bool InputHub::test_pulse(int device)
@@ -691,6 +778,13 @@ bool InputHub::test_pulse(int device)
 	{
 		XINPUT_VIBRATION v{42000, 52000};
 		XInputSetState(DWORD(d.info.index), &v);
+		m_impl->test_dev = device;
+		return true;
+	}
+	if (d.info.backend == Backend::SDL)
+	{
+		if (!d.info.ffb) return false;
+		sdl_pads::rumble(d.sdl_id, 42000.0f / 65535.0f, 52000.0f / 65535.0f);
 		m_impl->test_dev = device;
 		return true;
 	}
@@ -716,6 +810,11 @@ void InputHub::tick()
 		{
 			XINPUT_VIBRATION v{};
 			XInputSetState(DWORD(d.info.index), &v);
+			m_impl->test_dev = -1;
+		}
+		else if (d.info.backend == Backend::SDL)
+		{
+			sdl_pads::rumble(d.sdl_id, 0.0f, 0.0f);
 			m_impl->test_dev = -1;
 		}
 		else

@@ -9,7 +9,7 @@ string(REPLACE "|" ";" MODULES "${MODULE_LIST}")
 # screenshots, modules of versions no longer made - except what a player's use writes: midvunit.ini (cruisn.ini before), nvram, textures -
 # and what the player has put there: the roms folder (never removed) and an archive of the package.
 if(FRESH AND IS_DIRECTORY "${DST}")
-  set(keep "MidV Recomp Launcher.exe" "Cruis'n USA.exe" "Cruis'n World.exe" "Off Road Challenge.exe" "Cruis'n Exotica.exe" "README.txt" "LICENSES.txt" "recomplauncher.json"
+  set(keep "MidV Recomp Launcher.exe" "Cruis'n USA.exe" "Cruis'n World.exe" "Off Road Challenge.exe" "Cruis'n Exotica.exe" "SDL3.dll" "README.txt" "LICENSES.txt" "recomplauncher.json"
            "modules" "midvunit.ini" "midvunit.ini.bak" "cruisn.ini" "cruisn.ini.bak" "nvram" "textures" "roms" "RELEASE.7z")
   if(COMPILER)
     list(APPEND keep "compiler" "recomp")

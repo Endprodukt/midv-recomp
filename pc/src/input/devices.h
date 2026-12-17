@@ -1,4 +1,5 @@
-// Every attached controller: DirectInput devices (wheels, pedals, pads, shifters) and XInput pads.
+// Every attached controller: DirectInput devices (wheels, pedals, pads, shifters), XInput pads and the pads SDL3 reads
+// (sdl_pads.h: Switch, PlayStation and other HID pads, as Xbox pads).
 // Polled through one interface so the bindings can name "<device> | <axis>" and "<device> | <n>".
 #pragma once
 
@@ -12,7 +13,7 @@
 #include <string>
 #include <vector>
 
-enum class Backend { DInput, XInput };
+enum class Backend { DInput, XInput, SDL };
 
 struct DeviceInfo
 {
@@ -20,8 +21,8 @@ struct DeviceInfo
 	                                  // devices share it (one wheel base can be two devices); "XInput" for every Xbox pad
 	std::string base;                 // the product name alone: devices with the same base belong together
 	Backend backend = Backend::DInput;
-	int index = 0;                    // DirectInput list index / XInput user slot
-	bool ffb = false;                 // has a force-feedback motor
+	int index = 0;                    // DirectInput list index / XInput user slot / place among the SDL pads
+	bool ffb = false;                 // has a force-feedback motor (DirectInput) or rumble (XInput, SDL)
 	bool wheel = false;               // DirectInput says it is a driving device (wheel): the stick steering settings leave it 1:1
 	std::vector<std::string> axes;    // axis names present, e.g. x y z rx ry rz slider0 slider1 extra0 extra1 / lx ly rx ry lt rt
 	int buttons = 0;
@@ -30,7 +31,7 @@ struct DeviceInfo
 	// an Xbox pad, or a pad read as one: a PlayStation pad (DualShock 4, DualSense) over DirectInput is given the Xbox pad's
 	// buttons, axes (lx ly rx ry lt rt) and the base name "XInput", so the Xbox pad's bindings and defaults are its as well
 	bool xbox_layout = false;
-	std::string kind;                 // "Xbox pad", "DualShock 4", "DualSense" (shown in the launcher's list)
+	std::string kind;                 // "Xbox pad", "DualShock 4", "DualSense", "Switch Pro Controller" (shown in the launcher's list)
 };
 
 struct DeviceState
@@ -47,9 +48,12 @@ public:
 	~InputHub();
 
 	// owner: window used for DirectInput cooperative levels. ignore: comma separated name fragments.
-	bool init(HWND owner, const std::string &ignore, bool unused_allow_duplicates = false);
+	// sdl: read the pads SDL3 knows through it (ControlSettings::sdl_gamepads); without SDL3.dll as if false.
+	bool init(HWND owner, const std::string &ignore, bool unused_allow_duplicates = false, bool sdl = true);
 	void shutdown();
 	void refresh();                   // re-enumerate (hot-plug)
+	// "SDL3 3.4.10", or why the pads are not read through it ("off", "SDL3.dll not beside the program", ...)
+	std::string sdl_status() const;
 
 	int count() const { return int(m_dev.size()); }
 	const DeviceInfo &info(int i) const;
@@ -75,7 +79,7 @@ public:
 	// standstill and loose-ground resistance of the modern effects is then missing, everything else still works
 	bool ffb_has_damper() const;
 	int  ffb_device() const;
-	void rumble_all(float left, float right);   // every XInput pad, 0..1
+	void rumble_all(float left, float right);   // every XInput pad and every SDL pad with rumble, 0..1
 	bool test_pulse(int device);                // short bounded test pulse; returns false if the device has no motor
 	void tick();                                // advances a running test pulse
 
@@ -91,6 +95,8 @@ private:
 		int slot_of_axis[12] = {};          // index into DeviceInfo::axes per slot
 		DWORD ff_axis_type = 0;             // object id of the axis the motor acts on (the device's force-feedback actuator), 0 = none reported
 		bool playstation = false;           // read as an Xbox pad (DeviceInfo::xbox_layout)
+		uint32_t vidpid = 0;                // DirectInput: USB vendor (low word) and product (high word), 0 unknown
+		uint32_t sdl_id = 0;                // Backend::SDL: SDL's instance id
 	};
 	std::vector<Dev> m_dev;
 	std::unique_ptr<Impl> m_impl;
