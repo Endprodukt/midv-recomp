@@ -58,7 +58,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   tracks for 16,000 pictures each: no stop, no crash, the pool never below 2,530 free (Amazon), the ring sent early
   17 to 128 times a race, no track effect left out; Korea first hung (the hook ran while AR5 was not the ring's - both
   pointers are checked now) and ran through after the fix (JIT). Tibet's pictures at the former crash look right.
-  **Open:** the tour (60,000 pictures) was not finished with the last build.
+  The tour (60,000 pictures) too: through, pool never below 2,827 free, the ring sent early 286 times.
   At 100 % and 4:3: 52 of 52 pictures as before, with the JIT and the module (the hooks do nothing there).
   The headless report line: sections ahead, pool, held, past the far limit, faded in, track effects not made, ring sent
   early. Game program: `--draw-distance <percent>`, `--distance-fade 0|1`.
