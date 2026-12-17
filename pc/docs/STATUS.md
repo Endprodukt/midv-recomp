@@ -16,8 +16,84 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   SDL3.dll (bundle.cmake keeps it). `--list-devices` ends with "; pads through SDL: ...".
   Tested: build, `--list-devices` with and without the DLL. NOT tested: any real SDL pad (none here), rumble, and a
   game window's pacing with SDL loaded (no window tests; SDL is told to leave the timer alone).
-  The worktree `exotica-lod-switch-a274ea` has its own, uncommitted Switch Pro reader (`switch_pad.*`, raw HID); SDL3
-  covers that pad as well - when both meet, keep one (SDL3 is the wider one) and drop the other's DirectInput skip.
+  (The Exotica worktree's own raw-HID Switch Pro reader was left out when it was merged, 17 December: SDL3 covers it.)
+- **Cruis'n Exotica at 21:9, every track looked at** (the user: "gucke bitte im Spiel noch mal nach Problemen am Rand bei
+  21:9 bei exotica. Da gibt's vor allem mit Hintergründen noch Probleme"). Headless, module, `WIDE=192`, the eleven
+  tracks of the selection (`MENUWHEEL=` picks one) for 16,000 pictures each and the tour, a picture every 100. Two
+  faults found and fixed:
+  - The right margin kept an older picture (cars of the car selection, trees, a house) beyond about column 730 of 896,
+    and objects there were hidden behind its old depth. The sky is a band of 14 tiles of 256 columns drawn with the
+    depth clear, placed by the heading so that the 512 columns are covered - at 21:9 it often ended 26 columns right of
+    the 4:3 picture. Its pictures repeat (Alaska: every 6 tiles in each row), so the GPU renderer and the display buffer
+    draw each tile one repeat to either side as well (`zeus2_device::sky_period_update`, `zeus2_renderer::draw_wide`);
+    the repeat is measured from each picture's band and must fit every tile, or the band is drawn as it comes.
+  - Fades and flashes (blended 2D polygons over the whole render window) darkened only the 4:3 middle; such a polygon
+    is now widened over the margins too (`zeus2_widen_whole`, the CPU display buffer and the GPU).
+  Then: no margin stood still while the picture moved on any track (a check of every picture against the one before),
+  and contact sheets of every track showed nothing else at the edges. 4:3 unchanged: 52 of 52 pictures as the old build.
+  Seen, not a margin fault: the start girl (Holland, Hong Kong) stands in a dark rectangle, at 4:3 too.
+  The race results' plates fly out into the margins - the game's own animation, and that picture is shown 4:3 in the
+  game program. **Open:** the headless tool draws with the CPU display buffer; the GPU path (OpenGL / Vulkan, what
+  the game program uses) gets the same copies of the sky tiles but was built only, not run (the screen stays free).
+- **Cruis'n Exotica's draw distance, with the fade at its end** (the user: "Ich sehe noch popin", "Alle fehlenden
+  functions jetzt erledigen und erst aufhören wenn fertig und positive getestet"). `[video] draw_distance` (25-600 %,
+  Modern 600, Original 100) scales, each picture, the sections the loader keeps ahead (`$0591`, set by each track's
+  script), the depth at which a loaded section's objects are brought in (`$0589`) and the far limit of the object test
+  (67DA, with the 1/z table past its end); the object pool is larger by up to 3,600 objects in the unused upper half of
+  RAM 1 (`MidZeus2::find_draw_distance`, `apply_draw_distance`, comments there). `distance_fade` lets an object brought
+  in fade in over half a second with the game's own translucency. Faults found on the way, all only above 100 %:
+  - the game's pool is one off (it links 1,201 objects into 1,200 places, the last over the data behind): the extra
+    pool was chained behind that object and lost at the race's start (crash in Atlantis);
+  - the loader does not look for the end of the track's list of sections: it now stays a few sections short of the
+    list's last entry (the piece behind the finish), which it took for a piece when the race ended (pool used up);
+  - a track effect (objects of type 26FF, DE91) lies only in sections behind the race's end and reads a table that
+    only some tracks set up (DE55): on the others it wrote object addresses over the interrupt vectors - not made
+    there now (hooks on the setup and on the environment word `$1165`);
+  - the ring of commands for the Zeus (2,000h words, `$046E`/`$046D`, sent by the interrupt at B66D) has no check for
+    full: the original's pictures need up to 7,700 words, 600 % with full detail and 21:9 22,000 - the writer overtook
+    the interrupt and the Zeus read a palette as a microcode and models' words as commands (crash, "segmentation
+    fault", on most tracks). A hook at the object loop's head (6858) sends what waits once more than half the ring is
+    full, as the interrupt would (`MidZeus2::ring_hook`).
+  Tested headless (module, strict) with every Modern setting (`DD=600 DFADE=1 SHADOWS=1 WIDE=192 NOLOD=1`), the eleven
+  tracks for 16,000 pictures each: no stop, no crash, the pool never below 2,530 free (Amazon), the ring sent early
+  17 to 128 times a race, no track effect left out; Korea first hung (the hook ran while AR5 was not the ring's - both
+  pointers are checked now) and ran through after the fix (JIT). Tibet's pictures at the former crash look right.
+  **Open:** the tour (60,000 pictures) was not finished with the last build.
+  At 100 % and 4:3: 52 of 52 pictures as before, with the JIT and the module (the hooks do nothing there).
+  The headless report line: sections ahead, pool, held, past the far limit, faded in, track effects not made, ring sent
+  early. Game program: `--draw-distance <percent>`, `--distance-fade 0|1`.
+- **Exotica's other Modern features:** car shadows (Modern / Original / Off, strength and softness; F4) work in the
+  Zeus renderer and its GPU path. Texture filtering: the Zeus filters its textures itself (bilinear, MAME too), and
+  replacement pictures already go through smaller levels and the anisotropic filter, so `texture_filter` has nothing
+  to add. Perspective, scene depth, car depth and subpixel are fixes for what the V-Unit lacks (affine textures, no
+  depth buffer, corners on the pixel grid) - the Zeus has all of it; clean sky (World's sky pictures) and clean
+  cutouts (the V-Unit's cut-out edges) are faults Exotica does not have. So nothing of the Modern features is missing.
+
+## State (16 December 2026)
+
+- **"Full detail at any distance" in Cruis'n Exotica too** (the user: "mach den lod schalter für autos und andere objekte
+  die lod haben in Exotica fertig"; `[video] no_lod`, the one switch of all games). `MidZeus2::apply_no_lod` patches
+  the program in RAM at reset, found by its words (2.4: 6969, 6A5C-6A5F, 6A7E, 6AE2, 6BDA, 6BFA, 1BB2): scenery's
+  cruder model beyond 25,000, the cars' second and third models beyond 9,000 / 12,000, their wheels, driver and
+  shadow, and where their parts are placed (without that last one a far car drawn with its full model had its body
+  beside its shadow). The recompiler makes the blocks of both programs (`patch_images`, as MidVUnit's). Checked
+  headless: off = the old build's pictures exactly (52 of a race), on = the same race, differing only at the far cars
+  and scenery; a race to its end and the continue screen with it on. Headless `NOLOD=1`, game `--no-lod 0|1`.
+  The other distance tests of the program (fades, a spawn trigger at 20,000, counts) are not models and stay.
+  Off Road Challenge had it already (OFFROAD_STATUS.md, checked again); the launcher's help names both games now.
+- **Cruis'n Exotica links up to four cabinets** (the user: "außerdem brauchen wir network unterstützung", "mach so lange
+  bis der link bei allen 4 spielern untereinander sauber funktioniert. bitte headless"). `MidZeus2` emulates the
+  FireWire bus between the programs over the V-Unit games' transport (rooms, local network, invite codes, the same
+  launcher page with "Cruis'n Exotica" in its list); the master's machine answers for the slaves, so that no network
+  delay stretches the game's exchange (NETWORK.md, "Cruis'n Exotica", says how and why). Tested with four test tools
+  on this PC in real time: all four in one race, started within half a second, "x/4", to the results, at full speed
+  with no delay, with 60 ms and with 150 ms each way; a cabinet that quits in the race leaves the others racing.
+  Faults found and fixed on the way: a question that came with the end of the exchange before it was dropped by the
+  game (no race), the slaves' blocks mixed into the master's (the game's check stopped it at A2C6), the network's
+  delay running the games at half speed. **Open:** the game program's start of the link, its windows and the
+  launcher's page were only built, not run (the user: test headless); not tried between two PCs or over the internet,
+  not played by people. Places (17 Dec): the master orders the cars and all cabinets take the order at the same
+  moment, so no two show the same place but for a picture or two at an overtake (NETWORK.md, Places). Test tool: `LINK=`, `PACE=1`, `ADJ=`, `LINKLOG=`, `FWLOG=1`, `FWNOPROXY=1`.
 
 ## State (15 December 2026)
 
@@ -511,11 +587,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     game talks to the absent motion controller; the V-Unit timer counts at 25 MHz where the C3x's internal timer runs at
     CLKIN/4 = 12.5 MHz (MAME's midzeus uses /4; in USA it only feeds a profiling value); the per-corner light covers
     12-word quads only, Exotica's 14-word quads (microcode 0x136) carry words 10-13 that are still ignored.
-  - Draw distance, what is known (14 Dec): the object loop at 6860 (2.4) tests depth + radius against the word at 67DA
-    (204,800; copies at 18D1, 14132, 14552) and then a 5000-entry 1/z table (index z >> 4, clamped) for the screen test.
-    Raising 67DA (and all copies) to 300-400 % changes nothing: no object in the list lies beyond about 206,000, so an
-    earlier stage chooses what is in the list - most likely by track sections, as the V-Unit games do. That stage is
-    still to be found; the far limit at 67DA and the 1/z table will have to move with it.
+  - Level of detail (16 Dec): see the state of 16 December above (`apply_no_lod`).
+  - Draw distance (17 Dec): done, see the state of 17 December above.
   - Shifter, DIP switches, Game settings (14 Dec, the user: "man muss einen Dip-Switch umschalten, damit man den
     Schalthebel bekommt"). The board reported the H shifter's four switches active low (an older MAME). With the
     polarity DIP switch off the game then sees all four gears at once, takes the shifter for wrongly wired and offers
@@ -549,12 +622,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     the race flag rose at 2116 and the countdown was wide. The two GPU pages start at rows 0 and 400
     even when row 0 is seen first. Sky polygons clearing depth are excluded from HUD spread.
     No intermittent flicker reproduced in the eleven sampled countdown frames. Check longer moving sequences.
-  - Not done: draw distance (see above; it already draws far) and with it the fade-in at the draw distance (the V-Unit games fade the extra band
-    they draw beyond the setting; without that band a fade would shorten what is seen). With widescreen a few slivers of
+  - Not done: with widescreen a few slivers of
     sky still show below the horizon at the far edge of 21:9 (14 Dec, after the object test below was widened; probably
-    the ground pieces' own test), nicer shadows (Exotica draws its own; no replacement made), per-game settings in the
-    launcher (the user plans a rework for more games), lamps/tachometer LEDs on screen, the link between cabinets
-    (FireWire answers as an unconnected node), the "Play Exotica" button only checked in code, not clicked. Sound is not
+    the ground pieces' own test; not seen in the review of every track on 17 December, after the sky band's fix), per-game settings in the
+    launcher (the user plans a rework for more games), lamps/tachometer LEDs on screen, the
+    "Play Exotica" button only checked in code, not clicked. Sound is not
     compared with MAME yet (RAM and timing being identical, the DSP's output should be). The launcher's ROM-folder
     browse title names only three zips.
   - Exotica force feedback: player car record at RAM 0x11400 (word addresses): +00..02 position; +04..0C 3x3 matrix

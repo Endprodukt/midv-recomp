@@ -208,6 +208,8 @@ through a pointer into the emptied table (`tms320c3x.cpp`, fixed: the slot is lo
   11264 / 13312, 4096 / 9216; the object loop at 1C61). "Full models" puts them out of reach, a longer draw distance
   moves them out with it. Measured over 6000 frames of a drive: 1.02 million polygons as it is, 2.11 million with full
   models, 1.49 million at 400 %.
+  Checked again 16 December 2026 (`NOLOD=1`, Mojave with the autopilot): the log names the patch, the pictures are the
+  same until the race and then differ only in the far band (rows 166 to 200). The launcher's help names Off Road now.
 - **Native schedule**: the game programs' default (see below).
 - **Hand-written routines**: three of the game's process system (`c3x_native.ipp`: a new process, and the two that put
   the running process to sleep), found by hash, every call checked against the program's code in `coverage.sh`. The

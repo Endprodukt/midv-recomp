@@ -53,6 +53,11 @@ public:
 	int assigned_cabinets() const { return m_assigned_cabinets; }
 	uint64_t frames_in = 0, frames_out = 0;
 	size_t waiting() const { return m_pend[0].size() + m_pend[1].size() + m_pend[2].size() + m_pend[3].size(); }   // packets the game has not read yet
+	// Whole packets as they are, for a game whose link is not this bus (Cruis'n Exotica's FireWire, machine/midzeus2.cpp):
+	// raw_send goes to every other cabinet of the room (the host passes it on), raw_recv takes the next that arrived.
+	// Up to 0x300 bytes; the first byte must not be FE or FF (the transport's own).
+	void raw_send(const uint8_t *data, size_t n);
+	bool raw_recv(std::array<uint8_t, 0x300> &out);
 	// (host) rooms on the local network are found by a broadcast to the room's port (UDP): whoever gets `lan_question`
 	// there answers `lan_reply` (net/room.h makes both; empty: no answer)
 	std::string lan_question, lan_reply;

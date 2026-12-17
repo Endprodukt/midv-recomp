@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 
 #include <bit>
@@ -94,6 +95,38 @@ struct zeus2_gpu_sink
 	virtual void waveram_write(uint32_t word) = 0;                                                          // waveram 0, 32-bit word
 };
 
+// A flat 2D polygon over the whole render window (a fade to black, a flash, a panel; candidate: its hud_candidate) is
+// drawn over the widescreen margins too (m columns each side): the corners at its left and right edges move out, and its
+// values (texture, light) go on as they run across it - they are linear in x and y on a flat polygon. Returns whether
+// it did. (Without it, at 21:9 a fade darkened only the 4:3 middle of the picture.)
+template <class V> bool zeus2_widen_whole(V *v, int n, const zeus2c::rectangle &c, float m, bool candidate)
+{
+	if (!candidate || m <= 0.0f || n < 3) return false;
+	float lo = 1e9f, hi = -1e9f, top = 1e9f, bottom = -1e9f;
+	for (int i = 0; i < n; i++) { lo = std::min(lo, v[i].x); hi = std::max(hi, v[i].x); top = std::min(top, v[i].y); bottom = std::max(bottom, v[i].y); }
+	if (!(lo <= float(c.min_x) + 1 && hi >= float(c.max_x) - 1 && top <= float(c.min_y) + 1 && bottom >= float(c.max_y) - 1)) return false;
+	// each value's change per column, from three corners that span an area
+	int a = 0, b = -1, d = -1;
+	float det = 0.0f;
+	for (int i = 1; i < n && b < 0; i++)
+		for (int j = i + 1; j < n; j++)
+		{
+			const float t = (v[i].x - v[a].x) * (v[j].y - v[a].y) - (v[j].x - v[a].x) * (v[i].y - v[a].y);
+			if (std::fabs(t) > 1.0f) { b = i; d = j; det = t; break; }
+		}
+	if (b < 0) return false;
+	float ddx[5];
+	for (int k = 0; k < 5; k++)
+		ddx[k] = ((v[b].p[k] - v[a].p[k]) * (v[d].y - v[a].y) - (v[d].p[k] - v[a].p[k]) * (v[b].y - v[a].y)) / det;
+	for (int i = 0; i < n; i++)
+	{
+		const float to = v[i].x <= lo + 0.5f ? v[i].x - m : v[i].x >= hi - 0.5f ? v[i].x + m : v[i].x;
+		for (int k = 0; k < 5; k++) v[i].p[k] += ddx[k] * (to - v[i].x);
+		v[i].x = to;
+	}
+	return true;
+}
+
 class zeus2_renderer : public zeus2c::poly_manager<zeus2_renderer, zeus2_poly_extra_data, 5>
 {
 public:
@@ -108,6 +141,7 @@ public:
 private:
 	void zeus2_transform_vertex(vertex_t &vert, float fScale, uint32_t texdata, int logit);
 	void zeus2_render_poly(vertex_t *vert, int numverts, uint32_t texdata, int logit);
+	void draw_wide(const vertex_t *clipvert, int numverts, zeus2_poly_extra_data &extra);
 
 	zeus2_device *m_state;
 	vertex_t m_meshvert[3];   // pm3dli microcode vertex slots D, E and F
@@ -287,7 +321,18 @@ public:
 	float m_hud_spread = 0.0f;   // with the margin: 0 = HUD in the 4:3 centre, 1 = at the screen edges
 	// The light each corner of a gouraud quad brings (zeus2_draw_quad); off draws them unlit, as MAME does.
 	bool m_vertex_light = true;
+	// Cruis'n Exotica's car shadows (zeus2_draw_direct_quad: microcode 1ba): 0 as the game draws them (its picture over
+	// the road half and half), 1 modern (`m_shadow_strength` dark; on the GPU its edges `m_shadow_soft` arcade pixels
+	// soft, zeus2_gpu.cpp), 2 none. ([video] shadows, shadow_strength, shadow_softness)
+	int m_shadow_mode = 0;
+	float m_shadow_strength = 0.55f, m_shadow_soft = 3.0f;
 	bool m_full2d = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
+	// the sky band's repeat (sky_period_update): its tiles since the last vblank (render-window columns and rows, the
+	// texture), the repeat found and the tiles' width
+	struct SkyTile { float x0, x1, y0, y1; uint32_t tex; };
+	std::vector<SkyTile> m_sky_tiles;
+	float m_sky_period = 0.0f, m_sky_tile_w = 0.0f;
+	void sky_period_update();
 	bool m_hud_shown = false;    // the machine says a race is on (so the 2D polygons are the HUD)
 	static constexpr int HD_COLS = 512;   // frame-buffer columns shown (crusnexo's rows are 512 long)
 	struct HdRow { std::unique_ptr<uint32_t[]> c; std::unique_ptr<int32_t[]> z; };

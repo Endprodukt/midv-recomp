@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <chrono>
+#include <thread>
 
 #include "../../third_party/miniz/miniz.h"
 
@@ -245,7 +248,28 @@ void MidZeus2::reset()
 	// midzeus_state::machine_reset: the first 0x40000 words of the program ROM are the RAM's image
 	std::copy(m_maindata.begin(), m_maindata.begin() + 0x40000, m_ram0.begin());
 	m_ram0[0] <<= 1;
+	// (the static program's check of its module: which words a setting's patch wrote - the LOD switch, the draw distance's
+	// limits inside the code - against those that have no block)
+	m_code_orig.assign(m_ram0.begin(), m_ram0.begin() + 0x20000);
+	m_cpu->recomp_pristine = m_code_orig.data();
+	if (no_lod)
+	{
+		std::string log;
+		apply_no_lod(m_ram0.data(), 0x20000, &log);
+		if (std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "%s", log.c_str());
+	}
 	find_menu_blink();
+	find_link_places();
+	find_draw_distance();
+	find_ring();
+	m_cpu->on_hook = [this]() {
+		const uint32_t pc = m_cpu->pc();
+		if (pc == m_ring_at) return ring_hook();
+		if (pc == m_dd_kz_at) return dd_kz_hook();
+		if (pc == m_dd_pool_at) return dd_pool_hook();
+		if (pc == m_df_at) return df_hook();
+		if (pc == m_fx_at || pc == m_fx_setup_at || std::find(m_fx_env_at.begin(), m_fx_env_at.end(), pc) != m_fx_env_at.end()) return fx_hook();
+		return pc == m_lp_overall_at || pc == m_lp_linked_at ? link_places_hook() : menu_blink_hook(); };
 	find_wide_cull();
 	m_cpu->refresh_hooks();   // (the program is in memory: the translator's search ahead, the module's check)
 	m_cmos_protected = true;
@@ -284,6 +308,14 @@ void MidZeus2::reset()
 	m_phy_regs[3] |= 0x04;                 // port 1 connected
 	m_phy_regs[6] |= (1 << 6) | 0x0b;      // cable environment, 11 more registers
 	m_phy_reset_timer->adjust(msched::attotime::zero, 0);   // power_on_reset
+	m_atf.clear(); m_grf.clear(); m_fw_out.clear(); m_fw_rx.clear(); for (auto &b : m_fw_blocks) b.clear(); for (auto &st : m_fw_state) st.clear();
+	m_lp_have = false;
+	m_lp_wait.clear();
+	m_lp_shift = {};
+	for (auto &r : m_lp_rtt) r = {};
+	m_fw_members = 0;
+	fw_poll();
+	fw_bus_reset();
 
 	// the timekeeper's clock from the host's (device_rtc_interface)
 	struct tm t;
@@ -296,6 +328,74 @@ void MidZeus2::reset()
 	// (the sound board was reset when it was made, as MAME's device_reset does; the I/O ASIC does not hold it in reset)
 	// midzeus_state::machine_reset resets the CPU again, after every device
 	m_exec->reset();
+}
+
+// No level of detail (no_lod). The game decides by an object's depth (its word 14h, the distance ahead of the camera
+// as an integer) in four places; each is found by its words (addresses masked), so in every version. In 2.4:
+//  * the object loop (6961..6969): an object whose model has a cruder one (the model's word 0) is drawn from that beyond
+//    25,000:  LDI *+AR7(14h),R2 / CMPI 25000,R2 / LDIGT R1,AR0. The load becomes a NOP.
+//  * the cars (6A5A..6A61, objects with flag 80h): beyond 9,000 the car's second model, beyond 12,000 its third
+//    (the table at the car's word 1Dh, -3 and -4), each only if there is one:  CMPI 9000,R0 / LDIGE *-AR0(3),AR1 /
+//    LDILT *+AR7(11h),AR1 / CMPI 12000,R0 / LDIGE *-AR0(4),AR1. Always the own model: NOP / LDI / NOP.
+//  * the car's parts (6A7C, 6AE0): wheels, driver and the rest are left out beyond 9,000:  LDI *+AR7(14h),R0 /
+//    CMPI 9000,R0 / BGE <after them>. The branch becomes a NOP (twice).
+//  * the car's shadow (6BD8, 6BF8): none beyond 12,000 (RETSGT, a NOP now) and a flag 4 for the cruder one beyond 9,000
+//    (LDIGT 4,R1 becomes LDI 0,R1).
+//  * where the parts are placed (1BB0, the cars' process): only up to 9,000 are the wheels turned, steered and sprung
+//    and the body set on them; beyond, the parts keep the place they had (a far car drawn with its full model then
+//    showed its body beside its shadow). LDI *+AR4(14h),R0 / CMPI 9000,R0 / BGT: the branch becomes a NOP.
+// The game's course is not changed: pictures of a race are the same except at the cars and objects far away.
+int MidZeus2::apply_no_lod(uint32_t *ram, size_t n, std::string *log)
+{
+	constexpr uint32_t NOP = 0x0C800000u;
+	int object = 0, cars = 0, parts = 0, shadow = 0, place = 0;
+	for (size_t a = 0; a + 5 <= n; a++)
+	{
+		uint32_t *w = ram + a;
+		if (w[0] == 0x04E261A8u && w[1] == 0x54880001u && a >= 2 && ram[a - 1] == 0x08420714u)
+		{ w[1] = NOP; object++; }
+		else if (w[0] == 0x04E02328u && w[1] == 0x55490803u && w[2] == 0x53C90711u && w[3] == 0x04E02EE0u && w[4] == 0x55490804u)
+		{ w[1] = NOP; w[2] = 0x08490711u; w[4] = NOP; cars++; }
+		else if (w[0] == 0x08400714u && w[1] == 0x04E02328u && (w[2] & 0xffff0000u) == 0x6A0A0000u)
+		{ w[2] = NOP; parts++; }
+		else if (w[0] == 0x08400714u && w[1] == 0x04E02EE0u && w[2] == 0x78890000u)
+		{ w[2] = NOP; shadow++; }
+		else if (w[0] == 0x08410714u && w[1] == 0x04E12328u && w[2] == 0x54E10004u && w[3] == 0x54610000u)
+		{ w[2] = 0x08610000u; shadow++; }
+		else if (w[0] == 0x08400414u && w[1] == 0x04E02328u && (w[2] & 0xffff0000u) == 0x6A090000u)
+		{ w[2] = NOP; place++; }
+	}
+	if (log)
+	{
+		char line[200];
+		std::snprintf(line, sizeof(line), "  level of detail off: objects %d, cars %d, car parts %d (of 2), shadows %d (of 2), parts placed %d\n",
+		              object, cars, parts, shadow, place);
+		*log += line;
+	}
+	return object + cars + parts + shadow + place;
+}
+
+std::vector<std::vector<uint32_t>> MidZeus2::patch_images() const
+{
+	std::vector<std::vector<uint32_t>> images;
+	for (bool lod : {no_lod, !no_lod})
+	{
+		std::vector<uint32_t> r(m_maindata.begin(), m_maindata.begin() + 0x20000);
+		r[0] <<= 1;
+		if (lod) apply_no_lod(r.data(), r.size());
+		images.push_back(std::move(r));
+	}
+	return images;
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> MidZeus2::patch_sites() const
+{
+	std::vector<std::pair<uint32_t, uint32_t>> site;
+	const auto img = patch_images();
+	for (size_t i = 0; i < img[0].size(); i++)
+		if (img[0][i] != img[1][i]) { site.emplace_back(uint32_t(i), img[0][i]); site.emplace_back(uint32_t(i), img[1][i]); }
+	std::sort(site.begin(), site.end());
+	return site;
 }
 
 // The menu blink (fix_menu_blink). In 2.4 at D24C:
@@ -360,11 +460,354 @@ void MidZeus2::apply_wide_cull()
 	r = on ? wr : m_cull_right_word;
 }
 
+// The draw distance (draw_distance). What the game draws ahead is limited in three places (2.4):
+//  * the sections of the track: the loader at B714 keeps loaded the sections from the player's (10C0) back to 0592 behind
+//    and loads one a picture while the next to load (0598) is no more than 0591 + 12 ahead of the player's; 0591 is set by
+//    each track's script (20 to 42; B0AB..B0DF, B6FD). It is scaled here, each picture, from the value the game last wrote.
+//  * a loaded section's objects wait in a list (BBBB) until they come nearer than the depth at 0589 (90,000, set by each
+//    track's start, B710); only then are they brought in and drawn (B771..B777). This is where scenery appeared at once.
+//    Scaled the same way.
+//  * the object test (6887): an object whose depth + radius is beyond the word at 67DA (204,800) is not drawn. Scaled the
+//    same way.
+//  * the object test's 1/z table: 5000 entries of 512/z for z in steps of 16 (to 80,000), the index clamped (6885); the
+//    screen test of an object farther away took the entry at 80,000, too large, and an object off the middle was dropped
+//    although it lay in the picture (in the original too, between 80,000 and the far limit). Above 100 % a hook after the
+//    table's load (688C) puts the true value in R0 for an index past the table's end: the last entry times 4999 / index.
+//  * the object pool: 1200 objects of 31 words (BBC7: the free list built, its count at 10A9). Twice the sections need about
+//    as many objects as the pool has; the pool is made larger by objects in the upper half of the second RAM bank
+//    (0x424000.., which the game never uses), chained to the end of the free list when the game builds it (a hook at its
+//    end, BBD3), and the count raised by as many. Should the pool still run low, the loading waits (0591 is held where the
+//    loaded sections end) until the sections behind are given back.
+// Each place is found by its words (addresses masked). The hooks are set at any distance (a module made from one run must
+// have its blocks end there); at 100 % they and the words are left alone.
+static float c3x_float(uint32_t w);
+namespace { constexpr uint32_t kDdPoolBase = 0x424000, kDdPoolMax = 3600, kDdReserve = 200; }
+
+void MidZeus2::find_draw_distance()
+{
+	m_dd_ahead = m_dd_player = m_dd_next = m_dd_far = m_dd_near = m_dd_free = m_dd_clamp = m_dd_objsize = m_dd_list = 0;
+	m_dd_kz_at = m_dd_pool_at = m_df_at = m_fx_at = m_fx_setup_at = ~0u;
+	m_fx_env_at.clear();
+	m_fx_ready = false;
+	for (int h = kFxHook; h < kFxHook + 2 + kFxStores; h++) m_cpu->hook_pc[h] = ~0u;
+	for (uint32_t &l : m_df_lists) l = 0;
+	m_df.clear();
+	m_dd_ahead_written = m_dd_far_written = m_dd_near_written = ~0u;
+	m_dd_ahead_game = m_dd_far_game = m_dd_near_game = 0;
+	dd_state = {};
+	m_cpu->hook_pc[4] = m_cpu->hook_pc[5] = m_cpu->hook_pc[6] = ~0u;
+	auto match = [&](uint32_t a, const uint32_t (*w)[2], int n) {
+		for (int i = 0; i < n; i++) if ((m_ram0[a + i] & w[i][1]) != w[i][0]) return false;
+		return true; };
+	static const uint32_t kLoader[14][2] = {
+		{0x086A0001, 0xffffffff}, {0x62000000, 0xff000000}, {0x08200000, 0xffff0000}, {0x53200000, 0xffff0000},
+		{0x52E00000, 0xffffffff}, {0x08010000, 0xffffffff}, {0x18200000, 0xffff0000}, {0x53E00000, 0xffffffff},
+		{0x15200000, 0xffff0000}, {0x18200000, 0xffff0000}, {0x53E00000, 0xffffffff}, {0x15200000, 0xffff0000},
+		{0x02210000, 0xffff0000}, {0x15210000, 0xffff0000}};
+	static const uint32_t kNear[6][2] = {{0x15400014, 0xffffffff}, {0x04A00000, 0xffff0000}, {0x6A0A0000, 0xffff0000}, {0x08400014, 0xffffffff},
+		{0x04A00000, 0xffff0000}, {0x6A090000, 0xffff0000}};
+	// the section loader's start (2.4: B7E8): LDI ($0597),AR6 / LDI *+AR6(3),R6 / LDI *AR6++(1),AR5
+	static const uint32_t kList[3][2] = {{0x082E0000, 0xffff0000}, {0x08460603, 0xffffffff}, {0x084D2601, 0xffffffff}};
+	static const uint32_t kNext[4][2] = {{0x08200000, 0xffff0000}, {0x0260000C, 0xffffffff}, {0x04A00000, 0xffff0000}, {0x6A070000, 0xffff0000}};
+	static const uint32_t kTest[9][2] = {
+		{0x09E3FFFC, 0xffffffff}, {0x04E30000, 0xffff0000}, {0x54E30000, 0xffff0000}, {0x04A20000, 0xffff0000},
+		{0x6A290000, 0xffff0000}, {0x08110003, 0xffffffff}, {0x05C40715, 0xffffffff}, {0x07404300, 0xffffffff}, {0x0A040000, 0xffffffff}};
+	static const uint32_t kPool[14][2] = {
+		{0x08600000, 0xffff0000}, {0x15200000, 0xffff0000}, {0x08280000, 0xffff0000}, {0x08290000, 0xffff0000},
+		{0x087B0000, 0xffff0000}, {0x1549C000, 0xffffffff}, {0x08080009, 0xffffffff}, {0x02690000, 0xffff0000},
+		{0x64000000, 0xffff0000}, {0x1549C000, 0xffffffff}, {0x08080009, 0xffffffff}, {0x02690000, 0xffff0000},
+		{0x08600000, 0xffffffff}, {0x1540C000, 0xffffffff}};
+	int nl = 0, nn = 0, nt = 0, np = 0, nr = 0, ns = 0;
+	uint32_t at_l = 0, at_t = 0, at_p = 0;
+	for (uint32_t a = 0; a + 14 <= 0x20000; a++)
+	{
+		if (match(a, kLoader, 14)) { nl++; at_l = a; }
+		if (match(a, kList, 3)) { ns++; m_dd_list = m_ram0[a] & 0xffff; }
+		if (match(a, kTest, 9) && (m_ram0[a + 1] & 0xffff) == (m_ram0[a + 2] & 0xffff)) { nt++; at_t = a; }
+		if (match(a, kNear, 6) && (m_ram0[a + 1] & 0xffff) == (m_ram0[a + 4] & 0xffff) && m_ram0[a + 0x16] == 0x08080009u)
+		{ nr++; m_dd_near = m_ram0[a + 1] & 0xffff; m_df_at = a + 0x16; }
+		if (match(a, kPool, 14) && (m_ram0[a + 7] & 0xffff) == (m_ram0[a + 11] & 0xffff) && (m_ram0[a + 4] & 0xffff) + 1 == (m_ram0[a] & 0xffff)) { np++; at_p = a; }
+	}
+	if (nl != 1 || nt != 1 || np != 1 || nr != 1 || ns != 1) { m_dd_near = 0; m_df_at = ~0u; return; }
+	const uint32_t limit = m_ram0[at_l + 13] & 0xffff;
+	for (uint32_t a = 0; a + 4 <= 0x20000; a++)
+		if (match(a, kNext, 4) && (m_ram0[a] & 0xffff) == limit) { nn++; m_dd_next = m_ram0[a + 2] & 0xffff; }
+	if (nn != 1) { m_dd_next = 0; return; }
+	m_dd_player = m_ram0[at_l + 3] & 0xffff;
+	m_dd_ahead = m_ram0[at_l + 12] & 0xffff;
+	m_dd_far = m_ram0[at_t + 3] & 0xffff;
+	m_dd_clamp = m_ram0[at_t + 1] & 0xffff;
+	m_dd_kz_at = at_t + 8;
+	m_dd_free = m_ram0[at_p + 1] & 0xffff;
+	m_dd_objsize = m_ram0[at_p + 7] & 0xffff;
+	m_dd_pool_at = at_p + 12;
+	// the lists the object loop is called for (LDI (x),AR7 / CALL loop: x holds the list's head), the loop being the
+	// routine the object test is in
+	int lists = 0;
+	for (uint32_t a = 1; a < 0x20000 && lists < 4; a++)
+		if ((m_ram0[a] & 0xffff0000u) == 0x62000000u && (m_ram0[a - 1] & 0xffff0000u) == 0x082F0000u &&
+		    (m_ram0[a] & 0xffff) < at_t && (m_ram0[a] & 0xffff) + 0x80 > at_t)
+			m_df_lists[lists++] = m_ram0[a - 1] & 0xffff;
+	if (lists != 4) for (uint32_t &l : m_df_lists) l = 0;
+	m_cpu->hook_pc[4] = m_dd_kz_at;
+	m_cpu->hook_pc[5] = m_dd_pool_at;
+	m_cpu->hook_pc[6] = m_df_at;
+
+	// The track effect's maker (2.4 DE91: LDI (count),R0 / CMPI 50,R0 / RETSGE / PUSH AR0 AR1 AR2 R7 / LDI (free),AR2 /
+	// LDI (used),R2 / CALL take), the table's setup (2.4 DE55: ... LDI (base),AR2 / LDI (free),R2 / LDI (used),R3 /
+	// LDI n,RC / LDI size,RS / CALL make, the routine beginning after a RETSU) and the environments it is set up for
+	// (the routines calling the setup: LDI value,R0 / STI R0,(environment) a few words before the call, the same word
+	// for all of them)
+	static const uint32_t kFx[10][2] = {
+		{0x08200000, 0xffff0000}, {0x04E00032, 0xffffffff}, {0x788A0000, 0xffffffff}, {0x0F280000, 0xffffffff},
+		{0x0F290000, 0xffffffff}, {0x0F2A0000, 0xffffffff}, {0x0F270000, 0xffffffff}, {0x082A0000, 0xffff0000},
+		{0x08220000, 0xffff0000}, {0x62000000, 0xff000000}};
+	int nf = 0;
+	uint32_t at_f = 0;
+	for (uint32_t a = 0; a + 10 <= 0x20000; a++)
+		if (match(a, kFx, 10)) { nf++; at_f = a; }
+	if (nf != 1) return;
+	const uint32_t fx_free = m_ram0[at_f + 7] & 0xffff, fx_used = m_ram0[at_f + 8] & 0xffff;
+	int ni = 0;
+	uint32_t setup = 0;
+	for (uint32_t a = 0; a + 6 <= 0x20000; a++)
+		if ((m_ram0[a] & 0xffff0000u) == 0x082A0000u && m_ram0[a + 1] == (0x08220000u | fx_free) && m_ram0[a + 2] == (0x08230000u | fx_used) &&
+		    (m_ram0[a + 3] & 0xffff0000u) == 0x087B0000u && (m_ram0[a + 4] & 0xffff0000u) == 0x08790000u && (m_ram0[a + 5] >> 24) == 0x62)
+		{
+			ni++;
+			setup = a;
+			while (setup > 0 && m_ram0[setup - 1] != 0x78800000u && a - setup < 16) setup--;
+		}
+	if (ni != 1 || m_ram0[setup - 1] != 0x78800000u) return;
+	// each caller's stores (word -> value); the environment word is the one every caller stores
+	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> stores;
+	for (uint32_t c = 16; c < 0x20000; c++)
+	{
+		if (m_ram0[c] != (0x62000000u | setup)) continue;
+		stores.emplace_back();
+		for (uint32_t k = c - 16; k + 1 < c; k++)
+			if ((m_ram0[k] & 0xffff0000u) == 0x08600000u && (m_ram0[k + 1] & 0xffff0000u) == 0x15200000u)
+				stores.back().emplace_back(m_ram0[k + 1] & 0xffff, m_ram0[k] & 0xffff);
+	}
+	if (stores.empty()) return;
+	uint32_t env = 0;
+	int common = 0;
+	for (const auto &s0 : stores[0])
+	{
+		bool all = true;
+		for (const auto &s : stores) all &= std::any_of(s.begin(), s.end(), [&](const auto &p) { return p.first == s0.first; });
+		if (all && s0.first != env) { env = s0.first; common++; }
+	}
+	if (common != 1) return;
+	// every store into it (STI Rn,(environment))
+	std::vector<uint32_t> at_env;
+	for (uint32_t a = 0; a < 0x20000; a++)
+		if ((m_ram0[a] & 0xffe0ffffu) == (0x15200000u | env)) at_env.push_back(a);
+	if (at_env.empty() || at_env.size() > size_t(kFxStores)) return;
+	m_fx_at = at_f + 1;
+	m_fx_setup_at = setup;
+	m_fx_env_at = at_env;
+	m_cpu->hook_pc[kFxHook] = m_fx_at;
+	m_cpu->hook_pc[kFxHook + 1] = m_fx_setup_at;
+	for (size_t i = 0; i < at_env.size(); i++) m_cpu->hook_pc[kFxHook + 2 + int(i)] = at_env[i];
+}
+
+// The Zeus's ring (m_ring_at): the object loop's head, LDI (w),AR5 / LDI 2000h,BK / LDI (x),AR3 / LDI (y),AR0 /
+// LDI *+AR7(F),R6 (the hook at the last), and the interrupt sending from it, LDI (w),R0 / SUBI (r),R0 / BEQD.
+void MidZeus2::find_ring()
+{
+	m_ring_at = ~0u; m_ring_w = m_ring_r = 0;
+	m_cpu->hook_pc[kRingHook] = ~0u;
+	int n = 0, m = 0;
+	uint32_t at = 0, w = 0, r = 0;
+	for (uint32_t a = 0; a + 5 <= 0x20000; a++)
+	{
+		const uint32_t *x = &m_ram0[a];
+		if ((x[0] & 0xffff0000u) == 0x082D0000u && x[1] == 0x08732000u && (x[2] & 0xffff0000u) == 0x082B0000u &&
+		    (x[3] & 0xffff0000u) == 0x08280000u && x[4] == 0x0846070Fu)
+		{ n++; at = a + 4; w = x[0] & 0xffff; }
+	}
+	if (n != 1) return;
+	for (uint32_t a = 0; a + 3 <= 0x20000; a++)
+		if (m_ram0[a] == (0x08200000u | w) && (m_ram0[a + 1] & 0xffff0000u) == 0x18200000u && (m_ram0[a + 2] & 0xffff0000u) == 0x6A250000u)
+		{ m++; r = m_ram0[a + 1] & 0xffff; }
+	if (m != 1) return;
+	m_ring_at = at; m_ring_w = w; m_ring_r = r;
+	m_cpu->hook_pc[kRingHook] = at;
+}
+
+bool MidZeus2::ring_hook()
+{
+	if (draw_distance <= 100 && !no_lod && m_wide_cull <= 0) return false;
+	constexpr uint32_t size = 0x2000;
+	// (the ring lies on a boundary of 4000h words, as the processor's circular addressing has it; AR5 is the loop's
+	// next free word, all written before it)
+	const uint32_t w = m_cpu->reg(13), base = w & ~(2 * size - 1);
+	uint32_t r = m_ram0[m_ring_r];
+	// (both inside the ring, or this is not the ring's writing - the loop is not only run for it)
+	if (w - base >= size || r - base >= size || ((w - r) & (size - 1)) <= size / 2) return false;
+	m_ram0[m_ring_w] = w;
+	for (; r != w; r = base + ((r - base + 1) & (size - 1)))
+		m_zeus->zeus2_w(8, peek(r));
+	m_ram0[m_ring_r] = r;
+	dd_state.ring_sent++;
+	return false;
+}
+
+bool MidZeus2::fx_hook()
+{
+	const uint32_t pc = m_cpu->pc();
+	if (pc == m_fx_setup_at) { m_fx_ready = true; return false; }
+	if (pc != m_fx_at) { m_fx_ready = false; return false; }   // (a store into the environment word)
+	// R0 holds the number of effects made: 50 (full) when the track has no table
+	if (draw_distance <= 100) return false;
+	if (!m_fx_ready) { m_cpu->set_reg(0, 0x32); dd_state.fx_skipped++; }
+	return false;
+}
+
+void MidZeus2::apply_draw_distance()
+{
+	if (!m_dd_ahead) return;
+	const int pct = std::clamp(draw_distance, 10, 1000);
+	uint32_t &ahead = m_ram0[m_dd_ahead], &far = m_ram0[m_dd_far], &near = m_ram0[m_dd_near];
+	if (ahead != m_dd_ahead_written) m_dd_ahead_game = ahead;
+	if (far != m_dd_far_written) m_dd_far_game = far;
+	if (near != m_dd_near_written) m_dd_near_game = near;
+	dd_state.game_ahead = int(m_dd_ahead_game);
+	dd_state.free = int(m_ram0[m_dd_free]);
+	if (m_ram0[0x78] == 1) dd_state.free_min = std::min(dd_state.free_min, dd_state.free);   // (in a race)
+	if (pct == 100) { dd_state.ahead = int(ahead); apply_distance_fade(); return; }
+	// sections ahead: scaled, at least one; while the pool is low, no farther than what is loaded (the loader then waits).
+	// And never to the end of the track's list of sections (four words each, the end a word FFFFFFFFh, then the next
+	// track's list): the loader does not look for it - with the game's own number it never gets there, with more it would
+	// load the words beyond as sections (objects without end, the pool used up, the program lost). The list's last entry
+	// (the piece behind the race's end) is not loaded either: once it is, the place in the list is the end, and the
+	// loader's run when the race ends (Cruis'n Exotica 2.4, India, 600 %) took the end for a piece.
+	int32_t want = std::max<int32_t>(1, int32_t((int64_t(int32_t(m_dd_ahead_game)) * pct + 50) / 100));
+	const int32_t loaded = int32_t(m_ram0[m_dd_next]) - 13 - int32_t(m_ram0[m_dd_player]);
+	if (pct > 100 && (peek(m_ram0[m_dd_list]) == 0xffffffffu || peek(m_ram0[m_dd_list] + 4) == 0xffffffffu) && want > loaded - 4)
+	{
+		// (a few short: the player moves on within the picture, after this, and the loader looks again)
+		want = std::max(int32_t(m_dd_ahead_game), loaded - 4);
+		dd_state.at_end++;
+	}
+	if (pct > 100 && dd_state.free < int(kDdReserve))
+	{
+		const int32_t held = std::max(int32_t(m_dd_ahead_game), std::min(want, loaded));
+		if (held < want && m_ram0[0x78] == 1) dd_state.held++;
+		want = held;
+	}
+	ahead = m_dd_ahead_written = uint32_t(want);
+	far = m_dd_far_written = uint32_t(std::min<int64_t>(int64_t(int32_t(m_dd_far_game)) * pct / 100, 0x7fffffff));
+	near = m_dd_near_written = uint32_t(std::min<int64_t>(int64_t(int32_t(m_dd_near_game)) * pct / 100, 0x7fffffff));
+	dd_state.ahead = want;
+	apply_distance_fade();
+}
+
+uint32_t MidZeus2::ram_word(uint32_t a) const
+{
+	a &= 0xffffff;
+	return a < 0x40000 ? m_ram0[a] : a >= 0x400000 && a < 0x440000 ? m_ram1[a - 0x400000] : 0;
+}
+
+void MidZeus2::ram_store(uint32_t a, uint32_t v)
+{
+	a &= 0xffffff;
+	if (a < 0x40000) m_ram0[a] = v;
+	else if (a >= 0x400000 && a < 0x440000) m_ram1[a - 0x400000] = v;
+}
+
+// The fade at the draw distance (distance_fade). The game brings an object in (B771..B786: from the list of those waiting,
+// into one it draws) when it comes nearer than the depth limit, and draws it whole at once; a hook where that ends (B787,
+// AR0 the object) takes one that is not see-through already. It is drawn see-through the game's own way (its word Fh flag
+// 100h, the source / destination weights in the upper half of word 10h), from 8 a picture 8 more up to F7h - the game's
+// own fade of new sections (B899, B735), half a second. Then the object is given back its flag and its word as they were.
+// (Not one brought in nearer than half the limit: at a race's start everything near is brought in at once.)
+// Each picture the four lists the game draws are walked; an object no longer in them (or whose place another model took)
+// is forgotten.
+bool MidZeus2::df_hook()
+{
+	if (!distance_fade || !m_df_lists[0]) return false;
+	const uint32_t o = m_cpu->reg(8);   // (AR0)
+	const uint32_t f = ram_word(o + 0xF);
+	if (!f || (f & 0x4100) || m_df.count(o)) return false;
+	if (int64_t(int32_t(ram_word(o + 0x14))) * 2 < int64_t(int32_t(m_ram0[m_dd_near]))) return false;   // (brought in near: at a race's start)
+	m_df[o] = {ram_word(o + 0x11), ram_word(o + 0x10) >> 16, 8};
+	dd_state.faded++;
+	const uint32_t w10 = ram_word(o + 0x10);
+	ram_store(o + 0xF, f | 0x100u);
+	ram_store(o + 0x10, ((((0x100u - 8u) >> 1) << 8 | 8u) << 16) | (w10 & 0xffff));
+	return false;
+}
+
+void MidZeus2::apply_distance_fade()
+{
+	if (!distance_fade || !m_df_lists[0]) { m_df.clear(); return; }
+	if (m_df.empty()) return;
+	m_df_now.clear();
+	for (uint32_t head : m_df_lists)
+		for (uint32_t o = ram_word(ram_word(head)), n = 0; o && n < 8192; n++, o = ram_word(o)) m_df_now.insert(o);
+	for (auto it = m_df.begin(); it != m_df.end();)
+	{
+		const uint32_t o = it->first;
+		if (!m_df_now.count(o) || ram_word(o + 0x11) != it->second.model) { it = m_df.erase(it); continue; }
+		const uint32_t w10 = ram_word(o + 0x10), f = ram_word(o + 0xF);
+		const uint32_t a = it->second.alpha = it->second.alpha + 8;
+		if (a >= 0xF7)
+		{
+			ram_store(o + 0xF, f & ~0x100u);
+			ram_store(o + 0x10, (it->second.upper << 16) | (w10 & 0xffff));
+			it = m_df.erase(it);
+			continue;
+		}
+		ram_store(o + 0xF, f | 0x100u);
+		ram_store(o + 0x10, ((((0x100u - a) >> 1) << 8 | a) << 16) | (w10 & 0xffff));
+		++it;
+	}
+}
+
+bool MidZeus2::dd_kz_hook()
+{
+	// R0 holds the 1/z table's entry at the clamped index: past the table's end, the true value
+	if (draw_distance <= 100) return false;
+	const int32_t z = int32_t(peek(m_cpu->reg(15) + 0x14));   // (AR7: the object; its word 14h the depth)
+	const uint32_t i = uint32_t(std::max(z, 0)) >> 4;
+	if (i <= m_dd_clamp) return false;
+	dd_state.past_table++;
+	if (z > int32_t(m_dd_far_game)) dd_state.past_far++;
+	dd_state.depth_max = std::max(dd_state.depth_max, z);
+	const uint32_t table = m_cpu->reg(11);                    // (AR3)
+	m_cpu->set_reg_float(0, double(c3x_float(peek(table + m_dd_clamp))) * double(m_dd_clamp) / double(i));
+	return false;
+}
+
+bool MidZeus2::dd_pool_hook()
+{
+	// the free list is built (AR0 its last object, which the next instruction ends the list at): the extra objects after it.
+	// The game links one object more than it counts (1201, the count 1200): the last one is the first words of what
+	// follows the pool, which the game writes at the race's start. The extra objects follow the one before it, which
+	// leaves that one out of the list; behind it they would be cut off at the race's start and the list run dry.
+	const int extra = draw_distance <= 100 ? 0 : int(std::min<int64_t>(kDdPoolMax, int64_t(draw_distance - 100) * 12));
+	dd_state.pool_extra = extra;
+	if (extra <= 0 || !m_dd_objsize) return false;
+	const uint32_t last = m_cpu->reg(8) - m_dd_objsize;
+	for (int i = 0; i < extra; i++)
+	{
+		const uint32_t o = kDdPoolBase + uint32_t(i) * m_dd_objsize;
+		for (uint32_t w = 0; w < m_dd_objsize; w++) m_ram1[o - 0x400000 + w] = 0;
+		m_ram1[o - 0x400000] = i + 1 < extra ? o + m_dd_objsize : 0;
+	}
+	m_ram0[last & 0x3ffff] = kDdPoolBase;
+	m_ram0[(last + m_dd_objsize) & 0x3ffff] = 0;   // (what the game's next instruction writes there)
+	m_cpu->set_reg(8, kDdPoolBase + uint32_t(extra - 1) * m_dd_objsize);
+	m_ram0[m_dd_free] += uint32_t(extra);
+	return false;
+}
+
 void MidZeus2::find_menu_blink()
 {
 	m_blink_head = m_blink_second = m_blink_end = ~0u;
 	m_cpu->hook_pc[0] = m_cpu->hook_pc[1] = ~0u;
-	m_cpu->on_hook = nullptr;
 	if (!fix_menu_blink) return;
 	static const uint32_t kWords[14][2] = {
 		{0x082C0000, 0xffff0000}, {0x086D0007, 0xffffffff}, {0x08600000, 0xffff0000}, {0x62000000, 0xff000000},
@@ -386,7 +829,6 @@ void MidZeus2::find_menu_blink()
 	m_blink_end = at + 13;
 	m_cpu->hook_pc[0] = m_blink_head;
 	m_cpu->hook_pc[1] = m_blink_second;
-	m_cpu->on_hook = [this]() { return menu_blink_hook(); };
 }
 
 bool MidZeus2::menu_blink_hook()
@@ -402,6 +844,184 @@ bool MidZeus2::menu_blink_hook()
 	if (obj == m_blink_obj && peek(obj + 0x13) == m_blink_tex && peek(obj + 0x11) == m_blink_model) return false;
 	m_cpu->set_pc(m_blink_end);
 	return true;
+}
+
+// Places in a linked race. Every 10 pictures the game counts the cars ahead of its own (2.4: BB1D, its place among all
+// ten, at 1077) and from the linked players' places their order (BB7E, "x/4", at 5B6). A car is ahead by its track
+// segment's number (+80 for a car another cabinet drives, else that of its segment +61, +18) and in the same segment by
+// its distance to the point two segments on (+1 and +3, the segment's +1B). Each cabinet sees the others' cars where
+// they were a moment ago and its own where it is: two players close together both counted themselves ahead, and two
+// cabinets showed 1/4 at once (the more so the slower the connection). Here the master orders all cars by what it sees
+// and sends every player's two places (transport kind 4); each game takes its own in place of what it counted, so no
+// two show the same. All cabinets take a new order at the same moment (link_places_tick), or two would show the same
+// place while it travels: the master measures the way to each slave (kind 5 answers), and each slave converts the
+// master's moment into its own clock by the smallest shift seen (host clocks: the pictures' numbers drift apart by a
+// percent). The order is one sort: a car's state (+17, +1F: above zero always ahead, below always behind), its
+// segment, its distance to the point two on from that segment (one point for all cars in a segment, so the order is
+// whole: taken from the chain of segments ahead of the master's car, or two on from the master's own segment).
+// Without a link, or before the master's places have come, the game's own count stands.
+static float c3x_float(uint32_t w)
+{
+	const int e = int8_t(w >> 24);
+	if (e == -128) return 0.0f;
+	const double f = double(w & 0x7fffff) / 8388608.0;
+	return float(std::ldexp((w >> 23) & 1 ? (-2.0 + f) : (1.0 + f), e));
+}
+
+void MidZeus2::find_link_places()
+{
+	m_lp_overall_at = m_lp_linked_at = ~0u;
+	m_cpu->hook_pc[2] = m_cpu->hook_pc[3] = ~0u;
+	static const uint32_t kOverall[12][2] = {
+		{0x08670001, 0xffffffff}, {0x1A860006, 0xffffffff}, {0x6A200030, 0xffffffff}, {0x084E0461, 0xffffffff},
+		{0x08410618, 0xffffffff}, {0x08280000, 0xffff0000},   // the car list (10A7)
+		{0x0848001B, 0xffffffff}, {0x04E80000, 0xffffffff}, {0x6A06FFCE, 0xffffffff},   // (at +35h: the loop's end)
+		{0x15270000, 0xffff0000}, {0x15260000, 0xffff0000}, {0x78800000, 0xffffffff}};
+	static const uint32_t kLinked[7][2] = {
+		{0x02630001, 0xffffffff}, {0x0269000E, 0xffffffff}, {0x04E30003, 0xffffffff}, {0x6A08FFE8, 0xffffffff},
+		{0x15240000, 0xffff0000}, {0x15250000, 0xffff0000}, {0x78800000, 0xffffffff}};
+	int n1 = 0, n2 = 0;
+	uint32_t at1 = 0, at2 = 0;
+	for (uint32_t a = 0; a + 0x3B <= 0x20000 && a + 0x3B <= m_ram0.size(); a++)
+	{
+		bool ok = true;
+		for (int i = 0; i < 12 && ok; i++) ok = (m_ram0[a + (i < 6 ? i : 0x35 + i - 6)] & kOverall[i][1]) == kOverall[i][0];
+		if (ok) { n1++; at1 = a; }
+		ok = true;
+		for (int i = 0; i < 7 && ok; i++) ok = (m_ram0[a + i] & kLinked[i][1]) == kLinked[i][0];
+		if (ok) { n2++; at2 = a; }
+	}
+	if (n1 != 1 || n2 != 1) return;
+	m_lp_list = m_ram0[at1 + 5] & 0xffff;
+	m_lp_overall_word = m_ram0[at1 + 0x38] & 0xffff;   // (1077)
+	m_lp_linked_word = m_ram0[at2 + 4] & 0xffff;       // (5B6)
+	m_lp_overall_at = at1 + 0x38;
+	m_lp_linked_at = at2 + 4;
+	m_cpu->hook_pc[2] = m_lp_overall_at;
+	m_cpu->hook_pc[3] = m_lp_linked_at;
+}
+
+static uint32_t lp_ms()   // (the host's clock, ms; differences taken as int32_t)
+{
+	return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void MidZeus2::link_places_rank(uint32_t own)
+{
+	struct Car { uint32_t at; int state, seg, cab; uint32_t segp; float x, z; double d; };
+	std::vector<Car> cars;
+	auto add = [&](uint32_t c) {
+		Car k{c, 0, 0, 0, 0, c3x_float(peek(c + 1)), c3x_float(peek(c + 3)), 0};
+		const uint32_t f81 = peek(c + 0x81);
+		if (c == own) { k.segp = peek(c + 0x61); k.seg = int32_t(peek(k.segp + 0x18)); k.cab = 1; }
+		else if (f81)
+		{
+			k.seg = int32_t(peek(c + 0x80));
+			if ((f81 & 0xf) == 0 && (f81 >> 4) >= 2 && (f81 >> 4) <= 4) k.cab = int(f81 >> 4);   // (a linked player's car: its cabinet)
+		}
+		else
+		{
+			const int32_t st = int32_t(peek(peek(c + 0x17) + 0x1f));
+			k.state = st > 0 ? 1 : st < 0 ? -1 : 0;
+			k.segp = peek(c + 0x61);
+			k.seg = int32_t(peek(k.segp + 0x18));
+		}
+		cars.push_back(k);
+	};
+	add(own);
+	uint32_t c = peek(m_lp_list);
+	for (int i = 0; i < 64 && c && (c = peek(c + 0x1b)) != 0; i++)
+		if (c != own && peek(c + 0xe) == 0x206) add(c);
+	// the segments ahead of the master's car, by number
+	std::vector<std::pair<int, uint32_t>> segs;
+	for (uint32_t p = cars[0].segp; p && segs.size() < 256; p = peek(p + 0x1b)) segs.emplace_back(int32_t(peek(p + 0x18)), p);
+	auto two_on = [&](uint32_t p) { return p ? peek(peek(p + 0x1b) + 0x1b) : 0; };
+	const uint32_t fallback = two_on(cars[0].segp);
+	for (Car &k : cars)
+	{
+		uint32_t p = 0;
+		for (const auto &[n, sp] : segs) if (n == k.seg) { p = sp; break; }
+		if (!p) for (const Car &o : cars) if (o.segp && o.seg == k.seg) { p = o.segp; break; }
+		uint32_t pt = two_on(p);
+		if (!pt) pt = fallback;
+		const double dx = k.x - c3x_float(peek(pt + 1)), dz = k.z - c3x_float(peek(pt + 3));
+		k.d = dx * dx + dz * dz;
+	}
+	std::sort(cars.begin(), cars.end(), [](const Car &a, const Car &b) {
+		if (a.state != b.state) return a.state > b.state;
+		if (a.seg != b.seg) return a.seg > b.seg;
+		if (a.d != b.d) return a.d < b.d;
+		return a.at < b.at; });
+	LpWait w{0, {}, {}};
+	int players = 0;
+	for (size_t i = 0; i < cars.size(); i++)
+		if (cars[i].cab)
+		{
+			w.overall[cars[i].cab - 1] = uint8_t(i + 1);
+			w.linked[cars[i].cab - 1] = uint8_t(++players);
+		}
+	// all take them at once: the master after the longest way to a slave (half its time there and back) and 100 ms more
+	// (a packet held up a little); each slave as long after the master's moment as that is, by its own clock
+	uint32_t q[14];
+	int longest = 0;
+	for (int c = 2; c <= 4; c++)
+	{
+		const int64_t rtt = m_lp_rtt[c].get();
+		q[2 + c - 1] = rtt == INT64_MAX ? 0 : uint32_t((rtt + 1) / 2);
+		if ((m_fw_members & (1u << (c - 1))) && rtt != INT64_MAX) longest = std::max(longest, int((rtt + 1) / 2));
+	}
+	q[0] = lp_ms();
+	q[1] = uint32_t(longest + 100);
+	q[2] = 0;
+	w.at = q[0] + q[1];
+	for (int i = 0; i < 4; i++) { q[6 + i] = w.overall[i]; q[10 + i] = w.linked[i]; }
+	m_lp_wait.push_back(w);
+	fw_send_raw(4, q, 14);
+	link_places_sent++;
+}
+
+void MidZeus2::LpMin::add(int64_t v, uint64_t now)
+{
+	if (now - start > 3000) { prev = cur; cur = INT64_MAX; start = now; }
+	cur = std::min(cur, v);
+}
+
+void MidZeus2::link_places_tick()
+{
+	// the places whose picture has come: from now on the game's count is replaced by them, and they are in its RAM at once
+	// (the game counts every 10 pictures, each cabinet at another moment)
+	bool took = false;
+	const uint32_t now = lp_ms();
+	while (!m_lp_wait.empty() && int32_t(now - m_lp_wait.front().at) >= 0)
+	{
+		std::memcpy(m_lp_overall, m_lp_wait.front().overall, 4);
+		std::memcpy(m_lp_linked, m_lp_wait.front().linked, 4);
+		m_lp_wait.pop_front();
+		took = true;
+	}
+	if (m_lp_wait.size() > 64) m_lp_wait.pop_front();
+	const int cab = link_cabinet();
+	if (!took || !cab) return;
+	m_lp_have = true;
+	m_lp_frame = m_frames;
+	if (m_frames - m_lp_ran > 30) return;   // (only while the game counts: a race)
+	if (m_lp_overall[cab - 1] && m_lp_overall_word < m_ram0.size()) m_ram0[m_lp_overall_word] = m_lp_overall[cab - 1];
+	if (m_lp_linked[cab - 1] && m_lp_linked_word < m_ram0.size()) m_ram0[m_lp_linked_word] = m_lp_linked[cab - 1];
+}
+
+bool MidZeus2::link_places_hook()
+{
+	const int cab = link_cabinet();
+	if (!cab || !link.active() || !m_fw_members) return false;
+	const bool overall = m_cpu->pc() == m_lp_overall_at;
+	m_lp_ran = m_frames;
+	if (cab == 1 && overall) link_places_rank(m_cpu->reg(12));   // (AR4: the game's own car)
+	if (!m_lp_have || m_frames - m_lp_frame > 60) return false;   // (none for two seconds: the game's own count)
+	const uint8_t v = overall ? m_lp_overall[cab - 1] : m_lp_linked[cab - 1];
+	if (!v) return false;
+	m_cpu->set_reg(overall ? 7 : 4, v);   // (R7 is stored at 1077, R4 at 5B6)
+	if (overall) link_places_used++;
+	return false;
 }
 
 void MidZeus2::host_time(struct tm &t) const
@@ -450,8 +1070,14 @@ bool MidZeus2::run_frame()
 	m_frame_done = false;
 	m_zeus->m_hud_shown = peek(0x78) == 1;   // (RAM 0x78: a race is on, machine/zeus2_telemetry.cpp)
 	apply_wide_cull();
+	apply_draw_distance();
+	m_fw_wall0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	m_fw_emu0 = emu_seconds();
+	fw_poll();
+	link_places_tick();
 	for (int guard = 0; guard < 10000000 && !m_frame_done; guard++)
 		m_sched->timeslice();
+	fw_flush();   // (what the picture's frame sent)
 	m_vis_w = std::min(m_screen->visible_area().width(), FRAME_STRIDE);
 	m_vis_h = std::min(m_screen->visible_area().height(), 1024);
 	m_frames++;
@@ -858,6 +1484,322 @@ void MidZeus2::phy_reset_tick(int32_t param)
 	}
 }
 
+// ---- linked cabinets: the FireWire bus between the programs ---------------------------------------------------------
+// The cabinets' links and PHYs on a 1394 bus, carried by the room's transport (link, machine/vunit_comm.h) as whole
+// packets. MAME's devices are a link that is not connected (tsb12lv01a.cpp, ibm21s850.cpp); what is done here follows
+// what the game's own driver does with them (2.4: C7BC..C962 and CE11..CF80):
+//  * At its start and after each bus reset the game reads the PHY's register 0: its physical ID (bits 2-7) and whether
+//    it is the root (bit 1). The master sets its PHY's root holdoff and resets the bus, so it becomes the root, which is
+//    the node with the highest ID. Here the cabinets on the bus get IDs in the order of their cabinet numbers, the
+//    master (cabinet 1) the highest. A bus reset sets PHRST in the link's interrupts, which the game looks at often
+//    (C920) and answers by reading register 0 again and clearing its table of cabinets.
+//  * The game sends only asynchronous block writes to the broadcast node 63 (the ATF: the first quadlet at 80h, the
+//    header's three others and the data at 84h, the last at 8Ch). A broadcast is not acknowledged; the transmitter is
+//    ready again at once.
+//  * A cabinet receives every other cabinet's packet in its GRF: the four header quadlets as the receiver sees them
+//    (destination and source ID in front), one more quadlet, then the data - the game reads five quadlets before the
+//    data (CF29). GRF status bit 30 (CD) marks a packet's first quadlet; the game polls it (C90C) and, finding a
+//    quadlet that does not begin a packet, empties the GRF (C919), so nothing may follow a packet's data.
+// The transport's packets: byte 0 E1, byte 1 the sender's cabinet, bytes 2-5 its picture's number, then a list of
+// what it sends, each a byte what (1 a packet, 2 a bus reset, 3 hello, 4 the master's places and 5 a slave's answer
+// to them: link_places_hook, 10h + c slave c's answer passed on by the master: fw_master_answer), a byte the number of
+// quadlets and the quadlets (little-endian); a 0 ends the list.
+// What a cabinet sends goes out gathered: when the game looks for an answer (fw_poll) and at the end of each picture
+// (a game sends up to twenty packets in a picture; one transport packet each would be twenty). A cabinet says hello
+// twice a second; one not heard for three seconds is off the bus.
+static bool fw_log() { static const bool on = std::getenv("FWLOG") != nullptr; return on; }
+static bool fw_proxy() { static const bool on = std::getenv("FWNOPROXY") == nullptr; return on; }   // (fw_master_answer)
+
+int MidZeus2::link_cabinet() const
+{
+	if (inputs.dips & 0x2000) return 0;              // (DS1 switch 14: Link, a bit set is the switch off)
+	return 4 - ((inputs.dips >> 14) & 3);            // (Linking I.D.: 3 master #1 ... 0 slave #4)
+}
+
+int MidZeus2::link_nodes() const
+{
+	int n = 0;
+	for (int c = 0; c < 4; c++) n += ((m_fw_members | (link_cabinet() ? 1u << (link_cabinet() - 1) : 0u)) >> c) & 1;
+	return std::max(n, 1);
+}
+
+void MidZeus2::fw_send_raw(uint8_t kind, const uint32_t *q, size_t n)
+{
+	const int cab = link_cabinet();
+	if (!link.active() || !cab) return;
+	n = std::min<size_t>(n, 0xbe);
+	if (!m_fw_out.empty() && m_fw_out.size() + 2 + 4 * n + 1 > 0x300) fw_flush();
+	if (m_fw_out.empty()) m_fw_out = {0xe1, uint8_t(cab), uint8_t(m_frames), uint8_t(m_frames >> 8), uint8_t(m_frames >> 16), uint8_t(m_frames >> 24)};
+	m_fw_out.push_back(kind);
+	m_fw_out.push_back(uint8_t(n));
+	const size_t at = m_fw_out.size();
+	m_fw_out.resize(at + 4 * n);
+	if (n) std::memcpy(m_fw_out.data() + at, q, 4 * n);
+}
+
+void MidZeus2::fw_flush()
+{
+	if (m_fw_out.empty()) return;
+	m_fw_out.push_back(0);   // (the end of the list)
+	if (link.active()) link.raw_send(m_fw_out.data(), m_fw_out.size());
+	m_fw_out.clear();
+}
+
+void MidZeus2::fw_bus_reset()
+{
+	// this cabinet's physical ID: its place among the cabinets on the bus, the master's the highest (the root)
+	const int cab = link_cabinet();
+	uint8_t members = m_fw_members;
+	if (cab) members |= uint8_t(1u << (cab - 1));
+	int id = 0, nodes = 0;
+	for (int c = 2; c <= 4; c++)
+		if (members & (1u << (c - 1))) { if (c < cab) id++; nodes++; }
+	if (members & 1) nodes++;
+	if (cab == 1 || !cab) id = std::max(nodes - 1, 0);
+	const bool root = id == std::max(nodes - 1, 0);
+	m_phy_regs[0] = uint8_t((id << 2) | (root ? 0x02 : 0) | 0x01);
+	m_fw_int_status |= 0x10000000;   // INT_PHRST
+	if (fw_log()) std::fprintf(stderr, "FW f%llu bus reset: members %X, physical ID %d%s\n", (unsigned long long)m_frames, unsigned(members), id, root ? " (root)" : "");
+	fw_check_interrupts();
+	fw_bus_resets++;
+}
+
+void MidZeus2::fw_atf_end()
+{
+	std::vector<uint32_t> p;
+	p.swap(m_atf);
+	if (p.size() < 4) return;
+	// (the transmitter is ready again at once; a broadcast gets no acknowledge)
+	m_fw_int_status |= FW_INT_TXRDY;
+	fw_check_interrupts();
+	const uint32_t tcode = (p[0] >> 4) & 0xf;
+	if (tcode != 1 && tcode != 0) return;   // (block and quadlet writes: all the game sends)
+	fw_send_raw(1, p.data(), p.size());
+	fw_packets_out++;
+	fw_master_answer(p);
+	if (fw_log()) std::fprintf(stderr, "FW f%llu out %zu quadlets, word0 %08X (%s)\n", (unsigned long long)m_frames, p.size(), p.size() > 4 ? p[4] : 0, link.active() ? "sent" : "no link");
+}
+
+// The master answers for the slaves. The game's exchange (CE11) is the master's: once a picture it asks (1), each
+// slave says it is there (2), the master names who is (3), each says so again (8), the master sends its data (4, 6
+// and 9: a length and the data, a list of the game's messages) and asks each slave for its data in turn (5 with the
+// slave's bit), each answers with its own 6 and 9, and the master ends it (7). On the bus that is microseconds; here
+// every question and answer goes through the network, five times there and back in a picture, and at 10 ms each way
+// the games ran at half speed and slower (the slaves' clocks most). So the master's machine gives the answers itself,
+// at once: 2 and 8 as the slaves give them, and to its question 5 the data that slave sent last - each of its blocks
+// once, in order. When none has come since (the network is slower than a picture), the slave's state of its last block
+// (its first messages, 2 and 3, which it sends every picture) and none of its other messages: those come once, with
+// their block. The slaves' own 2 and 8 are not needed then. The master passes all these answers on to the slaves, at
+// their place behind its question (a slave's 6 and 9 straight from another slave came in the middle of the master's,
+// and the game's check of its messages, A2C1, stopped it); the slaves take the exchange's packets only from the
+// master and answer when asked: nothing waits for a way there and back. (FWNOPROXY=1: the bus as it is.)
+
+bool MidZeus2::fw_master_take(int from, const std::vector<uint32_t> &q)
+{
+	if (link_cabinet() != 1 || !fw_proxy() || from < 2 || from > 4 || q.size() < 5) return false;
+	const uint32_t type = q[4] & 0xf;
+	if (type == 2 || type == 8) return true;               // (given by the master's machine already)
+	std::deque<FwBlock> &blocks = m_fw_blocks[from];
+	if (type == 6 && q.size() >= 6)
+	{
+		blocks.push_back(FwBlock{q[5], {q}, {}});
+		while (blocks.size() > 64) { blocks.pop_front(); fw_blocks_dropped++; }   // (only when the master has not asked for many seconds)
+		return true;
+	}
+	if (type == 9 && !blocks.empty() && blocks.back().data.size() < blocks.back().len)
+	{
+		FwBlock &b = blocks.back();
+		b.packets.push_back(q);
+		b.data.insert(b.data.end(), q.begin() + 5, q.end());
+		return true;
+	}
+	return false;
+}
+
+void MidZeus2::fw_master_answer(const std::vector<uint32_t> &p)
+{
+	if (link_cabinet() != 1 || !fw_proxy() || p.size() < 5) return;
+	const uint32_t type = p[4] & 0xf;
+	auto give = [&](int c, std::vector<uint32_t> data) {
+		std::vector<uint32_t> q = {0x00000010u, 0xffff0000u, 0, uint32_t(4 * data.size()) << 16};
+		q.insert(q.end(), data.begin(), data.end());
+		fw_deliver(c, q);
+		fw_send_raw(uint8_t(0x10 | c), q.data(), q.size());
+	};
+	if (type == 1 || type == 3)
+		for (int c = 2; c <= 4; c++)
+			if (m_fw_members & (1u << (c - 1)))
+				give(c, {type == 1 ? (p[4] & 0xffff0000u) | 2u : 8u, 1u << (c - 1)});
+	if (type == 5 && p.size() >= 6)
+	{
+		int c = 0;
+		for (int k = 2; k <= 4; k++) if (p[5] == (1u << (k - 1))) c = k;
+		if (!c || !(m_fw_members & (1u << (c - 1)))) return;
+		std::deque<FwBlock> &blocks = m_fw_blocks[c];
+		if (!blocks.empty() && blocks.front().data.size() >= blocks.front().len)
+		{
+			FwBlock b = blocks.front();
+			blocks.pop_front();
+			std::vector<uint32_t> last = b.data;   // (the newest block's data: its state)
+			if (blocks.empty() || blocks.front().data.size() < blocks.front().len)
+				for (const std::vector<uint32_t> &q : b.packets) { fw_deliver(c, q); fw_send_raw(uint8_t(0x10 | c), q.data(), q.size()); }
+			else
+			{
+				// (more than one waiting - the network brought two at once: they go as one, their messages one after the
+				// other, so that the slave's data are not later and later behind; the game's block holds up to 1F4h words)
+				while (!blocks.empty() && blocks.front().data.size() >= blocks.front().len && b.data.size() + blocks.front().data.size() <= 0x1f0)
+				{
+					last = blocks.front().data;
+					b.data.insert(b.data.end(), blocks.front().data.begin(), blocks.front().data.end());
+					blocks.pop_front();
+					fw_blocks_joined++;
+				}
+				give(c, {6u, uint32_t(b.data.size())});
+				for (size_t at = 0; at < b.data.size(); at += 0x3c)
+				{
+					std::vector<uint32_t> d = {9u};
+					d.insert(d.end(), b.data.begin() + ptrdiff_t(at), b.data.begin() + ptrdiff_t(std::min(b.data.size(), at + 0x3c)));
+					give(c, d);
+				}
+			}
+			// (the state for the pictures without a block: its messages 2 (one word) and 3 (four) at its front)
+			size_t i = 0;
+			while (i < last.size())
+			{
+				const uint32_t t = last[i] & 0xff;
+				const size_t len = t == 2 ? 2 : t == 3 ? 5 : 0;
+				if (!len || i + len > last.size()) break;
+				i += len;
+			}
+			m_fw_state[c].assign(last.begin(), last.begin() + ptrdiff_t(i));
+			fw_blocks_given++;
+		}
+		else if (!m_fw_state[c].empty())
+		{
+			give(c, {6u, uint32_t(m_fw_state[c].size())});
+			std::vector<uint32_t> d = {9u};
+			d.insert(d.end(), m_fw_state[c].begin(), m_fw_state[c].end());
+			give(c, d);
+			fw_blocks_state++;
+		}
+	}
+}
+
+void MidZeus2::fw_deliver(int from, const std::vector<uint32_t> &q)
+{
+	// a packet to another node is not this one's, as on the bus (the game sends only to the broadcast node, 63)
+	const uint32_t dest = (q[1] >> 16) & 0x3f;
+	if (dest != 0x3f && dest != uint32_t(m_phy_regs[0] >> 2)) return;
+	// the source's ID: its physical ID on this bus as this cabinet counts (the same order on every cabinet)
+	const int cab = link_cabinet();
+	const size_t n = q.size();
+	int src = 0, nodes = 0;
+	for (int c = 2; c <= 4; c++) if (((m_fw_members | (1u << (cab - 1))) >> (c - 1)) & 1) { if (c < from) src++; nodes++; }
+	if ((m_fw_members | (1u << (cab - 1))) & 1) nodes++;
+	if (from == 1) src = std::max(nodes - 1, 0);
+	const size_t data = std::min<size_t>((q[3] >> 16) / 4, n - 4);
+	m_grf.push_back({(q[1] & 0xffff0000u) | (q[0] & 0xffffu), true});
+	m_grf.push_back({(0xffc0u | uint32_t(src)) << 16 | (q[1] & 0xffffu), false});
+	m_grf.push_back({q[2], false});
+	m_grf.push_back({q[3], false});
+	m_grf.push_back({0, false});
+	for (size_t i = 0; i < data; i++) m_grf.push_back({q[4 + i], false});
+	fw_packets_in++;
+	if (fw_log()) std::fprintf(stderr, "FW f%llu in from cabinet %d to node %X: %zu quadlets, word0 %08X\n", (unsigned long long)m_frames, from, dest, n, n > 4 ? q[4] : 0);
+}
+
+void MidZeus2::fw_poll()
+{
+	const int cab = link_cabinet();
+	if (!link.active() || !cab) { if (m_fw_members) { m_fw_members = 0; fw_bus_reset(); } return; }
+	fw_flush();   // (a game that waits for an answer: its question goes out now)
+	link.poll();
+	const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	bool reset = false;
+	std::array<uint8_t, 0x300> b;
+	while (link.raw_recv(b))
+	{
+		if (b[0] != 0xe1 || b[1] < 1 || b[1] > 4 || b[1] == cab) continue;
+		const int from = b[1];
+		const uint8_t bit = uint8_t(1u << (from - 1));
+		const uint32_t sframe = uint32_t(b[2]) | uint32_t(b[3]) << 8 | uint32_t(b[4]) << 16 | uint32_t(b[5]) << 24;
+		m_fw_seen[from] = t;
+		if (!(m_fw_members & bit)) { m_fw_members |= bit; reset = true; }
+		for (size_t at = 6; at + 2 <= b.size() && b[at] != 0; )
+		{
+			const uint8_t kind = b[at];
+			const size_t n = b[at + 1];
+			const uint8_t *body = b.data() + at + 2;
+			at += 2 + 4 * n;
+			if (at > b.size()) break;
+			if (kind == 2) reset = true;
+			else if (kind == 4 && from == 1 && n >= 14)
+			{
+				// the master's places (link_places_hook): the master's clock when it sent them, how long after that all take
+				// them, the way from the master to each cabinet (ms); this cabinet takes them at that moment by its clock (the
+				// smallest shift seen is the clocks' shift plus the shortest way here) and sends the master's time back
+				uint32_t q[14];
+				std::memcpy(q, body, sizeof(q));
+				const uint32_t now = lp_ms();
+				m_lp_shift.add(int32_t(now - q[0]), now);
+				uint32_t at = q[0] + uint32_t(m_lp_shift.get()) + q[1] - q[2 + cab - 1];
+				if (int32_t(at - now) < 0) at = now;
+				LpWait w{at, {}, {}};
+				for (int i = 0; i < 4; i++) { w.overall[i] = uint8_t(q[6 + i]); w.linked[i] = uint8_t(q[10 + i]); }
+				m_lp_wait.push_back(w);
+				fw_send_raw(5, q, 1);
+				if (fw_log()) std::fprintf(stderr, "FW f%llu places sent at the master's %u ms: all %u ms later, the way here %u ms, shift %lld: in %d ms\n", (unsigned long long)m_frames, q[0], q[1], q[2 + cab - 1], (long long)m_lp_shift.get(), int(int32_t(at - now)));
+			}
+			else if (kind == 5 && cab == 1 && n >= 1 && from >= 2)
+			{
+				uint32_t t0;
+				std::memcpy(&t0, body, 4);
+				const uint32_t now = lp_ms();
+				m_lp_rtt[from].add(int32_t(now - t0), now);
+			}
+			else if ((kind == 1 || (kind & 0xf0) == 0x10) && n >= 5)
+			{
+				// (0x10 | c: the master passes on slave c's answer, at its place in the exchange)
+				const int src = kind == 1 ? from : kind & 0xf;
+				if (src < 1 || src > 4 || src == cab) continue;
+				FwRx r{src, from, sframe, std::vector<uint32_t>(n)};
+				std::memcpy(r.q.data(), body, 4 * n);
+				const uint32_t type = r.q[4] & 0xf;
+				if (kind == 1 && from != 1 && cab != 1 && fw_proxy() && (type == 2 || type == 8 || type == 6 || type == 9)) continue;   // (it comes from the master, in its place)
+				if (!fw_master_take(from, r.q)) m_fw_rx.push_back(std::move(r));
+			}
+		}
+	}
+	// Into the GRF, in the order they arrived (the bus has one order for all; the host passes the packets on in the
+	// order it has them): what a cabinet sent in one of its pictures goes in together (a question and its answer within
+	// a picture stay quick); what it sent in a later picture waits, and everything behind it, until this cabinet's game
+	// has found the GRF empty - on the bus they are a picture apart, and the game reads them one at a time. (The game
+	// takes a question that comes right behind the end of the exchange before it for that exchange's and drops it: the
+	// master asked again only 30 pictures later, every time, and no race began.) More than eight pictures' packets
+	// waiting (a slow connection's burst) go in at once.
+	{
+		size_t frames = 0;
+		uint32_t last[5];
+		std::copy(std::begin(m_fw_rx_sframe), std::end(m_fw_rx_sframe), last);
+		for (const FwRx &r : m_fw_rx) if (r.sframe != last[r.via]) { frames++; last[r.via] = r.sframe; }
+		while (!m_fw_rx.empty())
+		{
+			const FwRx &r = m_fw_rx.front();
+			const bool same = r.sframe == m_fw_rx_sframe[r.via];
+			if (!same && !m_fw_grf_drained && frames <= 8) break;
+			if (!same) { m_fw_rx_sframe[r.via] = r.sframe; frames--; }
+			fw_deliver(r.from, r.q);
+			m_fw_grf_drained = false;
+			m_fw_rx.pop_front();
+		}
+	}
+	for (int c = 1; c <= 4; c++)
+		if (c != cab && (m_fw_members & (1u << (c - 1))) && t - m_fw_seen[c] > 3.0) { m_fw_members &= uint8_t(~(1u << (c - 1))); reset = true; }
+	if (reset) fw_bus_reset();
+	if (m_frames >= m_fw_hello_frame) { m_fw_hello_frame = m_frames + 28; fw_send_raw(3, nullptr, 0); }
+	fw_flush();
+}
+
 uint32_t MidZeus2::fw_read(uint32_t off)
 {
 	switch (off)
@@ -874,7 +1816,39 @@ uint32_t MidZeus2::fw_read(uint32_t off)
 	case 0x24: return m_fw_phy_access;
 	case 0x30: return m_fw_atf_status;
 	case 0x34: return m_fw_itf_status;
-	case 0x3c: return m_fw_grf_status;
+	case 0x3c:
+	{
+		// (the GRF as it is: EMPTY, CD when the next quadlet begins a packet, the number of quadlets in it). A game that
+		// waits for the GRF looks at the transport now and then too, not only once a picture.
+		if (m_grf.empty()) m_fw_grf_drained = true;
+		if (m_grf.empty() && ++m_fw_poll_reads % 256 == 0)
+		{
+			fw_poll();
+			// A game that waits for the other cabinets waits in its own time: on the board that is real time, here a
+			// picture is made in a few milliseconds and the rest of it is waited at its end. So while the GRF stays
+			// empty and there are others on the bus, the machine's time does not run ahead of the clock since the
+			// picture began - otherwise the game's "four pictures" for an answer were 12 milliseconds, and already a
+			// network's 10 milliseconds each way stopped the races (the master went on without the answers).
+			if (m_grf.empty() && m_fw_members)
+				for (;;)
+				{
+					const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - m_fw_wall0;
+					if (emu_seconds() - m_fw_emu0 <= wall) break;
+					std::this_thread::sleep_for(std::chrono::microseconds(200));
+					fw_poll();
+					if (!m_grf.empty()) break;
+				}
+		}
+		const uint32_t n = uint32_t(std::min<size_t>(m_grf.size(), 0x1ff));
+		return (m_fw_grf_status & 0x0007fe00u) | (m_grf.empty() ? 0x80000000u : 0) | (!m_grf.empty() && m_grf.front().second ? 0x40000000u : 0) | (n << 19) | n;
+	}
+	case 0xc0:
+	{
+		if (m_grf.empty()) return 0;
+		const uint32_t q = m_grf.front().first;
+		m_grf.pop_front();
+		return q;
+	}
 	default: return 0;
 	}
 }
@@ -889,6 +1863,10 @@ void MidZeus2::fw_write(uint32_t off, uint32_t data)
 		m_fw_ctrl = data;
 		break;
 	case 0x0c: m_fw_int_status &= ~data; fw_check_interrupts(); break;
+	// the ATF: the first quadlet of a packet, the next ones, and the last (continue and update: the packet goes)
+	case 0x80: m_atf.clear(); m_atf.push_back(data); break;
+	case 0x84: if (m_atf.size() < 0x200) m_atf.push_back(data); break;
+	case 0x88: case 0x8c: if (m_atf.size() < 0x200) m_atf.push_back(data); fw_atf_end(); break;
 	case 0x10: m_fw_int_mask = data; fw_check_interrupts(); break;
 	case 0x1c:
 	{
@@ -919,6 +1897,13 @@ void MidZeus2::fw_write(uint32_t off, uint32_t data)
 			{
 				if (v & 0x80) { v &= ~0x80; m_phy_reset_timer->adjust(msched::attotime::zero, 0); }   // soft power-on reset
 				m_phy_regs[addr] = v;
+			}
+			// IBR, register 1's bit 40h: the PHY resets the bus - every cabinet's (fw_bus_reset)
+			if (addr == 0x01 && (uint8_t((data & FW_PHY_RGDATA_MASK) >> 16) & 0x40))
+			{
+				fw_send_raw(2, nullptr, 0);
+				fw_flush();
+				fw_bus_reset();
 			}
 		}
 		if (data & FW_PHY_RDPHY)

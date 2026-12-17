@@ -2,6 +2,7 @@
 #include "zeus2_gpu.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr uint32_t kWaveWords = 1024 * 2048 * 2;   // waveram 0: 1024 x 2048 64-bit words
@@ -120,6 +121,16 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 		}
 	}
 
+	// (a polygon over the whole render window: over the margins too, zeus2_widen_whole)
+	zeus2_gpu_vertex wv[16];
+	if (m > 0 && n <= 16)
+	{
+		bool flat = true;
+		for (int i = 0; i < n && flat; i++) flat = v[i].p[0] == 0.0f;
+		std::copy(v, v + n, wv);
+		if (zeus2_widen_whole(wv, n, c, float(m), e.hud_candidate(flat))) v = wv;
+	}
+
 	GpuZeusVert g{};
 	g.texbase = uint32_t(e.texbase - z.waveram0());
 	g.tex = uint32_t(e.fmt) | (uint32_t(e.texwidth & 0xfff) << 8) | (uint32_t(e.transcolor & 0x1ff) << 20);
@@ -130,6 +141,28 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	g.flags = (e.solid_enable ? 1u : 0u) | (e.blend_enable ? 2u : 0u) | (e.depth_clear_enable ? 4u : 0u) | (e.depth_min_enable ? 8u : 0u);
 	g.zmin = e.zbuf_min;
 	if (texrepl.active()) g.repl = texrepl.polygon(z, e, v, n, g.rows);
+	// a modern car shadow, soft at its edges (zeus2_device::m_shadow_soft, in arcade pixels): the radius in texels, from
+	// the polygon's area on the screen and in the texture, and the texels it shows (u in repl, v in rows: first | last << 16;
+	// the shader takes no replacement picture for it)
+	if (e.ucode_src == 0x1ba && z.m_shadow_mode == 1 && z.m_shadow_soft > 0.0f && e.blend_enable && e.fmt <= 1)
+	{
+		double axy = 0.0, auv = 0.0, u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+		for (int i = 0, j = n - 1; i < n; j = i++)
+		{
+			axy += double(v[j].x) * v[i].y - double(v[i].x) * v[j].y;
+			const double ui = v[i].p[1] / v[i].p[3] / 256.0, vi = v[i].p[2] / v[i].p[3] / 256.0;
+			const double uj = v[j].p[1] / v[j].p[3] / 256.0, vj = v[j].p[2] / v[j].p[3] / 256.0;
+			auv += uj * vi - ui * vj;
+			u0 = std::min(u0, ui); u1 = std::max(u1, ui); v0 = std::min(v0, vi); v1 = std::max(v1, vi);
+		}
+		if (std::fabs(axy) > 1e-3 && u0 >= 0.0 && v0 >= 0.0 && u1 < 65536.0 && v1 < 65536.0)
+		{
+			const double r = double(z.m_shadow_soft) * std::sqrt(std::fabs(auv / axy));
+			g.flags |= 16u | (uint32_t(std::clamp(r * 16.0, 1.0, 65535.0)) << 8);
+			g.repl = uint32_t(u0) | uint32_t(std::ceil(u1)) << 16;
+			g.rows = uint32_t(v0) | uint32_t(std::ceil(v1)) << 16;
+		}
+	}
 	auto corner = [&](const zeus2_gpu_vertex &p) {
 		GpuZeusVert q = g;
 		q.x = p.x + float(col0 + m) + dx;

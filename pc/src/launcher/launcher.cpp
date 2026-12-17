@@ -498,6 +498,7 @@ void page_video(Launcher &L)
 	help("Multiple of the arcade's 512x400. Geometry is rendered smoothly at this size; textures stay point-sampled unless filtering is on.");
 	edited(L, ImGui::Checkbox("Texture filtering (bilinear)", &v.texture_filter));
 	ImGui::EndDisabled();
+	help("The V-Unit board takes the nearest texel. Cruis'n Exotica's board filters its textures itself, always: there the setting changes nothing.");
 	bool ss = v.supersampling > 1;
 	ImGui::BeginDisabled(!gpu);
 	if (edited(L, ImGui::Checkbox("Supersampling", &ss))) v.supersampling = ss ? 2 : 1;
@@ -507,14 +508,17 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Perspective-correct textures", &v.perspective));
 	help("The arcade board steps through a texture evenly along the screen, so the texture bends and swims on polygons that lead away from "
 	     "the camera (road, walls, large signs). With the game's own depth of each polygon the texture is laid on it as it lies in the world. "
-	     "Applies when the game is started.");
+	     "Applies when the game is started. Cruis'n Exotica's board lays its textures correctly itself: there the setting changes nothing.");
 	edited(L, ImGui::Checkbox("Exact polygon corners (no pixel grid)", &v.subpixel));
 	help("The cabinet puts every corner of a polygon on a whole pixel of its 512x400 picture. At a higher internal resolution each "
 	     "corner then still jumps by a whole arcade pixel - four or eight pixels of the picture: edges tremble, and what stands at the "
 	     "roadside wobbles as it comes nearer. On: the corners lie where the game computed them, before it rounded. All three games; "
-	     "at 1x and with the software renderer it does nothing. Applies when the game is started.");
+	     "at 1x and with the software renderer it does nothing. Applies when the game is started. Cruis'n Exotica's board keeps the exact "
+	     "corners itself: there the setting changes nothing.");
 	edited(L, ImGui::Checkbox("Fade in at the draw distance", &v.distance_fade));
-	help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started.");
+	help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started. "
+	     "Cruis'n Exotica: what the game brings in at its draw distance fades in over half a second, with the game's own see-through "
+	     "drawing (as the game itself fades in a new stretch of track), at any draw distance and with every renderer.");
 	static const char *const looks[] = {"As rendered", "Picture tube (scanlines, mask)"};
 	int look = v.look == 2 ? 1 : 0;
 	if (combo(L, "Picture", look, looks)) v.look = look ? 2 : 0;
@@ -548,13 +552,15 @@ void page_video(Launcher &L)
 		for (int i = 0; i < 10; i++) if (steps[i] == v.draw_distance) cur = i;
 		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
 		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
-		     "active further out (slower on weak hardware). Takes effect at the next start of the game.");
+		     "active further out (slower on weak hardware). Cruis'n Exotica: more of the track is loaded ahead, its scenery is brought in "
+		     "and drawn that much further out, and the game's store of objects is made larger for it. Takes effect at the next start of the game.");
 	}
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
 	help("The games draw far things more crudely and switch as they come near. Cruis'n World: the road and the scenery along it get "
 	     "simpler polygons beyond a distance (the far road is a plain dark surface), the cars cruder models. Cruis'n USA: the cars only "
-	     "(already off there from a draw distance of 200 % on). On: always the full version. About half as many polygons again in "
+	     "(already off there from a draw distance of 200 % on). Off Road Challenge: the trucks and the scenery along the track. "
+	     "Cruis'n Exotica: far scenery, and the cars, which far away also lose their wheels, driver and shadow. On: always the full version. About half as many polygons again in "
 	     "Cruis'n World. Takes effect at the next start of the game.");
 	ImGui::EndDisabled();
 
@@ -563,7 +569,8 @@ void page_video(Launcher &L)
 	static const char *const shadows[] = {"Original (dithered raster quads)", "Modern (soft shadows)", "Off"};
 	int sh = int(v.shadows);
 	if (combo(L, "Shadow style", sh, shadows)) v.shadows = ShadowMode(sh);
-	help("The arcade draws car shadows as dithered pixel patterns. Modern replaces them with a smooth blended shadow at the internal resolution. F4 cycles the style in game.");
+	help("The arcade draws car shadows as dithered pixel patterns. Modern replaces them with a smooth blended shadow at the internal resolution. F4 cycles the style in game. "
+	     "Cruis'n Exotica draws them as a half see-through picture with stepped edges; Modern: as dark as set, its edges as soft as set.");
 	ImGui::BeginDisabled(v.shadows != ShadowMode::Modern);
 	ImGui::SetNextItemWidth(300);
 	edited(L, ImGui::SliderInt("Shadow darkness", &v.shadow_strength, 0, 100, "%d%%"));
@@ -584,12 +591,14 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
 	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
 	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "
-	     "hide each other by the depth the game itself computes. Cruis'n USA and Cruis'n World; not with the software renderer.");
+	     "hide each other by the depth the game itself computes. Cruis'n USA and Cruis'n World; not with the software renderer. "
+	     "(Cruis'n Exotica's board has a depth buffer of its own: nothing to correct there.)");
 	edited(L, ImGui::Checkbox("Hide cars behind ground and scenery (depth test)", &v.scene_depth));
 	help("The games paint the scene back to front, object by object, and a car goes in after the piece of ground it stands on: just "
 	     "behind a crest its wheels show over the hill for a few pictures, and a car can show over a wall or a sign it is behind. On: every "
 	     "pixel of a car is compared with the depth of the ground and scenery painted before it, and is left out where those are nearer. "
-	     "Not the car right in front of the camera. All three games; not with the software renderer. Applies when the game is started.");
+	     "Not the car right in front of the camera. All three games; not with the software renderer. Applies when the game is started. "
+	     "(Cruis'n Exotica's board has a depth buffer of its own: nothing to correct there.)");
 	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Textures");
@@ -1752,7 +1761,8 @@ void page_dip(Launcher &L)
 		        "For a cabinet whose wheel motor and shifter are wired the other way round. Off is right here: the shifter works and the "
 		        "game offers MANUAL on its transmission screen. On, it takes the shifter for wrongly wired and offers only AUTO.");
 		dip_bit(L, "ROM configuration", 0x1000, "16M ROM split active", "32M ROM normal", "Leave at 32M: the board here has the 32M ROMs.");
-		dip_bit(L, "Link", 0x2000, "On", "Off", "Link play is not implemented: on, the game waits for the other cabinets.");
+		dip_bit(L, "Link", 0x2000, "On", "Off", "Leave off: the Network page links the cabinets and sets Link and the Linking I.D. for that game by itself. "
+		        "On here without a linked game, the game looks for the other cabinets at its start and then races alone.");
 		static const char *const ids[] = {"Master #1", "Slave #2", "Slave #3", "Slave #4"};
 		int id = 3 - ((dsw >> 14) & 3);
 		ImGui::SetNextItemWidth(220);
@@ -1850,9 +1860,9 @@ void page_outputs(Launcher &L)
 // The waiting room (net/waitroom.h): the players meet in the launcher, see who is there, and the host starts the game
 // for all of them. One for the program; polled every frame whatever page is shown (draw_ui).
 WaitRoom g_room;
-const char *const kRoomGames[3] = {"usa", "world", "offroad"};
-const char *const kRoomGameNames[3] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge"};
-int room_game_index(const std::string &id) { return id == "offroad" ? 2 : id == "world" ? 1 : 0; }
+const char *const kRoomGames[4] = {"usa", "world", "offroad", "exotica"};
+const char *const kRoomGameNames[4] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica"};
+int room_game_index(const std::string &id) { return id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
 
 void choose_game(Launcher &L, int game, HWND hwnd);
 
@@ -1868,15 +1878,15 @@ void room_tick(Launcher &L, HWND hwnd)
 	n.room_address = g_room.address();
 	n.port = g_room.port();
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
-	choose_game(L, game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
+	choose_game(L, game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
 	if (!L.play) { n.room_mode = 0; L.page = P_HOME; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
 void page_network(Launcher &L)
 {
 	Settings::Network &n = L.s.network;
-	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World and "
-	                   "Off Road Challenge.");
+	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World, "
+	                   "Off Road Challenge and Cruis'n Exotica.");
 	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
 	ImGui::TextWrapped("Work in progress: online play is switched off in this version. Linked play in the local network is unfinished too: "
 	                   "expect games that do not find each other, lose the connection or run out of step.");
@@ -1899,7 +1909,7 @@ void page_network(Launcher &L)
 		ImGui::SetNextItemWidth(300);
 		if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
 		ImGui::SetNextItemWidth(300);
-		ImGui::Combo("Game", &game, kRoomGameNames, 3);
+		ImGui::Combo("Game", &game, kRoomGameNames, 4);
 		if (ImGui::Button("Open a room", ImVec2(220, 0)))
 		{
 			room_error.clear();

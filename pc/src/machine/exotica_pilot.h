@@ -19,6 +19,8 @@ struct ExoticaPilot
 	size_t nearest = 0;
 	int still = 0, backing = 0, outside = 0;
 	bool moved = false;
+	bool shift = true;   // (the H shifter by the speed; off when an input script gives the gears)
+	uint8_t menu_wheel = 128;   // (the wheel outside a race: at the track selection it picks the track)
 	float err = 0, ahead = 0, speed = 0;
 
 	static constexpr uint32_t kRec = 0x10C05, kRecWords = 0xE3, kPlayer = 9, kRace = 0x78;
@@ -42,7 +44,7 @@ struct ExoticaPilot
 			// (menus, results, continue, the initials: START every two seconds, a coin every ten; the wheel centred)
 			outside++;
 			trail.clear(); nearest = 0;
-			in.wheel = 128; in.gas = 0; in.brake = 0;
+			in.wheel = menu_wheel; in.gas = 0; in.brake = 0;
 			const bool start = outside % 120 < 6, coin = outside % 600 >= 300 && outside % 600 < 306;
 			in.system = start ? uint16_t(in.system & ~0x0004u) : uint16_t(in.system | 0x0004u);
 			in.system = coin ? uint16_t(in.system & ~0x0001u) : uint16_t(in.system | 0x0001u);
@@ -113,5 +115,7 @@ struct ExoticaPilot
 		if (run < 400.0f * K) thr = 120.0f;   // (no trail ahead yet: on at a moderate pace)
 		in.gas = uint8_t(thr);
 		in.brake = 0;
+		// (the H shifter: the game preselects MANUAL; a gear by the speed - with AUTO the game ignores it)
+		if (shift) in.gear = speed < 40.0f ? 1 : speed < 70.0f ? 2 : speed < 100.0f ? 3 : 4;
 	}
 };
