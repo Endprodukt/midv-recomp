@@ -4,6 +4,17 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (17 December 2026)
+- **FFB: the engine revved on the start line, all four games** (Modern, new slider "Revving", ini `[ffb_modern] rev`,
+  default 100). Built as the user's Linux / Windows loaders do it for Cruis'n Blast and The Fast and the Furious
+  (`F:/LinuxLoader/src/loader/hardware/rawthrills/cruisnBlastFfb.c`, `F:/Windowsloader/src/hook/games/rawthrills_ffb.cpp`):
+  standing or slow, the revs shake the wheel (12 Hz idling to 50 Hz at the top, more on the throttle), each rise of the
+  revs jerks it to the left (up to 25 %), back as they settle; the rev limiter buzzes. Gone by 25 speed units (about
+  12 mph). Computed every vblank before FfbModern's "unchanged state" return: on the start line the car does not change
+  but its revs do (the old engine vibration never saw them there). Revs measured on the start line (headless `PUMP`,
+  `REVLOG`): USA and World 0..about 48, Exotica 0..47 (limiter), rising 1.3..2 a vblank; USA's throttle field stays 0
+  in the countdown, so the pedal is used. Off Road Challenge keeps no revs that follow the throttle (RAM 0x1B000-0x1D000
+  searched): made from the pedal there (up in 0.4 s, down in 0.5 s), no limiter buzz. Tested headless in all four
+  games (pumped: -0.25 force while the revs rise, shake 0.06..0.16); not felt on a real wheel yet.
 
 - **"Save for this game" in the pause menu** (the user: "so kann man auch grafikeinstellungen fuer einzelne spiele
   erlauben"). A tick above the menu's buttons; ticked, SAVE (and the save when the menu closes with changes) writes

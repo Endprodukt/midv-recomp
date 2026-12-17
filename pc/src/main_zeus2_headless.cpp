@@ -240,6 +240,11 @@ int main(int argc, char **argv)
 		static const int menu_wheel = std::getenv("MENUWHEEL") ? std::atoi(std::getenv("MENUWHEEL")) : 128;
 		pilot.menu_wheel = uint8_t(std::clamp(menu_wheel, 0, 255));
 		if (pilot_from >= 0 && f >= pilot_from) pilot.step(m, pilot_sign);
+		if (const char *pu = std::getenv("PUMP"))
+		{   // PUMP=<from>,<to>[,<half>]: the gas on and off every <half> frames (30) - the engine revved on the start line
+			int a = 0, b = 0, h = 30;
+			if (std::sscanf(pu, "%d,%d,%d", &a, &b, &h) >= 2 && f >= a && f < b) m.inputs.gas = ((f - a) / std::max(h, 1)) % 2 ? 0 : 255;
+		}
 		m.run_frame();
 		if (pace) { const double due = double(f) / 57.13; while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < due) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
 		zgpu.texrepl.frame_end();
@@ -304,13 +309,13 @@ int main(int argc, char **argv)
 			static ZeusTelemetry zt; static FfbModern fx; static float osum = 0, omin = 1, omax = -1; static int on = 0;
 			static const int tl_every = std::atoi(tl), tl_from = std::strchr(tl, ',') ? std::atoi(std::strchr(tl, ',') + 1) : 0;
 			Telemetry t; const bool ok = zt.read(m, t);
-			fx.frame(ok ? t : Telemetry{}, float(int8_t(m.outputs.wheel_motor)) / 126.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
+			fx.frame(ok ? t : Telemetry{}, float(int8_t(m.outputs.wheel_motor)) / 126.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f, float(m.inputs.gas) / 255.0f);
 			for (int k = 0; k < 4; k++) { const float o = fx.step(1.0 / 228.5); osum += o; omin = std::min(omin, o); omax = std::max(omax, o); on++; }
 			if (ok && tl_every > 0 && f >= tl_from && f % tl_every == 0)
 			{
-				std::fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f slip=%+.4f skid=%.0f rpm=%.1f gear=%d on=%X d2c=%+.0f air=%d%d spin=%d dy=%.1f/%.1f yv=%.1f/%.1f rot=%d hits car=%u (side %+.0f) hard=%u wall=%u out=%+.3f (%+.2f..%+.2f) vib=%.2f\n",
+				std::fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f slip=%+.4f skid=%.0f rpm=%.1f gear=%d on=%X d2c=%+.0f air=%d%d spin=%d dy=%.1f/%.1f yv=%.1f/%.1f rot=%d rev=%.3f/%.3f hits car=%u (side %+.0f) hard=%u wall=%u out=%+.3f (%+.2f..%+.2f) vib=%.2f\n",
 				             f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, fx.slip(), t.skid, t.rpm, t.gear, t.onroad, t.dist_to_center, t.air_front, t.air_rear,
-				             t.spin, t.susp_dy[1], t.susp_dy[2], t.susp_yv[1], t.susp_yv[2], int(fx.rotating()), t.car_hits, t.car_hit_side, t.hits_hard, t.hits_wall, osum / float(std::max(1, on)), omin, omax, fx.vibration());
+				             t.spin, t.susp_dy[1], t.susp_dy[2], t.susp_yv[1], t.susp_yv[2], int(fx.rotating()), fx.rev_kick(), fx.rev_shake(), t.car_hits, t.car_hit_side, t.hits_hard, t.hits_wall, osum / float(std::max(1, on)), omin, omax, fx.vibration());
 				osum = 0; on = 0; omin = 1; omax = -1;
 			}
 		}

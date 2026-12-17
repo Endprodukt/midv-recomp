@@ -77,6 +77,41 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 		}
 		if (!m_pedal_down) m_boost_window = 0;
 	}
+	// ---- the engine revved, standing or slow: the start line -----------------------------------------------------------
+	// As the user's Linux and Windows loaders make it for Cruis'n Blast and The Fast and the Furious (cruisnBlastFfb.c,
+	// rawthrills_ffb.cpp; the user, 17 December 2026: "die funktionieren dort sehr gut, vor allem wenn es um das revven
+	// beim anfang der runde geht"): the revs shake the wheel, 12 Hz idling to 50 Hz at the top, more on the throttle; revved
+	// hard, the engine's torque rocks the car: the wheel jerked to the left while the revs rise, back as they settle; the
+	// rev limiter buzzes. Faded out by 25 speed units, where the road takes over. Every vblank, before the test for an
+	// unchanged game state below: standing, the game's car does not change but its revs do.
+	// The revs: USA's and World's 0 .. about 48, Exotica's 0 .. 47 (its limiter), measured on the start line (pumped,
+	// they rise 1.3 to 2 a vblank). Off Road Challenge keeps none that follow the throttle: made from the pedal there, up
+	// in 0.4 s, down in 0.5 s, as the engine's sound goes.
+	{
+		const float gas = std::clamp(pedal >= 0 ? pedal : t.throttle, 0.0f, 1.0f);
+		constexpr float kVblank = 1.0f / 58.0f;
+		if (!t.valid || t.wreck)
+		{
+			m_rev_model = m_rev_s = 0; m_rev_prev = -1; m_rev_kick = m_rev_amp = m_limit = 0;
+		}
+		else
+		{
+			m_rev_model += std::clamp(gas - m_rev_model, -kVblank / 0.5f, kVblank / 0.4f);
+			const bool own = !t.game_force;   // (the game's own revs)
+			const float revs = own ? std::clamp(t.rpm / 47.0f, 0.0f, 1.0f) : m_rev_model;
+			m_rev_s += (revs - m_rev_s) * std::min(kVblank / 0.06f, 1.0f);   // (USA's revs move in steps of 4)
+			const float rise = m_rev_prev >= 0 ? (m_rev_s - m_rev_prev) / kVblank : 0.0f;   // full revs a second
+			m_rev_prev = m_rev_s;
+			const float slow = 1.0f - std::clamp(t.speed / 25.0f, 0.0f, 1.0f);
+			const bool air = t.air_front && t.air_rear;
+			// the jerk: rising faster than 0.4 of the range a second (the loaders' 3000 of 7500 revs), to 0.25 at most
+			if (rise > 0.4f) m_rev_kick += std::min(0.25f * (rise - 0.4f), 0.035f) * (kVblank / 0.01f) * slow;
+			m_rev_kick = std::clamp(m_rev_kick * std::exp(-kVblank / 0.12f), 0.0f, 0.25f);
+			m_rev_amp = air ? 0.0f : (0.03f + 0.07f * m_rev_s + 0.04f * gas) * slow;
+			m_rev_hz = 12.0f + 38.0f * m_rev_s;
+			m_limit = own && !air && revs > 0.96f && gas > 0.5f ? 0.06f * std::min((revs - 0.96f) / 0.04f, 1.0f) : 0.0f;
+		}
+	}
 	if (!t.valid)
 	{
 		m_have_prev = false;
@@ -490,6 +525,14 @@ float FfbModern::step(double dt)
 		m_ph_boost += TWO_PI * 24.0 * dt;
 		out += m_c.master * 0.30f * m_boost * float(std::sin(m_ph_boost)) * airs;
 		vib += m_c.master * 0.6f * m_boost;
+		// the engine revved (frame()): the jerk to the left, the shake with the revs, the limiter's buzz
+		m_rev_kick_s = smooth(m_rev_kick_s, m_rev_kick * m_c.rev, fdt, 0.02f);
+		m_rev_amp_s = smooth(m_rev_amp_s, m_rev_amp * m_c.rev, fdt, 0.08f);
+		m_limit_s = smooth(m_limit_s, m_limit * m_c.rev, fdt, 0.05f);
+		m_ph_rev += TWO_PI * m_rev_hz * dt;
+		m_ph_limit += TWO_PI * 18.0 * dt;
+		out += m_c.master * (-m_rev_kick_s + m_rev_amp_s * float(std::sin(m_ph_rev)) + m_limit_s * float(std::sin(m_ph_limit))) * airs;
+		vib += m_c.master * (m_rev_amp_s + m_limit_s + 0.5f * m_rev_kick_s);
 		vib += m_c.master * (std::fabs(m_surface_amp) + m_skid_amp + m_engine_amp);
 
 		// kerb tug
@@ -518,6 +561,7 @@ float FfbModern::step(double dt)
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		m_boost = m_boost_target = 0;
+		m_rev_kick_s = m_rev_amp_s = m_limit_s = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
 		out = m_c.menu * m_arcade;
 	}

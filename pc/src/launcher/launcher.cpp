@@ -1413,6 +1413,8 @@ void controls_ffb(Launcher &L)
 			                       "thrown into counter-steer and held there as long as it turns, harder the faster. Torn from side to side while it somersaults.");
 			fxl("Landing", f.fx_landing, f.ms_landing, "A thump when the car touches down after a jump.");
 			fx("Double press", f.fx_boost, "Let go of the accelerator and press it again at once: while the car then speeds up, the wheel shakes.");
+			fx("Revving", f.fx_rev, "The engine revved while the car stands or crawls, as on the start line: the wheel shakes with the revs, "
+			                        "jerks to the left while they rise and settles as they fall; the rev limiter buzzes. Fades out by about 12 mph.");
 			fx("Engine", f.fx_engine, "Vibration that follows the engine revs.");
 			ImGui::SetNextItemWidth(300);
 			edited(L, ImGui::SliderInt("Engine pulse at idle", &f.engine_ms_idle, 4, 200, "%d ms"));

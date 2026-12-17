@@ -499,6 +499,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.integer("ffb_modern", "air", ffb.fx_air, 0, 200);
 	r.integer("ffb_modern", "understeer", ffb.fx_understeer, 0, 200);
 	r.integer("ffb_modern", "boost", ffb.fx_boost, 0, 200);
+	r.integer("ffb_modern", "rev", ffb.fx_rev, 0, 200);
 
 	r.choice("outputs", "mode", outputs.mode, kOutput);
 	r.integer("outputs", "port", outputs.port, 1, 65535);
@@ -675,7 +676,7 @@ std::string Settings::ini_text() const
 	  << "\ncollision_ms = " << ffb.ms_collision << "\nobject_ms = " << ffb.ms_object << "\nlanding_ms = " << ffb.ms_landing
 	  << "\nkerb = " << ffb.fx_kerb << "\nbump = " << ffb.fx_bump << "\ncollision = " << ffb.fx_collision << "\nspin = " << ffb.fx_spin
 	  << "\nlanding = " << ffb.fx_landing << "\nengine = " << ffb.fx_engine << "\nskid = " << ffb.fx_skid << "\nair = " << ffb.fx_air
-	  << "\nundersteer = " << ffb.fx_understeer << "\nboost = " << ffb.fx_boost << "\n\n";
+	  << "\nundersteer = " << ffb.fx_understeer << "\nboost = " << ffb.fx_boost << "\nrev = " << ffb.fx_rev << "\n\n";
 
 	o << "[outputs]\n; mode: off | windows (MAMEOutput window, MameHooker) | network (TCP, Hook Of The Reaper)\nmode = "
 	  << to_string(outputs.mode) << "\nport = " << outputs.port << "\ngame_name = " << outputs.game_name << "\n\n";

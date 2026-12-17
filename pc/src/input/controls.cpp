@@ -739,7 +739,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		cfg.master = 1.0f;   /* the Strength slider is the only master */ cfg.surface = p(c.fx_offroad); cfg.object = p(c.fx_object); cfg.standstill = p(c.fx_standstill);
 		cfg.engine_ms_idle = float(c.engine_ms_idle); cfg.engine_ms_max = float(c.engine_ms_max); cfg.kerb = p(c.fx_kerb); cfg.bump = p(c.fx_bump);
 		cfg.collision = p(c.fx_collision); cfg.spin = p(c.fx_spin); cfg.landing = p(c.fx_landing); cfg.engine = p(c.fx_engine);
-		cfg.skid = p(c.fx_skid); cfg.air = p(c.fx_air); cfg.understeer = p(c.fx_understeer); cfg.boost = p(c.fx_boost);
+		cfg.skid = p(c.fx_skid); cfg.air = p(c.fx_air); cfg.understeer = p(c.fx_understeer); cfg.boost = p(c.fx_boost); cfg.rev = p(c.fx_rev);
 		// (lengths relative to the designed ones, which are FfbSettings' defaults)
 		static const FfbSettings kDef;
 		auto len = [](int ms, int def) { return float(std::clamp(ms, 30, 1500)) / float(def); };

@@ -30,6 +30,7 @@ struct FfbModernConfig
 	float air = 1.0f;         // the wheel goes light while airborne
 	float understeer = 1.0f;  // the wheel lightens when the tyres slide
 	float boost = 1.0f;       // the wheel shakes while the car speeds up after a double press of the accelerator
+	float rev = 1.0f;         // the engine revved standing or slow (the start line): the wheel shakes with the revs and jerks as they rise
 	// Length of the one-off effects, relative to their default (1 = as designed; 2 = twice as long). The effects fade
 	// exponentially; "length" is the time until a tenth is left. The defaults in milliseconds, for the effect's main
 	// event (FfbSettings::ms_*): impact 290, kerb 255, bump 190, collision 190, object 190, landing 330.
@@ -52,6 +53,8 @@ public:
 	float effects() const { return m_fx; }
 	bool rotating() const { return m_rotating; }   // the car turns about itself (a spin, flagged by the game or not)
 	float boost_level() const { return m_boost; }  // 0..1 the double press's shake
+	float rev_kick() const { return m_rev_kick_s; }   // the revs' jerk to the left now (0..0.25)
+	float rev_shake() const { return m_rev_amp_s + m_limit_s; }   // the revved engine's shake now
 	float terrain() const { return m_terrain; }   // (the part that follows the front wheels' suspension)
 	// 0..1 resistance against turning, for the wheel's own damper effect (standing / crawling car)
 	float damper() const { return m_damper; }
@@ -104,6 +107,11 @@ private:
 	float m_since_release = 10, m_boost_window = 0, m_boost_quiet = 0, m_prev_speed = -1, m_accel = 0;
 	float m_boost_target = 0, m_boost = 0;
 	double m_ph_boost = 0;
+	// the engine revved standing or slow (frame()): the revs 0..1 (Off Road: made from the pedal), smoothed, a vblank
+	// before; the jerk to the left as they rise, the shake's strength and pitch, the rev limiter's buzz; step()'s smoothed
+	float m_rev_model = 0, m_rev_s = 0, m_rev_prev = -1, m_rev_kick = 0, m_rev_amp = 0, m_rev_hz = 12, m_limit = 0;
+	float m_rev_kick_s = 0, m_rev_amp_s = 0, m_limit_s = 0;
+	double m_ph_rev = 0, m_ph_limit = 0;
 	float m_air_time = 0;                      // seconds the car has been in the air (step()); the landing's weight
 	float m_fx = 0, m_vib_level = 0;
 };

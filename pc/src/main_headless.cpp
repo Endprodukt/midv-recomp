@@ -375,6 +375,32 @@ int main(int argc, char **argv)
 			if (hit(140) || hit(320) || hit(500) || hit(680) || hit(860) || hit(1040)) m.inputs.in0 &= ~in0bit::START;
 			if (af > 1300) m.inputs.accel = 255;
 		}
+		// PUMP=<from>,<to>[,<half>]: the throttle on and off every <half> vblanks (30) between those frames - the engine
+		// revved on the start line. REVLOG=<from>: a line per vblank from there of what the engine's force reads
+		if (const char *pu = getenv("PUMP"))
+		{
+			int a = 0, b = 0, h = 30;
+			if (sscanf(pu, "%d,%d,%d", &a, &b, &h) >= 2 && f >= a && f < b) m.inputs.accel = ((f - a) / std::max(h, 1)) % 2 ? 0 : 255;
+		}
+		if (const char *rl = getenv("REVLOG"); rl && f >= atoi(rl))
+		{
+			static FfbModern fx;
+			Telemetry t;
+			const bool ok = m.read_telemetry(t);
+			fx.frame(ok ? t : Telemetry{}, 0.0f, 0.0f, float(m.inputs.accel) / 255.0f);
+			float o = 0;
+			for (int k = 0; k < 4; k++) o += fx.step(1.0 / 232.0) / 4.0f;
+			fprintf(stderr, "REV %d ok=%d acc=%d spd=%.2f rpm=%.2f thr=%.2f gear=%d kick=%.3f shake=%.3f out=%+.3f\n", f, int(ok), m.inputs.accel, t.speed, t.rpm,
+			        t.throttle, t.gear, fx.rev_kick(), fx.rev_shake(), o);
+		}
+		if (const char *rs = getenv("RAMSNAP"))
+		{   // RAMSNAP=<from>,<count>,<f1>,<f2>,...: RAM words from <from> written at those frames (SNAP lines)
+			int from = 0, count = 0;
+			if (sscanf(rs, "%x,%d", &from, &count) == 2)
+				for (const char *p = strchr(strchr(rs, ',') + 1, ','); p; p = strchr(p + 1, ','))
+					if (atoi(p + 1) == f)
+						for (int i = 0; i < count; i++) fprintf(stderr, "SNAP %d %X %08X\n", f, from + i, unsigned(m.ram_peek(uint32_t(from + i))));
+		}
 		// TRACK=n: start race n (CHOSEN_RACE is forced until the car is rolling)
 		// (Off Road Challenge 1.63: the track is RAM 0x1BECF, the transmission 0x1BED0 - 2 automatic, which the autopilot
 		// needs; written until the race is on, as the game program's --track and --autopilot do)
