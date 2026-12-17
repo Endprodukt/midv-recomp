@@ -801,4 +801,468 @@ void main()
 }
 )GLSL";
 
+// ---- California Speed's Voodoo 1 (src/video/voodoo_gpu.cpp): MAME's rasterizer (src/video/voodoo/voodoo_render.cpp,
+// voodoo_renderer::rasterizer and what it calls) for each pixel of the page. A triangle's values are planes over the
+// screen from its vertex A, as MAME iterates them: at 1x the shader evaluates them at the same integer places, with the
+// same integer arithmetic; above 1x at the places in between. The triangle (kVoodooTriWords) and its textures
+// (kVoodooTexWords) are in storage buffers; the layouts are voodoo_gpu.cpp's (VoodooTri / VoodooTex). A blended
+// triangle is blended here, as MAME's alpha_blend, with the page under it read from a copy (u_dst; the triangles of one
+// draw do not overlap): the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
+// in the Voodoo's steps, the result dithered to RGB565 again - per arcade pixel, at any scale. Not done: dithering of
+// what is drawn without the blend (it stays at 8 bits a channel), the stipple's rotation from each scanline's first pixel
+// (by the column instead).
+static const char *const kVoodooVert = R"GLSL(
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.x: the page's width in arcade pixels
+layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
+layout(location = 0) flat out uint f_tri;
+void main()
+{
+	uint t = uint(VID) / 3u, c = uint(VID) - t * 3u;
+	float x = uintBitsToFloat(u_tri.d[t * 64u + c * 2u]), y = uintBitsToFloat(u_tri.d[t * 64u + c * 2u + 1u]);
+	f_tri = t;
+	// (row 0 of the page at -1: the first row of the image in OpenGL's and in Vulkan's framebuffer alike)
+	gl_Position = vec4(x / u_par.pa.x * 2.0 - 1.0, y / 512.0 * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+static const char *const kVoodooFrag = R"GLSL(
+layout(location = 0) flat in uint f_tri;
+layout(BIND(0)) uniform usampler2D u_texram;      // the TMUs' memory, 1024 words a row: TMU 0 rows 0-1023, TMU 1 from 1024
+layout(BIND(1)) uniform sampler2D u_lut;          // texel lookups and fog tables, a row each (voodoo_lut)
+layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a layer each (voodoo_texrepl.h)
+// pa: the page's width in arcade pixels, 512, the scale, the margin; pb: 1 above 1x (the bilinear filter's full fractions),
+// the LOD's shift for the scale (256 * log2 of it)
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
+layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
+layout(std430, BIND(5)) readonly buffer VTex { uint d[]; } u_tex;
+layout(BIND(6)) uniform sampler2D u_dst;          // the page under a blended draw, copied before it (the same pixels)
+layout(location = 0, index = 0) out vec4 o_color;
+layout(location = 0, index = 1) out vec4 o_prefog;   // (the colour before fog; not used by the blend, which is done here)
+
+uint T(uint i) { return u_tri.d[f_tri * 64u + i]; }
+int TI(uint i) { return int(T(i)); }
+float TF(uint i) { return uintBitsToFloat(T(i)); }
+uint X(uint k, uint i) { return u_tex.d[k * 24u + i]; }
+uint bits(uint v, uint at, uint n) { return (v >> at) & ((1u << n) - 1u); }
+bool bit(uint v, uint at) { return ((v >> at) & 1u) != 0u; }
+int toint(float v) { return int(clamp(v, -2147483520.0, 2147483520.0)); }
+
+const int kDither4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+const int kDither2[16] = int[16](8, 10, 8, 10, 11, 9, 11, 9, 8, 10, 8, 10, 11, 9, 11, 9);
+
+)GLSL" R"GLSL(
+// what the Voodoo's frame buffer keeps of a colour: RGB565, dithered (dither_helper: the hardware's rounding with the 4x4
+// or the 2x2 matrix) or cut, read back as 8 bits (pal5bit / pal6bit)
+ivec3 rgb565(ivec3 c, uint fbzmode, ivec2 xy)
+{
+	ivec3 q;
+	if (bit(fbzmode, 8u))
+	{
+		int i = ((xy.y & 3) << 2) | (xy.x & 3), d = bit(fbzmode, 11u) ? kDither2[i] : kDither4[i];
+		q.rb = ((c.rb << 1) - (c.rb >> 4) + (c.rb >> 7) + d) >> 4;
+		q.g = ((c.g << 2) - (c.g >> 4) + (c.g >> 6) + d) >> 4;
+	}
+	else q = ivec3(c.r >> 3, c.g >> 2, c.b >> 3);
+	return ivec3((q.r << 3) | (q.r >> 2), (q.g << 2) | (q.g >> 4), (q.b << 3) | (q.b >> 2));
+}
+
+// the page's colour as RGB565 (the nearest: what a blended layer wrote comes back as it is; what is drawn without the blend
+// is kept at 8 bits a channel)
+ivec3 rgb565_near(ivec3 c)
+{
+	ivec3 q = ivec3((c.r * 31 + 127) / 255, (c.g * 63 + 127) / 255, (c.b * 31 + 127) / 255);
+	return ivec3((q.r << 3) | (q.r >> 2), (q.g << 2) | (q.g >> 4), (q.b << 3) | (q.b >> 2));
+}
+
+// alpha_blend's factors: f the alphaMode code, s / d the source and destination (rgb, a), pf the colour before fog
+ivec3 blend_factor(uint f, bool src, ivec4 s, ivec4 d, ivec4 pf)
+{
+	if (f == 1u) return ivec3(s.a + 1);
+	if (f == 2u) return (src ? d.rgb : s.rgb) + 1;
+	if (f == 3u) return ivec3(d.a + 1);
+	if (f == 4u) return ivec3(256);
+	if (f == 5u) return ivec3(256 - s.a);
+	if (f == 6u) return 256 - (src ? d.rgb : s.rgb);
+	if (f == 7u) return ivec3(256 - d.a);
+	if (f == 15u) return src ? ivec3(min(s.a, 256 - d.a) + 1) : pf.rgb + 1;
+	return ivec3(0);
+}
+const int kLog2[128] = int[128](
+	0, 2, 5, 8, 11, 14, 16, 19, 22, 25, 27, 30, 33, 35, 38, 40, 43, 46, 48, 51, 53, 56, 58, 61, 63, 65, 68, 70, 73, 75, 77, 80,
+	82, 84, 87, 89, 91, 93, 96, 98, 100, 102, 104, 106, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127, 129, 132, 134, 136, 138, 140, 141, 143, 145, 147,
+	149, 151, 153, 155, 157, 159, 161, 162, 164, 166, 168, 170, 172, 173, 175, 177, 179, 181, 182, 184, 186, 188, 189, 191, 193, 194, 196, 198, 200, 201, 203, 205,
+	206, 208, 209, 211, 213, 214, 216, 218, 219, 221, 222, 224, 225, 227, 229, 230, 232, 233, 235, 236, 238, 239, 241, 242, 244, 245, 247, 248, 250, 251, 253, 254);
+
+// fast_log2: log2 in 1/256 steps, the fraction from the mantissa's top 7 bits
+int fast_log2(float v)
+{
+	if (v < 0.0) return 0;
+	if (v == 0.0) return -1023 * 256;
+	uint b = floatBitsToUint(v);
+	return ((int((b >> 23) & 255u) - 127) << 8) | kLog2[(b >> 16) & 127u];
+}
+
+// a plane of the triangle (start, d/dx, d/dy at words s, s + 4, s + 8 for the colours, s, s + 1, s + 2 for z): MAME's
+// integer sum at the integer place, and what lies between places
+int plane(uint s, uint dx, uint dy, ivec2 ip, vec2 fp)
+{
+	return TI(s) + ip.x * TI(dx) + ip.y * TI(dy) + int(floor(fp.x * float(TI(dx)) + fp.y * float(TI(dy))));
+}
+
+// compute_wfloat: the 16.32 W (here as a number) as the Voodoo's 4.12 floating point depth
+int wfloat(float w)
+{
+	if (w < 0.0 || w >= 65536.0) return 0;
+	if (w < 1.0) return 0xffff;
+	int ex;
+	float m = frexp(w, ex);
+	return (((16 - ex) << 12) | (int(m * 8192.0) ^ 0x1fff)) + 1;
+}
+
+int clamped_z(int iterz, uint fbzcp)
+{
+	if (bit(fbzcp, 28u)) return clamp(iterz >> 12, 0, 0xffff);
+	uint r = uint(iterz) >> 12;
+	return r == 0xfffffu ? 0 : r == 0x10000u ? 0xffff : int(r & 0xffffu);
+}
+
+int clamped_w(float w, uint fbzcp)
+{
+	int r = int(floor(clamp(w, -32768.0, 32767.0)));
+	if (bit(fbzcp, 28u)) return clamp(r, 0, 0xff);
+	r &= 0xffff;
+	return r == 0xffff ? 0 : r == 0x100 ? 0xff : (r & 0xff);
+}
+
+// clamped_argb for one channel: bits 12-23 of the 12.12 value
+int clamped_c(int v, uint fbzcp)
+{
+	int r = int((uint(v) << 8) >> 20);
+	if (bit(fbzcp, 28u)) return min(r, 255);
+	return r == 0xfff ? 0 : r == 0x100 ? 0xff : (r & 0xff);
+}
+
+// the TMUs' memory and the lookups
+uint ram8(uint tmu, uint a)
+{
+	uint w = a >> 2;
+	return (texelFetch(u_texram, ivec2(int(w & 1023u), int((w >> 10) + tmu * 1024u)), 0).r >> ((a & 3u) * 8u)) & 255u;
+}
+uint ram16(uint tmu, uint a)
+{
+	uint w = a >> 2;
+	return (texelFetch(u_texram, ivec2(int(w & 1023u), int((w >> 10) + tmu * 1024u)), 0).r >> ((a & 2u) * 8u)) & 0xffffu;
+}
+ivec4 lut(uint row, uint i) { return ivec4(round(texelFetch(u_lut, ivec2(int(i), int(row)), 0) * 255.0)); }
+int e4(uint v) { return int((v << 4) | v); }
+int e5(uint v) { return int((v << 3) | (v >> 2)); }
+int e6(uint v) { return int((v << 2) | (v >> 4)); }
+
+// lookup_single_texel: the texel at s, t (t already times the row's width) as (r, g, b, a)
+ivec4 texel_at(uint k, uint fmt, uint texbase, int s, int t)
+{
+	uint tmu = X(k, 6u), mask = X(k, 5u), row = X(k, 7u);
+	if (fmt < 8u) return lut(row, ram8(tmu, (texbase + uint(t + s)) & mask));
+	uint v = ram16(tmu, (texbase + 2u * uint(t + s)) & mask);
+	if (fmt == 10u) return ivec4(e5(v >> 11), e6((v >> 5) & 63u), e5(v & 31u), 255);
+	if (fmt == 11u) return ivec4(e5((v >> 10) & 31u), e5((v >> 5) & 31u), e5(v & 31u), (v & 0x8000u) != 0u ? 255 : 0);
+	if (fmt == 12u) return ivec4(e4((v >> 8) & 15u), e4((v >> 4) & 15u), e4(v & 15u), e4(v >> 12));
+	return ivec4(lut(row, v & 255u).rgb, int(v >> 8));
+}
+
+// rasterizer_texture::fetch_texel. lod: the triangle's LOD base in, the LOD used out. orig: the texture's own texel where
+// a replacement picture is drawn (for the chroma key)
+)GLSL" R"GLSL(
+ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, ivec2 xy, out ivec4 orig)
+{
+	uint mode = X(k, 0u), fmt = bits(mode, 8u, 4u), lm = X(k, 4u);
+	int lodmin = int(X(k, 1u)), lodmax = int(X(k, 2u)), lodbias = int(X(k, 3u));
+	uint lodmask = lm & 0x1ffu;
+	int wmask = int(bits(lm, 16u, 8u)), hmask = int(bits(lm, 24u, 8u));
+	int s, t;
+	if (bit(mode, 0u))
+	{
+		float r = 256.0 / iterw;
+		s = toint(iters * r);
+		t = toint(itert * r);
+		lod -= fast_log2(iterw);
+	}
+	else
+	{
+		s = toint(iters * 256.0);
+		t = toint(itert * 256.0);
+	}
+	if (bit(mode, 3u) && iterw < 0.0) s = t = 0;
+	// a replacement picture: over the whole texture, filtered with its own levels
+	uint repl = X(k, 20u);
+	vec4 rc = vec4(0.0);
+	if (repl != 0u)
+	{
+		vec2 uv = vec2(float(s), float(t)) / 256.0 / vec2(float(wmask + 1), float(hmask + 1));
+		vec2 gx = dFdx(uv), gy = dFdy(uv);
+		vec2 wuv = vec2(bit(mode, 6u) ? clamp(uv.x, 0.0, 1.0) : fract(uv.x), bit(mode, 7u) ? clamp(uv.y, 0.0, 1.0) : fract(uv.y));
+		rc = textureGrad(u_repl, vec3(wuv, float(repl - 1u)), gx, gy);
+	}
+	lod += lodbias;
+	if (bit(mode, 4u)) lod += kDither4[((xy.y & 3) << 2) | (xy.x & 3)] << 4;
+	lod = min(max(lod, lodmin), lodmax);
+	int ilod = lod >> 8;
+	ilod += int((~lodmask >> uint(ilod)) & 1u);
+	ilod = min(ilod, (lodmask & 0x100u) != 0u ? 8 : 7);
+	uint texbase = X(k, 11u + uint(ilod));
+	int smax = wmask >> ilod, tmax = hmask >> ilod;
+	ivec4 res;
+	if ((lod == lodmin && !bit(mode, 2u)) || (lod != lodmin && !bit(mode, 1u)))
+	{
+		s >>= ilod + 8;
+		t >>= ilod + 8;
+		if (bit(mode, 6u)) s = clamp(s, 0, smax);
+		if (bit(mode, 7u)) t = clamp(t, 0, tmax);
+		s &= smax;
+		t &= tmax;
+		res = texel_at(k, fmt, texbase, s, t * (smax + 1));
+	}
+	else
+	{
+		s = (s >> ilod) - 0x80;
+		t = (t >> ilod) - 0x80;
+		int bm = u_par.pb.x > 0.0 ? 255 : int(X(k, 21u));   // (the Voodoo's fractions at 1x, all 8 bits above)
+		int sf = s & bm, tf = t & bm;
+		s >>= 8;
+		t >>= 8;
+		int s1 = s + 1, t1 = t + 1;
+		if (bit(mode, 6u)) { if (s < 0) s = s1 = 0; else if (s >= smax) s = s1 = smax; }
+		s &= smax; s1 &= smax;
+		if (bit(mode, 7u)) { if (t < 0) t = t1 = 0; else if (t >= tmax) t = t1 = tmax; }
+		t &= tmax; t1 &= tmax;
+		t *= smax + 1; t1 *= smax + 1;
+		ivec4 c00 = texel_at(k, fmt, texbase, s, t), c01 = texel_at(k, fmt, texbase, s1, t);
+		ivec4 c10 = texel_at(k, fmt, texbase, s, t1), c11 = texel_at(k, fmt, texbase, s1, t1);
+		ivec4 top = c00 * (256 - sf) + c01 * sf, bot = c10 * (256 - sf) + c11 * sf;
+		res = (top * (256 - tf) + bot * tf) >> 16;
+	}
+	orig = res;
+	return repl != 0u ? ivec4(round(rc * 255.0)) : res;
+}
+
+// rasterizer_texture::combine_texture: c_local the TMU's texel, c_other what the TMU before it gave
+ivec4 combine_texture(uint k, uint mode, ivec4 cl, ivec4 co, int lod)
+{
+	ivec4 b = ivec4(bit(mode, 12u) ? ivec3(0) : co.rgb, bit(mode, 21u) ? 0 : co.a);
+	if (bit(mode, 13u)) b.rgb -= cl.rgb;
+	if (bit(mode, 22u)) b.a -= cl.a;
+	int detail = 0;
+	int dbias = int(X(k, 9u)), dmax = int(X(k, 8u)), dscale = int(X(k, 10u));
+	if (dbias > lod) detail = min(((((dbias - lod) << dscale) >> 8) & 255), dmax);
+	ivec4 f;
+	uint m = bits(mode, 14u, 3u);
+	f.rgb = m == 1u ? cl.rgb : m == 2u ? ivec3(co.a) : m == 3u ? ivec3(cl.a) : m == 4u ? ivec3(detail) : m == 5u ? ivec3(lod & 255) : ivec3(0);
+	m = bits(mode, 23u, 3u);
+	f.a = m == 1u || m == 3u ? cl.a : m == 2u ? co.a : m == 4u ? detail : m == 5u ? (lod & 255) : 0;
+	if (!bit(mode, 17u)) f.rgb ^= ivec3(255);
+	if (!bit(mode, 26u)) f.a ^= 255;
+	f += ivec4(1);
+	ivec4 add = ivec4(0);
+	m = bits(mode, 18u, 2u);
+	if (m == 1u) add.rgb = cl.rgb;
+	else if (m == 2u) add.rgb = ivec3(cl.a);
+	if (bits(mode, 27u, 2u) != 0u) add.a = cl.a;
+	ivec4 r = clamp(((b * f) >> 8) + add, ivec4(0), ivec4(255));
+	if (bit(mode, 20u)) r.rgb ^= ivec3(255);
+	if (bit(mode, 29u)) r.a ^= 255;
+	return r;
+}
+
+// chroma_key_test: true = the pixel is drawn
+bool chroma_pass(ivec3 c, uint key, uint range)
+{
+	ivec3 k = ivec3(bits(key, 16u, 8u), bits(key, 8u, 8u), bits(key, 0u, 8u));
+	if (!bit(range, 28u)) return c != k;
+	ivec3 hi = ivec3(bits(range, 16u, 8u), bits(range, 8u, 8u), bits(range, 0u, 8u));
+	int res = 0;
+	res |= int(c.b >= k.b && c.b <= hi.b) ^ int(bit(range, 24u)); res <<= 1;
+	res |= int(c.g >= k.g && c.g <= hi.g); res ^= int(bit(range, 25u)); res <<= 1;
+	res |= int(c.r >= k.r && c.r <= hi.r); res ^= int(bit(range, 26u));
+	return bit(range, 27u) ? res == 0 : res != 7;
+}
+
+bool compare(int func, int a, int b)
+{
+	return func == 1 ? a < b : func == 2 ? a == b : func == 3 ? a <= b : func == 4 ? a > b : func == 5 ? a != b : func == 6 ? a >= b : func == 7;
+}
+
+ivec4 argb(uint c) { return ivec4(bits(c, 16u, 8u), bits(c, 8u, 8u), bits(c, 0u, 8u), bits(c, 24u, 8u)); }
+
+void main()
+{
+	float sc = u_par.pa.z;
+	uint fbzcp = T(55u), fbzmode = T(56u), alphamode = T(57u), fogmode = T(58u);
+	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row)
+	vec2 pc = gl_FragCoord.xy / sc - 0.5;
+	float yv = bit(fbzmode, 17u) ? float(TI(59u)) - pc.y : pc.y;
+	vec2 rel = vec2(pc.x - float(TI(6u)), yv - float(TI(7u)));
+	ivec2 ip = ivec2(floor(rel));
+	vec2 fp = rel - vec2(ip);
+	ivec2 xy = ivec2(floor(pc + 0.5)) - ivec2(int(u_par.pa.w), 0);   // (the pixel the dither looks at)
+	// the stipple (fbzMode bit 2, MAME's stipple_test): a pixel whose bit of the register is clear is not drawn - the
+	// screen door of the game's dust and tyre trails. Pattern mode (bit 12): bit (y & 3) * 8 + (~x & 7) of the screen's
+	// place. Rotating mode: the register turns a bit for each pixel of a scanline from its first; here by the column.
+	if (bit(fbzmode, 2u))
+	{
+		int sx = int(floor(pc.x)) - int(u_par.pa.w), sy = int(floor(yv));
+		uint idx = bit(fbzmode, 12u) ? uint(((sy & 3) << 3) | (~sx & 7)) : uint(sx & 31);
+		if (!bit(T(61u), idx)) discard;
+	}
+
+	// depth
+	float w = TF(23u) + rel.x * TF(24u) + rel.y * TF(25u);
+	int wf = wfloat(w);
+	int iterz = plane(20u, 21u, 22u, ip, fp);
+	int depth = bit(fbzmode, 3u) ? wf : clamped_z(iterz, fbzcp);
+	if (bit(fbzmode, 16u)) depth = clamp(depth + bitfieldExtract(int(T(53u)), 0, 16), 0, 0xffff);
+	gl_FragDepth = float(depth) / 65536.0;
+
+	// the texture pipeline: TMU 1, then TMU 0 with TMU 1's texel as its c_other
+	ivec4 texel = ivec4(0), orig = ivec4(0);
+	int lodshift = int(u_par.pb.y);
+	for (int i = 1; i >= 0; i--)
+	{
+		uint k = T(46u + uint(i));
+		if (k == 0u) continue;
+		k -= 1u;
+		uint b = 26u + 9u * uint(i);
+		float s = TF(b) + rel.x * TF(b + 3u) + rel.y * TF(b + 6u);
+		float t = TF(b + 1u) + rel.x * TF(b + 4u) + rel.y * TF(b + 7u);
+		float tw = TF(b + 2u) + rel.x * TF(b + 5u) + rel.y * TF(b + 8u);
+		int lod = TI(44u + uint(i)) - lodshift;
+		ivec4 o;
+		ivec4 c = fetch_texel(k, s, t, tw, lod, xy, o);
+		uint mode = X(k, 0u);
+		orig = combine_texture(k, mode, o, orig, lod);
+		texel = combine_texture(k, mode, c, texel, lod);
+	}
+
+	// the colour combine unit (combine_color)
+	ivec4 it = ivec4(clamped_c(plane(8u, 12u, 16u, ip, fp), fbzcp), clamped_c(plane(9u, 13u, 17u, ip, fp), fbzcp),
+	                 clamped_c(plane(10u, 14u, 18u, ip, fp), fbzcp), clamped_c(plane(11u, 15u, 19u, ip, fp), fbzcp));
+	ivec4 c0 = argb(T(48u)), c1 = argb(T(49u));
+	uint sel = bits(fbzcp, 0u, 2u);
+	ivec4 co = ivec4(sel == 0u ? it.rgb : sel == 1u ? texel.rgb : sel == 2u ? c1.rgb : ivec3(0), 0);
+	if (bit(fbzmode, 1u) && !chroma_pass(sel == 1u ? orig.rgb : co.rgb, T(50u), T(51u))) discard;
+	sel = bits(fbzcp, 2u, 2u);
+	co.a = sel == 0u ? it.a : sel == 1u ? texel.a : sel == 2u ? c1.a : 0;
+	if (bit(fbzmode, 13u) && (co.a & 1) == 0) discard;
+	ivec4 cl;
+	if (!bit(fbzcp, 7u)) cl.rgb = bit(fbzcp, 4u) ? c0.rgb : it.rgb;
+	else cl.rgb = (texel.a & 0x80) == 0 ? it.rgb : c0.rgb;
+	sel = bits(fbzcp, 5u, 2u);
+	cl.a = sel == 0u ? it.a : sel == 1u ? c0.a : sel == 2u ? ((clamped_z(iterz, fbzcp) >> 8) & 255) : clamped_w(w, fbzcp);
+	ivec4 b = ivec4(bit(fbzcp, 8u) ? ivec3(0) : co.rgb, bit(fbzcp, 17u) ? 0 : co.a);
+	if (bit(fbzcp, 9u)) b.rgb -= cl.rgb;
+	if (bit(fbzcp, 18u)) b.a -= cl.a;
+	ivec4 f;
+	sel = bits(fbzcp, 10u, 3u);
+	f.rgb = sel == 1u ? cl.rgb : sel == 2u ? ivec3(co.a) : sel == 3u ? ivec3(cl.a) : sel == 4u ? ivec3(texel.a) : sel == 5u ? texel.rgb : ivec3(0);
+	sel = bits(fbzcp, 19u, 3u);
+	f.a = sel == 1u || sel == 3u ? cl.a : sel == 2u ? co.a : sel == 4u ? texel.a : 0;
+	if (!bit(fbzcp, 13u)) f.rgb ^= ivec3(255);
+	if (!bit(fbzcp, 22u)) f.a ^= 255;
+	ivec4 add = ivec4(0);
+	sel = bits(fbzcp, 14u, 2u);
+	if (sel == 1u) add.rgb = cl.rgb;
+	else if (sel == 2u) add.rgb = ivec3(cl.a);
+	if (bits(fbzcp, 23u, 2u) != 0u) add.a = cl.a;
+	ivec4 color = clamp(((b * (f + ivec4(1))) >> 8) + add, ivec4(0), ivec4(255));
+	if (bit(fbzcp, 25u)) color.a ^= 255;
+	if (bit(fbzcp, 16u)) color.rgb ^= ivec3(255);
+
+	// the alpha test
+	if (bit(alphamode, 0u) && !compare(int(bits(alphamode, 1u, 3u)), color.a, int(T(54u) & 255u))) discard;
+
+	// fog (apply_fogging)
+	ivec4 prefog = color;
+	if (bit(fogmode, 0u))
+	{
+		ivec3 fc = argb(T(52u)).rgb;
+		if (bit(fogmode, 5u))
+		{
+			if (!bit(fogmode, 2u)) fc = clamp(fc + color.rgb, ivec3(0), ivec3(255));
+		}
+		else
+		{
+			int fb = 0;
+			if (bit(fogmode, 1u)) fc = ivec3(0);
+			if (!bit(fogmode, 2u)) fc -= color.rgb;
+			uint z = bits(fogmode, 3u, 2u);
+			if (z == 0u)
+			{
+				int fd = wf;
+				if (bit(fbzmode, 16u)) fd = clamp(fd + bitfieldExtract(int(T(53u)), 0, 16), 0, 0xffff);
+				ivec4 e = lut(T(60u), uint(fd >> 10));   // (b: the blend, g: the delta)
+				int delta = e.g, dv = (delta & 0xff) * ((fd >> 2) & 0xff);
+				if (bit(fogmode, 7u) && (delta & 2) != 0) dv = -dv;
+				dv >>= 6;
+				dv >>= 4;
+				fb = e.b + dv;
+			}
+			else if (z == 1u) fb = plane(11u, 15u, 19u, ip, fp) << 8;
+			else if (z == 2u) fb = clamped_z(iterz, fbzcp) >> 8;
+			else fb = clamped_w(w, fbzcp);
+			fb = bitfieldExtract(fb + 1, 0, 16);
+			fc = clamp((fc * fb) >> 8, ivec3(0), ivec3(255));
+			if (!bit(fogmode, 2u)) fc = clamp(fc + color.rgb, ivec3(0), ivec3(255));
+		}
+		color.rgb = fc;
+	}
+	if (bit(alphamode, 4u))
+	{
+		// alpha_blend: the destination as the frame buffer holds it, with the dither subtraction
+		ivec4 dst = ivec4(round(texelFetch(u_dst, ivec2(gl_FragCoord.xy), 0) * 255.0));
+		dst.rgb = rgb565_near(dst.rgb);
+		if (!bit(fbzmode, 18u)) dst.a = 255;
+		if (bit(fbzmode, 19u) && bit(fbzmode, 8u))
+		{
+			int i = ((xy.y & 3) << 2) | (xy.x & 3), ds = (15 - (bit(fbzmode, 11u) ? kDither2[i] : kDither4[i])) >> 1;
+			dst.rgb += ivec3(ds, ds >> 1, ds);
+		}
+		ivec3 ss = blend_factor(bits(alphamode, 8u, 4u), true, color, dst, prefog);
+		ivec3 ds3 = blend_factor(bits(alphamode, 12u, 4u), false, color, dst, prefog);
+		int sa = bits(alphamode, 16u, 4u) == 4u ? 256 : 0, da = bits(alphamode, 20u, 4u) == 4u ? 256 : 0;
+		color = clamp((ivec4(color.rgb * ss, color.a * sa) + ivec4(dst.rgb * ds3, dst.a * da)) >> 8, ivec4(0), ivec4(255));
+		// written to the RGB565 frame buffer
+		color.rgb = rgb565(color.rgb, fbzmode, xy);
+	}
+	o_color = vec4(color) / 255.0;
+	o_prefog = vec4(prefog) / 255.0;
+}
+)GLSL";
+
+// the page the monitor shows into the picture presented, through the Voodoo's gamma table (voodoo_latch)
+static const char *const kVoodooLatchFrag = R"GLSL(
+layout(location = 0) in vec2 v_uv;
+layout(BIND(0)) uniform sampler2D u_page;
+layout(BIND(1)) uniform sampler2D u_lut;
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pc.x: the table's lookup row
+layout(location = 0) out vec4 o_color;
+void main()
+{
+	ivec3 c = ivec3(round(texelFetch(u_page, ivec2(gl_FragCoord.xy), 0).rgb * 255.0));
+	int row = int(u_par.pc.x);
+	o_color = vec4(texelFetch(u_lut, ivec2(c.r, row), 0).r, texelFetch(u_lut, ivec2(c.g, row), 0).g, texelFetch(u_lut, ivec2(c.b, row), 0).b, 1.0);
+}
+)GLSL";
+
+// the pixels the CPU wrote into the Voodoo's frame buffer, over a page (voodoo_blit)
+static const char *const kVoodooBlitFrag = R"GLSL(
+layout(location = 0) in vec2 v_uv;
+layout(BIND(0)) uniform sampler2D u_pix;   // 512 x 512; alpha 0: no pixel there
+layout(location = 0) out vec4 o_color;
+void main()
+{
+	vec4 c = texelFetch(u_pix, ivec2(floor(v_uv * 512.0)), 0);
+	if (c.a < 0.5) discard;
+	o_color = vec4(c.rgb, 1.0);
+}
+)GLSL";
+
 } // namespace shader_src

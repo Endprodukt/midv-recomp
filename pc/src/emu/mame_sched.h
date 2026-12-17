@@ -78,6 +78,7 @@ public:
 	void adjust(attotime start_delay, int32_t param = 0, const attotime &period = attotime::never);
 	void reset() { adjust(attotime::never); }
 	bool enable(bool en);
+	bool enabled() const { return m_enabled; }
 	attotime elapsed() const;
 	attotime remaining() const;
 	const attotime &expire() const { return m_expire; }

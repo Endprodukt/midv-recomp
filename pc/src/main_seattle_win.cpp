@@ -1,0 +1,762 @@
+// California Speed's game program (see main_seattle_win.h). The machine is MAME-exact (MAME's scheduler, src/emu; the
+// Seattle board after MAME's seattle.cpp) and shows the Voodoo 1's picture as MAME's software rasterizer draws it, through
+// GDI. Window, pace, sound, controls, force feedback, outputs, the pause menu and the save work as in the other games'
+// programs (main_win.cpp, main_zeus2_win.cpp).
+#include "main_seattle_win.h"
+
+#include <mmsystem.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <vector>
+
+#include "config/settings.h"
+#include "input/controls.h"
+#include "input/devices.h"
+#include "launcher/launcher.h"
+#include "main_zeus2_win.h"
+#include "machine/midvunit.h"
+#include "machine/seattle.h"
+#include "machine/seattle_telemetry.h"
+#include "outputs/outputs.h"
+#include "platform/audio_wasapi.h"
+#include "platform/monitors.h"
+#include "platform/recomp_build.h"
+#include "platform/splash.h"
+#include "cpu/mips3/mips3.h"
+#include "cpu/mips3/mips3_recomp.h"
+#include "video/bezel.h"
+#include "video/png_io.h"
+#include "video/video_backend.h"
+#include "video/voodoo_gpu.h"
+#include "video/voodoo/voodoo1.h"
+
+#pragma comment(lib, "winmm.lib")
+
+namespace {
+
+bool s_quit = false, s_toggle_fs = false, s_shot = false, s_resized = false;
+int s_w = 0, s_h = 0;
+GameMenu *s_menu = nullptr;   // the options menu over the game (OpenGL), while it is open
+const ControlSettings *s_bindings = nullptr;   // the bindings: Esc quits only while no action has it
+
+LRESULT CALLBACK s_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+	if (s_menu && s_menu->is_open() && s_menu->message(h, m, w, l)) return 1;
+	switch (m)
+	{
+	case WM_SIZE: s_w = LOWORD(l); s_h = HIWORD(l); s_resized = true; return 0;
+	case WM_SETCURSOR:
+		if (LOWORD(l) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+		break;
+	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN:
+		if (s_menu && s_menu->is_open()) return 0;
+		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) s_toggle_fs = true;
+		if (w == VK_F12) s_shot = true;
+		if (w == VK_ESCAPE && !(s_bindings && key_bound_anywhere(*s_bindings, "ESC"))) s_quit = true;
+		return 0;
+	case WM_SYSCOMMAND:
+		if ((w & 0xfff0) == SC_KEYMENU) return 0;   // (no menu on Alt)
+		break;
+	case WM_ERASEBKGND: return 1;
+	case WM_CLOSE: s_quit = true; return 0;
+	case WM_DESTROY: PostQuitMessage(0); return 0;
+	}
+	return DefWindowProcA(h, m, w, l);
+}
+
+// the window mode on the monitor chosen in the launcher (as main_win.cpp's apply_window_mode)
+void s_window_mode(HWND hwnd, const VideoSettings &v, WindowMode mode)
+{
+	const std::vector<MonitorDesc> mons = list_monitors();
+	const RECT mon = mons.empty() ? RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}
+	                              : mons[size_t(find_monitor(mons, v.monitor_device, v.monitor))].rc;
+	const int mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+	if (mode == WindowMode::Fullscreen)
+	{
+		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		return;
+	}
+	const DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+	RECT r{0, 0, std::min<int>(v.window_w, mw), std::min<int>(v.window_h, mh)};
+	AdjustWindowRect(&r, style, FALSE);
+	const int w = r.right - r.left, h = r.bottom - r.top;
+	SetWindowLong(hwnd, GWL_STYLE, style);
+	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+}
+
+// the machine's picture through GDI in the middle of the window at `aspect` (0: the whole window)
+void s_present(HWND hwnd, const Seattle &m, bool smooth, int win_w, int win_h, float aspect)
+{
+	if (win_w <= 0 || win_h <= 0) return;
+	const int w = m.frame_w(), h = m.frame_h();
+	if (w <= 0 || h <= 0) return;
+	float tw = float(win_w), th = float(win_h);
+	if (aspect > 0) { if (tw / th > aspect) tw = th * aspect; else th = tw / aspect; }
+	const int x0 = int((float(win_w) - tw) / 2), y0 = int((float(win_h) - th) / 2), x1 = x0 + int(tw), y1 = y0 + int(th);
+	HDC dc = GetDC(hwnd);
+	if (x0 > 0) PatBlt(dc, 0, 0, x0, win_h, BLACKNESS);
+	if (x1 < win_w) PatBlt(dc, x1, 0, win_w - x1, win_h, BLACKNESS);
+	if (y0 > 0) PatBlt(dc, x0, 0, x1 - x0, y0, BLACKNESS);
+	if (y1 < win_h) PatBlt(dc, x0, y1, x1 - x0, win_h - y1, BLACKNESS);
+	BITMAPINFO bi{};
+	bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+	bi.bmiHeader.biWidth = m.frame_stride();   // (the rows of the machine's picture as they lie: 0x00RRGGBB is BGRA)
+	bi.bmiHeader.biHeight = -h;
+	bi.bmiHeader.biPlanes = 1;
+	bi.bmiHeader.biBitCount = 32;
+	bi.bmiHeader.biCompression = BI_RGB;
+	SetStretchBltMode(dc, smooth ? HALFTONE : COLORONCOLOR);
+	StretchDIBits(dc, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h, m.frame(), &bi, DIB_RGB_COLORS, SRCCOPY);
+	ReleaseDC(hwnd, dc);
+}
+
+bool s_save_png(const Seattle &m, const std::string &path, IVideoBackend *video = nullptr, int scale = 1, int margin = 0)
+{
+	if (video)
+	{
+		// the GPU's picture: the 4:3 part and the margins, at the internal resolution
+		std::vector<uint32_t> px;
+		int pw = 0, ph = 0;
+		if (!video->read_display(px, pw, ph) || pw <= 0 || ph <= 0) return false;
+		const int w = std::min((m.frame_w() + 2 * margin) * scale, pw), h = std::min(m.frame_h() * scale, ph);
+		std::vector<uint8_t> rgba(size_t(w) * h * 4);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				const uint32_t c = px[size_t(y) * pw + x];
+				uint8_t *o = &rgba[(size_t(y) * w + x) * 4];
+				o[0] = uint8_t(c); o[1] = uint8_t(c >> 8); o[2] = uint8_t(c >> 16); o[3] = 255;
+			}
+		return png_write_rgba(path, w, h, rgba.data());
+	}
+	const int w = m.frame_w(), h = m.frame_h();
+	if (w <= 0 || h <= 0) return false;
+	std::vector<uint8_t> rgba(size_t(w) * h * 4);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+		{
+			const uint32_t p = m.frame()[size_t(y) * Seattle::FRAME_STRIDE + x];
+			uint8_t *o = &rgba[(size_t(y) * w + x) * 4];
+			o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
+		}
+	return png_write_rgba(path, w, h, rgba.data());
+}
+
+// a folder and the folders it lies in
+void make_dirs(const std::string &dir)
+{
+	for (size_t p = dir.find_first_of("\\/", 3); p != std::string::npos; p = dir.find_first_of("\\/", p + 1))
+		CreateDirectoryA(dir.substr(0, p).c_str(), nullptr);
+	CreateDirectoryA(dir.c_str(), nullptr);
+}
+
+std::string s_arg(const std::string &a, const char *key)
+{
+	size_t p = a.find(key);
+	if (p == std::string::npos) return {};
+	p += std::strlen(key);
+	while (p < a.size() && a[p] == ' ') p++;
+	if (p < a.size() && a[p] == '"') { const size_t e = a.find('"', p + 1); return a.substr(p + 1, e == std::string::npos ? e : e - p - 1); }
+	const size_t e = a.find(' ', p);
+	return a.substr(p, e == std::string::npos ? e : e - p);
+}
+
+// The headless tool's input script, as Cruis'n Exotica's program takes it: "<frame> SYSTEM|IN1 <mask hex> 0|1" and
+// "<frame> ANALOG0|1|2 <value>" (AN0 the wheel, AN1 the gas, AN2 the brake). For tests (--inputs FILE).
+struct SEvent { std::string port; uint32_t mask; int value; };
+std::multimap<int, SEvent> s_parse_inputs(std::istream &in)
+{
+	std::multimap<int, SEvent> ev;
+	std::string line;
+	while (std::getline(in, line))
+	{
+		std::istringstream ls(line);
+		int frame; std::string port;
+		if (!(ls >> frame >> port) || port[0] == '#') continue;
+		SEvent e{port, 0, 0};
+		if (port.rfind("ANALOG", 0) == 0) ls >> e.value;
+		else ls >> std::hex >> e.mask >> std::dec >> e.value;
+		ev.emplace(frame, e);
+	}
+	return ev;
+}
+struct SScript
+{
+	uint16_t system = 0, in1 = 0;   // bits held down by the script
+	int analog[3] = {-1, -1, -1};   // -1: not set by the script
+	void apply(const SEvent &e)
+	{
+		if (e.port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(e.port.c_str() + 6); if (n >= 0 && n <= 2) analog[n] = e.value; return; }
+		uint16_t &bits = e.port == "SYSTEM" ? system : in1;
+		if (e.value) bits |= uint16_t(e.mask); else bits &= uint16_t(~e.mask);
+	}
+};
+
+// The cabinet's outputs as MAME names them for calspeed (seattle.cpp): the lamps of output mode 5 and the wheel's motor
+// (the game's byte, signed, as the other games' "WHEEL MOTOR")
+struct SOutputNames
+{
+	std::vector<std::string> text;
+	std::vector<const char *> ptr;
+	SOutputNames()
+	{
+		for (int i = 0; i < 8; i++) text.push_back("lamp" + std::to_string(i));
+		text.push_back("WHEEL MOTOR");
+		for (auto &t : text) ptr.push_back(t.c_str());
+	}
+};
+void s_output_values(const SeattleOutputs &o, std::vector<long> &v)
+{
+	v.clear();
+	for (int i = 0; i < 8; i++) v.push_back((o.lamps >> i) & 1);
+	v.push_back(long(int8_t(o.wheel_motor)));
+}
+
+// The controls to MAME's calspeed ports (active low): SYSTEM coin 1 / 2, start, test, service, volume; IN1 radio and the
+// three views; the gear; AN0 the wheel (MAME's range 0x10..0xf0), AN1 the gas, AN2 the brake.
+void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs &si)
+{
+	uint16_t sys = 0xffff;
+	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
+	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
+	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
+	low(sys, !(mi.in0 & in0bit::START), 0x0004);
+	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
+	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
+	low(sys, !(mi.in0 & in0bit::VOLDN), 0x0800);
+	low(sys, !(mi.in0 & in0bit::VOLUP), 0x1000);
+	uint16_t in1 = 0xffff;
+	low(in1, !(mi.in1 & in1bit::RADIO), 0x0002);
+	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0010);
+	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0020);
+	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0040);
+	si.system = uint16_t(sys & ~script.system);
+	si.in1 = uint16_t(in1 & ~script.in1);
+	si.gear = mi.gear;
+	const int wheel = 0x10 + (int(mi.wheel) * 0xe0 + 127) / 255;
+	si.analog[0] = script.analog[0] >= 0 ? uint8_t(script.analog[0]) : uint8_t(wheel);
+	si.analog[1] = script.analog[1] >= 0 ? uint8_t(script.analog[1]) : mi.accel;
+	si.analog[2] = script.analog[2] >= 0 ? uint8_t(script.analog[2]) : mi.brake;
+}
+
+// whether the picture has colour in it: a tenth of its pixels clearly coloured. The power-up's screens are grey with
+// white and red text.
+bool s_colourful(const Seattle &m)
+{
+	const int w = m.frame_w(), h = m.frame_h();
+	if (w <= 0 || h <= 0) return false;
+	int coloured = 0, n = 0;
+	for (int y = 0; y < h; y += 4)
+		for (int x = 0; x < w; x += 4, n++)
+		{
+			const uint32_t p = m.frame()[size_t(y) * Seattle::FRAME_STRIDE + x];
+			const int r = int(p >> 16) & 0xff, g = int(p >> 8) & 0xff, b = int(p) & 0xff;
+			if (std::max({r, g, b}) - std::min({r, g, b}) > 60 && (g > r || b > r)) coloured++;
+		}
+	return coloured * 10 > n;
+}
+
+} // namespace
+
+int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::string &ini, InputHub &hub, Controls &controls)
+{
+	const char *const game_name = "California Speed";
+	const std::string version = S.version_calspeed, rom = exe_relative(S.rom_calspeed);
+	const std::string chd = exe_relative(calspeed_chd_path(S.rom_calspeed));
+	// test switches, as Cruis'n Exotica's program: --shot <png> --shot-frames N (a picture at frame N, then the program ends,
+	// unpaced), --frames N (end at N, at the game's pace), --inputs FILE, --nvram DIR (another save), --shot-every K,
+	// --hidden (the window is never shown)
+	const std::string shot = s_arg(a, "--shot");
+	const int shot_frames = s_arg(a, "--shot-frames").empty() ? 0 : std::atoi(s_arg(a, "--shot-frames").c_str());
+	const int shot_every = s_arg(a, "--shot-every").empty() ? 0 : std::atoi(s_arg(a, "--shot-every").c_str());
+	const int end_frames = s_arg(a, "--frames").empty() ? 0 : std::atoi(s_arg(a, "--frames").c_str());
+	const bool hidden = a.find("--hidden") != std::string::npos;
+	std::string nv_dir = s_arg(a, "--nvram");
+	if (nv_dir.empty())
+	{
+		// the save: a folder (the board's CMOS, the PIC's memory and what the game wrote to its disk)
+		nv_dir = default_nvram_for_version(version);
+		if (nv_dir.size() > 3 && nv_dir.compare(nv_dir.size() - 3, 3, ".nv") == 0) nv_dir.resize(nv_dir.size() - 3);
+	}
+	nv_dir = exe_relative(nv_dir);
+	std::multimap<int, SEvent> script_events;
+	if (const std::string f = s_arg(a, "--inputs"); !f.empty())
+	{
+		std::ifstream in(f);
+		script_events = s_parse_inputs(in);
+	}
+
+	Seattle m;
+	std::string err;
+	if (!m.load(rom, chd, version, err))
+	{
+		MessageBoxA(nullptr, ("California Speed needs MAME's calspeed set: calspeed.zip in the ROM folder and its hard disk "
+		                      "calspeed\\calspeed.chd beside it:\n" + rom + "\n" + chd + "\n\n" + err).c_str(), game_name, MB_ICONERROR);
+		return 1;
+	}
+
+	timeBeginPeriod(1);
+	WNDCLASSA wc{};
+	wc.lpfnWndProc = s_wnd_proc;
+	wc.hInstance = hi;
+	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(7));   // (assets/cruisn_launcher.rc)
+	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
+	wc.lpszClassName = "CalSpeed";
+	RegisterClassA(&wc);
+	s_bindings = &S.controls;
+	HWND hwnd = CreateWindowA("CalSpeed", "California Speed (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+	WindowMode mode = S.video.window_mode;
+	s_window_mode(hwnd, S.video, mode);
+	if (!hidden) ShowWindow(hwnd, SW_SHOW);
+	// The renderer (Video page): OpenGL or Vulkan draw the Voodoo's triangles themselves (video/voodoo_gpu.h), at the
+	// internal resolution, with the widescreen margins and the texture replacement; Vulkan falls back to OpenGL. The CPU
+	// shows MAME's picture (4:3).
+	std::unique_ptr<IVideoBackend> video;
+	VideoOptions vopt = make_video_options(S.video);
+	if (S.video.renderer != Renderer::Cpu)
+	{
+		std::string e;
+		if (S.video.renderer == Renderer::Vulkan)
+		{
+			auto be = create_vk_backend();
+			if (be && be->init(hwnd, vopt, e) && be->voodoo_supported()) video = std::move(be);
+			if (!video)
+			{
+				// (a window that failed Vulkan setup cannot take an OpenGL pixel format reliably: a fresh one)
+				DestroyWindow(hwnd);
+				hwnd = CreateWindowA("CalSpeed", "California Speed (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+				s_window_mode(hwnd, S.video, mode);
+				if (!hidden) ShowWindow(hwnd, SW_SHOW);
+			}
+		}
+		if (!video)
+		{
+			auto be = create_gl_backend();
+			if (be && be->init(hwnd, vopt, e) && be->voodoo_supported()) video = std::move(be);
+			else MessageBoxA(hwnd, ("Video backend failed - the CPU shows the picture:\n" + e).c_str(), game_name, MB_ICONWARNING);
+		}
+		if (video)
+		{
+			RECT cr; GetClientRect(hwnd, &cr);
+			video->resize(cr.right, cr.bottom);
+			g_view_h = int(cr.bottom);
+			if (const int sc = render_scale(S.video, vopt.wide_margin); sc != vopt.scale) { vopt.scale = sc; video->set_options(vopt); }
+		}
+	}
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+	{
+		std::fprintf(f, "%s video: %s, %dx, margin %d\n", version.c_str(), video ? video->name() : "CPU", vopt.scale, video ? vopt.wide_margin : 0);
+		std::fclose(f);
+	}
+	if (!video) vopt.wide_margin = 0;
+	VoodooGpu vgpu;
+	auto pump = [&]() {
+		MSG msg;
+		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+	};
+	// the loading picture over the window while the board powers up
+	Splash splash;
+	auto say = [&](const char *text) {
+		if (!shot.empty()) return;   // (a test's picture run shows none)
+		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, false, true);
+	};
+	pump();
+	say("Loading California Speed...");
+
+	// The MIPS program recompiled, from the module of this version, static and strict (as the other games' programs): a
+	// block the module lacks stops the machine (the reason in recomp.log). The sound CPU (DCS2) is still translated as it
+	// runs (docs/CALSPEED.md). --interp (tests): the interpreter, no module.
+	if (a.find("--interp") == std::string::npos)
+	{
+		RecompBuildStep step;
+		step.say = [&](const std::string &t) { say(t.c_str()); pump(); };
+		step.idle = [&]() { pump(); return !s_quit; };
+		char path[MAX_PATH];
+		GetModuleFileNameA(nullptr, path, MAX_PATH);
+		std::string dir = path;
+		dir = dir.substr(0, dir.find_last_of("\\/"));
+		std::string rlog, alog;
+		const bool made = recomp_ensure(dir, rom, version, 0, step, rlog);
+		const size_t blocks = made ? mips::mips3_recomp_attach(m.cpu(), version, alog) : 0;
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+		{
+			std::fprintf(f, "%s %s: %s %s\n", version.c_str(), blocks ? "recompiled, static" : "not started, no recompiled program", rlog.c_str(), alog.c_str());
+			std::fclose(f);
+		}
+		if (!blocks)
+		{
+			if (!s_quit && shot.empty())
+				MessageBoxA(hwnd, ("The recompiled program of California Speed is missing or does not belong to this program:\n\n" + rlog + "\n" + alog +
+				                   "\n\nThe folder \"modules\" comes with the package and has to stay beside the programs. Unpack the package again.").c_str(), game_name, MB_ICONERROR);
+			return 1;
+		}
+		m.cpu().strict = true;
+	}
+
+	// The picture's shape (Video page): 4:3 is the cabinet's monitor; 16:9 and 21:9 with "real widescreen" and the GPU
+	// renderer show more of the world at the sides (the game's projection widened, Seattle::set_wide_columns: 384 x A
+	// columns for aspect A, wide_margin_for), otherwise the picture is stretched to them; Stretch fills the window.
+	auto shown_aspect = [&]() -> float {
+		if (S.video.aspect == AspectMode::Stretch) return 0.0f;
+		return S.video.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : S.video.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
+	};
+	auto hud_spread = [&]() { return S.video.hud == HudPlacement::Edges ? 1.0f : S.video.hud == HudPlacement::Quarter25 ? 0.25f : S.video.hud == HudPlacement::Half50 ? 0.5f : S.video.hud == HudPlacement::Quarter75 ? 0.75f : 0.0f; };
+	m.set_wide_columns(vopt.wide_margin);
+	// full detail at any distance (Video page, [video] no_lod; Seattle::hook_draw_car; --no-lod 0|1 for tests)
+	m.no_lod = S.video.no_lod;
+	if (std::string v = s_arg(a, "--no-lod"); !v.empty()) m.no_lod = v != "0";
+	if (video)
+	{
+		vgpu.set_margin(vopt.wide_margin);
+		vgpu.set_hud_spread(hud_spread());
+		// Texture export and replacement (Video page; voodoo_texrepl.h): textures/calspeed/dump and textures/calspeed/replace
+		// beside the program. Both need the GPU renderer.
+		VoodooTexRepl::Config tc;
+		tc.dump = S.video.export_textures || a.find("--export-textures") != std::string::npos;
+		tc.replace = S.video.replace_textures_calspeed;
+		if (std::string v = s_arg(a, "--replace-textures"); !v.empty()) tc.replace = v != "0";
+		tc.mipmaps = S.video.texture_mipmaps;
+		tc.budget_mb = S.video.texture_pack_mb;
+		tc.dump_dir = exe_relative("textures/calspeed/dump");
+		tc.repl_dir = exe_relative("textures/calspeed/replace");
+		vgpu.texrepl.configure(tc);
+		vgpu.attach(video.get());
+		const std::string tlog = vgpu.texrepl.load(video.get());
+		if (!tlog.empty()) std::fprintf(stderr, "%s\n", tlog.c_str());
+		m.voodoo().set_draw_sink(&vgpu);
+	}
+	// the page the monitor shows, latched at the end of each of the Voodoo's frames (after the machine took its own picture)
+	std::function<void()> machine_frame_cb = m.voodoo().frame_cb;
+	if (video)
+		m.voodoo().frame_cb = [&]() {
+			if (machine_frame_cb) machine_frame_cb();
+			vgpu.latch(m.voodoo(), m.frame_w(), m.frame_h());
+		};
+
+	// the save; the launcher's DIP switches go in before each start
+	m.inputs.dips = S.dsw_calspeed;
+	m.load_nvram(nv_dir);
+	m.reset();
+	if (s_quit) return 0;
+
+	// The power-up: the boot ROM and the game test the board, load the program and the sound system from the disk and
+	// calibrate the wheel (about 25 seconds of grey test screens). With "hide the power-up tests" (the other games'
+	// setting) they run at full speed behind the loading picture until the first picture of the game with colour in it.
+	// With the GPU renderer the board's own rasteriser draws nothing once the game runs (the pixels still counted for the
+	// chip's timing, voodoo1_device::set_software_raster): the picture comes from the GPU, and the CPU's time goes to the
+	// game. Not before: the power-up tests read the chip's pictures back (without them the game takes another way, frame
+	// 145), so it draws until the game's first picture with colour in it. (--software-raster 1: always, tests)
+	int frame = 0;   // (the main loop's)
+	const bool keep_raster = !video || s_arg(a, "--software-raster") == "1";
+	bool raster_on = true;
+	int raster_from = 600;   // (the power-up's first pictures may have colour too: the game's are looked for after these)
+	auto raster_check = [&]() {
+		if (raster_on && !keep_raster && s_colourful(m)) { raster_on = false; m.voodoo().set_software_raster(false); }
+	};
+	auto power_up = [&]() {
+		raster_on = true;
+		raster_from = frame + 600;
+		m.voodoo().set_software_raster(true);
+		if (!(S.fast_boot && script_events.empty() && shot.empty())) return;
+		say("Starting California Speed...");
+		for (int f = 0; f < 4000 && !s_quit; f++)
+		{
+			m.run_frame();
+			if (f % 30 == 0) pump();
+			if (f > 600 && s_colourful(m)) { raster_check(); break; }
+		}
+	};
+	power_up();
+	splash.hide();
+	if (s_quit) return 0;
+
+	// the options menu over the game (OpenGL, as the other games); otherwise the pause shows it in a window of its own
+	GameMenu menu;
+	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
+	{
+		if (menu.init(hwnd, S, ini, hub, controls)) s_menu = &menu;
+		else video->set_overlay(nullptr);
+	}
+	// The bezel (video/bezel.h, VideoSettings::bezel_calspeed), as the other games show it: drawn by the OpenGL or Vulkan
+	// backend where the window is wider than the picture, when its screen has the picture's shape.
+	std::string bezel_shown = "-";
+	auto load_bezel = [&]() {
+		const std::string &file = S.video.bezel_calspeed;
+		if (!video || file == bezel_shown) return;
+		bezel_shown = file;
+		Bezel b;
+		std::string why;
+		const bool ok = !file.empty() && vopt.keep_aspect && bezel_load(bezel_path(file), b, &why);
+		if (ok && !bezel_fits(b.screen_aspect(), vopt.aspect)) why = "its screen is " + bezel_shape(b.screen_aspect()) + ", the picture " + bezel_shape(vopt.aspect);
+		const bool show = ok && why.empty();
+		if (!file.empty() && !show)
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s bezel %s not shown: %s\n", version.c_str(), file.c_str(), why.empty() ? "the picture fills the window (stretch)" : why.c_str()); std::fclose(f); }
+		video->set_bezel(show ? &b : nullptr);
+	};
+	load_bezel();
+	// what the menu changed, at once: the aspect and its margin (the game's projection and the GPU's pages), the internal
+	// resolution, LOD, the bezel
+	auto apply_live = [&]() {
+		m.no_lod = S.video.no_lod;
+		load_bezel();
+		if (!video) return;
+		VideoOptions o = make_video_options(S.video);
+		o.scale = render_scale(S.video, o.wide_margin);
+		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
+		m.set_wide_columns(vopt.wide_margin);
+		vgpu.set_margin(vopt.wide_margin);
+		vgpu.set_hud_spread(hud_spread());
+	};
+
+	// controls, force feedback, sound
+	hub.shutdown();
+	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
+	controls.ffb_start(hwnd);
+	AudioOut audio;
+	const bool audio_ok = S.audio.enabled && audio.start();
+	audio.set_volume(float(S.audio.volume) / 100.0f);
+	audio.set_latency_ms(S.audio.latency_ms);
+	if (audio_ok) m.on_audio = [&audio](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate); };
+	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is calspeed unless one is set
+	static const SOutputNames out_names;
+	Outputs outputs;
+	auto outputs_start = [&]() {
+		OutputSettings oc = S.outputs;
+		if (oc.game_name.empty() || oc.game_name == "crusnusa") oc.game_name = "calspeed";
+		if (oc.mode != OutputMode::Off) outputs.start(oc, out_names.ptr.data(), out_names.ptr.size());
+	};
+	outputs_start();
+	std::vector<long> out_values;
+
+	LARGE_INTEGER qf;
+	QueryPerformanceFrequency(&qf);
+	auto now_sec = [&]() { LARGE_INTEGER n; QueryPerformanceCounter(&n); return double(n.QuadPart) / double(qf.QuadPart); };
+	auto wait_until = [&](double until) {
+		for (;;)
+		{
+			const double left = until - now_sec();
+			if (left <= 0) return;
+			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
+		}
+	};
+	const bool unpaced = !shot.empty();   // (a picture for a test: as fast as it goes; --frames keeps the game's pace)
+	double next = now_sec();
+	SScript sc;
+	MachineInputs mi;
+	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
+	const double t_start = now_sec();
+	SeattleTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
+	Telemetry tele;
+	while (!s_quit)
+	{
+		pump();
+		if (s_toggle_fs)
+		{
+			s_toggle_fs = false;
+			mode = mode == WindowMode::Fullscreen ? WindowMode::Window : WindowMode::Fullscreen;
+			s_window_mode(hwnd, S.video, mode);
+		}
+		if (s_resized && video && s_w > 0 && s_h > 0)
+		{
+			// (another window size: the backend's, and the supersampling's scale may change with the height)
+			s_resized = false;
+			video->resize(s_w, s_h);
+			if (s_h != g_view_h) { g_view_h = s_h; apply_live(); }
+		}
+		frame++;
+		// (with a script only the script plays: the devices attached do not take part in a test)
+		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
+		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
+		// in their own window over the game's last picture. Back to the attract mode: the board starts again from its save.
+		{
+			// (testing: --pause-at <frame> opens it, --pause-do continue|attract|exit chooses, --pause-shot <png> saves the
+			// menu's picture)
+			static bool pause_held = true;
+			static const int pause_at = s_arg(a, "--pause-at").empty() ? 0 : std::atoi(s_arg(a, "--pause-at").c_str());
+			const bool ph = script_events.empty() && controls.action_active("pause");
+			if ((ph && !pause_held) || frame == pause_at)
+			{
+				audio.clear();
+				controls.ffb_update(0, nullptr);
+				GameMenu::Action act = GameMenu::Action::Continue;
+				if (menu.available())
+				{
+					// OpenGL: the menu over the game's last picture, drawn by the backend with each present
+					menu.open();
+					SetCursor(LoadCursor(nullptr, IDC_ARROW));
+					static const std::string pause_do = s_arg(a, "--pause-do");
+					bool held = true;
+					for (int n = 1; !s_quit; n++)
+					{
+						pump();
+						MachineInputs pin;
+						controls.update(pin, GetForegroundWindow() == hwnd);
+						const bool p2 = controls.action_active("pause");
+						act = menu.frame();
+						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) act = GameMenu::Action::Continue;
+						if (!pause_do.empty() && n == 120) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
+						held = p2;
+						apply_live();
+						if (n == 60 && !s_arg(a, "--pause-shot").empty()) { video->present(m.frame_w(), m.frame_h()); s_save_png(m, s_arg(a, "--pause-shot"), video.get(), vopt.scale, vopt.wide_margin); }
+						if (act != GameMenu::Action::None) break;
+						video->present(m.frame_w(), m.frame_h());
+						if (!S.video.vsync) Sleep(10);
+					}
+					menu.close();
+					if (s_quit) act = GameMenu::Action::Exit;
+				}
+				else
+				{
+					// Vulkan and CPU: the same pages in a window of their own, over the picture as shown
+					PauseBackdrop bg;
+					std::vector<uint32_t> px;
+					int bw = 0, bh = 0;
+					if (video && video->read_display(px, bw, bh))
+					{
+						bg.width = bw; bg.height = std::min(bh, m.frame_h() * vopt.scale);
+						bg.rgba.resize(size_t(bg.width) * bg.height * 4);
+						for (int y = 0; y < bg.height; y++)
+							for (int x = 0; x < bg.width; x++)
+							{
+								const uint32_t c = px[size_t(y) * bw + x];
+								uint8_t *o = &bg.rgba[(size_t(y) * bg.width + x) * 4];
+								o[0] = uint8_t(c); o[1] = uint8_t(c >> 8); o[2] = uint8_t(c >> 16); o[3] = 255;
+							}
+					}
+					else
+					{
+						bg.width = m.frame_w(); bg.height = m.frame_h();
+						bg.rgba.resize(size_t(bg.width) * bg.height * 4);
+						for (int y = 0; y < bg.height; y++)
+							for (int x = 0; x < bg.width; x++)
+							{
+								const uint32_t p = m.frame()[size_t(y) * Seattle::FRAME_STRIDE + x];
+								uint8_t *o = &bg.rgba[(size_t(y) * bg.width + x) * 4];
+								o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
+							}
+					}
+					act = pause_window_run(hwnd, S, ini, hub, controls, bg, s_arg(a, "--pause-do"), s_arg(a, "--pause-shot"));
+					SetForegroundWindow(hwnd);
+					apply_live();
+				}
+				audio.set_volume(float(S.audio.volume) / 100.0f);
+				audio.set_latency_ms(S.audio.latency_ms);
+				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs)
+				controls.ffb_stop();
+				controls.ffb_start(hwnd);
+				outputs.stop();
+				outputs_start();
+				if (act == GameMenu::Action::Exit) break;
+				if (act == GameMenu::Action::Attract)
+				{
+					make_dirs(nv_dir);
+					m.save_nvram(nv_dir);
+					m.load_nvram(nv_dir);
+					m.reset();
+					power_up();
+					splash.hide();
+				}
+				next = now_sec();
+				controls.update(mi, GetForegroundWindow() == hwnd);
+			}
+			pause_held = ph || controls.action_active("pause");
+		}
+		// (testing: --no-lod-from <frame> switches full detail on at that frame, for pictures of the same moment)
+		{
+			static const int no_lod_from = s_arg(a, "--no-lod-from").empty() ? 0 : std::atoi(s_arg(a, "--no-lod-from").c_str());
+			if (no_lod_from > 0 && frame == no_lod_from) m.no_lod = true;
+		}
+		s_map_inputs(mi, sc, m.inputs);
+		const double t_run = now_sec();
+		m.run_frame();
+		t_machine += now_sec() - t_run;
+		if (raster_on && frame > raster_from && frame % 30 == 0) raster_check();
+		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
+		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
+		// The game's own wheel force (output mode 4, a signed byte, as the other games' wheel latch); with the Modern force
+		// feedback the wheel feels the car as in the other games (src/machine/seattle_telemetry.cpp)
+		const bool tele_ok = telemetry.read(m, tele);
+		controls.ffb_update(m.outputs.wheel_motor, tele_ok ? &tele : nullptr, false);
+		s_output_values(m.outputs, out_values);
+		outputs.update_values(out_values.data(), out_values.size());
+		if (video)
+		{
+			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
+			vgpu.set_hud_shown(m.peek32(0x000FA528) == 1);
+			const double t_pr = now_sec();
+			video->present(m.frame_w(), m.frame_h());
+			t_present += now_sec() - t_pr;
+		}
+		else
+		{
+			RECT cr; GetClientRect(hwnd, &cr);
+			s_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, shown_aspect());
+		}
+		if (s_shot)
+		{
+			s_shot = false;
+			CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
+			SYSTEMTIME t; GetLocalTime(&t);
+			char name[96];
+			std::snprintf(name, sizeof name, "screenshots/calspeed_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+			s_save_png(m, exe_relative(name), video.get(), vopt.scale, vopt.wide_margin);
+		}
+		if (!shot.empty() && shot_every > 0 && frame > 0 && frame < shot_frames && frame % shot_every == 0)
+			s_save_png(m, shot + "." + std::to_string(frame) + ".png", video.get(), vopt.scale, vopt.wide_margin);
+		if (!shot.empty() && frame == shot_frames)
+		{
+			s_save_png(m, shot, video.get(), vopt.scale, vopt.wide_margin);
+			break;
+		}
+		if (end_frames > 0 && frame >= end_frames) break;
+		if (const std::string why = m.stopped_reason(); !why.empty())
+		{
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s STOPPED at frame %d: %s\n", version.c_str(), frame, why.c_str()); std::fclose(f); }
+			if (shot.empty()) MessageBoxA(hwnd, ("California Speed stopped: " + why + "\n\n(recomp.log beside the programs)").c_str(), game_name, MB_ICONERROR);
+			break;
+		}
+		if (!unpaced)
+		{
+			// the board's own rate (60.39 Hz, as the Voodoo's video registers set it): a frame every 1 / refresh_hz seconds;
+			// far behind, the clock starts again
+			next += 1.0 / m.refresh_hz();
+			const double t = now_sec();
+			if (next < t - 0.1) next = t;
+			wait_until(next);
+		}
+	}
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+	{
+		const mips::Mips3 &c = m.cpu();
+		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
+		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted,
+		             now_sec() - t_start, t_machine, t_present);
+		std::fclose(f);
+	}
+	controls.ffb_stop();
+	outputs.stop();
+	audio.stop();
+	m.on_audio = nullptr;
+	make_dirs(nv_dir);
+	m.save_nvram(nv_dir);
+	if (video)
+	{
+		vgpu.texrepl.frame_end(true);
+		m.voodoo().set_draw_sink(nullptr);
+		m.voodoo().frame_cb = machine_frame_cb;
+	}
+	s_menu = nullptr;
+	menu.shutdown();
+	if (video) video->shutdown();
+	DestroyWindow(hwnd);
+	return 0;
+}

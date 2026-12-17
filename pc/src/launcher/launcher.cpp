@@ -70,6 +70,7 @@ struct Launcher
 	bool settings_world = false;
 	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
 	bool settings_exotica = false;   // (...Cruis'n Exotica; then the other two are false)
+	bool settings_calspeed = false;  // (...California Speed; then the other three are false)
 	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
@@ -104,6 +105,7 @@ struct Launcher
 		settings_world = s.version.rfind("world-", 0) == 0;
 		settings_offroad = game_of_version(s.version) == kGameOffroad;
 		settings_exotica = game_of_version(s.version) == kGameExotica;
+		settings_calspeed = game_of_version(s.version) == kGameCalspeed;
 		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
 	}
@@ -134,24 +136,29 @@ bool save_settings(Launcher &L)
 void game_selector(Launcher &L)
 {
 	if (L.in_game) return;
-	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad && !L.settings_exotica))
+	if (ImGui::RadioButton("Cruis'n USA", !L.settings_world && !L.settings_offroad && !L.settings_exotica && !L.settings_calspeed))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_exotica = false; L.settings_calspeed = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Cruis'n World", L.settings_world))
 	{
-		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = true; L.settings_offroad = false; L.settings_exotica = false; L.settings_calspeed = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Off Road Challenge", L.settings_offroad))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.settings_exotica = false; L.nv_loaded = false; prepare_selected_nvram(L);
+		nv_save(L); L.settings_world = false; L.settings_offroad = true; L.settings_exotica = false; L.settings_calspeed = false; L.nv_loaded = false; prepare_selected_nvram(L);
 	}
 	ImGui::SameLine();
 	if (ImGui::RadioButton("Cruis'n Exotica", L.settings_exotica))
 	{
-		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_exotica = true; L.nv_loaded = false;
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_exotica = true; L.settings_calspeed = false; L.nv_loaded = false;
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("California Speed", L.settings_calspeed))
+	{
+		nv_save(L); L.settings_world = false; L.settings_offroad = false; L.settings_exotica = false; L.settings_calspeed = true; L.nv_loaded = false;
 	}
 	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
 }
@@ -243,7 +250,7 @@ bool vulkan_available()
 
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge) and Cruis'n Exotica, recompiled from the ROMs. "
+	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), Cruis'n Exotica and Atari's California Speed, recompiled from the ROMs. "
 	                   "Everything configured here is written to midvunit.ini next to the program.");
 	ImGui::Spacing();
 	// One folder for the ROM sets of all games: "roms" beside the programs, or any other one.
@@ -257,19 +264,27 @@ void page_home(Launcher &L)
 		if (ImGui::Button("Browse..."))
 		{
 			std::string pth = exe_relative(L.s.rom_folder);
-			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip and crusnexo.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
+			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip and calspeed.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip (merged, non-merged or split sets). "
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip (merged, non-merged or split sets; California Speed also needs its hard disk, calspeed\\calspeed.chd, in the same folder as MAME keeps it). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
 		struct RomRow { int game; const char *name; const std::string *path; } const roms[] = {
 			{kGameUsa, "Cruis'n USA", &L.s.rom_usa}, {kGameWorld, "Cruis'n World", &L.s.rom_world},
-			{kGameOffroad, "Off Road Challenge", &L.s.rom_offroad}, {kGameExotica, "Cruis'n Exotica", &L.s.rom_exotica}};
+			{kGameOffroad, "Off Road Challenge", &L.s.rom_offroad}, {kGameExotica, "Cruis'n Exotica", &L.s.rom_exotica},
+			{kGameCalspeed, "California Speed", &L.s.rom_calspeed}};
 		for (const RomRow &r : roms)
 		{
 			const bool there = GetFileAttributesA(exe_relative(*r.path).c_str()) != INVALID_FILE_ATTRIBUTES;
 			const char *zip = Settings::rom_zip_name(r.game);
 			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, zip);
 			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, zip);
+			if (r.game == kGameCalspeed)
+			{
+				// (and its hard disk, a folder of the set's name beside the zip)
+				if (GetFileAttributesA(exe_relative(calspeed_chd_path(*r.path)).c_str()) == INVALID_FILE_ATTRIBUTES)
+					ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: calspeed\\calspeed.chd (the hard disk) is not in this folder", r.name);
+				else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: calspeed\\calspeed.chd found", r.name);
+			}
 		}
 	}
 	ImGui::SeparatorText("Startup");
@@ -346,7 +361,7 @@ void bezel_section(Launcher &L)
 		}
 	}
 	const float picture = v.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : v.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
-	struct Row { const char *game; std::string *file; } rows[4] = {{"Cruis'n USA", &v.bezel_usa}, {"Cruis'n World", &v.bezel_world}, {"Off Road Challenge", &v.bezel_offroad}, {"Cruis'n Exotica", &v.bezel_exotica}};
+	struct Row { const char *game; std::string *file; } rows[5] = {{"Cruis'n USA", &v.bezel_usa}, {"Cruis'n World", &v.bezel_world}, {"Off Road Challenge", &v.bezel_offroad}, {"Cruis'n Exotica", &v.bezel_exotica}, {"California Speed", &v.bezel_calspeed}};
 	for (const Row &r : rows)
 	{
 		ImGui::PushID(r.game);
@@ -402,7 +417,7 @@ void page_video(Launcher &L)
 	if (!L.in_game)
 	{
 		// games with settings of their own (saved in their pause menu): what is set here does not reach them
-		static const struct { int game; const char *name; } games[] = {{kGameUsa, "Cruis'n USA"}, {kGameWorld, "Cruis'n World"}, {kGameOffroad, "Off Road Challenge"}, {kGameExotica, "Cruis'n Exotica"}};
+		static const struct { int game; const char *name; } games[] = {{kGameUsa, "Cruis'n USA"}, {kGameWorld, "Cruis'n World"}, {kGameOffroad, "Off Road Challenge"}, {kGameExotica, "Cruis'n Exotica"}, {kGameCalspeed, "California Speed"}};
 		for (const auto &g : games)
 		{
 			const std::string own = Settings::game_ini_path(L.ini_path, g.game);
@@ -660,6 +675,8 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Off Road Challenge##rtex", &v.replace_textures_offroad));
 	ImGui::SameLine();
 	edited(L, ImGui::Checkbox("Cruis'n Exotica##rtex", &v.replace_textures_exotica));
+	ImGui::SameLine();
+	edited(L, ImGui::Checkbox("California Speed##rtex", &v.replace_textures_calspeed));
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py, for Cruis'n Exotica mkpack_exo.py) in textures/<game>/replace "
 	     "is drawn instead of the original textures. "
 	     "Takes effect at the next start of the game. See docs/TEXTURES.md.");
@@ -672,7 +689,7 @@ void page_video(Launcher &L)
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		for (const char *game : {"/usa", "/world", "/offroad"})
+		for (const char *game : {"/usa", "/world", "/offroad", "/calspeed"})
 		{
 			CreateDirectoryA((d + game).c_str(), nullptr);
 			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
@@ -1359,6 +1376,8 @@ void controls_ffb(Launcher &L)
 	edited(L, ImGui::SliderInt("Off Road Challenge", &f.strength_offroad, 0, 300, "%d%%"));
 	ImGui::SetNextItemWidth(300);
 	edited(L, ImGui::SliderInt("Cruis'n Exotica", &f.strength_exotica, 0, 300, "%d%%"));
+	ImGui::SetNextItemWidth(300);
+	edited(L, ImGui::SliderInt("California Speed", &f.strength_calspeed, 0, 300, "%d%%"));
 	help("Strength of everything sent to the wheel in that game: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
 	edited(L, ImGui::Checkbox("Invert direction", &f.invert));
 	ImGui::SameLine();
@@ -1468,9 +1487,9 @@ void page_controls(Launcher &L)
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
 // the game the Game and DIP pages show: its version, its saved adjustments and its switches
-const std::string &selected_version(const Launcher &L) { return L.settings_exotica ? L.s.version_exotica : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
+const std::string &selected_version(const Launcher &L) { return L.settings_calspeed ? L.s.version_calspeed : L.settings_exotica ? L.s.version_exotica : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
 std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
-uint16_t &selected_dsw(Launcher &L) { return L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_calspeed ? L.s.dsw_calspeed : L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
 bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
 
 std::string selected_nv_path(const Launcher &L)
@@ -1481,7 +1500,7 @@ std::string selected_nv_path(const Launcher &L)
 
 void prepare_selected_nvram(Launcher &L)
 {
-	if (L.settings_exotica) return;   // (Exotica's save is its own, written by the game: nothing to prepare)
+	if (L.settings_exotica || L.settings_calspeed) return;   // (Exotica's and California Speed's saves are their own, written by the game: nothing to prepare)
 	const std::string &version = selected_version(L);
 	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -1678,6 +1697,17 @@ void page_game(Launcher &L)
 {
 	game_selector(L);
 	if (L.settings_exotica) { page_game_exotica(L); return; }
+	if (L.settings_calspeed)
+	{
+		// California Speed keeps its adjustments (difficulty, prices, volume, the high scores) in the board's CMOS, set in
+		// the game's own menus: the TEST button (F2 by default) opens them in the running game
+		ImGui::SeparatorText("ROM version");
+		ImGui::TextUnformatted("2.1a (17 April 1998), MAME's calspeed set");
+		ImGui::SeparatorText("Adjustments");
+		ImGui::TextWrapped("The game's adjustments are set in its own operator menus: start the game and press TEST (see Controls). "
+		                   "They are kept in the game's save (nvram/calspeed_2_1a beside the programs).");
+		return;
+	}
 	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4, Off Road Challenge 1.63. The
 	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
 	if (L.settings_world)
@@ -1854,6 +1884,19 @@ void page_dip(Launcher &L)
 {
 	game_selector(L);
 	uint16_t &dsw = selected_dsw(L);
+	if (L.settings_calspeed)
+	{
+		// California Speed (MAME's calspeed DIPS port): a bit set is the switch off; the driver names two of the sixteen
+		ImGui::TextWrapped("The Seattle board's DIP switches, as listed by the game's driver. Changes apply at the next start.");
+		ImGui::SeparatorText("DIPS");
+		dip_bit(L, "Boot ROM test", 0x0040, "On", "Off", "On: the boot ROM tests the board before the game starts.");
+		dip_bit(L, "Obsidian manufacturing test", 0x0010, "On", "Off", "The factory's test; needs the boot ROM test on.");
+		ImGui::Spacing();
+		ImGui::Text("DSW = 0x%04X", dsw);
+		if (ImGui::Button("Defaults")) { dsw = Settings().dsw_calspeed; L.dirty = true; }
+		help("Every switch off, as MAME has it.");
+		return;
+	}
 	if (L.settings_exotica)
 	{
 		// Cruis'n Exotica (MAME's crusnexo DIPS port, DS1): a bit set is the switch off
@@ -2153,6 +2196,8 @@ void page_about(Launcher &)
 	                           "This is a fan project and is not affiliated with or endorsed by them.");
 	line("Cruis'n World (1996)", "Created by Eugene Jarvis and his team at Midway Games under licence from Nintendo. The same applies: "
 	                             "all rights belong to their owners.");
+	line("California Speed (1998)", "Developed by Atari Games (Milpitas), published by Atari Games and Midway. The same applies: all "
+	                                "rights to the game, its name, artwork, ROMs and hard disk belong to their owners.");
 	line("Game source code", "\"COPYRIGHT (C) 1994 BY TV GAMES, INC.\" - the original TMS320C31 assembly source, preserved at "
 	                         "github.com/historicalsource/cruisin-usa. It was the reference for every fix, the widescreen and draw "
 	                         "distance changes and the force feedback; this repository is a fork of it.");
@@ -2182,7 +2227,7 @@ void page_about(Launcher &)
 // Cruis'n Exotica's, its loading picture and its icon from the user on 14 December 2026)
 const char *game_logo(int game)
 {
-	return game == kGameExotica ? "EXOTICA_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
+	return game == kGameCalspeed ? "CALSPEED_LOGO" : game == kGameExotica ? "EXOTICA_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
 }
 
 GLuint load_picture(const char *name, int &w, int &h)
@@ -2284,8 +2329,8 @@ void load_font(float scale)
 
 void choose_game(Launcher &L, int game, HWND hwnd)
 {
-	const bool world = game == kGameWorld, offroad = game == kGameOffroad, exotica = game == kGameExotica;
-	std::string &path = exotica ? L.s.rom_exotica : offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
+	const bool world = game == kGameWorld, offroad = game == kGameOffroad, exotica = game == kGameExotica, calspeed = game == kGameCalspeed;
+	std::string &path = calspeed ? L.s.rom_calspeed : exotica ? L.s.rom_exotica : offroad ? L.s.rom_offroad : world ? L.s.rom_world : L.s.rom_usa;
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
 		// (the game's set is not in the ROM folder: another folder, or back to the Home page)
@@ -2300,10 +2345,11 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 		}
 	}
 	L.s.rom = path;
-	L.s.version = exotica ? L.s.version_exotica : offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
+	L.s.version = calspeed ? L.s.version_calspeed : exotica ? L.s.version_exotica : offroad ? L.s.version_offroad : world ? L.s.version_world : L.s.version_usa;
 	L.s.nvram = default_nvram_for_version(L.s.version);
 	// (Cruis'n Exotica keeps its save as a folder of the board's memories and makes it itself: main_zeus2_win.cpp)
-	if (exotica) { L.play = true; return; }
+	// (California Speed too: main_seattle_win.cpp)
+	if (exotica || calspeed) { L.play = true; return; }
 	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
 	{
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -2335,7 +2381,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
+	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameCalspeed ? "CALIFORNIA SPEED" : game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -2345,8 +2391,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
-	// the buttons at the bottom: four games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = L.in_game ? 4 : 6;
+	// the buttons at the bottom: five games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
+	const int nb = L.in_game ? 4 : 7;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	// (in the game, one line more above the buttons: "Save for this game")
 	const float extra = L.in_game ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
@@ -2375,6 +2421,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, kGameWorld, hwnd);
 		if (ImGui::Button("Play Off Road", ImVec2(-1, bh))) choose_game(L, kGameOffroad, hwnd);
 		if (ImGui::Button("Play Exotica", ImVec2(-1, bh))) choose_game(L, kGameExotica, hwnd);
+		if (ImGui::Button("Play California Speed", ImVec2(-1, bh))) choose_game(L, kGameCalspeed, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -2639,7 +2686,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)
 	const char *logo_name = in_game ? game_logo(game_of_version(settings.version)) :
-	                        g_app_kind == 5 ? game_logo(kGameExotica) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
+	                        g_app_kind == 6 ? game_logo(kGameCalspeed) : g_app_kind == 5 ? game_logo(kGameExotica) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
 	const GLuint logo = load_picture(logo_name, logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);

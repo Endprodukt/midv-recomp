@@ -27,6 +27,12 @@
       "label": "Your Cruis'n Exotica ROM set (crusnexo.zip, MAME)",
       "help": "The MAME set with the 2.4 revision. It stays where it is: the game reads it from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "calspeed",
+      "label": "Your California Speed ROM set (calspeed.zip, MAME) with its hard disk beside it (calspeed/calspeed.chd)",
+      "help": "The MAME set with the 2.1a revision and its CHD in the folder calspeed next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],
   "start": {
@@ -65,6 +71,13 @@
       "args": ["--play", "exotica", "--rom", "{input:exotica}"],
       "inputs": ["exotica"],
       "saves": ["{install}/nvram/cruisn_exotica_*/*"]
+    },
+    {
+      "id": "calspeed",
+      "name": "California Speed",
+      "args": ["--play", "calspeed", "--rom", "{input:calspeed}"],
+      "inputs": ["calspeed"],
+      "saves": ["{install}/nvram/calspeed_*/*"]
     }
   ],
   "config": [

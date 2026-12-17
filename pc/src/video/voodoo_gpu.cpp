@@ -1,0 +1,481 @@
+// California Speed's Voodoo 1 on the GPU (voodoo_gpu.h)
+#include "voodoo_gpu.h"
+
+#include "voodoo/voodoo1.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace {
+constexpr int kTriWords = IVideoBackend::kVoodooTriWords, kTexWords = IVideoBackend::kVoodooTexWords, kLutRows = IVideoBackend::kVoodooLutRows;
+constexpr size_t kMaxTris = 8192;
+constexpr int kGammaRow = kLutRows - 1;   // the lookup row of the gamma table (the others: round)
+constexpr uint32_t kRegFbiInit1 = 0x214 / 4, kRegFbzMode = 0x110 / 4, kRegLfbMode = 0x114 / 4, kRegTextureMode = 0x300 / 4;
+
+// A triangle's words (kVoodooVert / kVoodooFrag read them by these numbers)
+enum VoodooTri : uint32_t
+{
+	kVerts = 0,          // x0 y0 x1 y1 x2 y2: page pixels at 1x (the margin included; rows as the page has them), float
+	kOriginX = 6,        // vertex A's integer column on the page (its x >> 4, the margin, a HUD shift), int
+	kOriginY = 7,        // vertex A's integer y in the Voodoo's coordinates (before the y origin's flip), int
+	kColor = 8,          // r g b a at A (12.12), then their d/dx (12-15) and d/dy (16-19), int
+	kZ = 20,             // z at A (20.12), d/dx, d/dy, int
+	kW = 23,             // W at A, d/dx, d/dy: the rasterizer's 16.32 value as a number, float
+	kTmu = 26,           // per TMU (9 words each, TMU 1 from 35): S, T, W at A; their d/dx; their d/dy: the .32 values as numbers, float
+	kLodBase = 44,       // per TMU: the LOD base (compute_lodbase), int
+	kTex = 46,           // per TMU: the texture's index in the batch + 1 (0: the TMU is not read)
+	kColor0 = 48, kColor1 = 49, kChromaKey = 50, kChromaRange = 51, kFogColor = 52, kZaColor = 53, kAlphaRef = 54,
+	kFbzColorPath = 55, kFbzMode = 56, kAlphaMode = 57, kFogMode = 58,
+	kYOrigin = 59,       // fbiInit3's y origin
+	kFogRow = 60,        // the fog table's lookup row
+	kStipple = 61,       // the stipple register (fbzMode bit 2: the screen door the game's dust and trails are drawn with)
+};
+// A texture's words
+enum VoodooTex : uint32_t
+{
+	kTexMode = 0,        // textureMode as the TMU's register holds it (the format not normalised)
+	kLodMin = 1, kLodMax = 2, kLodBias = 3,   // int, 1/256 steps
+	kLodMasks = 4,       // the LODs present | wmask << 16 | hmask << 24
+	kRamMask = 5, kTmuIndex = 6, kLutRow = 7,
+	kDetailMax = 8, kDetailBias = 9, kDetailScale = 10,
+	kLodOffset = 11,     // 9 words: each LOD's byte offset in the TMU's memory
+	kRepl = 20,          // the replacement picture's layer + 1 (0: none)
+	kBilinearMask = 21,  // the bits of the bilinear filter's fractions (the Voodoo 1's 0xf0)
+};
+static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kStipple < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
+
+uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+
+uint64_t fnv(const void *data, size_t n)
+{
+	const uint8_t *p = static_cast<const uint8_t *>(data);
+	uint64_t h = 0xcbf29ce484222325ull;
+	for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ull; }
+	return h | 1;   // (0: no row)
+}
+
+// MAME's fast_log2 and compute_lodbase (voodoo_render.cpp)
+int32_t fast_log2(double value, int fracbits)
+{
+	static const uint8_t kLog2[128] = {
+		0, 2, 5, 8, 11, 14, 16, 19, 22, 25, 27, 30, 33, 35, 38, 40, 43, 46, 48, 51, 53, 56, 58, 61, 63, 65, 68, 70, 73, 75, 77, 80,
+		82, 84, 87, 89, 91, 93, 96, 98, 100, 102, 104, 106, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127, 129, 132, 134, 136, 138, 140, 141, 143, 145, 147,
+		149, 151, 153, 155, 157, 159, 161, 162, 164, 166, 168, 170, 172, 173, 175, 177, 179, 181, 182, 184, 186, 188, 189, 191, 193, 194, 196, 198, 200, 201, 203, 205,
+		206, 208, 209, 211, 213, 214, 216, 218, 219, 221, 222, 224, 225, 227, 229, 230, 232, 233, 235, 236, 238, 239, 241, 242, 244, 245, 247, 248, 250, 251, 253, 254};
+	if (value < 0) return 0;
+	uint64_t i;
+	std::memcpy(&i, &value, 8);
+	const uint32_t ival = uint32_t(i >> 45);
+	const int32_t exp = int32_t(ival >> 7) - 1023 - fracbits;
+	return (exp * 256) | kLog2[ival & 127];
+}
+int32_t compute_lodbase(int64_t dsdx, int64_t dsdy, int64_t dtdx, int64_t dtdy)
+{
+	const double texdx = double(dsdx) * double(dsdx) + double(dtdx) * double(dtdx);
+	const double texdy = double(dsdy) * double(dsdy) + double(dtdy) * double(dtdy);
+	return fast_log2(std::max(texdx, texdy), 64) / 2;
+}
+}
+
+void VoodooGpu::attach(IVideoBackend *be)
+{
+	m_be = be && be->voodoo_supported() ? be : nullptr;
+	m_tris.clear();
+	m_tex.clear();
+	m_page = -1;
+	m_last_tex_index[0] = m_last_tex_index[1] = 0;
+	m_tex_dirty = true;
+	m_texram_sent = false;
+	m_lut.assign(size_t(kLutRows) * 256, 0);
+	m_lut_hash.assign(kLutRows, 0);
+	m_lut_rows.clear();
+	m_lut_used.assign(kLutRows, false);
+	m_lut_next = 0;
+	m_lut_last[0] = m_lut_last[1] = m_lut_last[2] = -1;
+	m_gamma_sent = false;
+	for (int i = 0; i < 2; i++) texrepl.set_row_gen(i, &m_row_gen[i]);
+	texrepl.forget();   // (the texture memory may have changed while nothing was told)
+}
+
+int VoodooGpu::page_of(const voodoo_draw_state &st, uint32_t offset)
+{
+	if (offset == ~0u) return -1;
+	for (int i = 0; i < 3; i++)
+		if (st.rgb_offset[i] == offset) return i;
+	return -1;
+}
+
+void VoodooGpu::flush()
+{
+	if (m_be && !m_tris.empty())
+	{
+		if (m_batch.blend)
+		{
+			m_batch.dst_x0 = m_box[0]; m_batch.dst_y0 = m_box[1]; m_batch.dst_x1 = m_box[2]; m_batch.dst_y1 = m_box[3];
+		}
+		m_be->voodoo_draw(m_page, m_batch, m_tris.data(), int(m_tris.size() / kTriWords), m_tex.data(), int(m_tex.size() / kTexWords));
+		m_stats.batches++;
+	}
+	m_tris.clear();
+	m_tex.clear();
+	m_last_tex_index[0] = m_last_tex_index[1] = 0;
+	std::fill(m_lut_used.begin(), m_lut_used.end(), false);
+}
+
+// The TMUs' memory: the rows of 4 KB that changed since the backend had it go to the backend, and their age goes up (the
+// texture export's cache looks at it). Only after a texture write: the comparison is with a copy.
+void VoodooGpu::sync_texram(const voodoo_draw_state &st)
+{
+	if (!m_tex_dirty) return;
+	m_tex_dirty = false;
+	for (int t = 0; t < 2; t++)
+	{
+		const uint8_t *ram = st.tmu_ram[t];
+		if (!ram) continue;
+		const size_t size = size_t(st.tmu_mask[t]) + 1, rows = size / 4096;
+		if (m_shadow[t].size() != size)
+		{
+			m_shadow[t].assign(size, 0);
+			m_row_gen[t].assign(rows, 0);
+		}
+		// (once the backend has the memory, only the rows the device said it wrote are compared: the whole 4 MB at each
+		// texture upload took 60 % of a race's time)
+		std::vector<uint8_t> &written = m_row_written[t];
+		if (written.size() < rows) written.resize(rows, 0);
+		int run = -1;
+		for (size_t r = 0; r <= rows; r++)
+		{
+			const bool look = r < rows && (!m_texram_sent || written[r]);
+			if (look) written[r] = 0;
+			const bool changed = look && (!m_texram_sent || std::memcmp(&ram[r * 4096], &m_shadow[t][r * 4096], 4096) != 0);
+			if (changed)
+			{
+				std::memcpy(&m_shadow[t][r * 4096], &ram[r * 4096], 4096);
+				m_row_gen[t][r] = ++m_gen;
+				if (run < 0) run = int(r);
+			}
+			else if (run >= 0)
+			{
+				if (m_be) m_be->voodoo_texram(t, ram, run, int(r) - run);
+				run = -1;
+			}
+		}
+	}
+	m_texram_sent = true;
+}
+
+// A lookup row of the backend holding these 256 values: one that holds them already, or the next one round (a row the
+// batch reads is drawn before it is written again)
+int VoodooGpu::lut_row(const uint32_t *values, int &last)
+{
+	if (last >= 0 && std::memcmp(&m_lut[size_t(last) * 256], values, 256 * 4) == 0) return last;
+	const uint64_t h = fnv(values, 256 * 4);
+	const auto it = m_lut_rows.find(h);
+	if (it != m_lut_rows.end() && std::memcmp(&m_lut[size_t(it->second) * 256], values, 256 * 4) == 0) return last = it->second;
+	const int r = m_lut_next;
+	m_lut_next = (m_lut_next + 1) % kGammaRow;
+	if (m_lut_used[r]) flush();
+	if (m_lut_hash[r]) m_lut_rows.erase(m_lut_hash[r]);
+	std::memcpy(&m_lut[size_t(r) * 256], values, 256 * 4);
+	m_lut_hash[r] = h;
+	m_lut_rows[h] = r;
+	m_be->voodoo_lut(r, values);
+	return last = r;
+}
+
+// a TMU's texture as the shader reads it: its index in the batch + 1
+uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut)
+{
+	const voodoo_triangle_setup::tmu_setup &t = s.tmu[tmu];
+	const uint32_t mode = st.tmu_regs[tmu] ? st.tmu_regs[tmu][kRegTextureMode] : s.texmode0;
+	uint32_t w[kTexWords] = {};
+	w[kTexMode] = mode;
+	w[kLodMin] = uint32_t(int32_t(t.lodmin));
+	w[kLodMax] = uint32_t(int32_t(t.lodmax));
+	w[kLodBias] = uint32_t(int32_t(t.lodbias));
+	w[kLodMasks] = uint32_t(t.lodmask) | (uint32_t(t.wmask) << 16) | (uint32_t(t.hmask) << 24);
+	w[kRamMask] = t.ram_mask;
+	w[kTmuIndex] = uint32_t(tmu);
+	w[kDetailMax] = uint32_t(t.detailmax);
+	w[kDetailBias] = uint32_t(t.detailbias);
+	w[kDetailScale] = t.detailscale;
+	for (int i = 0; i < 9; i++) w[kLodOffset + i] = t.lodoffset[i];
+	w[kRepl] = repl;
+	w[kBilinearMask] = st.bilinear_mask;
+	w[kLutRow] = uint32_t(std::max(lut, 0));
+	if (m_last_tex_index[tmu] && std::memcmp(m_last_tex[tmu], w, sizeof(w)) == 0) return m_last_tex_index[tmu];
+	m_tex.insert(m_tex.end(), w, w + kTexWords);
+	std::memcpy(m_last_tex[tmu], w, sizeof(w));
+	m_last_tex_index[tmu] = uint32_t(m_tex.size() / kTexWords);
+	return m_last_tex_index[tmu];
+}
+
+void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setup &s)
+{
+	if (!m_be && !texrepl.active()) return;
+	sync_texram(st);
+	uint32_t repl[2] = {0, 0};
+	if (texrepl.active())
+		for (int i = 0; i < 2; i++)
+			if (s.tmu[i].enabled && st.tmu_regs[i]) repl[i] = texrepl.texture(i, s.tmu[i], st.tmu_regs[i][kRegTextureMode], st.tmu_ram[i]);
+	if (!m_be) return;
+	const int page = page_of(st, st.draw_offset);
+	if (page < 0) return;
+	m_stats.triangles++;
+	put_lfb(st);
+
+	const uint32_t fbz = s.fbzmode;
+	const int m = m_margin, sw = m_screen_w;
+	const bool flip = (fbz >> 17) & 1;
+	// the clip rectangle on the page (without clipping: the whole page); one over the whole picture reaches over the margins
+	int x0 = -m, x1 = 512 + m, y0 = 0, y1 = 512;
+	if (fbz & 1) { x0 = s.clipleft; x1 = s.clipright; y0 = s.cliptop; y1 = s.clipbottom; }
+	const bool whole = x0 <= 0 && x1 >= sw;
+	if (m > 0 && whole) { x0 = -m; x1 = 512 + m; }
+	GpuVoodooBatch b;
+	b.clip_x0 = std::clamp(x0 + m, 0, 512 + 2 * m); b.clip_x1 = std::clamp(x1 + m, 0, 512 + 2 * m);
+	b.clip_y0 = std::clamp(y0, 0, 512); b.clip_y1 = std::clamp(y1, 0, 512);
+	if (b.clip_x1 <= b.clip_x0 || b.clip_y1 <= b.clip_y0) return;
+	const bool planes = (fbz >> 18) & 1, aux = (fbz >> 10) & 1;
+	b.depth_func = (fbz & 16) ? int((fbz >> 5) & 7) : 7;
+	b.depth_write = aux && !planes;
+	b.alpha_write = aux && planes;
+	b.rgb_write = (fbz >> 9) & 1;
+	b.dst_alpha = planes;
+	const uint32_t am = s.alphamode;
+	b.blend = (am >> 4) & 1;
+	if (b.blend)
+	{
+		b.src_rgb = int((am >> 8) & 15); b.dst_rgb = int((am >> 12) & 15);
+		b.src_a = int((am >> 16) & 15); b.dst_a = int((am >> 20) & 15);
+	}
+	// the lookup rows first (writing one may draw the batch): the TMUs' lookups (formats 10-12 decode their 16 bits in the
+	// shader) and the fog table where the fog reads it
+	int lut[3] = {-1, -1, -1};
+	for (int t = 0; t < 2; t++)
+	{
+		const uint32_t fmt = st.tmu_regs[t] ? (st.tmu_regs[t][kRegTextureMode] >> 8) & 15 : 0;
+		if (s.tmu[t].enabled && s.tmu[t].lookup && (fmt < 10 || fmt > 12)) lut[t] = lut_row(s.tmu[t].lookup, m_lut_last[t]);
+	}
+	if ((s.fogmode & 1) && !((s.fogmode >> 5) & 1) && ((s.fogmode >> 3) & 3) == 0 && st.fogblend)
+	{
+		uint32_t fog[256] = {};
+		for (int i = 0; i < 64; i++) fog[i] = uint32_t(st.fogblend[i]) | (uint32_t(st.fogdelta[i] & st.fogdelta_mask) << 8);
+		lut[2] = lut_row(fog, m_lut_last[2]);
+	}
+	// widescreen: a flat triangle over the whole picture (a backdrop) reaches over the margins - its values are planes, so
+	// they go on beyond the picture as they are; the HUD (drawn without the depth test) moves out to the edges in the
+	// outer thirds
+	float vx[3] = {s.vx[0], s.vx[1], s.vx[2]};
+	int dx = 0;
+	if (m > 0 && !(fbz & 16))
+	{
+		const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
+		if (whole && lo <= 0.0f && hi >= float(sw))
+			for (float &x : vx) x = x <= lo ? x - float(m) : x >= hi ? x + float(m) : x;
+		else if (m_hud > 0.0f && m_hud_shown && hi - lo <= float(sw) / 3)
+		{
+			const float cx = 0.5f * (lo + hi);
+			const int shift = int(std::lround(float(m) * m_hud));
+			dx = cx < float(sw) / 3 ? -shift : cx > 2.0f * float(sw) / 3 ? shift : 0;
+		}
+	}
+	float vy[3];
+	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - s.vy[i] : s.vy[i];
+
+	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
+	// which reads the page as the ones before left it
+	int box[4] = {0, 0, 0, 0};
+	if (b.blend)
+	{
+		const float off = float(m + dx);
+		box[0] = std::max(b.clip_x0, int(std::floor(std::min({vx[0], vx[1], vx[2]}) + off)) - 1);
+		box[2] = std::min(b.clip_x1, int(std::ceil(std::max({vx[0], vx[1], vx[2]}) + off)) + 1);
+		box[1] = std::max(b.clip_y0, int(std::floor(std::min({vy[0], vy[1], vy[2]}))) - 1);
+		box[3] = std::min(b.clip_y1, int(std::ceil(std::max({vy[0], vy[1], vy[2]}))) + 1);
+		if (box[2] <= box[0] || box[3] <= box[1]) return;
+	}
+	const bool overlap = b.blend && !m_tris.empty() && box[0] < m_box[2] && m_box[0] < box[2] && box[1] < m_box[3] && m_box[1] < box[3];
+	if (page != m_page || !(b == m_batch) || overlap || m_tris.size() / kTriWords >= kMaxTris)
+	{
+		flush();
+		m_page = page;
+		m_batch = b;
+	}
+	if (b.blend && m_tris.empty()) std::copy(box, box + 4, m_box);   // (a lookup row written above may have drawn the batch)
+	else if (b.blend)
+	{
+		m_box[0] = std::min(m_box[0], box[0]); m_box[1] = std::min(m_box[1], box[1]);
+		m_box[2] = std::max(m_box[2], box[2]); m_box[3] = std::max(m_box[3], box[3]);
+	}
+	for (int r : lut)
+		if (r >= 0) m_lut_used[r] = true;
+
+	const size_t at = m_tris.size();
+	m_tris.resize(at + kTriWords, 0);
+	uint32_t *w = &m_tris[at];   // (texture() below appends to m_tex only)
+	for (int i = 0; i < 3; i++)
+	{
+		w[kVerts + 2 * i] = fbits(vx[i] + float(m + dx));
+		w[kVerts + 2 * i + 1] = fbits(vy[i]);
+	}
+	w[kOriginX] = uint32_t((s.ax >> 4) + m + dx);
+	w[kOriginY] = uint32_t(s.ay >> 4);
+	const int32_t col[12] = {s.startr, s.startg, s.startb, s.starta, s.drdx, s.dgdx, s.dbdx, s.dadx, s.drdy, s.dgdy, s.dbdy, s.dady};
+	for (int i = 0; i < 12; i++) w[kColor + i] = uint32_t(col[i]);
+	w[kZ] = uint32_t(s.startz); w[kZ + 1] = uint32_t(s.dzdx); w[kZ + 2] = uint32_t(s.dzdy);
+	constexpr double k32 = 1.0 / 4294967296.0;
+	// (the FBI's W is a .16 value: the rasterizer iterates it shifted up to 16.32)
+	constexpr double k16 = 1.0 / 65536.0;
+	w[kW] = fbits(float(double(s.startw) * k16)); w[kW + 1] = fbits(float(double(s.dwdx) * k16)); w[kW + 2] = fbits(float(double(s.dwdy) * k16));
+	for (int t = 0; t < 2; t++)
+	{
+		const voodoo_triangle_setup::tmu_setup &u = s.tmu[t];
+		if (!u.enabled) continue;
+		const int64_t v[9] = {u.starts, u.startt, u.startw, u.dsdx, u.dtdx, u.dwdx, u.dsdy, u.dtdy, u.dwdy};
+		for (int i = 0; i < 9; i++) w[kTmu + 9 * t + i] = fbits(float(double(v[i]) * k32));
+		w[kLodBase + t] = uint32_t(compute_lodbase(u.dsdx, u.dsdy, u.dtdx, u.dtdy));
+		w[kTex + t] = texture(st, s, t, repl[t], lut[t]);
+	}
+	w[kColor0] = s.color0; w[kColor1] = s.color1; w[kChromaKey] = s.chromakey; w[kChromaRange] = s.chromarange;
+	w[kFogColor] = s.fogcolor; w[kZaColor] = s.zacolor; w[kAlphaRef] = s.alpharef;
+	w[kFbzColorPath] = s.fbzcp; w[kFbzMode] = fbz; w[kAlphaMode] = am; w[kFogMode] = s.fogmode;
+	w[kYOrigin] = uint32_t(st.yorigin);
+	w[kFogRow] = uint32_t(std::max(lut[2], 0));
+	w[kStipple] = s.stipple;
+}
+
+void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t clipleft, uint16_t clipright, uint16_t cliptop, uint16_t clipbottom,
+                         uint32_t color1, uint32_t zacolor)
+{
+	const int page = page_of(st, st.draw_offset);
+	if (page < 0) return;
+	const bool rgb = (fbzmode >> 9) & 1, aux = (fbzmode >> 10) & 1, planes = (fbzmode >> 18) & 1;
+	if (!rgb && !aux) return;
+	// the rows: the clip rectangle's y, through the y origin
+	int r0 = cliptop, r1 = clipbottom;
+	if ((fbzmode >> 17) & 1) { r0 = st.yorigin - int(clipbottom) + 1; r1 = st.yorigin - int(cliptop) + 1; }
+	if (!m_be) return;
+	put_lfb(st);
+	m_stats.fills++;
+	flush();
+	const int m = m_margin;
+	int x0 = clipleft, x1 = clipright;
+	if (m > 0 && x0 <= 0 && x1 >= m_screen_w) { x0 = -m; x1 = 512 + m; }
+	const int what = (rgb ? 1 : 0) | (aux && planes ? 2 : 0) | (aux && !planes ? 4 : 0);
+	m_be->voodoo_clear(page, x0 + m, std::clamp(r0, 0, 512), x1 + m, std::clamp(r1, 0, 512), what, (color1 & 0xffffff) | ((zacolor & 0xff) << 24), zacolor & 0xffff);
+}
+
+void VoodooGpu::lfb_write(const voodoo_draw_state &st, uint32_t offset, uint32_t data, uint32_t mem_mask)
+{
+	(void)data;
+	const uint32_t lfbmode = st.fbi_regs[kRegLfbMode], fbz = st.fbi_regs[kRegFbzMode];
+	const uint32_t fmt = lfbmode & 15;
+	if (fmt == 15 || fmt == 3 || (fmt >= 6 && fmt <= 11)) return;   // (depth only, or a format the Voodoo 1 does not write)
+	const uint32_t sel = (lfbmode >> 4) & 3;
+	const int buf = sel == 0 ? st.frontbuf : sel == 1 ? st.backbuf : -1;
+	if (buf < 0 || buf > 2) return;
+	const int page = page_of(st, st.rgb_offset[buf]);
+	if (page < 0) return;
+	// the pixels the dword holds (internal_lfb_w): two of 16 bits, or one; which halves are written, after the swaps
+	if ((lfbmode >> 12) & 1) mem_mask = (mem_mask >> 24) | ((mem_mask >> 8) & 0xff00) | ((mem_mask << 8) & 0xff0000) | (mem_mask << 24);
+	if ((lfbmode >> 11) & 1) mem_mask = (mem_mask << 16) | (mem_mask >> 16);
+	const bool two = fmt <= 2;
+	if (two) offset <<= 1;
+	const uint32_t x = offset & 1023, y = (offset >> 10) & 0x3ff;
+	const bool flip = ((lfbmode >> 8) & 1) ? ((fbz >> 17) & 1) : ((lfbmode >> 13) & 1);
+	const int row = flip ? st.yorigin - int(y) : int(y);
+	if (row < 0 || row >= 1024) return;
+	if (!m_be || row >= 512) return;
+	Lfb &l = m_lfb[page];
+	if (l.mask.empty()) l.mask.assign(512 * 512, 0);
+	for (int i = 0; i < (two ? 2 : 1); i++)
+	{
+		if (two && !(mem_mask & (i ? 0xffff0000u : 0xffffu))) continue;
+		const int px = int(x) + i;
+		if (px >= 512) continue;
+		l.mask[size_t(row) * 512 + px] = 1;
+		l.x1 = std::max(l.x1, px + 1);
+		l.y1 = std::max(l.y1, row + 1);
+		l.any = true;
+		m_stats.lfb_pixels++;
+	}
+}
+
+void VoodooGpu::texture_write(const voodoo_draw_state &, int, uint32_t, uint32_t)
+{
+	// what was collected is drawn with the memory as it was
+	if (!m_tex_dirty) flush();
+	m_tex_dirty = true;
+}
+
+void VoodooGpu::texture_written(int tmu, uint32_t byte_offset, uint32_t bytes)
+{
+	std::vector<uint8_t> &w = m_row_written[tmu & 1];
+	for (uint32_t r = byte_offset >> 12, e = (byte_offset + bytes - 1) >> 12; r <= e; r++)
+	{
+		if (r >= w.size()) w.resize(r + 1, 0);
+		w[r] = 1;
+	}
+}
+
+// The pixels the CPU wrote since the last drawing, from the frame buffer as they are now (the LFB write itself is told before
+// it is made; the pixel pipeline may have changed them), put on their pages: in the order the game drew, so a triangle
+// drawn later covers them as on the Voodoo.
+void VoodooGpu::put_lfb(const voodoo_draw_state &st)
+{
+	for (int page = 0; page < 3; page++)
+	{
+		Lfb &l = m_lfb[page];
+		if (!l.any) continue;
+		flush();
+		const uint32_t base = st.rgb_offset[page];
+		const int w = l.x1, h = l.y1;
+		m_ovl.assign(size_t(w) * h, 0);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				uint8_t &m = l.mask[size_t(y) * 512 + x];
+				if (!m) continue;
+				m = 0;
+				uint16_t v;
+				std::memcpy(&v, st.fbram + ((base + (uint32_t(y) * st.rowpixels + uint32_t(x)) * 2) & st.fbmask), 2);
+				const uint32_t r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+				m_ovl[size_t(y) * w + x] = 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+			}
+		m_be->voodoo_blit(page, m_ovl.data(), w, w, h);
+		l.any = false;
+		l.x1 = l.y1 = 0;
+	}
+}
+
+void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
+{
+	texrepl.frame_end();
+	if (vis_w > 0) m_screen_w = vis_w;
+	if (!m_be) return;
+	voodoo_draw_state st;
+	v.draw_state(st);
+	flush();
+	put_lfb(st);
+	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
+	if (page < 0) return;
+	// the gamma table (voodoo_1_device::update: the 8-bit channel between two of the 33 entries), black while blanked
+	uint32_t gamma[256] = {};
+	if (st.clut && !((st.fbi_regs[kRegFbiInit1] >> 12) & 1))
+		for (int c = 0; c < 256; c++)
+		{
+			const uint32_t lo = st.clut[c >> 3], hi = st.clut[(c >> 3) + 1], f = uint32_t(c & 7);
+			uint32_t v = 0xff000000u;
+			for (int sh = 0; sh < 24; sh += 8) v |= ((((lo >> sh) & 255) * (8 - f) + ((hi >> sh) & 255) * f) >> 3) << sh;
+			gamma[c] = v;
+		}
+	if (!m_gamma_sent || std::memcmp(gamma, m_gamma, sizeof(gamma)) != 0)
+	{
+		std::memcpy(m_gamma, gamma, sizeof(gamma));
+		m_gamma_sent = true;
+		m_be->voodoo_lut(kGammaRow, gamma);
+	}
+	m_be->voodoo_latch(page, std::clamp(vis_h, 1, 512), kGammaRow);
+}
