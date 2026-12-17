@@ -728,6 +728,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 {
 	// WHLCTLZ byte: signed force, the game limits it to +/-126
 	float f = float(int8_t(motor)) / 126.0f;
+	m_hub.ffb_recover();
 	const bool modern = m_s.ffb.mode == FfbMode::Modern && m_fx && m_fx->run;
 	float extra = 0;
 	if (modern)

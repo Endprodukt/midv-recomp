@@ -80,6 +80,7 @@ public:
 	bool save_nvram(const std::string &dir) const;
 
 	mips::Mips3 &cpu() { return *m_cpu; }
+	Dcs2 *dcs() { return m_dcs.get(); }   // the sound board (its ADSP-2115: recompiled as the other games' sound programs)
 	voodoo1_device &voodoo() { return *m_voodoo; }
 	PciIde &ide() { return *m_ide; }
 	msched::scheduler &sched() { return *m_sched; }

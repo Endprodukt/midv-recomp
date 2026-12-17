@@ -101,7 +101,7 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   the result dithered to RGB565 (4x4 / 2x2, per arcade pixel, so the same at any scale). This is the violet, grainy
   dust and tyre trails; at frame 4500 of the test race the dust area (x 180-215, y 315-335) differs from the CPU
   picture by 0.29 of 255 on average (10.3 before), OpenGL and Vulkan alike.
-- Not as the Voodoo: no dithering of what is drawn without the blend (the GPU keeps 8 bits a channel there; the
+- Not as the Voodoo (with no_dither off): no dithering of what is drawn without the blend (the GPU keeps 8 bits a channel there; the
   destination is read back as the nearest RGB565), the stipple's rotation by column, depth
   compared with `zaColor` (`depth_source_compare`) not done, LFB writes of depth not drawn, a fastfill clears colour and
   alpha together in Vulkan.
@@ -126,16 +126,26 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
     its pictures back, so it draws until the game's first picture with colour). 4500 frames: pictures identical.
 - 4x / 8x at 21:9 (race): 9.2 / 14.8 ms a frame unpaced, of it the present (GPU) about 1 / 6 ms.
 - The blended dust and tyre trails: the shader blends as MAME does, in RGB565 with the dither (see the GPU section).
+- Smooth colours (`[video] no_dither`, Modern on, Original off; launcher "Corrections to the original picture";
+  `--no-dither 0|1` for tests; GPU only): the blend at 8 bits a channel (no RGB565, no dither subtraction, no dither
+  of the result) and the LOD's dither replaced by its mean (120); triangle word 62 bit 0, `VoodooGpu::set_smooth`.
+  Measured at 4x in a race: the dot pattern on blended surfaces (the car's grilles, dust) gone, the 16x16 block
+  averages 0.2 / 255 from the dithered picture; Vulkan and OpenGL identical.
+- The sound program (DCS2's ADSP-2115) static and strict from the same module since 17 Dec evening (the recompiler
+  writes `p_dcs_*.cpp` as for Exotica; `Seattle::dcs()`; recomp.log's end line counts its blocks). Checked:
+  calspeed_headless interpreted against `RECOMP_DLL=... STATIC=2`, 3600 frames into a race, frame and RAM hashes
+  identical; 6000 frames in the game program: 20693 blocks from the module, none translated or interpreted.
+- Calibration: the game calibrates at every power-up ("PRESS GAS / BRAKE TO CALIBRATE", "TESTING STEERING WHEEL",
+  hidden behind the loading picture) and keeps nothing of it: a fresh save with and without the pedals pressed in
+  that time gave identical CMOS and PIC files and the same speed at half throttle. The wheel stands at the centre
+  during it (no input is read then) and the force feedback starts after it. Nothing to add.
 
 ## Open
 
-- The sound CPU (DCS2) is still translated as it runs: Seattle needs an accessor for its Dcs2 to recompile it as
-  Exotica's.
 - Draw distance for the world: the game has no distance limit for objects (far plane 524288, the object test uses only
   the projection's slopes); what is drawn is what the track has loaded. Cars: no_lod draws them at any distance. A
   longer view of the scenery would need the track's loading, not found.
-- The module is made by the build only with `CRUISN_ROMS` set (calspeed in the default `CRUISN_MODULES`); the shared
-  build folder `build` has neither yet (the module was copied from build-rc for the tests).
+- The module is made by the build only with `CRUISN_ROMS` set (calspeed in the default `CRUISN_MODULES`).
 - The force feedback's values are tuned by the recorded drive only, not on a wheel: the heights of the wheels above
   the ground (`susp_dy`, times 8) and the knock threshold (a change of velocity of 10 a frame) may need adjusting.
 - The game's own wheel motor (output mode 4) goes to the Classic force feedback as the other games' wheel latch;

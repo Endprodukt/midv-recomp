@@ -45,6 +45,7 @@ struct VideoSettings
 	int look_strength = 50;                   // percent
 	bool smooth_output = true;                // linear scaling of the final image
 	bool clean_sky = true;                    // Cruis'n World: single wrong texels of the sky pictures are replaced (MidVUnit::sky_cleanup)
+	bool no_dither = true;                    // California Speed (GPU renderer): smooth colours, without the Voodoo's dither (VoodooGpu::set_smooth)
 	bool hide_mouse = true;                   // no mouse pointer over the game (it is shown while the options menu is open)
 	bool frame_ahead_limit = true;            // the graphics driver may be one frame behind the game, not several (less input lag, steadier pictures)
 	// The switch for the pictures in between as a whole. false (as on 11 December 2026, morning: picture faults that

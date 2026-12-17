@@ -199,6 +199,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.no_lod, modern);
 	field(v.shadows, modern ? ShadowMode::Modern : ShadowMode::Original);
 	field(v.clean_sky, modern);
+	field(v.no_dither, modern);
 	field(v.clean_cutouts, modern);
 	field(v.car_depth, modern);
 	// The pace. Original: the cabinet's, 57.9 pictures a second with its slowdowns. Modern: no slowdowns. Display sync
@@ -369,6 +370,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	if (!VideoSettings::kInterpolateAvailable) video.interpolate = false; // switched off for now (settings.h)
 	r.boolean("video", "hide_mouse", video.hide_mouse);
 	r.boolean("video", "clean_sky", video.clean_sky);
+	r.boolean("video", "no_dither", video.no_dither);
 	r.integer("video", "supersampling", video.supersampling, 1, 2);
 	r.boolean("video", "perspective", video.perspective);
 	r.boolean("video", "distance_fade", video.distance_fade);
@@ -617,6 +619,7 @@ std::string Settings::ini_text() const
 	  << "\n; the graphics driver may be at most one frame behind the game (false: it queues several, which adds about 35 ms of input lag)\nframe_ahead_limit = " << b(video.frame_ahead_limit)
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
+	  << "\n; California Speed (GPU renderer): smooth colours; false: the Voodoo's dither pattern of its 16-bit colours, as on the cabinet\nno_dither = " << b(video.no_dither)
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
 	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars; Off Road its far objects; Exotica its far objects and cars, without wheels and shadow)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)

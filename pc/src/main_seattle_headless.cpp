@@ -19,6 +19,7 @@
 #include "machine/recomp_module.h"
 #include "cpu/mips3/mips3.h"
 #include "cpu/mips3/mips3_recomp.h"
+#include "audio/dcs2.h"
 #include "video/png_io.h"
 #include "video/voodoo/voodoo1.h"
 #include "seattle_gpu_headless.h"
@@ -124,9 +125,16 @@ int main(int argc, char **argv)
 		recomp->add_space(0xbfc00000u, 0x80000u);
 		recomp->add_space(0xa0000000u, uint32_t(m.ram_size()));
 		recomp->collect();
+		// the sound program as the other games' (RECOMP_DCS_PARTS files, <path>_dcs_<k>.cpp): what the ADSP-2115 runs,
+		// followed ahead from there when written
+		auto &d = m.dcs()->cpu_debug();
+		d.jit_enabled = true; d.recomp_collect = true; d.recomp_enabled = false;
 	}
 	if (recomp_dll)
 	{
+		auto &d = m.dcs()->cpu_debug();
+		d.jit_enabled = d.recomp_enabled = true;
+		if (const char *st = std::getenv("STATIC")) { d.jit_static = std::atoi(st) >= 1; d.jit_strict = std::atoi(st) >= 2; }
 		std::string log;
 		if (!mips::mips3_recomp_attach(m.cpu(), version, log)) { std::fprintf(stderr, "%s\n", log.c_str()); return 1; }
 		std::printf("%s\n", log.c_str());
@@ -204,6 +212,12 @@ int main(int argc, char **argv)
 		if (FILE *f = std::fopen(ram_out.c_str(), "wb")) { std::fwrite(m.ram(), 1, m.ram_size(), f); std::fclose(f); }
 	std::printf("CPU: %llu recompiled blocks run, %llu instructions interpreted, %llu blocks missing in the module; pc %08X\n",
 		(unsigned long long)m.cpu().blocks_run, (unsigned long long)m.cpu().insns_interpreted, (unsigned long long)m.cpu().blocks_missing, m.cpu().pc);
+	{
+		const auto &d = m.dcs()->cpu_debug();
+		std::printf("sound CPU: %llu blocks from the module, %llu runs of their instructions, %llu blocks translated, %llu instructions interpreted%s\n",
+			(unsigned long long)d.recomp_used, (unsigned long long)d.recomp_parts, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted,
+			d.recomp_stopped ? " - stopped: a block the module lacks" : "");
+	}
 	if (!prof.empty())
 	{
 		std::vector<std::pair<uint32_t, uint64_t>> v(prof.begin(), prof.end());
@@ -229,6 +243,9 @@ int main(int argc, char **argv)
 		const char *name = std::getenv("RECOMP_NAME") ? std::getenv("RECOMP_NAME") : version.c_str();
 		if (!recomp->write(recomp_out, name, std::getenv("RECOMP_PARTS") ? std::atoi(std::getenv("RECOMP_PARTS")) : 8))
 		{ std::fprintf(stderr, "recompiler: nothing written to %s\n", recomp_out); return 3; }
+		m.dcs()->cpu_debug().recomp_follow();
+		if (!m.dcs()->cpu_debug().recomp_write((std::string(recomp_out) + "_dcs").c_str(), name, std::getenv("RECOMP_DCS_PARTS") ? std::atoi(std::getenv("RECOMP_DCS_PARTS")) : 2))
+		{ std::fprintf(stderr, "recompiler: no sound program written to %s_dcs\n", recomp_out); return 3; }
 	}
 	return 0;
 }

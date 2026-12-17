@@ -30,6 +30,7 @@ enum VoodooTri : uint32_t
 	kYOrigin = 59,       // fbiInit3's y origin
 	kFogRow = 60,        // the fog table's lookup row
 	kStipple = 61,       // the stipple register (fbzMode bit 2: the screen door the game's dust and trails are drawn with)
+	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth)
 };
 // A texture's words
 enum VoodooTex : uint32_t
@@ -43,7 +44,7 @@ enum VoodooTex : uint32_t
 	kRepl = 20,          // the replacement picture's layer + 1 (0: none)
 	kBilinearMask = 21,  // the bits of the bilinear filter's fractions (the Voodoo 1's 0xf0)
 };
-static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kStipple < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
+static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kFlags < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
 
 uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 
@@ -344,6 +345,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	w[kYOrigin] = uint32_t(st.yorigin);
 	w[kFogRow] = uint32_t(std::max(lut[2], 0));
 	w[kStipple] = s.stipple;
+	w[kFlags] = m_smooth ? 1u : 0u;
 }
 
 void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t clipleft, uint16_t clipright, uint16_t cliptop, uint16_t clipbottom,

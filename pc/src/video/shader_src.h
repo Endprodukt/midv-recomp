@@ -808,7 +808,8 @@ void main()
 // (kVoodooTexWords) are in storage buffers; the layouts are voodoo_gpu.cpp's (VoodooTri / VoodooTex). A blended
 // triangle is blended here, as MAME's alpha_blend, with the page under it read from a copy (u_dst; the triangles of one
 // draw do not overlap): the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
-// in the Voodoo's steps, the result dithered to RGB565 again - per arcade pixel, at any scale. Not done: dithering of
+// in the Voodoo's steps, the result dithered to RGB565 again - per arcade pixel, at any scale (with the setting "no
+// dithering": at 8 bits a channel throughout, word 62). Not done: dithering of
 // what is drawn without the blend (it stays at 8 bits a channel), the stipple's rotation from each scanline's first pixel
 // (by the column instead).
 static const char *const kVoodooVert = R"GLSL(
@@ -845,6 +846,9 @@ float TF(uint i) { return uintBitsToFloat(T(i)); }
 uint X(uint k, uint i) { return u_tex.d[k * 24u + i]; }
 uint bits(uint v, uint at, uint n) { return (v >> at) & ((1u << n) - 1u); }
 bool bit(uint v, uint at) { return ((v >> at) & 1u) != 0u; }
+// word 62 bit 0: smooth colours (the setting "no dithering", VoodooGpu::set_smooth): no RGB565 and no dither in the
+// blend, the LOD's dither replaced by its mean
+bool no_dither() { return bit(T(62u), 0u); }
 int toint(float v) { return int(clamp(v, -2147483520.0, 2147483520.0)); }
 
 const int kDither4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -1004,7 +1008,7 @@ ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, 
 		rc = textureGrad(u_repl, vec3(wuv, float(repl - 1u)), gx, gy);
 	}
 	lod += lodbias;
-	if (bit(mode, 4u)) lod += kDither4[((xy.y & 3) << 2) | (xy.x & 3)] << 4;
+	if (bit(mode, 4u)) lod += no_dither() ? 120 : kDither4[((xy.y & 3) << 2) | (xy.x & 3)] << 4;   // (120: the dither's mean)
 	lod = min(max(lod, lodmin), lodmax);
 	int ilod = lod >> 8;
 	ilod += int((~lodmask >> uint(ilod)) & 1u);
@@ -1218,9 +1222,9 @@ void main()
 	{
 		// alpha_blend: the destination as the frame buffer holds it, with the dither subtraction
 		ivec4 dst = ivec4(round(texelFetch(u_dst, ivec2(gl_FragCoord.xy), 0) * 255.0));
-		dst.rgb = rgb565_near(dst.rgb);
+		if (!no_dither()) dst.rgb = rgb565_near(dst.rgb);
 		if (!bit(fbzmode, 18u)) dst.a = 255;
-		if (bit(fbzmode, 19u) && bit(fbzmode, 8u))
+		if (bit(fbzmode, 19u) && bit(fbzmode, 8u) && !no_dither())
 		{
 			int i = ((xy.y & 3) << 2) | (xy.x & 3), ds = (15 - (bit(fbzmode, 11u) ? kDither2[i] : kDither4[i])) >> 1;
 			dst.rgb += ivec3(ds, ds >> 1, ds);
@@ -1230,7 +1234,7 @@ void main()
 		int sa = bits(alphamode, 16u, 4u) == 4u ? 256 : 0, da = bits(alphamode, 20u, 4u) == 4u ? 256 : 0;
 		color = clamp((ivec4(color.rgb * ss, color.a * sa) + ivec4(dst.rgb * ds3, dst.a * da)) >> 8, ivec4(0), ivec4(255));
 		// written to the RGB565 frame buffer
-		color.rgb = rgb565(color.rgb, fbzmode, xy);
+		if (!no_dither()) color.rgb = rgb565(color.rgb, fbzmode, xy);
 	}
 	o_color = vec4(color) / 255.0;
 	o_prefog = vec4(prefog) / 255.0;

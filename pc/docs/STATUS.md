@@ -4,6 +4,18 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (17 December 2026)
+- **Force feedback came back in every game** (the user: "kein ffb mehr in den spielen"). Measured on the user's Fanatec
+  ClubSport V2.5: Windows took the exclusive access away at the game program's third OpenGL picture (the driver
+  warm-up); the wheel stayed "acquired", every force was refused with DIERR_NOTEXCLUSIVEACQUIRED (15047 of 15048), so
+  nothing was felt. Not SDL3 (the same with SDL off). Now the effect thread marks a refused force and the main thread
+  takes the wheel back every frame it is lost (`InputHub::ffb_recover`: exclusive again, effects started anew; a mutex
+  between the two threads); also after Alt-Tab, sleep or another program. recomp.log: `force feedback: active on ...`
+  at the start, `N forces sent, largest, refused, taken back` at the end (`InputHub::ffb_report`); `--list-devices`
+  writes the start's result into devices.txt. Checked at 10 % strength: USA, World, California Speed 1 refused, 1
+  taken back, then 9000-12000 forces without a refusal; Exotica took the wheel back too.
+- **California Speed: sound program static, smooth colours** - the DCS2's ADSP-2115 from the module too (identical
+  hashes against the interpreter); `[video] no_dither` (Modern) removes the Voodoo's dither pattern with the GPU
+  renderer; the game calibrates pedals and wheel at every power-up by itself, nothing to add (docs/CALSPEED.md).
 - **FFB: the engine revved on the start line, all four games** (Modern, new slider "Revving", ini `[ffb_modern] rev`,
   default 100). Built as the user's Linux / Windows loaders do it for Cruis'n Blast and The Fast and the Furious
   (`F:/LinuxLoader/src/loader/hardware/rawthrills/cruisnBlastFfb.c`, `F:/Windowsloader/src/hook/games/rawthrills_ffb.cpp`):
@@ -16,17 +28,16 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   searched): made from the pedal there (up in 0.4 s, down in 0.5 s), no limiter buzz. Tested headless in all four
   games (pumped: -0.25 force while the revs rise, shake 0.06..0.16); not felt on a real wheel yet.
 
-- **California Speed (Atari, Seattle board) runs as the fifth game** (docs/CALSPEED.md, worktree
-  california-speed-recompile-6888f5, not merged). Launcher (Play California Speed, ROM and CHD rows, DIP switches,
+- **California Speed (Atari, Seattle board) runs as the fifth game** (docs/CALSPEED.md, merged into
+  main 17 Dec). Launcher (Play California Speed, ROM and CHD rows, DIP switches,
   bezel, textures, FFB strength), `California Speed.exe`, RecompLauncher entry, save folder `nvram/calspeed_2_1a`.
   The MIPS program from `modules/calspeed-2.1a.dll`, static and strict (`mips3_recomp_attach`): a whole game (coins,
   track and car selection, race) without a missing block. Enhancements as settings: GPU renderer (OpenGL, Vulkan) with
   internal resolution, 16:9 / 21:9 real widescreen (the game's projection widened), HUD spread, texture export and
   replacement, no LOD (cars at full detail at any distance, with an automatic MIPS overclock in races), bezel, Modern
   force feedback from the car's state (`SeattleTelemetry`). The dust's blend as the Voodoo (RGB565, dither). Race at
-  16:9 2x with everything: 8.9 ms a frame for the machine. Open: the sound CPU (DCS2) is still translated as it runs;
-  no draw distance for scenery (the game has no limit, it draws what the track loaded); FFB values not tried on a
-  wheel; the shared `build` folder makes the module only with `CRUISN_ROMS` set.
+  16:9 2x with everything: 8.9 ms a frame for the machine. Open: no draw distance for scenery (the game has no limit, it draws what the track loaded); FFB values not tried on a
+  wheel.
 - **"Save for this game" in the pause menu** (the user: "so kann man auch grafikeinstellungen fuer einzelne spiele
   erlauben"). A tick above the menu's buttons; ticked, SAVE (and the save when the menu closes with changes) writes
   `midvunit.<usa|world|offroad|exotica>.ini` beside `midvunit.ini` with only the sections a game may have of its own:

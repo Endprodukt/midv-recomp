@@ -590,6 +590,22 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				std::fprintf(f, " | buttons %d | ffb %d | same hardware %d\n", d.buttons, d.ffb ? 1 : 0, d.siblings);
 			}
 			std::fprintf(f, "; pads through SDL: %s\n", hub.sdl_status().c_str());
+			// the force feedback as a game starts it, without a force (the vanilla mode sends nothing until a game frame)
+			{
+				const FfbMode mode = S.ffb.mode;
+				S.ffb.mode = FfbMode::Vanilla;
+				WNDCLASSA wc{};
+				wc.lpfnWndProc = DefWindowProcA;
+				wc.hInstance = hi;
+				wc.lpszClassName = "MidVFfbCheck";
+				RegisterClassA(&wc);
+				HWND w = CreateWindowA(wc.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, hi, nullptr);
+				const std::string st = controls.ffb_start(w);
+				controls.ffb_stop();
+				DestroyWindow(w);
+				S.ffb.mode = mode;
+				std::fprintf(f, "; force feedback: %s\n", st.c_str());
+			}
 			std::fclose(f);
 		}
 		return 0;
@@ -901,6 +917,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 	controls.ffb_start(hwnd);
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", S.version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	Outputs outputs;
 	if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);
 
@@ -1794,6 +1811,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 	if (video) video->set_overlay(nullptr);
 	menu.shutdown();
+	if (hub.ffb_active())
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", S.version.c_str(), hub.ffb_report().c_str()); std::fclose(f); }
 	controls.ffb_stop();
 	outputs.stop();
 	audio.stop();

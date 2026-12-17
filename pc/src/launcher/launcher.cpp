@@ -640,6 +640,10 @@ void page_video(Launcher &L)
 	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
 	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
 	ImGui::BeginDisabled(!gpu);
+	edited(L, ImGui::Checkbox("Smooth colours, no dithering (California Speed)", &v.no_dither));
+	help("California Speed's graphics chip (a 3dfx Voodoo) keeps only 16-bit colours and covers the steps with a fine pattern of "
+	     "dots, which a high resolution makes plain to see: on smoke, dust, tyre trails, the sky and the scenery far away. On: the "
+	     "colours are mixed at full depth and the pattern is gone. Off: the pattern as on the cabinet. Not with the software renderer.");
 	edited(L, ImGui::Checkbox("Clean edges of car parts (wing mirrors)", &v.clean_cutouts));
 	help("A car's cut-out parts read a rectangle of the texture sheet that catches the edge of the parts next to them: a few dark dots "
 	     "in the air beside a wing mirror, on the cabinet as well. On: those texels are not drawn. Not with the software renderer.");

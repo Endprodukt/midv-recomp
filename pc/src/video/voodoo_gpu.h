@@ -39,6 +39,9 @@ public:
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
 	void set_hud_shown(bool on) { m_hud_shown = on; }
+	// smooth colours (VideoSettings::no_dither): the blend at 8 bits a channel instead of the Voodoo's dithered RGB565,
+	// and the LOD's dither pattern replaced by its mean
+	void set_smooth(bool on) { m_smooth = on; }
 	VoodooTexRepl texrepl;   // texture export / replacement (configure, then load after attach)
 	// At the end of the machine's frame: the page of the front buffer is latched (the picture vis_w x vis_h arcade pixels)
 	void latch(voodoo1_device &v, int vis_w, int vis_h);
@@ -66,6 +69,7 @@ private:
 	int m_margin = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
+	bool m_smooth = false;
 	int m_screen_w = 512;                                  // the picture's width (from latch)
 	Stats m_stats;
 

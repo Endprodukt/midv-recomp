@@ -1,3 +1,5 @@
+#include <atomic>
+#include <mutex>
 #include "devices.h"
 #include "sdl_pads.h"
 
@@ -225,6 +227,16 @@ struct InputHub::Impl
 	DWORD ffb_axis_offset = 0;        // the axis the effects act on: an object id (DIEFF_OBJECTIDS) or a data format offset
 	DWORD ffb_axis_flags = 0;
 	float last_force = 2.0f;
+	// what was sent (ffb_report): forces, refused ones, not numbers, the largest, the effect started again
+	unsigned sent = 0, refused = 0, nan = 0, restarts = 0;
+	// Windows takes the exclusive access away by itself (measured 17 Dec 2026, Fanatec ClubSport V2.5: at the game program's
+	// third OpenGL picture, the device still "acquired" but no longer exclusively, every force refused with
+	// DIERR_NOTEXCLUSIVEACQUIRED); the effect thread marks it, ffb_recover takes it back on the main thread
+	std::atomic<bool> lost{false};
+	std::mutex mtx;   // the effect thread's forces against the main thread's recovery
+	HWND game_window = nullptr;
+	float peak = 0;
+	HRESULT last_err = S_OK;
 	// test pulse
 	int test_dev = -1;
 	DWORD test_end = 0, test_toggle = 0;
@@ -663,6 +675,11 @@ bool InputHub::ffb_begin(int device, const std::string &steer_axis, int gain_pct
 	}
 	m_impl->ffb_dev = device;
 	m_impl->last_force = 2.0f;
+	m_impl->sent = m_impl->refused = m_impl->nan = m_impl->restarts = 0;
+	m_impl->lost = false;
+	m_impl->game_window = w;
+	m_impl->peak = 0;
+	m_impl->last_err = S_OK;
 
 	// optional second effect: a damper (resistance proportional to the wheel's speed), started at zero
 	{
@@ -691,7 +708,8 @@ bool InputHub::ffb_begin(int device, const std::string &steer_axis, int gain_pct
 
 void InputHub::ffb_set_damper(float amount)
 {
-	if (!m_impl->damper) return;
+	std::lock_guard<std::mutex> lk(m_impl->mtx);
+	if (!m_impl->damper || m_impl->lost) return;
 	amount = std::clamp(amount, 0.0f, 1.0f);
 	if (std::fabs(amount - m_impl->last_damper) < 0.02f && !(amount == 0.0f && m_impl->last_damper != 0.0f)) return;
 	m_impl->last_damper = amount;
@@ -707,21 +725,63 @@ void InputHub::ffb_set_damper(float amount)
 
 void InputHub::ffb_set(float force)
 {
-	if (!m_impl->effect) return;
+	std::lock_guard<std::mutex> lk(m_impl->mtx);
+	if (!m_impl->effect || m_impl->lost) return;
 	force = std::clamp(force, -1.0f, 1.0f);
 	if (force == m_impl->last_force) return;
+	if (!(force == force)) { m_impl->nan++; force = 0.0f; }   // (a force that is not a number: nothing, not a full push)
 	m_impl->last_force = force;
+	m_impl->peak = std::max(m_impl->peak, std::fabs(force));
 	DICONSTANTFORCE cf{};
 	cf.lMagnitude = LONG(force * 10000.0f);
 	DIEFFECT eff{};
 	eff.dwSize = sizeof(eff);
 	eff.cbTypeSpecificParams = sizeof(cf);
 	eff.lpvTypeSpecificParams = &cf;
-	m_impl->effect->SetParameters(&eff, DIEP_TYPESPECIFICPARAMS);
+	m_impl->sent++;
+	const HRESULT hr = m_impl->effect->SetParameters(&eff, DIEP_TYPESPECIFICPARAMS);
+	if (FAILED(hr))
+	{
+		m_impl->refused++;
+		m_impl->last_err = hr;
+		m_impl->last_force = 2.0f;   // (sent again once the wheel is back)
+		if (hr == DIERR_NOTEXCLUSIVEACQUIRED || hr == DIERR_NOTACQUIRED || hr == DIERR_INPUTLOST) m_impl->lost = true;
+	}
+}
+
+bool InputHub::ffb_recover()
+{
+	if (!m_impl->lost || !m_impl->effect) return false;
+	std::lock_guard<std::mutex> lk(m_impl->mtx);
+	m_impl->lost = false;
+	auto *dev = static_cast<IDirectInputDevice8A *>(m_dev[size_t(m_impl->ffb_dev)].di);
+	if (!dev) return false;
+	// the access again as ffb_begin takes it, then the effects started anew (they are unloaded from the wheel with the access)
+	dev->Unacquire();
+	if (FAILED(dev->SetCooperativeLevel(m_impl->game_window ? m_impl->game_window : m_impl->owner, DISCL_EXCLUSIVE | DISCL_BACKGROUND)) || FAILED(dev->Acquire()))
+	{
+		dev->Acquire();
+		return false;
+	}
+	dword_prop(dev, 0, DIPROP_AUTOCENTER, DIPROPAUTOCENTER_OFF);
+	const bool ok = SUCCEEDED(m_impl->effect->Start(1, 0));
+	if (m_impl->damper) { m_impl->damper->Start(1, 0); m_impl->last_damper = -1.0f; }
+	m_impl->last_force = 2.0f;
+	if (ok) m_impl->restarts++;
+	return ok;
+}
+
+std::string InputHub::ffb_report() const
+{
+	char b[200];
+	std::snprintf(b, sizeof(b), "%u forces sent, largest %.2f, %u refused (last 0x%08lX), %u taken back, %u not a number", m_impl->sent, m_impl->peak,
+	              m_impl->refused, (unsigned long)m_impl->last_err, m_impl->restarts, m_impl->nan);
+	return b;
 }
 
 void InputHub::ffb_end()
 {
+	std::lock_guard<std::mutex> lk(m_impl->mtx);
 	if (m_impl->damper)
 	{
 		m_impl->damper->Stop();

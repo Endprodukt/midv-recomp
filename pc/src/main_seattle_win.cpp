@@ -30,6 +30,7 @@
 #include "platform/splash.h"
 #include "cpu/mips3/mips3.h"
 #include "cpu/mips3/mips3_recomp.h"
+#include "audio/dcs2.h"
 #include "video/bezel.h"
 #include "video/png_io.h"
 #include "video/video_backend.h"
@@ -373,8 +374,8 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	say("Loading California Speed...");
 
 	// The MIPS program recompiled, from the module of this version, static and strict (as the other games' programs): a
-	// block the module lacks stops the machine (the reason in recomp.log). The sound CPU (DCS2) is still translated as it
-	// runs (docs/CALSPEED.md). --interp (tests): the interpreter, no module.
+	// block the module lacks stops the machine (the reason in recomp.log). The sound CPU (DCS2's ADSP-2115) as well, from
+	// the same module (as Exotica's). --interp (tests): the interpreters, no module.
 	if (a.find("--interp") == std::string::npos)
 	{
 		RecompBuildStep step;
@@ -400,6 +401,8 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			return 1;
 		}
 		m.cpu().strict = true;
+		auto &d = m.dcs()->cpu_debug();
+		d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true;
 	}
 
 	// The picture's shape (Video page): 4:3 is the cabinet's monitor; 16:9 and 21:9 with "real widescreen" and the GPU
@@ -414,10 +417,12 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	// full detail at any distance (Video page, [video] no_lod; Seattle::hook_draw_car; --no-lod 0|1 for tests)
 	m.no_lod = S.video.no_lod;
 	if (std::string v = s_arg(a, "--no-lod"); !v.empty()) m.no_lod = v != "0";
+	if (std::string v = s_arg(a, "--no-dither"); !v.empty()) S.video.no_dither = v != "0";   // (tests: the setting no_dither)
 	if (video)
 	{
 		vgpu.set_margin(vopt.wide_margin);
 		vgpu.set_hud_spread(hud_spread());
+		vgpu.set_smooth(S.video.no_dither);
 		// Texture export and replacement (Video page; voodoo_texrepl.h): textures/calspeed/dump and textures/calspeed/replace
 		// beside the program. Both need the GPU renderer.
 		VoodooTexRepl::Config tc;
@@ -515,12 +520,14 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		m.set_wide_columns(vopt.wide_margin);
 		vgpu.set_margin(vopt.wide_margin);
 		vgpu.set_hud_spread(hud_spread());
+		vgpu.set_smooth(S.video.no_dither);
 	};
 
 	// controls, force feedback, sound
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 	controls.ffb_start(hwnd);
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;
 	const bool audio_ok = S.audio.enabled && audio.start();
 	audio.set_volume(float(S.audio.volume) / 100.0f);
@@ -737,11 +744,14 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
 	{
 		const mips::Mips3 &c = m.cpu();
-		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
+		const auto &d = m.dcs()->cpu_debug();
+		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
 		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted,
-		             now_sec() - t_start, t_machine, t_present);
+		             (unsigned long long)d.recomp_used, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted, now_sec() - t_start, t_machine, t_present);
 		std::fclose(f);
 	}
+	if (hub.ffb_active())
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), hub.ffb_report().c_str()); std::fclose(f); }
 	controls.ffb_stop();
 	outputs.stop();
 	audio.stop();

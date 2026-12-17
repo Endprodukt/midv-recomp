@@ -297,7 +297,18 @@ void Seattle::reset()
 	m_frame_done = false;
 }
 
-std::string Seattle::stopped_reason() const { return m_cpu->stopped_reason; }
+std::string Seattle::stopped_reason() const
+{
+	if (!m_cpu->stopped_reason.empty()) return m_cpu->stopped_reason;
+	// (the sound program, static and strict: a block its module lacks stops the ADSP-2115 there)
+	if (m_dcs && m_dcs->cpu_debug().recomp_stopped)
+	{
+		char b[96];
+		std::snprintf(b, sizeof(b), "the sound program's code at %04X has no block in the module", m_dcs->cpu_debug().recomp_stop_pc);
+		return b;
+	}
+	return {};
+}
 
 std::string Seattle::debug_state() const
 {

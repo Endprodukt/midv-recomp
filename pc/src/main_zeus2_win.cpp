@@ -649,6 +649,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
 	controls.ffb_start(hwnd);
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;
 	const bool audio_ok = S.audio.enabled && audio.start();
 	audio.set_volume(float(S.audio.volume) / 100.0f);
@@ -909,6 +910,8 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			wait_until(next);
 		}
 	}
+	if (hub.ffb_active())
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), hub.ffb_report().c_str()); std::fclose(f); }
 	controls.ffb_stop();
 	outputs.stop();
 	audio.stop();
