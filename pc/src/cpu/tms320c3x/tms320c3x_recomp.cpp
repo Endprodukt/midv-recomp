@@ -520,7 +520,12 @@ void tms320c3x_device::recomp_verify()
 		if (!code[a / stretch] || !m_bus->rpage[a >> PAGE_SHIFT]) continue;
 		recomp_checked++;
 		if (enter[a]) continue;
-		const bool patched = recomp_pristine && recomp_pristine[a] != m_bus->rpage[a >> PAGE_SHIFT][a & (PAGE_WORDS - 1)];
+		// (a word a patch wrote, or one of the 23 on either side of it - a block's length: the block that would hold them is
+		// not the module's block with the other number; the module has those only for the settings whose programs it was
+		// given, recomp_images)
+		bool patched = false;
+		for (uint32_t w = a < 23 ? 0 : a - 23; recomp_pristine && !patched && w < a + 24 && w < kJitSpan && m_bus->rpage[w >> PAGE_SHIFT]; w++)
+			patched = recomp_pristine[w] != m_bus->rpage[w >> PAGE_SHIFT][w & (PAGE_WORDS - 1)];
 		uint32_t &n = patched ? recomp_unbacked_patched : recomp_unbacked;
 		if (n < 8) (patched ? recomp_unbacked_patched_pc : recomp_unbacked_pc)[n] = a;
 		n++;

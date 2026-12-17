@@ -1,7 +1,8 @@
 # Linked play
 
-State of 27 November 2026. Cruis'n USA links two cabinets, Cruis'n World and Off Road Challenge up to four. One game
-hosts a room, the others join it - on the local network or over the internet.
+State of 27 November 2026; Cruis'n Exotica since 16 December 2026. Cruis'n USA links two cabinets, Cruis'n World, Off
+Road Challenge and Cruis'n Exotica up to four. One game hosts a room, the others join it - on the local network or over
+the internet. Cruis'n Exotica's link is a FireWire bus, not the V-Unit games' twelve lines: see "Cruis'n Exotica" below.
 
 ## The page
 
@@ -111,6 +112,86 @@ Ours:
   down by 16 into DIPRAM). The Cruis'n games got them in the lower half only until this work: Cruis'n USA saw every
   switch as 0. It was found here because two linked games both took themselves for the master. So Cruis'n USA's DIP
   switches (coinage, cabinet type) take effect only since 27 November 2026.
+
+## Cruis'n Exotica (16 December 2026)
+
+The board's link is FireWire: a TSB12LV01A link chip and an IBM21S851 PHY at 8A0000 (MAME has both as skeletons and
+no link). `MidZeus2` (`src/machine/midzeus2.cpp`, from `fw_poll` on; the comments there say it in full) is the bus:
+
+- **The game's driver** (2.4, polled): it resets the bus at its start (PHY register 1, IBR; the master with root
+  holdoff), reads its physical ID from PHY register 0, sends block writes through the ATF (80h / 84h / 8Ch) and reads
+  what came through the GRF (3Ch status, C0h data). Its exchange (CE11) is the master's, once a picture: 1 (the
+  master asks, with a counter and the mask of the cabinets), 2 (each slave), 3 (the master names who is there), 8 (each
+  slave), 4, 6 and 9 (the master's data: a length, then chunks of up to 3Ch words - a list of the game's messages),
+  5 (the master asks one slave, its bit in the second word), that slave's 6 and 9, and 7 (the end). The DIP
+  switches say which cabinet is which (Link bit 2000h clear; Linking I.D. bits 14-15: 3 the master ... 0 slave #4);
+  a linked game sets them by itself.
+- **The bus here.** Physical IDs by the cabinets present (the master the highest, the root); a cabinet new on the
+  bus, gone (not heard for three seconds) or resetting resets everyone's bus (PHRST), as on a cable. A packet goes
+  into the GRF as the chip gives it (four header quadlets with the source's ID, one more, the data; nothing after it -
+  the game empties the GRF when the next quadlet does not begin a packet).
+- **The transport** is the V-Unit games' (`VunitComm`, the same rooms, ports and invite codes, `raw_send` /
+  `raw_recv`): a 768-byte packet holds what a cabinet sent until the game waited for an answer or the picture ended,
+  with the picture's number. They go into the GRF in the order they came; what a cabinet sent in a later picture
+  only once the game has found the GRF empty (on the bus they are a picture apart: a question right behind the end
+  of the exchange before it was taken for that one's and dropped, and no race began).
+- **The master answers for the slaves.** On the board the exchange takes microseconds; here every question and
+  answer went through the network, five times there and back in a picture. At 10 ms each way the master ran at
+  60 % and the slaves at 41 % of their speed, at 25 ms the race did not start. So the master's machine answers 2
+  and 8 itself and gives to each 5 that slave's next block that has arrived (each once, in order; two or more
+  waiting go as one), or, when none has come, the slave's state of its last block (its messages 2 and 3, sent every
+  picture) - never its other messages twice. It passes these answers on to the slaves at their place behind its
+  question; the slaves take the exchange's packets only from the master. Nobody waits for a way there and back:
+  the master's data reach a slave in one way's time, a slave's data the others in about two. `FWNOPROXY=1` (test
+  tool) is the bus without it.
+- **The game waits in real time.** While a game finds the GRF empty with others on the bus, its time does not run
+  ahead of the clock since its picture began (a picture is made in a few milliseconds and waited for at its end).
+- A game's integrity check (A2C1: a message with 0 to 14 in it) stops the game for good when the messages come
+  mixed up; that is what a slave's block straight from another slave, in the middle of the master's, did.
+
+The test tool: `LINK=host:<port>` / `LINK=join:<address>:<port>`, the cabinet from `--dips` (DBFF master, 9BFF, 5BFF,
+1BFF slaves 2 to 4), `PACE=1` real time, `ADJ=1C=1` free play (the test pilot's coins were missed by a game that waits
+on the bus), `LINKLOG=<every>` (host clock, frame, race flag, place, the ten cars' x and z, the place among the
+players), `FWLOG=1` every packet.
+
+**Places** (17 December 2026; the user: two players showed the same place, "1/4", at once). Each game counts every 10
+pictures the cars ahead of its own (2.4: BB1D, its place among all ten at 1077) and from the players' places their
+order (BB7E, "x/4" at 5B6). It sees its own car where it is and the others where they were a moment ago, so two players
+close together both counted themselves ahead (three showed "6th" at once). Now the master orders all ten cars by what
+it sees (`MidZeus2::link_places_rank`: a car's state, its track segment's number, its distance to the point two segments
+on, one point for all cars of a segment) and sends each player's two places (transport kind 4); every game takes its
+own in place of its count (hooks at the two stores, found by their words, `find_link_places`). All take a new order at
+the same moment: the master measures the way to each slave (kind 5 answers) and waits for the longest plus 100 ms;
+each slave converts the master's moment into its own clock by the smallest shift of the host clocks seen (by the
+pictures' numbers it went wrong: they drift apart by a percent) and writes the places into the game's RAM then.
+Without a link, or before the master's places have come, the game's own count stands (unlinked: the same 52 pictures
+as before). Measured every 10 ms of the race with all four cabinets (`dupes2.py` in the session's scratchpad):
+
+| connection | race | two the same, together | longest |
+|---|---|---|---|
+| 150 ms, bursts of 60 ms, before | 136 s | 5 % of the moments, up to 370 ms | |
+| 150 ms, bursts of 60 ms | 137 s | 0.7 s (37 times) | 60 ms |
+| 60 ms, bursts of 50 ms | 138 s | 0.8 s (40 times) | 80 ms |
+| direct | 121 s | 1.0 s (51 times) | 100 ms (the start: every game shows its own first value) |
+
+What is left is a picture or two at an overtake: each game takes the new order at the start of its picture, and the
+pictures of the cabinets do not begin at the same moment.
+The game program: as the V-Unit games (the launcher's room or local network, `--link host|join` and the others); the
+game "exotica" in rooms and in the local network's search; a guest whose host is gone ends with "Host disconnected".
+
+**Tested** (16 December 2026; four test tools on this PC in real time, with the module as the game program, the test
+pilot driving, free play):
+
+| connection | race | game time against real time | the others seen |
+|---|---|---|---|
+| direct | all four in one race, started within 0.5 s, "x/4" on each, to the results | 98-101 % | 50-140 ms late |
+| 60 ms each way, bursts of 50 ms | the same | 100 % | 130-300 ms late |
+| 150 ms, bursts of 60 ms | the same | 100 % | later; two showed "1/4" at once (fixed: Places) |
+| direct, cabinet 3 quits in the race | the three others race on to the results | | |
+
+Before the master answered for the slaves (the bus alone): direct the same race, 10 ms each way 60 % / 41 %, 25 ms
+no start. A stretch of two races at 60 ms: see STATUS.md. Not tried: the game programs (only the test tools: the same
+machine, not the program's start of the link, its windows or the launcher's pages), two PCs, the internet, people.
 
 ## Tested
 

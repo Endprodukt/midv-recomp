@@ -556,7 +556,7 @@ bool Settings::save(const std::string &path) const
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
-	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars)\nno_lod = " << b(video.no_lod)
+	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars; Off Road its far objects; Exotica its far objects and cars, without wheels and shadow)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
 	  << "\n; subpixel: polygon corners where the game computed them (the cabinet puts each on a whole pixel of its 512x400: edges tremble at a higher resolution)\nsubpixel = " << b(video.subpixel)
 	  << "\n; scene_depth: a car is hidden by ground and scenery that lie in front of it (the games paint it over them where their order of painting says so)\nscene_depth = " << b(video.scene_depth)

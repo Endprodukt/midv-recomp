@@ -57,6 +57,43 @@ std::thread g_room_thread;             // (linked play, a host: the router's por
 std::atomic<bool> g_room_stop{false};
 // (however the program ends, the thread is told to finish - it takes the room off the lobby and closes the router's port)
 struct RoomEnd { ~RoomEnd() { g_room_stop = true; if (g_room_thread.joinable()) g_room_thread.join(); } } g_room_end;
+
+}   // (out of the unnamed namespace: main_zeus2_win.cpp calls it)
+
+// A host's room made known beside the game (a thread): the router's port (UPnP) and the lobby; the result goes to
+// recomp.log and network.log. Shared by the V-Unit games and Cruis'n Exotica (main_zeus2_win.cpp).
+void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver)
+{
+	if (g_room_thread.joinable()) return;
+	g_room_thread = std::thread([me, upnp, lobby, log, ver]() {
+		std::string ext, err2, line = ver + " room: port " + std::to_string(me.port);
+		if (upnp)
+		{
+			if (room::upnp_open(me.port, ext, err2)) line += ", opened on the router" + (ext.empty() ? std::string() : " (" + ext + ", invite code " + room::invite_encode(ext, me.port) + ")");
+			else line += ", not opened on the router: " + err2;
+		}
+		const std::string lan = room::local_ip();
+		if (!lan.empty()) line += "; on the local network " + lan + " (invite code " + room::invite_encode(lan, me.port) + ")";
+		if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s\n", line.c_str()); std::fclose(f); }
+		room::log("%s", line.c_str());
+		// (the lobby keeps a room for twelve minutes: said again every five while the game runs)
+		for (int tick = 0; !lobby.empty() && !g_room_stop; tick++)
+		{
+			if (tick % 300 == 0)
+			{
+				std::string e;
+				if (!room::lobby_announce(lobby, me, e) && tick == 0)
+					if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s room: not listed in the lobby: %s\n", ver.c_str(), e.c_str()); std::fclose(f); }
+			}
+			Sleep(1000);
+		}
+		if (!lobby.empty()) { std::string e; room::lobby_remove(lobby, me, e); }
+		if (upnp) room::upnp_close(me.port);
+	});
+}
+
+namespace {
+
 bool g_toggle_fs = false;
 bool g_hide_mouse = true;      // no pointer over the game's picture
 bool g_menu_esc = false;       // Esc while the options menu is open: closes it
@@ -679,32 +716,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 					// (the router's port only for a room players elsewhere join: a local network's master is not opened to the internet)
 					const bool upnp = n.upnp && (n.room_mode != 0 || !arg_value(a, "--link").empty());
-					const std::string lobby = n.lobby, log = exe_relative("recomp.log"), ver = S.version;
-					g_room_thread = std::thread([me, upnp, lobby, log, ver]() {
-						std::string ext, err2, line = ver + " room: port " + std::to_string(me.port);
-						if (upnp)
-						{
-							if (room::upnp_open(me.port, ext, err2)) line += ", opened on the router" + (ext.empty() ? std::string() : " (" + ext + ", invite code " + room::invite_encode(ext, me.port) + ")");
-							else line += ", not opened on the router: " + err2;
-						}
-						const std::string lan = room::local_ip();
-						if (!lan.empty()) line += "; on the local network " + lan + " (invite code " + room::invite_encode(lan, me.port) + ")";
-						if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s\n", line.c_str()); std::fclose(f); }
-						room::log("%s", line.c_str());
-						// (the lobby keeps a room for twelve minutes: said again every five while the game runs)
-						for (int tick = 0; !lobby.empty() && !g_room_stop; tick++)
-						{
-							if (tick % 300 == 0)
-							{
-								std::string e;
-								if (!room::lobby_announce(lobby, me, e) && tick == 0)
-									if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s room: not listed in the lobby: %s\n", ver.c_str(), e.c_str()); std::fclose(f); }
-							}
-							Sleep(1000);
-						}
-						if (!lobby.empty()) { std::string e; room::lobby_remove(lobby, me, e); }
-						if (upnp) room::upnp_close(me.port);
-					});
+					room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), S.version);
 				}
 			}
 			else MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);

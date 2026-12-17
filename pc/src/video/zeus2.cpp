@@ -65,8 +65,43 @@ void zeus2_device::vsync_start(int32_t)
 {
 	m_full2d_shown = m_full2d;   // (the picture just drawn: one 2D picture over all of it, render_poly)
 	m_full2d = false;
+	sky_period_update();
 	m_vsync(ASSERT_LINE);
 	vsync_stop_timer->adjust(time_until_line(m_zeusbase[0x36] & 0xffff, screen().time_until_vblank_end()));
+}
+
+// The sky band (Cruis'n Exotica): a row of tiles drawn with the depth clear - above the ground they are the picture's
+// clear - 14 tiles of 256 columns, placed by the heading so that the 512 columns are covered. At 21:9 the band often
+// ended 26 columns right of the 4:3 picture: the right margin kept an older picture, and its depth hid the objects
+// there. Its pictures repeat (Alaska: every 6 tiles in each row), so the band moved by a repeat is the same band: the
+// GPU renderer and the display buffer draw each tile a repeat to either side as well (zeus2_render_poly; where a tile
+// of the band lies already, the copy is the same picture). The repeat is the one the band of the pictures since the
+// last vblank shows - for each tile the next tile with its picture in its row, the largest of these, and it must fit
+// every tile; none found, the band is drawn as it comes.
+void zeus2_device::sky_period_update()
+{
+	std::vector<SkyTile> t;
+	t.swap(m_sky_tiles);
+	if (t.size() < 4) return;
+	const float w = t[0].x1 - t[0].x0;
+	if (w < 8.0f) return;
+	for (const SkyTile &a : t) if (std::fabs((a.x1 - a.x0) - w) > 1.0f) return;   // (tiles of one width)
+	auto same_row = [](const SkyTile &a, const SkyTile &b) { return std::fabs(a.y0 - b.y0) <= 1.0f && std::fabs(a.y1 - b.y1) <= 1.0f; };
+	float period = 0.0f, lo = 1e9f, hi = -1e9f;
+	for (const SkyTile &a : t)
+	{
+		lo = std::min(lo, a.x0); hi = std::max(hi, a.x1);
+		float next = 0.0f;
+		for (const SkyTile &b : t)
+			if (b.tex == a.tex && same_row(a, b) && b.x0 - a.x0 > 0.5f * w && (next == 0.0f || b.x0 - a.x0 < next)) next = b.x0 - a.x0;
+		period = std::max(period, next);
+	}
+	if (period <= 0.0f || period > (hi - lo) - w) return;
+	for (const SkyTile &a : t)
+		for (const SkyTile &b : t)
+			if (same_row(a, b) && std::fabs(b.x0 - (a.x0 + period)) <= 1.0f && b.tex != a.tex) return;   // (it does not repeat so)
+	m_sky_period = period;
+	m_sky_tile_w = w;
 }
 
 void zeus2_device::int_timer_callback(int32_t)
@@ -1590,6 +1625,7 @@ void zeus2_renderer::zeus2_transform_vertex(vertex_t &vert, float fScale, uint32
 // texture mode / first row in word 8. The game supplies the 50/50 blend.
 void zeus2_renderer::zeus2_draw_direct_quad(const uint32_t *data, int logit)
 {
+	if (m_state->m_shadow_mode == 2) return;   // (shadows off)
 	vertex_t vert[4]{};
 	const uint32_t texdata = data[8];
 	const float scale = std::ldexp(1.0f, int(m_state->m_zeusbase[0x66]) - 0x8e);
@@ -1928,8 +1964,39 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		if (extra.hud_candidate(flat) && (!extra.blend_enable || !m_state->m_hud_shown) && lo <= float(c.min_x) + 1 && hi >= float(c.max_x) - 1 && top <= float(c.min_y) + 1 && bottom >= float(c.max_y) - 1)
 			m_state->m_full2d = true;
 	}
+	// a modern car shadow (zeus2_device::m_shadow_mode): the shadow's picture by the strength over the road by the rest
+	if (extra.ucode_src == 0x1ba && m_state->m_system == m_state->CRUSNEXO && m_state->m_shadow_mode == 1 && extra.blend_enable)
+	{
+		const uint32_t s = uint32_t(std::lround(std::clamp(m_state->m_shadow_strength, 0.0f, 1.0f) * 256.0f));
+		extra.srcAlpha = std::max(s, 1u);
+		extra.dstAlpha = 0x100 - s;
+	}
 	extra.hd = false;
 	render_triangle_fan<5>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
+	draw_wide(clipvert, numverts, extra);
+
+	// The sky band repeated into the widescreen margins (zeus2_device::sky_period_update): a copy one repeat to either side
+	if (extra.depth_clear_enable && (m_state->m_gpu || m_state->hd_on()))
+	{
+		float lo = 1e9f, hi = -1e9f, top = 1e9f, bottom = -1e9f;
+		for (int i = 0; i < numverts; i++) { lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); top = std::min(top, clipvert[i].y); bottom = std::max(bottom, clipvert[i].y); }
+		m_state->m_sky_tiles.push_back({lo, hi, top, bottom, texdata});
+		const float period = m_state->m_sky_period;
+		if (period > 0.0f && std::fabs((hi - lo) - m_state->m_sky_tile_w) <= 1.0f)
+			for (const float d : {period, -period})
+			{
+				vertex_t cv[8];
+				std::copy(clipvert, clipvert + numverts, cv);
+				for (int i = 0; i < numverts; i++) cv[i].x += d;
+				draw_wide(cv, numverts, extra);
+			}
+	}
+}
+
+// What the GPU renderer and the display buffer get of a polygon (src/video/zeus2_gpu.cpp; the display buffer: zeus2.h)
+void zeus2_renderer::draw_wide(const vertex_t *clipvert, int numverts, zeus2_poly_extra_data &extra)
+{
+	extra.hd = false;
 	if (m_state->m_gpu)
 	{
 		zeus2_gpu_vertex gv[8];
@@ -1961,12 +2028,19 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 			dx = (hi - lo > w / 3) ? 0.0f : cx < w / 3 ? -shift : cx > 2 * w / 3 ? shift : 0.0f;
 		}
 	}
-	vertex_t hv[8];
+	vertex_t wv[8], hv[8];
+	std::copy(clipvert, clipvert + numverts, wv);
+	{
+		// (a polygon over the whole render window: over the margins too)
+		bool flat = true;
+		for (int i = 0; i < numverts && flat; i++) flat = clipvert[i].p[0] == 0.0f;
+		zeus2_widen_whole(wv, numverts, m_state->zeus_cliprect, float(m), extra.hud_candidate(flat));
+	}
 	for (int i = 0; i < numverts; i++)
 	{
-		hv[i] = clipvert[i];
-		hv[i].x = (clipvert[i].x + dx + float(rx + m)) * float(s);
-		hv[i].y = (clipvert[i].y + float(ry)) * float(s);
+		hv[i] = wv[i];
+		hv[i].x = (wv[i].x + dx + float(rx + m)) * float(s);
+		hv[i].y = (wv[i].y + float(ry)) * float(s);
 	}
 	const rectangle &c = m_state->zeus_cliprect;
 	rectangle clip((rx + c.min_x) * s, std::min((rx + c.max_x + 1 + 2 * m) * s, m_state->m_hd_w) - 1, (ry + c.min_y) * s, (ry + c.max_y + 1) * s - 1);

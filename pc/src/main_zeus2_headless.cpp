@@ -9,8 +9,11 @@
 // Environment, as cruisn_headless: SCALE=<1..8> internal resolution, WIDE=<columns> widescreen (86 is 16:9, 192 is 21:9); JIT=1 the main CPU translated, DCSJIT=0 the sound CPU interpreted; RECOMP_OUT=<path>
 // the recompiler (RECOMP_NAME, RECOMP_PARTS, RECOMP_DCS_PARTS); RECOMP_DLL=<module> runs the recompiled program, STATIC=1
 // static, STATIC=2 strict as well (a block the module lacks stops the run: STOPPED in the report).
+// ADJ=1C=1,...: adjustments. LINK=host:<port> | join:<address>:<port>: linked cabinets (the cabinet from --dips); PACE=1 real time; FWLOG=1 the packets.
+// NOLOD=1: full detail at any distance (the launcher's no_lod, MidZeus2::apply_no_lod).
 // EXPORT=<folder>: every texture drawn into it (zeus2_texrepl.h), as the game program's texture export does.
 // AUTOPILOT=<from frame>[,<wheel sense -1>]: the car follows the opponents, menus are passed with START (exotica_pilot.h).
+//   MENUWHEEL=<0..255>: the wheel outside a race (128): at the track selection it picks the track (docs/TEXTURES.md).
 // POKE=<hex addr>=<hex value>[@<first frame>[-<last frame>]][<<hex limit>][?<hex addr>=<hex value>],...: RAM words written
 //   before every frame of that span; with <limit only while the word is below it, with ?addr=value only while that word holds it.
 #include <algorithm>
@@ -23,6 +26,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <thread>
 
 #include "audio/dcs2.h"
 #include "machine/midzeus2.h"
@@ -33,6 +37,11 @@
 #include "machine/zeus2_telemetry.h"
 #include "input/ffb_modern.h"
 #include "video/png_io.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#endif
 
 static bool save_png(const MidZeus2 &m, const std::string &path)
 {
@@ -111,6 +120,24 @@ int main(int argc, char **argv)
 	if (dips >= 0) m.inputs.dips = uint16_t(dips);
 	m.fixed_clock = fixed;
 	if (std::getenv("NOBLINKFIX")) m.fix_menu_blink = false;
+	if (std::getenv("NOLOD")) m.no_lod = true;
+	if (const char *dd = std::getenv("DD")) m.draw_distance = std::atoi(dd);   // DD=<percent>: the draw distance (MidZeus2::draw_distance)
+	if (std::getenv("DFADE")) m.distance_fade = true;
+	if (const char *sh = std::getenv("SHADOWS")) m.zeus().m_shadow_mode = std::atoi(sh);   // SHADOWS=0|1|2: original, modern, off   // DFADE=1: the fade at the draw distance (MidZeus2::distance_fade)
+	// LINK=host:<port> or LINK=join:<address>:<port>: linked cabinets (MidZeus2::link, the room's transport); the cabinet
+	// is the DIP switches' (--dips: Link on is bit 2000h clear, Linking I.D. bits 14-15: C000h master ... 0000h slave #4)
+	if (const char *lk = std::getenv("LINK"))
+	{
+		const std::string l = lk;
+		std::string err;
+		const bool host = l.rfind("host:", 0) == 0;
+		std::string addr = "127.0.0.1";
+		int port = 7770;
+		if (host) port = std::atoi(l.c_str() + 5);
+		else if (l.rfind("join:", 0) == 0) { const size_t c = l.find(':', 5); addr = l.substr(5, c - 5); port = std::atoi(l.c_str() + c + 1); }
+		m.link.room_cabinets = 4;
+		if (!m.link.start(host, addr, port, err)) { std::fprintf(stderr, "link: %s\n", err.c_str()); return 1; }
+	}   // full detail at any distance (MidZeus2::apply_no_lod)
 	if (std::getenv("NOLIGHT")) m.zeus().m_vertex_light = false;
 	if (std::getenv("WIDE") && !std::getenv("NOWCULL")) m.set_wide_cull(std::atoi(std::getenv("WIDE")));   // (NOWCULL=1: the game's own screen test)   // the quads unlit, as MAME draws them   // the game's program as it is (MidZeus2::fix_menu_blink), as MAME runs it
 	std::string err;
@@ -143,6 +170,18 @@ int main(int argc, char **argv)
 		m.cpu_debug().jit_strict = m.dcs()->cpu_debug().jit_strict = st >= 2;
 	}
 	if (!nvram.empty() && !m.load_nvram(nvram)) std::fprintf(stderr, "no NVRAM in %s: starting fresh\n", nvram.c_str());
+	// ADJ=<number>=<value>,...: the game's adjustments (hex numbers, as the launcher's: 1C=1 free play), as the game program sets them
+	if (const char *adj = std::getenv("ADJ"))
+		for (const char *p = adj; *p; )
+		{
+			char *e = nullptr;
+			const long n = std::strtol(p, &e, 16);
+			if (!e || *e != '=') break;
+			const long v = std::strtol(e + 1, &e, 0);
+			m.set_adjustment(int(n), uint32_t(v));
+			p = *e == ',' ? e + 1 : e;
+			if (!*e) break;
+		}
 	m.reset();
 	Zeus2Gpu zgpu;
 	if (const char *ex = std::getenv("EXPORT"))
@@ -185,6 +224,10 @@ int main(int argc, char **argv)
 	}
 
 	const auto t0 = std::chrono::steady_clock::now();
+	const bool pace = std::getenv("PACE") != nullptr;   // PACE=1: in real time (57.13 pictures a second), as a game program
+#ifdef _WIN32
+	if (pace) timeBeginPeriod(1);   // (as the game program: sleeps of a millisecond, not of the default 15.6)
+#endif
 	for (int f = 1; f <= frames; f++)
 	{
 		for (const Poke &p : pokes)
@@ -193,8 +236,12 @@ int main(int argc, char **argv)
 		static ExoticaPilot pilot;
 		static const int pilot_from = std::getenv("AUTOPILOT") ? std::atoi(std::getenv("AUTOPILOT")) : -1;
 		static const int pilot_sign = std::getenv("AUTOPILOT") && std::strchr(std::getenv("AUTOPILOT"), ',') ? std::atoi(std::strchr(std::getenv("AUTOPILOT"), ',') + 1) : 1;
+		pilot.shift = events.empty();
+		static const int menu_wheel = std::getenv("MENUWHEEL") ? std::atoi(std::getenv("MENUWHEEL")) : 128;
+		pilot.menu_wheel = uint8_t(std::clamp(menu_wheel, 0, 255));
 		if (pilot_from >= 0 && f >= pilot_from) pilot.step(m, pilot_sign);
 		m.run_frame();
+		if (pace) { const double due = double(f) / 57.13; while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < due) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
 		zgpu.texrepl.frame_end();
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)
 		{
@@ -236,6 +283,20 @@ int main(int argc, char **argv)
 		}
 		if (trace && f % 10 == 0)
 			std::printf("frame %d pc %06x t %.3f s\n", f, m.cpu_debug().pc(), m.emu_seconds());
+		if (const char *ll = std::getenv("LINKLOG"))
+		{
+			// LINKLOG=<every>: for comparing linked cabinets - the host clock (ms), the frame, the race flag (RAM 78h), the
+			// place shown (1077h), x, z of the ten cars' records (10C05 + E3h each, this cabinet's player the last) and the
+			// place among the linked players (5B6h)
+			static const int every = std::max(1, std::atoi(ll));
+			if (f % every == 0)
+			{
+				const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+				std::fprintf(stderr, "LL %lld %d %u %u", ms, f, m.peek(0x78), m.peek(0x1077));
+				for (int r = 0; r < 10; r++) std::fprintf(stderr, " %.0f %.0f", ExoticaPilot::word(m, 0x10C05 + r * 0xE3), ExoticaPilot::word(m, 0x10C05 + r * 0xE3 + 2));
+				std::fprintf(stderr, " %u\n", m.peek(0x5B6));
+			}
+		}
 		if (const char *tl = std::getenv("TLOG"))
 		{
 			// TLOG=<every>[,<from>]: the car's state the force feedback reads (src/machine/zeus2_telemetry.cpp) and the Modern
@@ -265,6 +326,9 @@ int main(int argc, char **argv)
 	const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 	if (std::getenv("EXPORT")) { zgpu.texrepl.frame_end(true); std::printf("export: %d pictures written\n", zgpu.texrepl.written()); }
 	std::printf("%d frames, %.2f s emulated in %.2f s (%.2fx)\n", frames, m.emu_seconds(), secs, m.emu_seconds() / secs);
+	if (std::getenv("DD"))
+		std::printf("draw distance %d %%: sections ahead %d (the game's %d), pool free %d (fewest in a race %d), pool larger by %d, loading held %llu pictures (at the list's end %llu); objects past the 1/z table %llu, past the original far limit %llu, deepest %d; faded in %llu; track effects not made %llu; ring sent early %llu\n",
+		            m.draw_distance, m.dd_state.ahead, m.dd_state.game_ahead, m.dd_state.free, m.dd_state.free_min, m.dd_state.pool_extra, (unsigned long long)m.dd_state.held, (unsigned long long)m.dd_state.at_end, (unsigned long long)m.dd_state.past_table, (unsigned long long)m.dd_state.past_far, m.dd_state.depth_max, (unsigned long long)m.dd_state.faded, (unsigned long long)m.dd_state.fx_skipped, (unsigned long long)m.dd_state.ring_sent);
 	if (m.cpu_debug().jit_enabled)
 		std::printf("main CPU translated: %llu blocks made, %llu blocks run (%llu instructions), %llu one-step blocks\n",
 		            (unsigned long long)m.cpu_debug().jit_compiled, (unsigned long long)m.cpu_debug().jit_blocks_run,
@@ -276,6 +340,13 @@ int main(int argc, char **argv)
 		std::printf("module: main CPU %llu blocks taken, %llu runs of their instructions, %llu blocks translated while running; checked against "
 		            "the program in memory: %u words of code, %u without a block\n", (unsigned long long)(c.recomp_used + c.recomp_used_total),
 		            (unsigned long long)c.recomp_parts, (unsigned long long)c.recomp_late, c.recomp_checked, c.recomp_unbacked);
+		if (c.recomp_unbacked)   // (where: as cruisn_headless lists them)
+		{
+			std::printf("  words without a block:");
+			for (uint32_t i = 0; i < c.recomp_unbacked && i < 8; i++) std::printf(" %06X", c.recomp_unbacked_pc[i]);
+			std::printf("\n");
+		}
+		if (c.recomp_unbacked_patched) std::printf("  of the words the settings changed, %u without a block\n", c.recomp_unbacked_patched);
 		std::printf("module: sound CPU %llu blocks taken, %llu runs, %llu blocks translated, %llu instructions interpreted\n",
 		            (unsigned long long)d.recomp_used, (unsigned long long)d.recomp_parts, (unsigned long long)d.jit_translated,
 		            (unsigned long long)d.jit_interpreted);
@@ -284,12 +355,18 @@ int main(int argc, char **argv)
 	{
 		const char *name = std::getenv("RECOMP_NAME") ? std::getenv("RECOMP_NAME") : version.c_str();
 		m.cpu_debug().recomp_follow();
+		// (the blocks of the program as the other settings patch it, as cruisn_headless does: MidZeus2::patch_images)
+		static std::vector<std::vector<uint32_t>> images;
+		images = m.patch_images();
+		m.cpu_debug().recomp_variable = m.patch_sites();
+		m.cpu_debug().recomp_images = &images;
 		m.dcs()->cpu_debug().recomp_follow();
 		if (!m.cpu_debug().recomp_write(recomp_out, name, std::getenv("RECOMP_PARTS") ? std::atoi(std::getenv("RECOMP_PARTS")) : 8))
 		{ std::fprintf(stderr, "recompiler: nothing written to %s\n", recomp_out); return 3; }
 		if (!m.dcs()->cpu_debug().recomp_write((std::string(recomp_out) + "_dcs").c_str(), name, std::getenv("RECOMP_DCS_PARTS") ? std::atoi(std::getenv("RECOMP_DCS_PARTS")) : 2))
 		{ std::fprintf(stderr, "recompiler: no sound program written to %s_dcs\n", recomp_out); return 3; }
 	}
+	if (std::getenv("LINK")) std::printf("link: cabinet %d, %d on the bus, packets out %llu in %llu, bus resets %llu, peers %d; slaves' blocks given %llu, state only %llu, joined %llu, lost %llu; places sent %llu, taken %llu\n", m.link_cabinet(), m.link_nodes(), (unsigned long long)m.fw_packets_out, (unsigned long long)m.fw_packets_in, (unsigned long long)m.fw_bus_resets, m.link.peers(), (unsigned long long)m.fw_blocks_given, (unsigned long long)m.fw_blocks_state, (unsigned long long)m.fw_blocks_joined, (unsigned long long)m.fw_blocks_dropped, (unsigned long long)m.link_places_sent, (unsigned long long)m.link_places_used);
 	if (!save_nvram.empty()) m.save_nvram(save_nvram);
 	return 0;
 }

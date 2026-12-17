@@ -6,6 +6,7 @@
 // board's code, nothing else.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -15,6 +16,11 @@
 #include "../cpu/tms320c3x/tms320c3x.h"
 #include "../emu/mame_sched.h"
 #include "../emu/mame_screen.h"
+#include "vunit_comm.h"
+#include <array>
+#include <deque>
+#include <unordered_map>
+#include <unordered_set>
 
 class zeus2_device;
 struct zeus2_gpu_sink;
@@ -64,6 +70,31 @@ public:
 	// the next screen's objects - on the car selection a block of the floor, which then keeps the blink's green palette
 	// (a palette of 36 colours on a texture of 55: green noise in the floor). See find_menu_blink().
 	bool fix_menu_blink = true;
+	// Full detail at any distance (the launcher's "no level of detail", [video] no_lod; set before reset()): the program
+	// in RAM is patched so that no object is drawn from a cruder model when it is far, a far car keeps its wheels,
+	// driver and shadow, and its parts are placed as near it. See apply_no_lod(). Off: the game as it is.
+	bool no_lod = false;
+	// (the recompiler, as MidVUnit's) the program RAM as reset() leaves it with this machine's settings ([0]) and with
+	// no_lod the other way: a module made from this run holds the blocks of both
+	std::vector<std::vector<uint32_t>> patch_images() const;
+	std::vector<std::pair<uint32_t, uint32_t>> patch_sites() const;
+	// the patches of no_lod in a copy of the program RAM (n words); the number of sites changed, what was done in log
+	static int apply_no_lod(uint32_t *ram, size_t n, std::string *log = nullptr);
+	// The draw distance ([video] draw_distance, percent of the original; set before reset(), taken each picture). The track
+	// is loaded in sections ahead of the player, as many as the track's script says, and an object is drawn up to a far
+	// limit; both are scaled, the object pool is made larger to hold what more sections bring, and the object test gets
+	// the true 1/z beyond the end of the game's table. See find_draw_distance(). 100: the game as it is.
+	int draw_distance = 100;
+	// (tests) the draw distance's state: sections ahead (the game's, the one in use), objects free in the pool (now, the
+	// fewest seen since reset), objects the pool was made larger by, pictures the pool's reserve held the loading back,
+	// pictures the end of the track's list of sections held it
+	struct DrawDistanceState { int game_ahead = 0, ahead = 0, free = 0, free_min = 1 << 30, pool_extra = 0; uint64_t held = 0, past_table = 0, past_far = 0; int32_t depth_max = 0; uint64_t faded = 0, at_end = 0, fx_skipped = 0, ring_sent = 0; };
+	DrawDistanceState dd_state;
+	// Fade in at the draw distance ([video] distance_fade): the game brings a section's objects in, at once, when they
+	// come nearer than its depth limit (draw_distance). With the fade such an object is drawn with the game's own
+	// translucency for its first half second, thinner at first - as the game itself fades in most of a new section's
+	// objects. See apply_distance_fade(). (tests: dd_state.faded, objects faded in)
+	bool distance_fade = false;
 
 	// the picture: the visible area of the CRTC as the game programmed it (always MAME's)
 	// The picture to show (the PC version's settings, zeus2_device::set_display): `scale` times the resolution and
@@ -102,6 +133,17 @@ public:
 	// The operator's adjustments (the service menu's ADJUSTMENTS MENU): adjustment n in the timekeeper's RAM at 4n, four
 	// bytes, the highest first (the game's D909 / D92A). At its start the game puts any value outside its range back to
 	// the default. Used by the game program for the launcher's Game settings (Settings::adjustments_exotica).
+	// Linked cabinets (the FireWire link between them; fw_* in midzeus2.cpp). `link` is the room's transport (the V-Unit
+	// games' machine/vunit_comm.h: one game hosts, the others join): started by the program, polled by run_frame. The
+	// cabinets on the bus are those heard from in the last seconds; whenever they change, or a game asks for it, every
+	// cabinet's PHY goes through a bus reset, and the cabinet with link ID 1 (the master) is the root. The cabinet
+	// number is the DIP switches' (Link on, Linking I.D.).
+	VunitComm link;
+	int link_cabinet() const;           // 1..4 by the DIP switches, 0 with Link off
+	int link_nodes() const;             // cabinets on the bus, this one included
+	uint64_t fw_packets_out = 0, fw_packets_in = 0, fw_bus_resets = 0;
+	uint64_t fw_blocks_given = 0, fw_blocks_state = 0, fw_blocks_dropped = 0, fw_blocks_joined = 0;   // (the master's answers for the slaves: their blocks, their state only, blocks lost)
+	uint64_t link_places_sent = 0, link_places_used = 0;   // (the master's places for all: sent, and taken in this game)
 	uint32_t adjustment(int n) const;
 	void set_adjustment(int n, uint32_t v);
 	uint64_t cpu_cycles() const { return m_exec->total_cycles(); }   // (since the CPU's last reset)
@@ -148,6 +190,14 @@ private:
 	uint32_t fw_read(uint32_t off);
 	void fw_write(uint32_t off, uint32_t data);
 	void fw_check_interrupts();
+	void fw_poll();                     // the transport: what arrived, the hello, the cabinets on the bus
+	void fw_bus_reset();                // this PHY's bus reset: node numbers anew, PHRST
+	void fw_atf_end();                  // a packet written into the ATF is complete: onto the bus
+	void fw_send_raw(uint8_t kind, const uint32_t *q, size_t n);
+	void fw_deliver(int from, const std::vector<uint32_t> &q);   // a packet from the bus into the GRF
+	bool fw_master_take(int from, const std::vector<uint32_t> &q);   // (the master: a slave's packet it keeps for its questions)
+	void fw_master_answer(const std::vector<uint32_t> &p);           // (the master: the slaves' answers to what it has sent)
+	void fw_flush();                    // what fw_send_raw has gathered: out as one of the transport's packets
 	void fw_update_irq();
 	void phy_reset_tick(int32_t param);
 
@@ -165,6 +215,7 @@ private:
 
 	// memory
 	std::vector<uint32_t> m_ram0, m_ram1;     // 0x000000 and 0x400000, 0x40000 words each
+	std::vector<uint32_t> m_code_orig;        // the program's words as the ROM has them, before the settings' patches (recomp_pristine)
 	std::vector<uint32_t> m_iram;             // the C32's 512 words at 0x87fe00 (the whole page 0x87f000 is backed)
 	std::vector<uint32_t> m_maindata;         // 0xa00000-0xbfffff, and the RAM's image at reset
 	std::vector<uint32_t> m_banked;           // 0xc00000-0xffffff: three banks of 0x400000 words
@@ -193,11 +244,72 @@ private:
 	bool menu_blink_hook();
 	uint32_t m_blink_head = ~0u, m_blink_second = ~0u, m_blink_end = ~0u;
 	uint32_t m_blink_obj = 0, m_blink_tex = 0, m_blink_model = 0;
+	// linked places (link_places_hook): where the game stores its place among all cars and among the linked players,
+	// the car list's head; the master's places for cabinets 1..4 (0 none) and when this cabinet had them
+	void find_link_places();
+	bool link_places_hook();
+	void link_places_rank(uint32_t own);
+	// the car list's head; the master's places for cabinets 1..4 (0 none) and when this cabinet took them; places waiting
+	// for the moment at which all cabinets take them; the smallest shift of the host clocks seen in the master's places
+	// (master to here, ms; a window of three seconds and the one before), and the master's time there and back to each slave
+	void link_places_tick();
+	struct LpMin { int64_t cur = INT64_MAX, prev = INT64_MAX; uint64_t start = 0; void add(int64_t v, uint64_t now); int64_t get() const { return std::min(cur, prev); } };
+	struct LpWait { uint32_t at; uint8_t overall[4], linked[4]; };   // (at: host time in ms)
+	uint32_t m_lp_overall_at = ~0u, m_lp_linked_at = ~0u, m_lp_list = 0, m_lp_overall_word = 0, m_lp_linked_word = 0;
+	uint8_t m_lp_overall[4] = {}, m_lp_linked[4] = {};
+	uint64_t m_lp_frame = 0, m_lp_ran = 0;
+	bool m_lp_have = false;
+	std::deque<LpWait> m_lp_wait;
+	LpMin m_lp_shift, m_lp_rtt[5];
 	// the object screen test's left edge (the picture's centre column, 256) and right edge (511) (set_wide_cull)
 	void find_wide_cull();
 	void apply_wide_cull();
 	uint32_t m_cull_centre = 0, m_cull_right = 0, m_cull_centre_word = 0, m_cull_right_word = 0;
 	int m_wide_cull = 0;
+	// the draw distance (draw_distance): the words of the section loader (sections ahead, the player's section, the next
+	// section to load), the depth at which a section's objects are brought in, the object test's far limit and the clamp of its 1/z table, the object pool's free count; the
+	// hooks in the object test and at the end of the pool's set-up; the game's own values of the two scaled words
+	void find_draw_distance();
+	void apply_draw_distance();
+	bool dd_kz_hook();
+	bool dd_pool_hook();
+	bool df_hook();
+	uint32_t m_dd_ahead = 0, m_dd_player = 0, m_dd_next = 0, m_dd_far = 0, m_dd_near = 0, m_dd_free = 0, m_dd_clamp = 0, m_dd_objsize = 0;
+	uint32_t m_dd_list = 0;   // the word holding the place in the track's list of sections the loader reads next (2.4: $0597)
+	uint32_t m_dd_kz_at = ~0u, m_dd_pool_at = ~0u, m_df_at = ~0u;
+	// The track effect (2.4: an object of type 26FF calls DE91, which takes an entry of a table of 50 that only some
+	// tracks' environment routines set up by calling DE55; each of them first stores the environment word $1165).
+	// Elsewhere such objects lie only behind the race's end, in sections the game's own distance never loads; a longer
+	// distance loads them and the effect read an unset table (object addresses over the interrupt vectors). The hooks:
+	// the setup marks the table set up, a store into the environment word (a track's environment routine, before it
+	// may call the setup) unmarks it; on a track without it the effect is not made, as when the table is full.
+	uint32_t m_fx_at = ~0u, m_fx_setup_at = ~0u;
+	std::vector<uint32_t> m_fx_env_at;   // the stores into the environment word
+	bool m_fx_ready = false;
+	static constexpr int kFxHook = 7, kFxStores = 32;   // hook slots 7 (the maker), 8 (the setup), 9 on (the stores)
+	bool fx_hook();
+	// The ring of commands for the Zeus (2.4: 2000h words, its next free word at $046E, the next to send at $046D): the
+	// object loop writes, an interrupt (B66D) sends up to 77h words a time while the Zeus takes them. The game never looks
+	// whether the ring is full - its own pictures need up to about 7,700 words. With more drawn (draw distance, full
+	// detail, wide picture: 22,000) the loop wrote over words not yet sent and the Zeus read the rest out of step (a
+	// palette taken for a microcode, the models' words for commands, the program lost). A hook at the loop's head (2.4:
+	// 6858, before each object) sends the words written so far, as the interrupt would, once more than half the ring
+	// waits. Only with one of those settings on.
+	uint32_t m_ring_at = ~0u, m_ring_w = 0, m_ring_r = 0;
+	static constexpr int kRingHook = kFxHook + 2 + kFxStores;   // hook slot 41
+	void find_ring();
+	bool ring_hook();
+	uint32_t m_dd_ahead_game = 0, m_dd_ahead_written = ~0u, m_dd_far_game = 0, m_dd_far_written = ~0u, m_dd_near_game = 0, m_dd_near_written = ~0u;
+	// the fade at the draw distance (distance_fade): the hook after an object is brought in, the four lists the game draws
+	// (their heads), the objects in them, and those being faded in (their model, the upper half of their word 10h before,
+	// how far they are faded in: the game's source weight, 8..F7h)
+	void apply_distance_fade();
+	uint32_t ram_word(uint32_t a) const;
+	void ram_store(uint32_t a, uint32_t v);
+	uint32_t m_df_lists[4] = {};
+	std::unordered_set<uint32_t> m_df_now;
+	struct DfObj { uint32_t model, upper, alpha; };
+	std::unordered_map<uint32_t, DfObj> m_df;
 
 	// the picture
 	std::vector<uint32_t> m_frame;
@@ -239,6 +351,21 @@ private:
 	uint32_t m_fw_version = 0, m_fw_node_address = 0, m_fw_ctrl = 0, m_fw_int_status = 0, m_fw_int_mask = 0, m_fw_cycle_timer = 0;
 	uint32_t m_fw_isoch_port_num = 0, m_fw_fifo_ctrl = 0, m_fw_diag_ctrl = 0, m_fw_phy_access = 0, m_fw_atf_status = 0, m_fw_itf_status = 0, m_fw_grf_status = 0;
 	uint8_t m_phy_regs[0x10] = {};
+	std::vector<uint32_t> m_atf;                       // the packet being written into the ATF
+	std::deque<std::pair<uint32_t, bool>> m_grf;        // the GRF: quadlets, true at a packet's first
+	double m_fw_seen[5] = {};                          // (host clock) when each cabinet was last heard
+	uint8_t m_fw_members = 0;                          // the cabinets on the bus (bit c-1)
+	uint64_t m_fw_hello_frame = 0;
+	uint32_t m_fw_poll_reads = 0;
+	struct FwRx { int from, via; uint32_t sframe; std::vector<uint32_t> q; };   // (a packet arrived: its cabinet, who sent it, the sender's picture, its quadlets)
+	std::deque<FwRx> m_fw_rx;                          // (arrived, not yet in the GRF, in order: fw_poll)
+	uint32_t m_fw_rx_sframe[5] = {};                   // (the sender's picture last put into the GRF)
+	double m_fw_wall0 = 0, m_fw_emu0 = 0;               // (the clock and the machine's time when the picture began)
+	bool m_fw_grf_drained = true;                      // (the game has found the GRF empty since then)
+	struct FwBlock { uint32_t len; std::vector<std::vector<uint32_t>> packets; std::vector<uint32_t> data; };   // (a slave's 6 and 9s)
+	std::deque<FwBlock> m_fw_blocks[5];                // (the master: each slave's blocks not yet asked for)
+	std::vector<uint32_t> m_fw_state[5];               // (the master: each slave's messages 2 and 3 of its last block)
+	std::vector<uint8_t> m_fw_out;                     // (gathered for the transport, fw_send_raw)
 
 	std::string m_version;
 };

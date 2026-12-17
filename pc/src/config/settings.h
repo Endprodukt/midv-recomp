@@ -62,7 +62,7 @@ struct VideoSettings
 	// reserved for the widescreen / rendering stage (stored now, applied when implemented)
 	bool clean_cutouts = true;                // cars: texels of neighbouring parts at the edge of a cut-out part are not drawn (MidVUnit::cutout_clip)
 	bool car_depth = false;                   // the parts of a car hide each other by depth, not by the game's drawing order (MidVUnit::car_depth)
-	bool no_lod = false;                      // the full model at any distance (World: far road, scenery and cars; USA: far cars), see rom_patches.cpp
+	bool no_lod = false;                      // the full model at any distance (World: far road, scenery and cars; USA: far cars; Off Road: far objects), see rom_patches.cpp; Exotica: far objects and cars, MidZeus2::apply_no_lod
 	bool widescreen_hack = true;              // with a 16:9 / 21:9 aspect: show more of the world at the sides instead of stretching
 	HudPlacement hud = HudPlacement::Edges;
 	int draw_distance = 100;                  // percent of the original

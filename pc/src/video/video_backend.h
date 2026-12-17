@@ -49,7 +49,8 @@ struct GpuZeusVert
 	uint32_t pal;            // palette row (GpuZeus palette rows)
 	uint32_t solid;          // solid colour 0x00RRGGBB
 	uint32_t alpha;          // source factor | destination factor << 16 (0x100 = 1)
-	uint32_t flags;          // 1 solid fill, 2 blend, 4 depth to far (depth clear), 8 depth floored at zmin
+	uint32_t flags;          // 1 solid fill, 2 blend, 4 depth to far (depth clear), 8 depth floored at zmin, 16 soft edges
+	                         // (a modern shadow), bits 8-23 their radius in 1/16 texels
 	int32_t zmin;            // the floor (render reg 0x15)
 	float lpz;               // the corner light / z (1 = lit as the texture is)
 	uint32_t repl;           // a replacement picture: its layer + 1 (0 none; zeus2_texrepl.h)

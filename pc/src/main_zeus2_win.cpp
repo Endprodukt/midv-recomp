@@ -22,6 +22,7 @@
 #include "input/devices.h"
 #include "launcher/launcher.h"
 #include "machine/midzeus2.h"
+#include "net/room.h"
 #include "machine/zeus2_telemetry.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
@@ -36,9 +37,11 @@
 
 #pragma comment(lib, "winmm.lib")
 
+void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
+
 namespace {
 
-bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false;
+bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false, z_shadow_key = false;
 int z_w = 0, z_h = 0;
 GameMenu *z_menu = nullptr;   // the options menu over the game (OpenGL), while it exists
 
@@ -55,6 +58,7 @@ LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 	case WM_SYSKEYDOWN:
 		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) z_toggle_fs = true;
 		if (w == VK_F12) z_shot = true;
+		if (w == VK_F4) z_shadow_key = true;   // (the shadow style, as in the V-Unit games)
 		if (w == VK_ESCAPE && !menu_open) z_quit = true;   // (in the options menu Esc is "back")
 		return 0;
 	case WM_SYSCOMMAND:
@@ -309,6 +313,8 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	const int shot_frames = z_arg(a, "--shot-frames").empty() ? 0 : std::atoi(z_arg(a, "--shot-frames").c_str());
 	const int shot_every = z_arg(a, "--shot-every").empty() ? 0 : std::atoi(z_arg(a, "--shot-every").c_str());
 	const int end_frames = z_arg(a, "--frames").empty() ? 0 : std::atoi(z_arg(a, "--frames").c_str());
+	// --hidden: the window is never shown (tests: what the game program draws, with --shot, without taking the screen)
+	const bool hidden = a.find("--hidden") != std::string::npos;
 	std::string nv_dir = z_arg(a, "--nvram");
 	if (nv_dir.empty())
 	{
@@ -344,7 +350,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	HWND hwnd = CreateWindowA("CruisnExotica", "Cruis'n Exotica (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	WindowMode mode = S.video.window_mode;
 	z_window_mode(hwnd, S.video, mode);
-	ShowWindow(hwnd, SW_SHOW);
+	if (!hidden) ShowWindow(hwnd, SW_SHOW);
 	// The renderer (Video page): OpenGL or Vulkan draw the board's polygons themselves, at the internal resolution, as for
 	// the V-Unit games (Vulkan falls back to OpenGL); the CPU shows MAME's picture.
 	std::unique_ptr<IVideoBackend> video;
@@ -362,7 +368,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				DestroyWindow(hwnd);
 				hwnd = CreateWindowA("CruisnExotica", "Cruis'n Exotica (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 				z_window_mode(hwnd, S.video, mode);
-				ShowWindow(hwnd, SW_SHOW);
+				if (!hidden) ShowWindow(hwnd, SW_SHOW);
 			}
 		}
 		if (!video)
@@ -454,6 +460,83 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	// The launcher's DIP switches and Game settings go in before each start (the operator adjustments into the save,
 	// as the V-Unit games' prepare_version_nvram does).
 	m.inputs.dips = S.dsw_exotica;
+	// full detail at any distance (Video page, [video] no_lod; MidZeus2::apply_no_lod; --no-lod 0|1 for tests)
+	m.no_lod = S.video.no_lod;
+	if (std::string v = z_arg(a, "--no-lod"); !v.empty()) m.no_lod = v != "0";
+	// the draw distance (Video page, [video] draw_distance, percent; MidZeus2::draw_distance; --draw-distance <percent>)
+	m.draw_distance = S.video.draw_distance;
+	// the car shadows (Video page, [video] shadows / shadow_strength / shadow_softness; --shadows original|modern|off), also
+	// as the menu changes them (apply_live)
+	if (std::string v = z_arg(a, "--shadows"); !v.empty())
+		S.video.shadows = v == "off" ? ShadowMode::Off : v == "original" ? ShadowMode::Original : ShadowMode::Modern;
+	auto apply_shadows = [&]() {
+		m.zeus().m_shadow_mode = int(S.video.shadows);
+		m.zeus().m_shadow_strength = float(S.video.shadow_strength) / 100.0f;
+		m.zeus().m_shadow_soft = float(S.video.shadow_softness) / 10.0f;
+	};
+	apply_shadows();
+	if (std::string v = z_arg(a, "--draw-distance"); !v.empty()) m.draw_distance = std::atoi(v.c_str());
+	// the fade at the draw distance (Video page, [video] distance_fade; MidZeus2::distance_fade; --distance-fade 0|1)
+	m.distance_fade = S.video.distance_fade;
+	if (std::string v = z_arg(a, "--distance-fade"); !v.empty()) m.distance_fade = v != "0";
+	// Linked cabinets (MidZeus2::link, the FireWire bus between the programs; docs/NETWORK.md): as the V-Unit games
+	// (main_win.cpp) - the launcher's room, the local network's master / slave, or --link host|join, --link-address,
+	// --link-port, --link-cabinet, --link-cabinets for testing. The cabinet goes into the DIP switches: Link on, Linking
+	// I.D. (bits 14-15: 3 the master #1 ... 0 slave #4); a game without a link keeps the DIP page's.
+	{
+		Settings::Network &n = S.network;
+		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }
+		if (std::string v = z_arg(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
+		if (std::string v = z_arg(a, "--link-address"); !v.empty()) n.address = v;
+		if (std::string v = z_arg(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
+		if (std::string v = z_arg(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
+		if (std::string v = z_arg(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 4);
+		if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
+		{
+			// a further cabinet of a local link: the master's game is looked for in the network for up to twenty seconds
+			std::string found;
+			const DWORD until = GetTickCount() + 20000;
+			say("Looking for the first cabinet in the network...");
+			while (found.empty() && GetTickCount() < until && !z_quit)
+			{
+				for (const room::Found &r : room::lan_find(n.port, 700)) if (r.game == "exotica" && found.empty()) found = r.address;
+				pump();
+			}
+			if (found.empty())
+			{
+				room::log("local network: no master's game of exotica answered on UDP port %d within 20 seconds - this game runs by itself", n.port);
+				n.mode = 0;
+			}
+			else { n.address = found; room::log("local network: the master's game of exotica is at %s", found.c_str()); }
+		}
+		std::string err;
+		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
+		{
+			m.link.room_cabinets = n.cabinets;
+			int cabinet = n.mode == 1 ? 1 : n.cabinet;
+			if (n.mode == 2)
+			{
+				// the host gives the cabinet number and the room's size (up to fifteen seconds; the window answers meanwhile)
+				say("Connecting to the host's game...");
+				const DWORD until = GetTickCount() + 15000;
+				while (!m.link.assigned_cabinet() && GetTickCount() < until && !z_quit) { m.link.poll(); pump(); Sleep(30); }
+				if (m.link.assigned_cabinet()) { if (n.room_mode) cabinet = m.link.assigned_cabinet(); }
+				else room::log("link: the host's game at %s:%d has not answered within 15 seconds - this game starts anyway and keeps trying", n.address.c_str(), n.port);
+			}
+			m.inputs.dips = uint16_t((m.inputs.dips & ~0xe000u) | (uint16_t(4 - cabinet) << 14));
+			room::log("link: %s starts as cabinet %d (%s)", version.c_str(), cabinet, cabinet == 1 ? "master" : "slave");
+			if (n.mode == 1)
+			{
+				room::Found me;
+				me.game = "exotica"; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
+				m.link.lan_question = room::kLanQuestion;
+				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+				const bool upnp = n.upnp && (n.room_mode != 0 || !z_arg(a, "--link").empty());
+				room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), version);
+			}
+		}
+		else if (n.mode) MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
+	}
 	auto apply_adjustments = [&]() { for (const auto &[n, v] : S.adjustments_exotica) m.set_adjustment(n, uint32_t(v)); };
 	const bool have_save = m.load_nvram(nv_dir);
 	apply_adjustments();
@@ -548,6 +631,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			if (!video) m.set_display(1, margin);
 		}
 		m.set_hud_spread(hud_spread());
+		apply_shadows();
 		load_bezel();
 		if (!video) return;
 		VideoOptions o = make_video_options(S.video);
@@ -739,6 +823,18 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (!(m.inputs.system & 4) && m.peek(0x78) != 1) selection = true;
 		m.run_frame();
 		if (m.peek(0x78) == 1) selection = false;
+		// A guest whose host is gone: the game ends and says so, as the V-Unit games' (main_win.cpp)
+		static bool had_host = false;
+		if (S.network.mode == 2 && m.link.active() && !z_quit)
+		{
+			if (m.link.peers()) had_host = true;
+			else if (had_host)
+			{
+				room::log("link: the host is gone - this game ends (\"Host disconnected\")");
+				if (shot.empty()) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+				z_quit = true;
+			}
+		}
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)
@@ -776,6 +872,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		{
 			RECT cr; GetClientRect(hwnd, &cr);
 			z_present(hwnd, m, S.video.smooth_output, cr.right, cr.bottom, (selection || m.zeus_device().m_full2d_shown) ? 4.0f / 3.0f : shown_aspect(), selection || m.zeus_device().m_full2d_shown);
+		}
+		if (z_shadow_key)
+		{
+			// F4: the next shadow style (original, modern, off), for this run, as in the V-Unit games (main_win.cpp)
+			z_shadow_key = false;
+			S.video.shadows = ShadowMode((int(S.video.shadows) + 1) % 3);
+			apply_shadows();
 		}
 		if (z_shot)
 		{

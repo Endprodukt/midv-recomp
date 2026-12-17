@@ -691,6 +691,32 @@ void main()
 	float sa = float(f_m1.x & 0xffffu) / 256.0, da = float(f_m1.x >> 16) / 256.0;
 	bool blend = (flags & 2u) != 0u;
 	vec3 col;
+	if ((flags & 16u) != 0u && blend && fmt <= 1u)
+	{
+		// a modern car shadow (zeus2_gpu.cpp): how much of a disc of the radius around the point its picture covers, 7 x 7
+		// samples (outside the texels the polygon shows: not), and their colour
+		float r = float((flags >> 8) & 0xffffu) / 16.0, n = 0.0, cover = 0.0;
+		vec2 c = vec2(v_t.x, v_t.y) / v_t.z / 256.0;
+		vec2 lo = vec2(float(f_m2.x & 0xffffu), float(f_m2.y & 0xffffu)), hi = vec2(float(f_m2.x >> 16), float(f_m2.y >> 16));
+		vec3 sum = vec3(0.0);
+		for (int j = -3; j <= 3; j++)
+			for (int i = -3; i <= 3; i++)
+			{
+				vec2 o = vec2(float(i), float(j)) / 3.0;
+				if (dot(o, o) > 1.0) continue;
+				vec2 p = c + o * r;
+				n += 1.0;
+				if (any(lessThan(p, lo)) || any(greaterThanEqual(p, hi))) continue;
+				uint t = texel(fmt, base, uint(p.y), uint(p.x), width);
+				if (t != trans) { cover += 1.0; sum += pal(t); }
+			}
+		if (cover <= 0.0) discard;
+		col = sum / cover;
+		cover /= n;
+		o_color = vec4(col * min(sa, 1.0) * cover, 1.0);
+		o_dst = vec4(vec3(1.0 - (1.0 - min(da, 1.0)) * cover), 0.0);
+		return;
+	}
 	if ((flags & 1u) != 0u)
 		col = vec3(float((f_m0.w >> 16) & 255u), float((f_m0.w >> 8) & 255u), float(f_m0.w & 255u)) / 255.0;
 	else if (f_m2.x != 0u)

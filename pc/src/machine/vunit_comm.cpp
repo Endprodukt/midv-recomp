@@ -18,6 +18,7 @@
 #include "compat/emu_compat.h"
 #include "net/room.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -3263,6 +3264,22 @@ void VunitComm::comm_tick()
 			}
 		}
 	}
+}
+
+void VunitComm::raw_send(const uint8_t *data, size_t n)
+{
+	if (!m_mode) return;
+	std::memset(m_buffer0, 0, sizeof m_buffer0);
+	std::memcpy(m_buffer0, data, std::min<size_t>(n, sizeof m_buffer0));
+	send_frame(0x300);
+}
+
+bool VunitComm::raw_recv(std::array<uint8_t, 0x300> &out)
+{
+	if (m_rxq.empty()) return false;
+	out = m_rxq.front();
+	m_rxq.pop_front();
+	return true;
 }
 
 unsigned VunitComm::read_frame(unsigned data_size)
