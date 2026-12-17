@@ -1362,7 +1362,7 @@ private:
 		if (m_set_zeus != VK_NULL_HANDLE) write_set(m_set_zeus, m_ztex_wave.view, m_samp_nearest, m_ztex_pal.view, m_samp_nearest);   // (its replacement pictures)
 		write_set(m_set_ovl, m_tex_ovl.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
 		write_present_sets();
-		if (m_vd_set_draw != VK_NULL_HANDLE) voodoo_write_sets();   // (its replacement pictures)
+		if (m_vd_set_draw[0] != VK_NULL_HANDLE) voodoo_write_sets();   // (its replacement pictures)
 	}
 
 	void write_present_sets()
@@ -1811,6 +1811,7 @@ private:
 		m_vd_ready = true;
 		if (!m_has_dual) return false;
 		std::string err;
+		if (!voodoo_render_pass()) return false;
 		const VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		if (!make_image(m_vd_ram, 1024, 2048, VK_FORMAT_R32_UINT, u, err) || !make_image(m_vd_lut, 256, kVoodooLutRows, VK_FORMAT_B8G8R8A8_UNORM, u, err) ||
 		    !make_image(m_vd_blit, 512, 512, VK_FORMAT_B8G8R8A8_UNORM, u, err))
@@ -1819,23 +1820,23 @@ private:
 		for (Img *im : {&m_vd_ram, &m_vd_lut, &m_vd_blit})
 			barrier(im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
-		// the descriptors: the three textures, the parameters, the triangles and their textures, the copy of the page
+		// the descriptors: the three textures, the parameters, the triangles and their textures, the page drawn to
 		VkDescriptorSetLayoutBinding b[7]{};
 		for (uint32_t i = 0; i < 3; i++) b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[3] = {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-		b[6] = {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+		b[6] = {6, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
 		li.bindingCount = 7; li.pBindings = b;
 		if (vkCreateDescriptorSetLayout(m_dev, &li, nullptr, &m_vd_dsl) != VK_SUCCESS) return false;
 		VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 		pli.setLayoutCount = 1; pli.pSetLayouts = &m_vd_dsl;
 		if (vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_vd_pl) != VK_SUCCESS) return false;
-		VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * kVdSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kVdSets},
-		                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 2 * kVdSets}};
+		VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * kVdSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kVdSets},
+		                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 2 * kVdSets}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, kVdSets}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		pi.maxSets = kVdSets; pi.poolSizeCount = 3; pi.pPoolSizes = ps;
+		pi.maxSets = kVdSets; pi.poolSizeCount = 4; pi.pPoolSizes = ps;
 		if (vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_vd_pool) != VK_SUCCESS) return false;
 		VkDescriptorSetLayout layouts[kVdSets];
 		for (VkDescriptorSetLayout &l : layouts) l = m_vd_dsl;
@@ -1843,8 +1844,9 @@ private:
 		VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
 		ai.descriptorPool = m_vd_pool; ai.descriptorSetCount = kVdSets; ai.pSetLayouts = layouts;
 		if (vkAllocateDescriptorSets(m_dev, &ai, sets) != VK_SUCCESS) { std::fprintf(stderr, "voodoo descriptor sets\n"); return false; }
-		m_vd_set_draw = sets[0]; m_vd_set_blit = sets[1];
-		for (int i = 0; i < 3; i++) m_vd_set_latch[i] = sets[2 + i];
+		for (int i = 0; i < 4; i++) m_vd_set_draw[i] = sets[i];
+		m_vd_set_blit = sets[4];
+		for (int i = 0; i < 3; i++) m_vd_set_latch[i] = sets[5 + i];
 		if (!voodoo_pages(err)) { std::fprintf(stderr, "voodoo pages: %s\n", err.c_str()); return false; }
 		m_vd_vs = make_module(spv_voodoo_vert, sizeof(spv_voodoo_vert));
 		m_vd_fs = make_module(spv_voodoo_frag, sizeof(spv_voodoo_frag));
@@ -1860,11 +1862,13 @@ private:
 	{
 		const VkDescriptorBufferInfo ubo{m_ubo.buf, 0, sizeof(Params)};
 		const VkDescriptorBufferInfo tri{m_instbuf.buf, 0, kVdRange}, tex{m_instbuf.buf, 0, kVdRange};
-		auto write = [&](VkDescriptorSet set, VkImageView v0) {
-			const VkDescriptorImageInfo i0{m_samp_nearest, v0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+		// (binding 6: the page the set's draws go to, as the subpass's input attachment; the blit's and the latch's
+		// shaders do not read it. Binding 0 of a latch's set: a page, in the general layout)
+		auto write = [&](VkDescriptorSet set, VkImageView v0, VkImageView page) {
+			const VkDescriptorImageInfo i0{m_samp_nearest, v0, v0 == m_vd_ram.view || v0 == m_vd_blit.view ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
 			const VkDescriptorImageInfo i1{m_samp_nearest, m_vd_lut.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			const VkDescriptorImageInfo i2{m_samp_rep, m_repl.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			const VkDescriptorImageInfo i6{m_samp_nearest, m_vd_page[4].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+			const VkDescriptorImageInfo i6{VK_NULL_HANDLE, page, VK_IMAGE_LAYOUT_GENERAL};
 			VkWriteDescriptorSet w[7]{};
 			for (int i = 0; i < 7; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].dstBinding = uint32_t(i); w[i].descriptorCount = 1; }
 			w[0].descriptorType = w[1].descriptorType = w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1872,25 +1876,27 @@ private:
 			w[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[3].pBufferInfo = &ubo;
 			w[4].descriptorType = w[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
 			w[4].pBufferInfo = &tri; w[5].pBufferInfo = &tex;
-			w[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[6].pImageInfo = &i6;
+			w[6].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; w[6].pImageInfo = &i6;
 			vkUpdateDescriptorSets(m_dev, 7, w, 0, nullptr);
 		};
-		write(m_vd_set_draw, m_vd_ram.view);
-		write(m_vd_set_blit, m_vd_blit.view);
-		for (int i = 0; i < 3; i++) write(m_vd_set_latch[i], m_vd_page[i].view);
+		for (int i = 0; i < 4; i++) write(m_vd_set_draw[i], m_vd_ram.view, m_vd_page[i].view);
+		write(m_vd_set_blit, m_vd_blit.view, m_vd_page[0].view);
+		for (int i = 0; i < 3; i++) write(m_vd_set_latch[i], m_vd_page[i].view, m_vd_page[3].view);
 	}
 
-	// the pages (3 colour buffers, the picture through the gamma table, the copy a blended batch reads; one depth buffer),
-	// made again when the size changes
+	// the pages (3 colour buffers, the picture through the gamma table; one depth buffer), made again when the size
+	// changes. The colour pages stay in the general layout: drawn to, read by a blended draw as its input attachment,
+	// sampled by the latch and copied from
 	bool voodoo_pages(std::string &err)
 	{
 		const int pw = page_w(), ph = page_h();
 		if (m_vd_w == pw && m_vd_h == ph) return true;
 		if (m_vd_w) vkDeviceWaitIdle(m_dev);
 		voodoo_destroy_pages();
-		for (int i = 0; i < 5; i++)
+		for (int i = 0; i < 4; i++)
 			if (!make_image(m_vd_page[i], pw, ph, VK_FORMAT_R8G8B8A8_UNORM,
-			                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err))
+			                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+			                VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err))
 				return false;
 		if (!make_image(m_vd_depth, pw, ph, kDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err, VK_IMAGE_ASPECT_DEPTH_BIT))
 			return false;
@@ -1898,20 +1904,21 @@ private:
 		{
 			VkImageView att[2] = {m_vd_page[i].view, m_vd_depth.view};
 			VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-			fi.renderPass = m_rp_page; fi.attachmentCount = 2; fi.pAttachments = att;
+			fi.renderPass = m_rp_vd; fi.attachmentCount = 2; fi.pAttachments = att;
 			fi.width = uint32_t(pw); fi.height = uint32_t(ph); fi.layers = 1;
 			VKCHECK(vkCreateFramebuffer(m_dev, &fi, nullptr, &m_vd_fb[i]), "framebuffer (voodoo)");
 		}
 		begin_cb();
 		const VkImageSubresourceRange rg{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, rd{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-		for (int i = 0; i < 5; i++)
+		for (int i = 0; i < 4; i++)
 		{
-			barrier(m_vd_page[i].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			barrier(m_vd_page[i].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
 			const VkClearColorValue cc{{0, 0, 0, 1}};
-			vkCmdClearColorImage(m_cb, m_vd_page[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cc, 1, &rg);
-			barrier(m_vd_page[i].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-			        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+			vkCmdClearColorImage(m_cb, m_vd_page[i].img, VK_IMAGE_LAYOUT_GENERAL, &cc, 1, &rg);
+			barrier(m_vd_page[i].img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+			        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+			        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 		}
 		barrier(m_vd_depth.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 		        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -1921,7 +1928,7 @@ private:
 		        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 		        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 		m_vd_w = pw; m_vd_h = ph;
-		if (m_vd_set_draw != VK_NULL_HANDLE) voodoo_write_sets();
+		if (m_vd_set_draw[0] != VK_NULL_HANDLE) voodoo_write_sets();
 		return true;
 	}
 
@@ -1932,7 +1939,6 @@ private:
 			if (m_vd_fb[i]) { vkDestroyFramebuffer(m_dev, m_vd_fb[i], nullptr); m_vd_fb[i] = VK_NULL_HANDLE; }
 			destroy_img(m_vd_page[i]);
 		}
-		destroy_img(m_vd_page[4]);
 		destroy_img(m_vd_depth);
 		m_vd_w = m_vd_h = 0;
 	}
@@ -1948,6 +1954,48 @@ private:
 		if (m_vd_pool) vkDestroyDescriptorPool(m_dev, m_vd_pool, nullptr);
 		if (m_vd_pl) vkDestroyPipelineLayout(m_dev, m_vd_pl, nullptr);
 		if (m_vd_dsl) vkDestroyDescriptorSetLayout(m_dev, m_vd_dsl, nullptr);
+		if (m_rp_vd) vkDestroyRenderPass(m_dev, m_rp_vd, nullptr);
+	}
+
+	// the pass on a Voodoo page: as the other pages' (m_rp_page), with the colour page also the subpass's input
+	// attachment (a blended draw reads the pixel it writes: kVoodooFrag's u_dst; the triangles of one draw do not
+	// overlap) and the layout general throughout. Each draw is a pass of its own: the dependency into the pass makes
+	// the previous draws' writes visible to the reads.
+	bool voodoo_render_pass()
+	{
+		VkAttachmentDescription pa[2]{};
+		pa[0].format = VK_FORMAT_R8G8B8A8_UNORM; pa[0].samples = VK_SAMPLE_COUNT_1_BIT;
+		pa[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; pa[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		pa[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; pa[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		pa[0].initialLayout = pa[0].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+		pa[1] = pa[0];
+		pa[1].format = kDepthFormat;
+		pa[1].initialLayout = pa[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		const VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_GENERAL}, in{0, VK_IMAGE_LAYOUT_GENERAL};
+		const VkAttachmentReference dref{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+		VkSubpassDescription sp{};
+		sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &ref;
+		sp.inputAttachmentCount = 1; sp.pInputAttachments = &in; sp.pDepthStencilAttachment = &dref;
+		const VkPipelineStageFlags depth_st = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+		const VkAccessFlags depth_ac = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		const VkAccessFlags colour_ac = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+		VkSubpassDependency deps[2]{};
+		deps[0].srcSubpass = VK_SUBPASS_EXTERNAL; deps[0].dstSubpass = 0;
+		deps[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | depth_st;
+		deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | depth_st;
+		deps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+		                        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | depth_ac;
+		deps[0].dstAccessMask = colour_ac | VK_ACCESS_SHADER_READ_BIT | depth_ac;
+		deps[1].srcSubpass = 0; deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+		deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | depth_st;
+		deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depth_st;
+		deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT | depth_ac;
+		deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | colour_ac | depth_ac;
+		VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+		rp.attachmentCount = 2; rp.pAttachments = pa; rp.subpassCount = 1; rp.pSubpasses = &sp;
+		rp.dependencyCount = 2; rp.pDependencies = deps;
+		if (vkCreateRenderPass(m_dev, &rp, nullptr, &m_rp_vd) != VK_SUCCESS) { std::fprintf(stderr, "render pass (voodoo)\n"); return false; }
+		return true;
 	}
 
 	// a pipeline on the Voodoo's pages: with a batch's state the triangles (kVoodooVert / kVoodooFrag), without one a
@@ -1973,7 +2021,7 @@ private:
 		{
 			cba.colorWriteMask = (b->rgb_write ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT : 0) |
 			                     (b->alpha_write ? VK_COLOR_COMPONENT_A_BIT : 0);
-			// (no blend state: a blended batch is blended by the shader, from the copy of the page)
+			// (no blend state: a blended batch is blended by the shader, from the page as its input attachment)
 			dss.depthTestEnable = VK_TRUE;
 			dss.depthWriteEnable = b->depth_write ? VK_TRUE : VK_FALSE;
 			dss.depthCompareOp = VkCompareOp(b->depth_func & 7);   // (the Voodoo's order is Vulkan's: never, less, equal ... always)
@@ -1986,7 +2034,7 @@ private:
 		VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
 		gp.stageCount = 2; gp.pStages = st; gp.pVertexInputState = &vi; gp.pInputAssemblyState = &ia;
 		gp.pViewportState = &vp; gp.pRasterizationState = &rs; gp.pMultisampleState = &ms; gp.pColorBlendState = &cb;
-		gp.pDepthStencilState = &dss; gp.pDynamicState = &ds; gp.layout = m_vd_pl; gp.renderPass = m_rp_page;
+		gp.pDepthStencilState = &dss; gp.pDynamicState = &ds; gp.layout = m_vd_pl; gp.renderPass = m_rp_vd;
 		VKCHECK(vkCreateGraphicsPipelines(m_dev, VK_NULL_HANDLE, 1, &gp, nullptr, &out), "vkCreateGraphicsPipelines(voodoo)");
 		return true;
 	}
@@ -1994,7 +2042,7 @@ private:
 	void voodoo_begin_pass(int fb, const VkRect2D *scissor = nullptr)
 	{
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-		rb.renderPass = m_rp_page;
+		rb.renderPass = m_rp_vd;
 		rb.framebuffer = m_vd_fb[std::clamp(fb, 0, 3)];
 		rb.renderArea = {{0, 0}, {uint32_t(m_vd_w), uint32_t(m_vd_h)}};
 		vkCmdBeginRenderPass(m_cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
@@ -2044,31 +2092,7 @@ private:
 			if (!voodoo_pipeline(pipe, m_vd_vs, m_vd_fs, &b, err)) { std::fprintf(stderr, "voodoo pipeline: %s\n", err.c_str()); return; }
 		}
 		begin_cb();
-		const int s = m_opt.scale;
-		if (b.blend)
-		{
-			// the page under the batch, for the shader's blend
-			const int x0 = std::max(b.dst_x0, b.clip_x0) * s, y0 = std::max(b.dst_y0, b.clip_y0) * s;
-			const int x1 = std::min({b.dst_x1 * s, b.clip_x1 * s, m_vd_w}), y1 = std::min({b.dst_y1 * s, b.clip_y1 * s, m_vd_h});
-			if (x1 > x0 && y1 > y0)
-			{
-				Img &src = m_vd_page[std::clamp(page, 0, 3)], &dst = m_vd_page[4];
-				barrier(src.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-				barrier(dst.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-				VkImageCopy c{};
-				c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-				c.srcOffset = c.dstOffset = {x0, y0, 0};
-				c.extent = {uint32_t(x1 - x0), uint32_t(y1 - y0), 1};
-				vkCmdCopyImage(m_cb, src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
-				barrier(dst.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-				        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-				barrier(src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-				        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-				        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-			}
-		}
+		const int s = m_opt.scale;   // (a blended batch reads the page it draws to: voodoo_render_pass)
 		static const uint32_t none[kVoodooTexWords] = {};
 		if (tex_count <= 0) { tex = none; tex_count = 1; }
 		const size_t align = std::max<size_t>(m_limits.minStorageBufferOffsetAlignment, 64);
@@ -2090,7 +2114,7 @@ private:
 			const uint32_t dyn[3] = {ubo, uint32_t(off), uint32_t(tex_off)};
 			voodoo_begin_pass(page, &sc);
 			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pl, 0, 1, &m_vd_set_draw, 3, dyn);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pl, 0, 1, &m_vd_set_draw[std::clamp(page, 0, 3)], 3, dyn);
 			vkCmdDraw(m_cb, uint32_t(n) * 3, 1, 0, 0);
 			vkCmdEndRenderPass(m_cb);
 			done += n;
@@ -2165,7 +2189,7 @@ private:
 			from = 3;
 		}
 		Img &src = m_vd_page[from];
-		barrier(src.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		barrier(src.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
 		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
 		        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
 		barrier(m_disp.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2173,25 +2197,26 @@ private:
 		VkImageCopy c{};
 		c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
 		c.extent = {uint32_t(std::min(m_vd_w, page_w())), uint32_t(std::min(rows, page_h())), 1};
-		vkCmdCopyImage(m_cb, src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+		vkCmdCopyImage(m_cb, src.img, VK_IMAGE_LAYOUT_GENERAL, m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 		barrier(m_disp.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 		        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-		barrier(src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		barrier(src.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
 		        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 		        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 	}
 
-	static constexpr uint32_t kVdSets = 5;   // the triangles', the blit's, the latch's of each page
+	static constexpr uint32_t kVdSets = 8;   // the triangles' of each page, the blit's, the latch's of each page
 	static constexpr int kVdMaxTris = 8192;  // triangles per draw...
 	static constexpr VkDeviceSize kVdRange = VkDeviceSize(kVdMaxTris) * kVoodooTriWords * 4;   // ...and the bytes a storage binding sees
 	bool m_vd_ready = false;
-	Img m_vd_ram, m_vd_lut, m_vd_blit, m_vd_page[5], m_vd_depth;   // (page 4: the copy a blended batch reads)
+	Img m_vd_ram, m_vd_lut, m_vd_blit, m_vd_page[4], m_vd_depth;
+	VkRenderPass m_rp_vd = VK_NULL_HANDLE;
 	VkFramebuffer m_vd_fb[4] = {};
 	int m_vd_w = 0, m_vd_h = 0;
 	VkDescriptorSetLayout m_vd_dsl = VK_NULL_HANDLE;
 	VkPipelineLayout m_vd_pl = VK_NULL_HANDLE;
 	VkDescriptorPool m_vd_pool = VK_NULL_HANDLE;
-	VkDescriptorSet m_vd_set_draw = VK_NULL_HANDLE, m_vd_set_blit = VK_NULL_HANDLE, m_vd_set_latch[3] = {};
+	VkDescriptorSet m_vd_set_draw[4] = {}, m_vd_set_blit = VK_NULL_HANDLE, m_vd_set_latch[3] = {};
 	VkShaderModule m_vd_vs = VK_NULL_HANDLE, m_vd_fs = VK_NULL_HANDLE;
 	VkPipeline m_vd_pipe_blit = VK_NULL_HANDLE, m_vd_pipe_latch = VK_NULL_HANDLE;
 	std::unordered_map<uint64_t, VkPipeline> m_vd_pipes;   // the triangles' pipelines by their state

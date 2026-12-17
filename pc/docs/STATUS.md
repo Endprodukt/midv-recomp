@@ -4,6 +4,8 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (17 December 2026)
+- **California Speed in Vulkan without the copy** (docs/CALSPEED.md): a blended draw reads the page as its input
+  attachment instead of a copy made before it; 8x race 19.6 -> 16.4 s in the present over 6000 frames, pictures identical.
 - **California Speed, widescreen and upscaling fixed** (docs/CALSPEED.md "Widescreen fixes"): HUD at the edges in
   16:9 / 21:9 (it is drawn with the depth test "always"); the tyre tracks and dust no longer pushed into the margins
   as dark wedges; no seam lines on the map and selection screens at any scale, aspect, OpenGL and Vulkan; OpenGL's

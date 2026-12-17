@@ -807,7 +807,7 @@ void main()
 // same integer arithmetic; above 1x at the places in between. The triangle (kVoodooTriWords) and its textures
 // (kVoodooTexWords) are in storage buffers; the layouts are voodoo_gpu.cpp's (VoodooTri / VoodooTex). A blended
 // triangle is blended here, as MAME's alpha_blend, with the page under it read from u_dst (OpenGL: the page itself behind a
-// texture barrier; Vulkan: a copy) - the triangles of one draw do not overlap: the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
+// texture barrier; Vulkan: the page as an input attachment of the pass that draws to it) - the triangles of one draw do not overlap: the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
 // in the Voodoo's steps, the result dithered to RGB565 again - per arcade pixel, at any scale (with the setting "no
 // dithering": at 8 bits a channel throughout, word 62). Not done: dithering of
 // what is drawn without the blend (it stays at 8 bits a channel), the stipple's rotation from each scanline's first pixel
@@ -836,7 +836,13 @@ layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a lay
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
 layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
 layout(std430, BIND(5)) readonly buffer VTex { uint d[]; } u_tex;
+#ifdef VULKAN
+layout(input_attachment_index = 0, BIND(6)) uniform subpassInput u_dst;   // the page itself, the attachment drawn to
+#define DST_TEXEL() subpassLoad(u_dst)
+#else
 layout(BIND(6)) uniform sampler2D u_dst;          // the page under a blended draw (the same pixels)
+#define DST_TEXEL() texelFetch(u_dst, ivec2(gl_FragCoord.xy), 0)
+#endif
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_prefog;   // (the colour before fog; not used by the blend, which is done here)
 
@@ -1234,7 +1240,7 @@ void main()
 	if (bit(alphamode, 4u))
 	{
 		// alpha_blend: the destination as the frame buffer holds it, with the dither subtraction
-		ivec4 dst = ivec4(round(texelFetch(u_dst, ivec2(gl_FragCoord.xy), 0) * 255.0));
+		ivec4 dst = ivec4(round(DST_TEXEL() * 255.0));
 		if (!no_dither()) dst.rgb = rgb565_near(dst.rgb);
 		if (!bit(fbzmode, 18u)) dst.a = 255;
 		if (bit(fbzmode, 19u) && bit(fbzmode, 8u) && !no_dither())

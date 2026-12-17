@@ -157,13 +157,16 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   "graphics" line). The machine 4.8 ms a frame; the GPU's own time almost all in the Voodoo shader: 12 ms at 8x,
   about 1.7 ms at 3x. A blended draw no longer copies the page under it in OpenGL (`glTextureBarrier`, the page read in
   place; the triangles of a draw never cover one pixel twice - tested exactly per triangle now, not by the box: a
-  quad's two halves stay in one draw): 8x present 51 -> 43 s over 9700 frames, pictures identical. Vulkan still copies.
+  quad's two halves stay in one draw): 8x present 51 -> 43 s over 9700 frames, pictures identical. Vulkan (17 Dec,
+  late): no copy either - the Voodoo pages have a render pass of their own (`voodoo_render_pass`) with the page also
+  the subpass's input attachment (`subpassLoad` in kVoodooFrag, layout general throughout); 8x 21:9 present over 6000
+  race frames 19.6 -> 16.4 s (OpenGL 21.9 s), pictures identical to before and to OpenGL (race 8x, map 3x).
 
 ## Open
 
 - Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost; the game draws much blended over itself
-  (about 200 draws a frame). Vulkan: the copy before a blended draw could become an input attachment with a
-  self-dependency, as OpenGL's texture barrier.
+  (about 200 draws a frame). Each draw is still a render pass of its own in Vulkan: draws to one page could share
+  one pass (a self-dependency barrier before a blended draw), not measured as worth it yet.
 
 - Draw distance for the world: the game has no distance limit for objects (far plane 524288, the object test uses only
   the projection's slopes); what is drawn is what the track has loaded. Cars: no_lod draws them at any distance. A
