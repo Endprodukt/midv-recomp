@@ -684,6 +684,8 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	ZeusTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
 	Telemetry tele;
 	int frame = 0;
+	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
+	const double t_start = now_sec();
 	while (!z_quit)
 	{
 		pump();
@@ -824,7 +826,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		// START is active low. Keep the attract drive wide and follow the
 		// game's race flag through track, car and transmission selection.
 		if (!(m.inputs.system & 4) && m.peek(0x78) != 1) selection = true;
+		const double t_run = now_sec();
 		m.run_frame();
+		t_machine += now_sec() - t_run;
 		if (m.peek(0x78) == 1) selection = false;
 		// A guest whose host is gone: the game ends and says so, as the V-Unit games' (main_win.cpp)
 		static bool had_host = false;
@@ -869,7 +873,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				vopt.keep_aspect = keep;
 				video->set_options(vopt);
 			}
+			const double t_pr = now_sec();
 			video->present(m.screen_w(), m.screen_h());
+			t_present += now_sec() - t_pr;
 		}
 		else
 		{
@@ -912,6 +918,12 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	}
 	if (hub.ffb_active())
 		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), hub.ffb_report().c_str()); std::fclose(f); }
+	// (as California Speed's line, main_seattle_win.cpp: where a session's time went)
+	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+	{
+		std::fprintf(f, "%s ended after %d frames: %.1f s, of it %.1f s in the machine, %.1f s in the present\n", version.c_str(), frame, now_sec() - t_start, t_machine, t_present);
+		std::fclose(f);
+	}
 	controls.ffb_stop();
 	outputs.stop();
 	audio.stop();

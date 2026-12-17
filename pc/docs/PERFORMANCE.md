@@ -1542,3 +1542,62 @@ All three: 0 blocks missing in the module.
 7,300 to 9,500 polygons a frame. With the user's own file the same track has 5,680 polygons a frame and "cpu" 7 ms.
 `steady_cadence` and the draw distance (500 / 600 %) were ruled out as the difference. Not looked into further:
 which default it is, where on the track the 9,500 polygons are, and whether a player meets that place.
+
+## Both renderers, all five games - 17 December 2026 (night)
+
+A pass over OpenGL and Vulkan in every game, as California Speed's before it (docs/CALSPEED.md): where the time
+goes, what can be had, which renderer is ahead. RTX 3060, the user's `[video]` section in a hidden 1280 x 960 window
+with internal resolution 8x and supersampling off (their 4x with supersampling at 1440 lines is 8x), 21:9, draw distance
+400 %, modern shadows, replacement textures, vsync off.
+
+**The measure.** Game frames a second with nothing holding the game back (`--bench` on the V-Unit games, `--shot` on
+Exotica and California Speed), over the same scripted run, with a picture at fixed frames from every run. At 8x the
+V-Unit games and California Speed are limited by the graphics card in such a run, so the number moves with the
+renderer's cost; 58 a second is what the game needs. Two other measures were tried and dropped:
+* OpenGL's timer queries per phase (`--perf-csv`, g_poly / g_shadow): with hundreds of short scopes a picture they
+  under-count (Cruis'n World with modern shadows "7.9 ms", with the arcade's shadows "11.7 ms" - the opposite of
+  what the frame rate says).
+* `nvidia-smi`'s load at the game's own pace: not comparable between the two interfaces (Cruis'n World OpenGL 68 %,
+  Vulkan 39 %, at the same throughput) and it moves with the card's clock (Exotica runs at half clock).
+
+| frames a second, 8x | OpenGL before | OpenGL now | Vulkan before | Vulkan now |
+|---|---|---|---|---|
+| Cruis'n USA | 189 | 189 | 187 | 187 |
+| Cruis'n World | 155 | 165 | 146 | 155 |
+| Off Road Challenge | 211 | 219 | 204 | 217 |
+| Cruis'n Exotica | 127 | 128 | 120 | 121 |
+| California Speed | 107 | 123 | 113 | 129 |
+
+**What was changed** (all pictures of these runs identical before and after, both renderers; also California Speed at
+1x 21:9 and 3x 4:3, Cruis'n World at 1x, Off Road at 3x 4:3; every run 0 blocks missing):
+* California Speed, both renderers: hidden pixels are dropped before the shader runs (CALSPEED.md, "Depth floor").
+  Present 20.4 -> 13.2 s (OpenGL), 15.7 -> 9.2 s (Vulkan) over 6000 frames.
+* California Speed, Vulkan: a blended draw reads the page as its input attachment instead of a copy (earlier the same day).
+* V-Unit games, both renderers: a batch of shadow quads that cover no pixel (all corners in one row or column: a car's
+  shadow at the end of the draw distance) no longer runs the three shadow passes (`IVideoBackend::shadows_empty`).
+  52 of 259 shadow batches in a Cruis'n World race picture.
+* Exotica's program writes the "ended after N frames ... in the machine ... in the present" line California Speed's has.
+
+**What was measured and left** (so that nobody tries it again without a new idea):
+* The occluder pass (`occlude`) pays: without it Cruis'n USA 162 instead of 189, World 133 instead of 160.
+* A tighter cover than the bounding rectangle (section 4 above): a rectangle with half as much area again costs 7 %
+  (USA 189 -> 176, World 160 -> 149), so the outline instead of the rectangle would give 3 to 7 %. But the picture
+  changes with the rectangle (0.45 to 0.8 % of the pixels: `v_pos` is interpolated over it, and the pixels at an edge go
+  by its last bits). Not worth new seams.
+* Replacement textures cost about a fifth of the polygon time in USA (twelve texel reads and an anisotropic one per
+  pixel for the palette correction). Left: it is the feature.
+* **Cruis'n World's soft shadows are the largest item left**: with the arcade's shadows 226 frames a second, with the
+  modern ones 165. A race picture at 400 % has about 260 shadow batches, almost all a single quad of one or two pixels
+  (far cars), each followed by that car's polygons at the same place, so they can neither be drawn together nor in
+  another order; each costs three changes of render target (mask, blur, page). An atlas of masks would save the
+  changes but not give the same pixels (the blurred mask is read with the card's filter: moving it changes the last
+  bit of the weights). Exact would be masks in the layers of one array texture, each batch its own layer, drawn and
+  blurred for a whole flush at once and only composited in order. Open.
+* Exotica is limited by the emulated machine, not by the card: 1x and 8x take the same 27 s for 4000 frames, the
+  present 0.3 s. The Zeus shader writes its depth per pixel like the Voodoo's did; a depth floor would lower the
+  card's load (35 % at half clock) and no frame rate. Open, small.
+* California Speed in Vulkan still begins a render pass per draw (131 a frame). Open, small.
+
+**Which renderer.** OpenGL and Vulkan draw the same pictures. OpenGL is ahead in the V-Unit games and Exotica by 1 to
+6 % (the Vulkan path spends more of the main thread on handing over: World "gpu feed" 1.2 against 0.9 ms a frame),
+Vulkan in California Speed by 5 %. Nothing here is a reason to change the default (OpenGL).

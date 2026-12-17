@@ -162,9 +162,17 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   the subpass's input attachment (`subpassLoad` in kVoodooFrag, layout general throughout); 8x 21:9 present over 6000
   race frames 19.6 -> 16.4 s (OpenGL 21.9 s), pictures identical to before and to OpenGL (race 8x, map 3x).
 
+- Depth floor (17 Dec, night; PERFORMANCE.md "Both renderers"): kVoodooFrag writes each pixel's depth itself, so the
+  card ran the whole Voodoo pipeline for pixels the depth test then threw away. Now each triangle carries the depth no
+  pixel of it is nearer than (`VoodooGpu::triangle`: from the W or Z plane at the corners, a pixel and a half of slope
+  and two steps to spare; 0 where the depth is not monotonic), the vertex shader gives it as the triangle's depth and
+  the fragment shader promises not to go below it (`layout(depth_greater)`, and `max()` with it): hidden pixels are
+  dropped before the shader. 8x race, 6000 frames: 107 -> 123 frames a second in OpenGL, 113 -> 129 in Vulkan;
+  pictures identical at 1x, 3x 4:3 and 8x in both.
+
 ## Open
 
-- Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost; the game draws much blended over itself
+- Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost for the pixels that are seen; the game draws much blended over itself
   (about 200 draws a frame). Each draw is still a render pass of its own in Vulkan: draws to one page could share
   one pass (a self-dependency barrier before a blended draw), not measured as worth it yet.
 

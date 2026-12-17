@@ -160,6 +160,20 @@ public:
 	{ (void)page; (void)mask; (void)mask_count; (void)cover; (void)cover_count; (void)quads; (void)count; }
 	// the game's shadow quads (flat dithered triangles): rendered as a soft blended shadow instead
 	virtual void draw_shadows(int page, const GpuQuad *quads, int count) = 0;
+	// Shadow quads that cover no pixel: all four corners in one row or in one column (the shadow of a car at the end of
+	// the draw distance, a point on the horizon - Cruis'n World at 400 % sends some fifty a picture). The mask's
+	// scanline walk (kShadowMaskFrag's scan) finds no span for them, the mask stays empty and the page as it is: a
+	// backend need not run its three passes for a batch of nothing else.
+	static bool shadows_empty(const GpuQuad *q, int count)
+	{
+		for (int i = 0; i < count; i++)
+		{
+			const float *p = q[i].p;
+			const bool row = p[1] == p[3] && p[1] == p[5] && p[1] == p[7], col = p[0] == p[2] && p[0] == p[4] && p[0] == p[6];
+			if (!row && !col) return false;
+		}
+		return true;
+	}
 	// freeze the given page as the displayed image (what the monitor shows at vblank); draws recorded
 	// afterwards (the game already renders the next frame) must not show up
 	virtual void latch(int page, int visible_rows) = 0;   // freeze the picture of a page (only the rows the monitor shows are copied)

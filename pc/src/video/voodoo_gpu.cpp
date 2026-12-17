@@ -25,7 +25,7 @@ enum VoodooTri : uint32_t
 	kTmu = 26,           // per TMU (9 words each, TMU 1 from 35): S, T, W at A; their d/dx; their d/dy: the .32 values as numbers, float
 	kLodBase = 44,       // per TMU: the LOD base (compute_lodbase), int
 	kTex = 46,           // per TMU: the texture's index in the batch + 1 (0: the TMU is not read)
-	kColor0 = 48, kColor1 = 49, kChromaKey = 50, kChromaRange = 51, kFogColor = 52, kZaColor = 53, kAlphaRef = 54,
+	kColor0 = 48, kColor1 = 49, kChromaKey = 50, kChromaRange = 51, kFogColor = 52, kZaColor = 53, kAlphaRef = 54,   // (kAlphaRef's high 16 bits: the triangle's depth floor, see triangle())
 	kFbzColorPath = 55, kFbzMode = 56, kAlphaMode = 57, kFogMode = 58,
 	kYOrigin = 59,       // fbiInit3's y origin
 	kFogRow = 60,        // the fog table's lookup row
@@ -399,7 +399,44 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		w[kTex + t] = texture(st, s, t, repl[t], lut[t]);
 	}
 	w[kColor0] = s.color0; w[kColor1] = s.color1; w[kChromaKey] = s.chromakey; w[kChromaRange] = s.chromarange;
-	w[kFogColor] = s.fogcolor; w[kZaColor] = s.zacolor; w[kAlphaRef] = s.alpharef;
+	w[kFogColor] = s.fogcolor; w[kZaColor] = s.zacolor; w[kAlphaRef] = s.alpharef & 0xffffu;
+	// The depth no pixel of the triangle is nearer than (kVoodooFrag computes each pixel's depth itself, so the card
+	// could not drop a hidden pixel before the shader ran - the whole Voodoo pipeline for nothing; with this floor as
+	// the triangle's own depth and the shader's promise to write no smaller one, it can). From the planes at the
+	// corners, a pixel and a half of slope and two steps of depth to spare; 0 (no help, never wrong) where the depth is
+	// not monotonic over the plane: W outside the 4.12 float's range, Z without the clamp.
+	{
+		const double ox = double(s.ax >> 4), oy = double(s.ay >> 4);
+		int floor_d = 0;
+		if (fbz & 8)
+		{
+			const double a = double(float(double(s.startw) * k16)), ddx = double(float(double(s.dwdx) * k16)), ddy = double(float(double(s.dwdy) * k16));
+			double lo = 1e300, hi = -1e300;
+			for (int i = 0; i < 3; i++)
+			{
+				const double v = a + (double(vx[i]) - ox) * ddx + (double(svy[i]) - oy) * ddy;
+				lo = std::min(lo, v); hi = std::max(hi, v);
+			}
+			const double slack = 1.5 * (std::fabs(ddx) + std::fabs(ddy)) + std::fabs(hi) * 1e-5;
+			lo -= slack; hi += slack;
+			if (lo >= 1.0 && hi < 65536.0)
+			{
+				int ex;
+				const double mant = std::frexp(hi, &ex);   // (compute_wfloat, as the shader's wfloat: falls as W rises)
+				floor_d = (((16 - ex) << 12) | (int(mant * 8192.0) ^ 0x1fff)) + 1;
+			}
+		}
+		else if (s.fbzcp & (1u << 28))
+		{
+			double lo = 1e300;
+			for (int i = 0; i < 3; i++)
+				lo = std::min(lo, double(s.startz) + (double(vx[i]) - ox) * double(s.dzdx) + (double(svy[i]) - oy) * double(s.dzdy));
+			lo -= 1.5 * (std::fabs(double(s.dzdx)) + std::fabs(double(s.dzdy))) + 2.0;
+			floor_d = int(std::clamp(std::floor(lo / 4096.0), 0.0, 65535.0));
+		}
+		if (floor_d > 0 && (fbz & (1u << 16))) floor_d = std::clamp(floor_d + int(int16_t(s.zacolor & 0xffff)), 0, 0xffff);
+		w[kAlphaRef] |= uint32_t(std::clamp(floor_d - 2, 0, 0xffff)) << 16;
+	}
 	w[kFbzColorPath] = s.fbzcp; w[kFbzMode] = fbz; w[kAlphaMode] = am; w[kFogMode] = s.fogmode;
 	w[kYOrigin] = uint32_t(st.yorigin);
 	w[kFogRow] = uint32_t(std::max(lut[2], 0));

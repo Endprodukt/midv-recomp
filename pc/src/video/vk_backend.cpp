@@ -681,7 +681,7 @@ public:
 	void draw_shadows(int page, const GpuQuad *q, int count) override
 	{
 		CallPhase ph("shadows", page, (long long)count * (long long)sizeof(GpuQuad));
-		if (count <= 0) return;
+		if (count <= 0 || shadows_empty(q, count)) return;
 		begin_cb();
 		// Soft shadows in three small steps instead of one large one. Before, every pixel of the batch's rectangle on the page
 		// read the mask 49 times: at 6x and with a few cars near the camera that alone took longer than a display refresh

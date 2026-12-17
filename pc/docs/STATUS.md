@@ -4,6 +4,12 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (17 December 2026)
+- **Both renderers gone through in all five games** (docs/PERFORMANCE.md, last section): California Speed drops
+  hidden pixels before its shader (8x: 107 -> 123 frames a second unpaced in OpenGL, 113 -> 129 in Vulkan), the V-Unit
+  games skip shadow batches that cover nothing (World 155 -> 165, Off Road 211 -> 219). All pictures identical before
+  and after. OpenGL is ahead by 1 to 6 % except in California Speed (Vulkan by 5 %). Open: World's soft shadows cost
+  a quarter of its frame rate at 400 % draw distance (one render-target change per far car); Exotica's depth floor;
+  California Speed's render pass per draw in Vulkan.
 - **California Speed in Vulkan without the copy** (docs/CALSPEED.md): a blended draw reads the page as its input
   attachment instead of a copy made before it; 8x race 19.6 -> 16.4 s in the present over 6000 frames, pictures identical.
 - **California Speed, widescreen and upscaling fixed** (docs/CALSPEED.md "Widescreen fixes"): HUD at the edges in

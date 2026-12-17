@@ -821,8 +821,13 @@ void main()
 	uint t = uint(VID) / 3u, c = uint(VID) - t * 3u;
 	float x = uintBitsToFloat(u_tri.d[t * 64u + c * 2u]), y = uintBitsToFloat(u_tri.d[t * 64u + c * 2u + 1u]);
 	f_tri = t;
-	// (row 0 of the page at -1: the first row of the image in OpenGL's and in Vulkan's framebuffer alike)
-	gl_Position = vec4(x / u_par.pa.x * 2.0 - 1.0, y / 512.0 * 2.0 - 1.0, 0.0, 1.0);
+	// (row 0 of the page at -1: the first row of the image in OpenGL's and in Vulkan's framebuffer alike). The depth:
+	// the triangle's floor (word 54's high half, VoodooGpu::triangle), which lets the card drop hidden pixels early
+	float zf = float(u_tri.d[t * 64u + 54u] >> 16) / 65536.0;
+#ifndef VULKAN
+	zf = zf * 2.0 - 1.0;
+#endif
+	gl_Position = vec4(x / u_par.pa.x * 2.0 - 1.0, y / 512.0 * 2.0 - 1.0, zf, 1.0);
 }
 )GLSL";
 
@@ -845,6 +850,7 @@ layout(BIND(6)) uniform sampler2D u_dst;          // the page under a blended dr
 #endif
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_prefog;   // (the colour before fog; not used by the blend, which is done here)
+layout(depth_greater) out float gl_FragDepth;        // (never nearer than the triangle's floor: the vertex shader's depth)
 
 uint T(uint i) { return u_tri.d[f_tri * 64u + i]; }
 int TI(uint i) { return int(T(i)); }
@@ -1143,7 +1149,7 @@ void main()
 	int iterz = plane(20u, 21u, 22u, ip, fp);
 	int depth = bit(fbzmode, 3u) ? wf : clamped_z(iterz, fbzcp);
 	if (bit(fbzmode, 16u)) depth = clamp(depth + bitfieldExtract(int(T(53u)), 0, 16), 0, 0xffff);
-	gl_FragDepth = float(depth) / 65536.0;
+	gl_FragDepth = max(float(depth) / 65536.0, gl_FragCoord.z);
 
 	// the texture pipeline: TMU 1, then TMU 0 with TMU 1's texel as its c_other
 	ivec4 texel = ivec4(0), orig = ivec4(0);
