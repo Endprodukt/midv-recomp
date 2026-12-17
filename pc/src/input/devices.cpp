@@ -494,6 +494,7 @@ bool InputHub::poll(int i, DeviceState &out)
 // ---- force feedback --------------------------------------------------------------------------------
 
 bool InputHub::ffb_active() const { return m_impl->effect != nullptr; }
+bool InputHub::ffb_has_damper() const { return m_impl->damper != nullptr; }
 int InputHub::ffb_device() const { return m_impl->ffb_dev; }
 
 bool InputHub::ffb_begin(int device, const std::string &steer_axis, int gain_pct, HWND game_window, std::string &err)

@@ -1227,7 +1227,8 @@ void controls_ffb(Launcher &L)
 	help("Briefly pushes the wheel and watches which way the steering axis moves, then sets the direction. Keep your hands off the wheel.");
 	help("Turn on if the wheel pulls away from the road instead of towards it.");
 	if (ImGui::Button("Test wheel (short pulse)", ImVec2(220, 0)))
-		L.status = (tgt >= 0 && L.hub.test_pulse(tgt)) ? "Test pulse sent to " + L.hub.info(tgt).name : "No wheel with a motor found.";
+		L.status = (tgt >= 0 && L.hub.test_pulse(tgt)) ? "Test pulse sent to " + L.hub.info(tgt).name + (L.hub.ffb_active() && !L.hub.ffb_has_damper() ? kNoDamperNote : "")
+		                                               : "No wheel with a motor found.";
 	if (f.mode == FfbMode::Modern)
 	{
 		ImGui::SeparatorText("Modern effects");

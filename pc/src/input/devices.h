@@ -71,6 +71,9 @@ public:
 	void ffb_set_damper(float amount);
 	void ffb_end();
 	bool ffb_active() const;
+	// false while force feedback runs on a wheel (or driver, e.g. under Wine) that refused the damper effect: the
+	// standstill and loose-ground resistance of the modern effects is then missing, everything else still works
+	bool ffb_has_damper() const;
 	int  ffb_device() const;
 	void rumble_all(float left, float right);   // every XInput pad, 0..1
 	bool test_pulse(int device);                // short bounded test pulse; returns false if the device has no motor

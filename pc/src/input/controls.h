@@ -16,6 +16,10 @@ std::string key_display_name(const std::string &mame);   // "Left Ctrl"
 // A controller stick's push (-1..1, after the deadzone) through the stick steering's sensitivity and linearity (percent,
 // ControlSettings): the wheel's position in direct mode (clamp it to -1..1), the turning speed's share in relative mode.
 float stick_shape(float v, int sensitivity, int linearity);
+// appended to the launcher's force-feedback messages when the wheel (or its driver, e.g. under Wine/Proton on Linux)
+// refused the damper effect (InputHub::ffb_has_damper)
+inline constexpr const char *kNoDamperNote =
+	" No damper effect on this wheel or its driver: in Modern mode the resistance while standing and on loose ground is missing.";
 // What steers: nothing analog, a wheel (1:1), a bound axis of another device (a stick), an Xbox pad's left stick unbound.
 enum SteerSource { kSteerNone = 0, kSteerWheel, kSteerStick, kSteerPadStick };
 // The steering's answer to a raw axis value (-1..1, the direction already turned): the wheel's position, or in relative

@@ -280,6 +280,13 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 - Pictures in between: what is not on its way is listed at the end of GRAPHICS.md (new objects, particles, World's
   far ROM-list things, the HUD); whether the user still sees the faults of 30 November is open.
 - Picture faults of Cruis'n World: WORLD_STATUS.md, "Known problems". Off Road Challenge: OFFROAD_STATUS.md.
+- Force feedback on a wheel or driver without the damper effect (17 December 2026; under Wine / Proton on Linux it
+  depends on the kernel driver, e.g. stock `hid-logitech` has none, new-lg4ff has it): the constant force and every
+  effect on it still work, only the modern effects' resistance while standing and on loose ground is missing, by
+  design not replaced by a force (grainy). The window title's `ffb:` and the launcher's "Detect direction" / "Test
+  wheel" messages say so (`InputHub::ffb_has_damper`, `kNoDamperNote`). Untested with such a wheel; Exotica shows
+  no FFB status in its own window. SDL3 assessed the same day: it would not change this (Wine maps DirectInput to the
+  same Linux effects); only gamepad input (Switch Pro, DualSense) would gain. Not decided.
 
 - The translator's code generator and the interpreter's loop are still linked into the game programs (one source of
   the cores for all programs); a game program cannot reach them. Taking them out of the binary needs the cores built

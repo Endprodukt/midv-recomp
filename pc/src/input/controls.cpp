@@ -614,7 +614,10 @@ std::string Controls::ffb_start(HWND game_window)
 		}
 		m_ffb_dev = dev;
 		if (m_s.ffb.mode == FfbMode::Modern) fx_thread_start();
-		return m_ffb_status = "active on " + m_hub.info(dev).name + (m_s.ffb.mode == FfbMode::Modern ? " (modern effects)" : "");
+		// (only the modern effects use the damper: without it their standstill and loose-ground resistance is missing)
+		const bool modern = m_s.ffb.mode == FfbMode::Modern;
+		return m_ffb_status = "active on " + m_hub.info(dev).name +
+		                      (modern ? (m_hub.ffb_has_damper() ? " (modern effects)" : " (modern effects, no damper: standstill resistance unavailable)") : "");
 	}
 	return m_ffb_status = "no motor found (" + tried + ")";
 }
@@ -739,6 +742,7 @@ bool Controls::ffb_detect_direction(HWND owner, bool &invert_out, std::string &m
 	DeviceState st;
 	if (ai < 0 || !m_hub.poll(dev, st)) { m_hub.ffb_end(); msg = "The steering axis cannot be read."; return false; }
 	float rest = st.axis[size_t(ai)], best = 0;
+	const bool damper = m_hub.ffb_has_damper();
 	m_hub.ffb_set(0.55f);
 	DWORD t0 = GetTickCount();
 	while (GetTickCount() - t0 < 450)
@@ -754,6 +758,6 @@ bool Controls::ffb_detect_direction(HWND owner, bool &invert_out, std::string &m
 	bool right_is_positive = !sb.inverted;
 	invert_out = force_moves_positive == right_is_positive;   // (unticked already negates the force)
 	msg = std::string("Detected: positive force moves the axis ") + (force_moves_positive ? "up" : "down") + "; direction " +
-	      (invert_out ? "inverted" : "normal") + ".";
+	      (invert_out ? "inverted" : "normal") + "." + (damper ? "" : kNoDamperNote);
 	return true;
 }
