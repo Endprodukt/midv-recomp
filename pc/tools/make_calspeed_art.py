@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Makes California Speed's pictures for the launcher from a picture of the game's own attract mode (17 December 2026;
-there is no artwork from the user for this game yet - a marquee or a logo from the user replaces these):
+since the same evening the loading picture and the logo are the user's own, and only the icon is made here; the two
+placeholders below are written only with --placeholders):
 
   <frame.png>                     a picture of the attract mode's title over the road (calspeed_headless, frame 2730)
       -> assets/calspeed-splash.png   the loading picture: the frame without the coin texts, 1920 pixels wide
       -> assets/calspeed-logo.png     the title, with transparency where the picture is sky, road or scenery
       -> assets/calspeed.ico          the program's icon: "SPEED" of the title on black, 16 to 256 pixels
 
-Needs Pillow. Usage: python tools/make_calspeed_art.py <frame.png>
+Needs Pillow. Usage: python tools/make_calspeed_art.py <frame.png> [--placeholders]
 """
 import os
 import sys
@@ -40,7 +41,7 @@ def title_alpha(im):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__)
         return 1
     frame = Image.open(sys.argv[1]).convert("RGB")
@@ -48,13 +49,15 @@ def main():
     splash = frame.crop((0, 0, frame.size[0], 330))
     w = 1920
     splash = splash.resize((w, round(splash.size[1] * w / splash.size[0])), Image.LANCZOS)
-    splash.save(os.path.join(assets, "calspeed-splash.png"))
+    if "--placeholders" in sys.argv:
+        splash.save(os.path.join(assets, "calspeed-splash.png"))
 
     logo = frame.crop(LOGO_BOX)
     logo = logo.resize((logo.size[0] * 2, logo.size[1] * 2), Image.LANCZOS)
     rgba = logo.convert("RGBA")
     rgba.putalpha(title_alpha(logo))
-    rgba.save(os.path.join(assets, "calspeed-logo.png"))
+    if "--placeholders" in sys.argv:
+        rgba.save(os.path.join(assets, "calspeed-logo.png"))
 
     speed = frame.crop(SPEED_BOX)
     side = speed.size[0]
