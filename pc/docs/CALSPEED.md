@@ -140,7 +140,30 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   that time gave identical CMOS and PIC files and the same speed at half throttle. The wheel stands at the centre
   during it (no input is read then) and the force feedback starts after it. Nothing to add.
 
+- Widescreen fixes (17 Dec, late; the user: "HUD zur Seite", "Striche am Boden", "Schnittkanten auf der Map"):
+  - HUD spread: the game draws its HUD with the depth test on and "always" (fbzMode 0x0B07F9), its world with "less";
+    only those triangles move to the edges. Without the depth test (0x0A0321) it draws the tyre tracks and dust on the
+    road: moved as "HUD" they were the dark wedges and bars in the margins - they stay where they are now.
+  - Seams on the map and selection screens: the game lays the tiles of a picture a fraction of a pixel apart; at 1x the
+    Voodoo's coverage closes the gap, above 1x it was a line. A 2D triangle (drawn over everything, axis-parallel
+    sides) is put on the pixels the Voodoo covers (MAME's round_coordinate), and its values are taken inside them
+    (triangle words 62 bits 1-21, 63; the shader clamps). Pixel values are taken half a pixel of the page before the
+    centre (half an arcade pixel before), the y origin's direction respected. Only 2D: a 3D triangle snapped alone
+    left small gaps beside its neighbours ("kleine Striche überall", fixed the same evening).
+  - Checked: map frame 2300 at 1x (identical to before), 2x, 3x, 4x, 8x, 4:3 / 16:9 / 21:9, supersampling, OpenGL and
+    Vulkan (3x: at most 3 / 255 apart, 8x identical): no seam lines; race frames 4000 / 6000 at 16:9 and 21:9: tracks
+    whole, HUD at the edges.
+- Speed of the GPU renderer (race, unpaced, vsync off, 21:9): 411 triangles and 138 draws a frame (recomp.log's
+  "graphics" line). The machine 4.8 ms a frame; the GPU's own time almost all in the Voodoo shader: 12 ms at 8x,
+  about 1.7 ms at 3x. A blended draw no longer copies the page under it in OpenGL (`glTextureBarrier`, the page read in
+  place; the triangles of a draw never cover one pixel twice - tested exactly per triangle now, not by the box: a
+  quad's two halves stay in one draw): 8x present 51 -> 43 s over 9700 frames, pictures identical. Vulkan still copies.
+
 ## Open
+
+- Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost; the game draws much blended over itself
+  (about 200 draws a frame). Vulkan: the copy before a blended draw could become an input attachment with a
+  self-dependency, as OpenGL's texture barrier.
 
 - Draw distance for the world: the game has no distance limit for objects (far plane 524288, the object test uses only
   the projection's slopes); what is drawn is what the track has loaded. Cars: no_lod draws them at any distance. A

@@ -86,6 +86,7 @@ using GLchar_ = char;
 	X(void, glVertexAttribDivisor, (GLuint, GLuint))                                                    \
 	X(void, glEnableVertexAttribArray, (GLuint))                                                        \
 	X(void, glDrawArraysInstanced, (GLenum, GLint, GLsizei, GLsizei))                                   \
+	X(void, glTextureBarrier, ())                                                                       \
 	X(void, glGenFramebuffers, (GLsizei, GLuint *))                                                     \
 	X(void, glBindFramebuffer, (GLenum, GLuint))                                                        \
 	X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))                            \
@@ -1161,11 +1162,6 @@ public:
 			{
 				if (m_vd_tex[i]) glDeleteTextures(1, &m_vd_tex[i]);
 				new_tex(m_vd_tex[i], GL_RGBA8, pw, ph);
-				if (i == 0)
-				{
-					if (m_vd_dst) glDeleteTextures(1, &m_vd_dst);
-					new_tex(m_vd_dst, GL_RGBA8, pw, ph);   // (what a blended batch reads: the page under it)
-				}
 				if (!m_vd_fbo[i]) glGenFramebuffers(1, &m_vd_fbo[i]);
 				glBindFramebuffer(GL_FRAMEBUFFER, m_vd_fbo[i]);
 				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_vd_tex[i], 0);
@@ -1218,18 +1214,12 @@ public:
 		glDepthFunc(GL_NEVER + GLenum(b.depth_func & 7));
 		glDepthMask(b.depth_write ? GL_TRUE : GL_FALSE);
 		glColorMask(b.rgb_write, b.rgb_write, b.rgb_write, b.alpha_write);
-		glDisable(GL_BLEND);   // (the shader blends, from the copy of the page)
-		if (b.blend)
-		{
-			const int x0 = std::max(b.dst_x0, b.clip_x0) * s, y0 = std::max(b.dst_y0, b.clip_y0) * s;
-			const int x1 = std::min(b.dst_x1, b.clip_x1) * s, y1 = std::min(b.dst_y1, b.clip_y1) * s;
-			if (x1 > x0 && y1 > y0)
-			{
-				glActiveTexture(GL_TEXTURE0 + 6);
-				glBindTexture(GL_TEXTURE_2D, m_vd_dst);
-				glCopyTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
-			}
-		}
+		glDisable(GL_BLEND);   // (the shader blends, reading the page under the pixel it writes)
+		// A blended batch reads the page it draws to (u_dst): each of its pixels once, at the place it writes, as the
+		// batches never hold two triangles over one pixel (VoodooGpu) - the texture barrier makes what the batches before
+		// wrote visible to it. (In place of a copy of the page under the batch: at 8x the copies were most of a race's
+		// drawing time.)
+		if (b.blend) glTextureBarrier();
 		glUseProgram(m_prog_voodoo);
 		// (above 1x: the bilinear filter's full fractions, and the LOD of the finer pixels)
 		set_params({page_w_px(), 512.0f, float(s), float(m_opt.wide_margin)}, {s > 1 ? 255.0f : 0.0f, std::round(256.0f * std::log2(float(s))), 0, 0});
@@ -1240,7 +1230,7 @@ public:
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
 		glActiveTexture(GL_TEXTURE0 + 6);
-		glBindTexture(GL_TEXTURE_2D, m_vd_dst);
+		glBindTexture(GL_TEXTURE_2D, m_vd_tex[std::clamp(page, 0, 2)]);
 		glActiveTexture(GL_TEXTURE0);
 		static const uint32_t none[kVoodooTexWords] = {};
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_ssbo_v[0]);
@@ -1344,7 +1334,7 @@ private:
 	GLuint m_prog_zeus = 0, m_vao_zeus = 0, m_vbo_zeus = 0, m_tex_zwave = 0, m_tex_zpal = 0, m_tex_zblit = 0;
 	bool m_vd_ready = false;
 	GLuint m_prog_voodoo = 0, m_prog_vblit = 0, m_prog_vlatch = 0, m_vd_disp_fbo = 0, m_tex_vram = 0, m_tex_vlut = 0, m_tex_vblit = 0, m_ssbo_v[2] = {0, 0};
-	GLuint m_vd_tex[3] = {0, 0, 0}, m_vd_fbo[3] = {0, 0, 0}, m_vd_depth = 0, m_vd_dst = 0;
+	GLuint m_vd_tex[3] = {0, 0, 0}, m_vd_fbo[3] = {0, 0, 0}, m_vd_depth = 0;
 	int m_vd_w = 0, m_vd_h = 0;
 
 	GLuint compile(GLenum type, const char *body, std::string &err)

@@ -748,6 +748,11 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
 		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted,
 		             (unsigned long long)d.recomp_used, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted, now_sec() - t_start, t_machine, t_present);
+		if (frame > 0)
+		{
+			const VoodooGpu::Stats &g = vgpu.stats();
+			std::fprintf(f, "%s graphics: %.0f triangles and %.1f batches a frame\n", version.c_str(), double(g.triangles) / frame, double(g.batches) / frame);
+		}
 		std::fclose(f);
 	}
 	if (hub.ffb_active())

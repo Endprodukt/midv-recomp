@@ -30,7 +30,9 @@ enum VoodooTri : uint32_t
 	kYOrigin = 59,       // fbiInit3's y origin
 	kFogRow = 60,        // the fog table's lookup row
 	kStipple = 61,       // the stipple register (fbzMode bit 2: the screen door the game's dust and trails are drawn with)
-	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth)
+	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth); bit 1: the place is kept in the rectangle of the
+	                     // pixels the Voodoo covers (bits 2-11 its first row, 12-21 the row after it, in the Voodoo's y)
+	kClampX = 63,        // ...and its first column (low 16 bits) and the column after it (high 16 bits), page pixels at 1x
 };
 // A texture's words
 enum VoodooTex : uint32_t
@@ -44,7 +46,7 @@ enum VoodooTex : uint32_t
 	kRepl = 20,          // the replacement picture's layer + 1 (0: none)
 	kBilinearMask = 21,  // the bits of the bilinear filter's fractions (the Voodoo 1's 0xf0)
 };
-static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kFlags < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
+static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kClampX < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
 
 uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 
@@ -84,6 +86,7 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_be = be && be->voodoo_supported() ? be : nullptr;
 	m_tris.clear();
 	m_tex.clear();
+	m_blend_tris.clear();
 	m_page = -1;
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	m_tex_dirty = true;
@@ -105,6 +108,28 @@ int VoodooGpu::page_of(const voodoo_draw_state &st, uint32_t offset)
 	for (int i = 0; i < 3; i++)
 		if (st.rgb_offset[i] == offset) return i;
 	return -1;
+}
+
+// Two triangles share a pixel only if their insides overlap (one with a side on the other's: the pixels of that side are
+// one triangle's, by the coverage rule of both the Voodoo and the GPU) - separated on the normal of one of their six sides
+static bool s_tris_overlap(const float *a, const float *b)
+{
+	for (int k = 0; k < 2; k++)
+	{
+		const float *p = k ? b : a;
+		for (int e = 0; e < 3; e++)
+		{
+			const float nx = p[2 * ((e + 1) % 3) + 1] - p[2 * e + 1], ny = p[2 * e] - p[2 * ((e + 1) % 3)];
+			float a0 = 1e30f, a1 = -1e30f, b0 = 1e30f, b1 = -1e30f;
+			for (int i = 0; i < 3; i++)
+			{
+				const float da = nx * a[2 * i] + ny * a[2 * i + 1], db = nx * b[2 * i] + ny * b[2 * i + 1];
+				a0 = std::min(a0, da); a1 = std::max(a1, da); b0 = std::min(b0, db); b1 = std::max(b1, db);
+			}
+			if (a1 <= b0 || b1 <= a0) return false;
+		}
+	}
+	return true;
 }
 
 void VoodooGpu::flush()
@@ -266,16 +291,41 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		lut[2] = lut_row(fog, m_lut_last[2]);
 	}
 	// widescreen: a flat triangle over the whole picture (a backdrop) reaches over the margins - its values are planes, so
-	// they go on beyond the picture as they are; the HUD (drawn without the depth test) moves out to the edges in the
+	// they go on beyond the picture as they are; the HUD (below) moves out to the edges in the
 	// outer thirds
 	float vx[3] = {s.vx[0], s.vx[1], s.vx[2]};
+	float svy[3] = {s.vy[0], s.vy[1], s.vy[2]};
+	bool snapped = false;
+	// A triangle with axis-parallel sides (half of a rectangle: a tile of a picture, a panel, a 2D screen) on the pixels
+	// the Voodoo covers with it: MAME's round_coordinate of its sides, the pixels whose centres are inside. The same pixels
+	// at 1x; above 1x the side lies on that pixel's edge, not a fraction before it. (The game lays tiles a fraction of a
+	// pixel apart - California Speed's map, the selection screens: the Voodoo's 1x coverage closes the gap, a finer grid
+	// showed it as a line.) Triangles of the 3D world share their corners and keep them as they are.
+	{
+		auto has_pair = [](const float *v) { return v[0] == v[1] || v[1] == v[2] || v[0] == v[2]; };
+		// (2D only - drawn over everything: no depth test, or one that always passes. A triangle of the 3D world with such
+		//  sides shares them with ones that have not: moved alone it left a gap beside them)
+		const bool over_all = !(fbz & 16) || ((fbz >> 5) & 7) == 7;
+		if (over_all && has_pair(vx) && has_pair(svy))
+		{
+			snapped = true;
+			auto round_coordinate = [](float v) { const float f = std::floor(v); return f + ((v - f) > 0.5f ? 1.0f : 0.0f); };
+			for (int i = 0; i < 3; i++) { vx[i] = round_coordinate(vx[i]); svy[i] = round_coordinate(svy[i]); }
+		}
+	}
 	int dx = 0;
-	if (m > 0 && !(fbz & 16))
+	// (drawn over everything: no depth test, or one that always passes)
+	const bool flat = !(fbz & 16) || ((fbz >> 5) & 7) == 7;
+	// the HUD: California Speed draws it with the depth test on and "always" (its world with "less"); without the test it
+	// draws the world's tyre tracks and dust on the road - those stay where they are (moved out they were dark wedges in
+	// the margins)
+	const bool hud = (fbz & 16) && ((fbz >> 5) & 7) == 7;
+	if (m > 0 && flat)
 	{
 		const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
 		if (whole && lo <= 0.0f && hi >= float(sw))
 			for (float &x : vx) x = x <= lo ? x - float(m) : x >= hi ? x + float(m) : x;
-		else if (m_hud > 0.0f && m_hud_shown && hi - lo <= float(sw) / 3)
+		else if (hud && m_hud > 0.0f && m_hud_shown && hi - lo <= float(sw) / 3)
 		{
 			const float cx = 0.5f * (lo + hi);
 			const int shift = int(std::lround(float(m) * m_hud));
@@ -283,7 +333,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		}
 	}
 	float vy[3];
-	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - s.vy[i] : s.vy[i];
+	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - svy[i] : svy[i];
 
 	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
 	// which reads the page as the ones before left it
@@ -297,7 +347,15 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		box[3] = std::min(b.clip_y1, int(std::ceil(std::max({vy[0], vy[1], vy[2]}))) + 1);
 		if (box[2] <= box[0] || box[3] <= box[1]) return;
 	}
-	const bool overlap = b.blend && !m_tris.empty() && box[0] < m_box[2] && m_box[0] < box[2] && box[1] < m_box[3] && m_box[1] < box[3];
+	// (the batch's own triangles: one over a pixel of another - not a quad's other half, beside it)
+	float corners[6];
+	for (int i = 0; i < 3; i++) { corners[2 * i] = vx[i] + float(m + dx); corners[2 * i + 1] = vy[i]; }
+	bool overlap = b.blend && !m_tris.empty() && box[0] < m_box[2] && m_box[0] < box[2] && box[1] < m_box[3] && m_box[1] < box[3];
+	if (overlap && page == m_page && b == m_batch)
+	{
+		overlap = false;
+		for (size_t i = 0; i < m_blend_tris.size() && !overlap; i += 6) overlap = s_tris_overlap(corners, &m_blend_tris[i]);
+	}
 	if (page != m_page || !(b == m_batch) || overlap || m_tris.size() / kTriWords >= kMaxTris)
 	{
 		flush();
@@ -312,6 +370,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	}
 	for (int r : lut)
 		if (r >= 0) m_lut_used[r] = true;
+	if (b.blend) m_blend_tris.insert(m_blend_tris.end(), corners, corners + 6);
 
 	const size_t at = m_tris.size();
 	m_tris.resize(at + kTriWords, 0);
@@ -346,6 +405,18 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	w[kFogRow] = uint32_t(std::max(lut[2], 0));
 	w[kStipple] = s.stipple;
 	w[kFlags] = m_smooth ? 1u : 0u;
+	// a snapped rectangle's values are taken inside the pixels the Voodoo covers with it: above 1x the places between its
+	// last pixel's and the edge went up to a texel past what the Voodoo shows (the other edge of a repeating picture)
+	if (snapped)
+	{
+		const int cx0 = int(std::min({vx[0], vx[1], vx[2]})) + m + dx, cx1 = int(std::max({vx[0], vx[1], vx[2]})) + m + dx;
+		const int cy0 = int(std::min({svy[0], svy[1], svy[2]})), cy1 = int(std::max({svy[0], svy[1], svy[2]}));
+		if (cx0 >= 0 && cx1 < 65536 && cy0 >= 0 && cy1 < 1024 && cx1 > cx0 && cy1 > cy0)
+		{
+			w[kFlags] |= 2u | (uint32_t(cy0) << 2) | (uint32_t(cy1) << 12);
+			w[kClampX] = uint32_t(cx0) | (uint32_t(cx1) << 16);
+		}
+	}
 }
 
 void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t clipleft, uint16_t clipright, uint16_t cliptop, uint16_t clipbottom,

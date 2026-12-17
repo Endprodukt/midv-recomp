@@ -806,8 +806,8 @@ void main()
 // screen from its vertex A, as MAME iterates them: at 1x the shader evaluates them at the same integer places, with the
 // same integer arithmetic; above 1x at the places in between. The triangle (kVoodooTriWords) and its textures
 // (kVoodooTexWords) are in storage buffers; the layouts are voodoo_gpu.cpp's (VoodooTri / VoodooTex). A blended
-// triangle is blended here, as MAME's alpha_blend, with the page under it read from a copy (u_dst; the triangles of one
-// draw do not overlap): the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
+// triangle is blended here, as MAME's alpha_blend, with the page under it read from u_dst (OpenGL: the page itself behind a
+// texture barrier; Vulkan: a copy) - the triangles of one draw do not overlap: the destination as the Voodoo's RGB565 frame buffer holds it, the dither subtraction, the blend
 // in the Voodoo's steps, the result dithered to RGB565 again - per arcade pixel, at any scale (with the setting "no
 // dithering": at 8 bits a channel throughout, word 62). Not done: dithering of
 // what is drawn without the blend (it stays at 8 bits a channel), the stipple's rotation from each scanline's first pixel
@@ -836,7 +836,7 @@ layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a lay
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
 layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
 layout(std430, BIND(5)) readonly buffer VTex { uint d[]; } u_tex;
-layout(BIND(6)) uniform sampler2D u_dst;          // the page under a blended draw, copied before it (the same pixels)
+layout(BIND(6)) uniform sampler2D u_dst;          // the page under a blended draw (the same pixels)
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_prefog;   // (the colour before fog; not used by the blend, which is done here)
 
@@ -1101,13 +1101,26 @@ void main()
 {
 	float sc = u_par.pa.z;
 	uint fbzcp = T(55u), fbzmode = T(56u), alphamode = T(57u), fogmode = T(58u);
-	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row)
-	vec2 pc = gl_FragCoord.xy / sc - 0.5;
-	float yv = bit(fbzmode, 17u) ? float(TI(59u)) - pc.y : pc.y;
+	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row). The
+	// Voodoo takes a pixel's values half a pixel before the centre its coverage is tested at: at 1x half an arcade pixel;
+	// above 1x half a pixel of the page, the same rule on the finer grid. (Half an arcade pixel there took the first
+	// pixels inside a rectangle up to a texel before its picture's edge: a repeating texture showed its other edge - the
+	// lines along the tiles of California Speed's map.)
+	vec2 pc = gl_FragCoord.xy / sc - 0.5 / sc;
+	// (with the y origin at the bottom the Voodoo's rows count the other way: its "before" is the page's "after"; at 1x
+	//  both are the row's number)
+	float yv = bit(fbzmode, 17u) ? float(TI(59u)) + 1.0 - gl_FragCoord.y / sc - 0.5 / sc : pc.y;
+	// a rectangle: the place inside the pixels the Voodoo covers with it (word 62 bit 1, VoodooGpu: no change at 1x)
+	if (bit(T(62u), 1u))
+	{
+		uint cf = T(62u), cxw = T(63u);
+		pc.x = clamp(pc.x, float(cxw & 0xffffu), float(cxw >> 16) - 1.0);
+		yv = clamp(yv, float(bits(cf, 2u, 10u)), float(bits(cf, 12u, 10u)) - 1.0);
+	}
 	vec2 rel = vec2(pc.x - float(TI(6u)), yv - float(TI(7u)));
 	ivec2 ip = ivec2(floor(rel));
 	vec2 fp = rel - vec2(ip);
-	ivec2 xy = ivec2(floor(pc + 0.5)) - ivec2(int(u_par.pa.w), 0);   // (the pixel the dither looks at)
+	ivec2 xy = ivec2(floor(gl_FragCoord.xy / sc)) - ivec2(int(u_par.pa.w), 0);   // (the arcade pixel the dither looks at)
 	// the stipple (fbzMode bit 2, MAME's stipple_test): a pixel whose bit of the register is clear is not drawn - the
 	// screen door of the game's dust and tyre trails. Pattern mode (bit 12): bit (y & 3) * 8 + (~x & 7) of the screen's
 	// place. Rotating mode: the register turns a bit for each pixel of a scanline from its first; here by the column.

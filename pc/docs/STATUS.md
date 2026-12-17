@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (17 December 2026)
+- **California Speed, widescreen and upscaling fixed** (docs/CALSPEED.md "Widescreen fixes"): HUD at the edges in
+  16:9 / 21:9 (it is drawn with the depth test "always"); the tyre tracks and dust no longer pushed into the margins
+  as dark wedges; no seam lines on the map and selection screens at any scale, aspect, OpenGL and Vulkan; OpenGL's
+  blended draws read the page in place (texture barrier) instead of copying it.
 - **Force feedback came back in every game** (the user: "kein ffb mehr in den spielen"). Measured on the user's Fanatec
   ClubSport V2.5: Windows took the exclusive access away at the game program's third OpenGL picture (the driver
   warm-up); the wheel stayed "acquired", every force was refused with DIERR_NOTEXCLUSIVEACQUIRED (15047 of 15048), so
