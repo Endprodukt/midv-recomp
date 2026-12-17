@@ -1,0 +1,212 @@
+// MIPS III / IV CPU (QED R5000, little endian), as the Atari Seattle board has it (California Speed). The behaviour follows
+// MAME's mips3 core (src/devices/cpu/mips/mips3.cpp, mips3com.cpp; BSD-3-Clause, copyright-holders: Aaron Giles): the same
+// exceptions, COP0 registers, TLB, FPU and cycle counts. It is written for the static recompilation: every instruction is a
+// small inline handler in mips3_ops.h, and the interpreter (mips3.cpp) and the recompiled blocks call the same handlers, so
+// both run the same code. A block is a run of instructions up to a branch and its delay slot; interrupts are taken between
+// blocks, in both.
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "../../emu/mame_sched.h"
+
+namespace mips {
+
+enum : int {
+	COP0_Index = 0, COP0_Random = 1, COP0_EntryLo0 = 2, COP0_EntryLo1 = 3, COP0_Context = 4, COP0_PageMask = 5, COP0_Wired = 6,
+	COP0_BadVAddr = 8, COP0_Count = 9, COP0_EntryHi = 10, COP0_Compare = 11, COP0_Status = 12, COP0_Cause = 13, COP0_EPC = 14,
+	COP0_PRId = 15, COP0_Config = 16, COP0_LLAddr = 17, COP0_WatchLo = 18, COP0_WatchHi = 19, COP0_XContext = 20,
+	COP0_ECC = 26, COP0_CacheErr = 27, COP0_TagLo = 28, COP0_TagHi = 29, COP0_ErrorPC = 30
+};
+
+enum : int {
+	EXC_INTERRUPT = 0, EXC_TLBMOD = 1, EXC_TLBLOAD = 2, EXC_TLBSTORE = 3, EXC_ADDRLOAD = 4, EXC_ADDRSTORE = 5,
+	EXC_BUSERRI = 6, EXC_BUSERRD = 7, EXC_SYSCALL = 8, EXC_BREAK = 9, EXC_INVALIDOP = 10, EXC_BADCOP = 11,
+	EXC_OVERFLOW = 12, EXC_TRAP = 13, EXC_FPE = 15,
+	EXC_TLBLOAD_FILL = 16, EXC_TLBSTORE_FILL = 17   // (MAME's fake fill exceptions: the TLB refill vector)
+};
+
+constexpr uint32_t SR_IE = 0x00000001, SR_EXL = 0x00000002, SR_ERL = 0x00000004, SR_KSU_MASK = 0x00000018,
+	SR_KSU_KERNEL = 0, SR_KSU_USER = 0x10, SR_BEV = 0x00400000, SR_FR = 0x04000000, SR_COP0 = 0x10000000, SR_COP1 = 0x20000000;
+constexpr uint32_t TLB_GLOBAL = 0x01;
+
+// the virtual TLB's flags (MAME's vtlb): low 12 bits of an entry, the physical page in the upper 20
+constexpr uint32_t VT_READ = 0x01, VT_WRITE = 0x02, VT_FETCH = 0x04, VT_VALID = 0x08, VT_FIXED = 0x100;
+
+constexpr int REG_HI = 32, REG_LO = 33;
+constexpr int TLB_ENTRIES = 48;
+
+// what a handler did: go on with the next instruction, an exception was taken (pc is the vector), or a branch-likely was
+// not taken (its delay slot is skipped)
+enum : int { R_OK = 0, R_EXC = 1, R_NULLIFY = 2 };
+
+class Mips3;
+using block_fn = void (*)(Mips3 &);
+
+// The physical address space, as the board gives it: 4 KB pages that are plain memory (a host pointer; writable or not),
+// everything else through the handlers. 64-bit accesses go to the handlers as two 32-bit ones, the low word first.
+struct PhysBus
+{
+	std::function<uint32_t(uint32_t addr, uint32_t mask)> read32;
+	std::function<void(uint32_t addr, uint32_t data, uint32_t mask)> write32;
+};
+
+class Mips3
+{
+public:
+	Mips3();
+	~Mips3();
+
+	// ---- configuration (before reset) ----
+	uint32_t clock = 150000000;        // R5000LE at SYSTEM_CLOCK * 3 (50 MHz)
+	uint32_t system_clock = 50000000;
+	uint32_t icache_size = 16384, dcache_size = 16384;
+	// plain memory: physical [base, base+size) at host `mem`; writable or not
+	void map_ram(uint32_t base, uint32_t size, uint8_t *mem, bool writable);
+	// (the other physical addresses: `bus`, below the state)
+	void attach(msched::scheduler &s, msched::exec_device &e);
+
+	void reset();
+	// run until icount <= 0 (the scheduler's execute call)
+	void run(int cycles);
+	void set_irq_line(int line, int state);   // MIPS3_IRQ0..5
+
+	// A hook at a block's address (an enhancement's change of the game's state, e.g. at a routine's entry): `fn` runs right
+	// before the block that starts at `pc` runs, interpreted or recompiled alike (the run loop calls it). It does not run
+	// when the address is reached inside a block (only a branch's, jump's or call's target, or an exception's return, begin
+	// one). Without hooks this costs one test per block.
+	void add_pc_hook(uint32_t pc, std::function<void(Mips3 &)> fn) { m_pc_hooks[pc] = std::move(fn); m_has_pc_hooks = true; }
+	void clear_pc_hooks() { m_pc_hooks.clear(); m_has_pc_hooks = false; }
+
+	// MAME's DRC hotspots: when the instruction at `pc` (with word `opcode`) runs, `cycles` more are eaten
+	void add_hotspot(uint32_t pc, uint32_t opcode, uint32_t cycles);
+
+	// ---- the state (public: the handlers and the recompiled blocks use it) ----
+	// (plain members only, up to wfast: a recompiled module, compiled with another library, finds them at the same places;
+	// the generated files check that, mips3_recomp.cpp)
+	uint64_t r[34] = {};               // 0..31, HI, LO
+	uint64_t cpr0[32] = {};
+	uint64_t cpr1[32] = {};
+	uint64_t ccr1[32] = {};
+	uint8_t cf1[8] = {};               // FPU condition codes
+	uint32_t pc = 0;                   // the next instruction to run
+	uint32_t nextpc = ~0u;             // a branch taken: where to go after the delay slot
+	int icount = 0;
+	uint32_t llbit = 0, lladdr = 0;
+	uint64_t count_zero_time = 0, random_zero_time = 0;
+	int compare_armed = 0;
+	// MAME's DRC takes interrupts when a time slice starts and after ERET (compiler.checkints), not between blocks
+	bool checkints = false;
+	int badcop_value = 0;
+	bool user_check = false;           // SR says a user / supervisor mode access must be checked (KSU set, EXL and ERL clear)
+
+	struct TlbEntry { uint64_t page_mask = 0, entry_hi = 0, entry_lo[2] = {}; };
+	TlbEntry tlb[TLB_ENTRIES];
+
+	uint32_t *vtlb = nullptr;          // virtual page -> physical page | flags  (1 << 20 entries)
+	uint8_t **rfast = nullptr;         // physical page -> host memory, or nullptr (1 << 20 entries)
+	uint8_t **wfast = nullptr;         // the same for writes (nullptr: read only, or a page with recompiled code)
+
+	PhysBus bus;                       // the physical addresses that are not plain memory (map_ram)
+
+	// ---- the recompiled code (mips3_recomp.cpp) ----
+	struct Block { uint32_t pc; uint32_t words; const uint32_t *code; block_fn fn; };
+	// a block for a pc: compiled in, checked against memory; nullptr: interpret
+	block_fn find_block(uint32_t pc);
+	void register_blocks(const Block *blocks, size_t n);
+	bool use_blocks = true;            // (tests) false: interpret everything
+	bool strict = false;               // a static program: a missing block stops the machine (stopped_reason)
+	// The PC version's overclock: q4 / 4 times the instructions in the same emulated time (4: the board's own clock; the
+	// enhancements' extra work, Seattle::update_clock). Each block's cycles are partly given back to the slice, unless a
+	// device ended the slice in it (abort, eat: m_slice_break).
+	int overclock_q4 = 4;
+	std::string stopped_reason;
+	uint64_t exc_counts[32] = {};      // exceptions taken, by code (statistics)
+	uint64_t blocks_run = 0, insns_interpreted = 0, blocks_missing = 0;
+	// a write into a page that holds recompiled code: the page's blocks are checked again at their next use
+	void code_page_written(uint32_t ppage);
+	// a device (DMA) wrote memory behind the CPU's back: blocks on that page are checked again
+	void host_wrote(uint32_t pa) { if (m_wfast_saved[pa >> 12]) code_page_written(pa >> 12); }
+	// the owner remaps memory: every fast page goes, every block is checked again (then map_ram anew)
+	void clear_fast_maps();
+	// (recompiler) every block start seen while interpreting
+	std::function<void(uint32_t pc)> on_block_start;
+
+	// ---- helpers the handlers use ----
+	uint64_t total_cycles() const;
+	msched::attotime cycles_to_attotime(uint64_t c) const;
+	void generate_exception(int exception, uint32_t ipc);
+	void generate_tlb_exception(int exception, uint32_t address, uint32_t ipc);
+	void address_error(int exception, uint32_t address, uint32_t ipc);
+	bool check_irqs();                 // take an interrupt now if one is pending and enabled; true if taken
+	uint64_t get_cop0_reg(int idx);
+	bool set_cop0_reg(int idx, uint64_t val, uint32_t ipc);   // true: an interrupt was taken
+	uint32_t get_cop1_creg(int idx);
+	void set_cop1_creg(int idx, uint32_t val);
+	void tlbr(); void tlbwi(); void tlbwr(); void tlbp();
+	uint32_t get_random_index();
+	void update_sr();
+
+	uint32_t read32_slow(uint32_t pa, uint32_t mask);
+	void write32_slow(uint32_t pa, uint32_t data, uint32_t mask);
+
+	// interpret one block from pc (up to a branch's delay slot or an exception)
+	void interpret_block();
+	int exec_one(uint32_t op, uint32_t ipc);   // one instruction (the handlers' dispatch)
+
+	msched::exec_device *exec = nullptr;
+	msched::scheduler *sched = nullptr;
+	msched::timer *compare_timer = nullptr;
+	int m_irq_lines = 0;
+
+private:
+	void vtlb_load(int entry, uint32_t count, uint32_t vaddr, uint32_t value);
+	void tlb_map_entry(int index);
+	void tlb_write_common(int index);
+	uint32_t compute_config() const;
+
+	std::unique_ptr<uint32_t[]> m_vtlb;
+	std::unique_ptr<uint8_t *[]> m_rfast, m_wfast;
+	std::vector<uint8_t *> m_wfast_saved;         // a code page's write pointer while it is protected
+	// per TLB entry slot (2 per entry, 2 fixed): the range it loaded, to unload
+	struct VtlbSlot { uint32_t vpage = 0, count = 0; };
+	VtlbSlot m_slots[2 * TLB_ENTRIES + 2];
+
+	std::unordered_map<uint32_t, std::function<void(Mips3 &)>> m_pc_hooks;
+	bool m_has_pc_hooks = false;
+	uint32_t m_slice_break = 0;   // set by the scheduler when a device ends the slice (exec_device::breakptr)
+	int m_oc_rest = 0;            // the overclock's fraction of a cycle carried to the next block
+
+	struct Hotspot { uint32_t opcode, cycles; };
+	std::unordered_map<uint32_t, Hotspot> m_hotspots;
+
+	// state: 0 unchecked, 1 good, -1 differs from memory. alt: another block of the same address (code the program loads
+	// over other code: the boot ROM's loader in RAM, then the game), an index into m_alt, -1 none
+	struct BlockRef { const Block *b; int state; int alt; };
+	std::unordered_map<uint32_t, BlockRef> m_blocks;
+	std::vector<BlockRef> m_alt;
+	bool check_block(BlockRef &ref);
+	std::unordered_map<uint32_t, std::vector<uint32_t>> m_page_blocks;   // physical page -> block pcs
+	// the blocks found last, by address: a direct-mapped cache in front of m_blocks (the run loop asks at every block). A
+	// slot is emptied when its block is to be checked again (code_page_written), all of them when the blocks change.
+	struct FastSlot { uint32_t pc; block_fn fn; };
+	static constexpr uint32_t kFastSlots = 1u << 16;
+	std::unique_ptr<FastSlot[]> m_fast;
+	void clear_fast_slots() { for (uint32_t i = 0; i < kFastSlots; i++) m_fast[i] = FastSlot{ ~0u, nullptr }; }
+	bool translate_fetch(uint32_t va, uint32_t &pa);
+public:
+	const std::unordered_map<uint32_t, Hotspot> &hotspots() const { return m_hotspots; }
+	uint32_t config_reg() const { return compute_config(); }
+	bool fetch(uint32_t va, uint32_t &op);   // false: no mapping (no exception taken)
+};
+
+// the MIPS disassembler (mips3_dasm.cpp)
+std::string disasm(uint32_t pc, uint32_t op);
+
+} // namespace mips

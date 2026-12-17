@@ -63,6 +63,31 @@ struct GpuZeusBatch
 	int clip_x0 = 0, clip_y0 = 0, clip_x1 = 0, clip_y1 = 0;   // arcade pixels of the page, inclusive
 };
 
+// California Speed's Voodoo 1 (src/video/voodoo_gpu.cpp): the triangles as the Voodoo's rasterizer receives them, drawn
+// by kVoodooFrag with the rules of MAME's (src/video/voodoo/voodoo_render.cpp). A triangle is kVoodooTriWords words, a
+// texture it reads kVoodooTexWords (the layouts: voodoo_gpu.cpp, VoodooTri / VoodooTex); both go to the shader as
+// storage buffers. The state the fixed-function stages take is the batch's.
+struct GpuVoodooBatch
+{
+	int clip_x0 = 0, clip_y0 = 0, clip_x1 = 0, clip_y1 = 0;   // page pixels at 1x, the margin included; x1, y1 exclusive
+	int depth_func = 7;          // fbzMode's depth function (0 never .. 7 always), on the 16-bit depth the shader writes
+	bool depth_write = false;    // the aux buffer holds depth and takes it
+	bool rgb_write = true;       // fbzMode's RGB buffer mask
+	bool alpha_write = false;    // the aux buffer holds alpha (alpha planes) and takes it: kept in the page's alpha
+	bool blend = false;          // alphaMode's blend and its factors as the Voodoo numbers them (src 15: saturate, dst 15:
+	int src_rgb = 4, dst_rgb = 0, src_a = 4, dst_a = 0;   // the colour before fog, the shader's second output)
+	bool dst_alpha = false;      // the destination alpha is the page's (alpha planes); without them it is 255
+	// a blended batch: the shader blends (MAME's alpha_blend) and reads the page from a copy of this rectangle (page pixels
+	// at 1x as the clip; x1, y1 exclusive), made before the draw; its triangles do not overlap (not part of the state)
+	int dst_x0 = 0, dst_y0 = 0, dst_x1 = 0, dst_y1 = 0;
+	bool operator==(const GpuVoodooBatch &o) const
+	{
+		return clip_x0 == o.clip_x0 && clip_y0 == o.clip_y0 && clip_x1 == o.clip_x1 && clip_y1 == o.clip_y1 && depth_func == o.depth_func &&
+		       depth_write == o.depth_write && rgb_write == o.rgb_write && alpha_write == o.alpha_write && blend == o.blend &&
+		       src_rgb == o.src_rgb && dst_rgb == o.dst_rgb && src_a == o.src_a && dst_a == o.dst_a && dst_alpha == o.dst_alpha;
+	}
+};
+
 struct VideoOptions
 {
 	int  scale = 2;              // internal resolution multiplier, 1..16 (above 8: supersampling, see main_win.cpp)
@@ -182,6 +207,27 @@ public:
 	virtual void zeus_clear(int page, int row0, int row1, uint32_t rgb, int32_t depth) { (void)page; (void)row0; (void)row1; (void)rgb; (void)depth; }
 	// a picture the board's host drew pixel by pixel (the power-up's screens): `w` x `h` arcade pixels over the 4:3 part of a page
 	virtual void zeus_blit(int page, const uint32_t *rgb, int stride, int w, int h) { (void)page; (void)rgb; (void)stride; (void)w; (void)h; }
+
+	// California Speed (Voodoo 1), drawn at the internal resolution (src/video/voodoo_gpu.cpp) on pages of its own: one per
+	// colour buffer of the Voodoo (0..2), the size of the other pages, with one depth buffer for all (the Voodoo's aux buffer)
+	static constexpr int kVoodooTriWords = 64, kVoodooTexWords = 24, kVoodooLutRows = 1024;
+	virtual bool voodoo_supported() const { return false; }
+	// a TMU's texture memory (4 MB at most), rows of 4 KB [first_row, first_row + rows); `ram` is the memory's start
+	virtual void voodoo_texram(int tmu, const uint8_t *ram, int first_row, int rows) { (void)tmu; (void)ram; (void)first_row; (void)rows; }
+	// a row of 256 values: a texel lookup (0xAARRGGBB, as the rasterizer's) or a fog table (blend | delta << 8)
+	virtual void voodoo_lut(int row, const uint32_t *argb256) { (void)row; (void)argb256; }
+	virtual void voodoo_draw(int page, const GpuVoodooBatch &b, const uint32_t *tris, int count, const uint32_t *tex, int tex_count)
+	{ (void)page; (void)b; (void)tris; (void)count; (void)tex; (void)tex_count; }
+	// a fastfill: the rectangle [x0, x1) x [y0, y1) (page pixels at 1x) to a colour (what & 1), the alpha (what & 2: argb's
+	// top byte) and the depth (what & 4: 0..0xffff)
+	virtual void voodoo_clear(int page, int x0, int y0, int x1, int y1, int what, uint32_t argb, uint32_t depth)
+	{ (void)page; (void)x0; (void)y0; (void)x1; (void)y1; (void)what; (void)argb; (void)depth; }
+	// pixels the CPU wrote (the linear frame buffer): `w` x `h` arcade pixels over the 4:3 part of a page, those of alpha 0
+	// leave the page as it is
+	virtual void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) { (void)page; (void)argb; (void)stride; (void)w; (void)h; }
+	// the page the monitor shows, as latch() does for the other pages; its colours through the lookup row lut_row (the
+	// Voodoo's gamma table: r, g, b of the 256 entries) unless it is -1
+	virtual void voodoo_latch(int page, int visible_rows, int lut_row) { (void)page; (void)visible_rows; (void)lut_row; }
 };
 
 std::unique_ptr<IVideoBackend> create_gl_backend();

@@ -165,7 +165,7 @@ void Dcs2::page_write(const Page &p, uint32_t a, uint16_t d)
 uint16_t Dcs2::data_read(uint32_t a)
 {
 	a &= 0x3fff;
-	if (m_polling_on && a == POLLING_OFFSET)
+	if (m_polling_on && a == polling_offset)
 	{
 		// (MAME installs it again after every SDRC remap: it is always over what else is there)
 		// (MAME's eat_cycles takes at most the rest of the time slice; outside a slice nothing)
@@ -180,7 +180,7 @@ uint16_t Dcs2::data_read(uint32_t a)
 void Dcs2::data_write(uint32_t a, uint16_t d)
 {
 	a &= 0x3fff;
-	if (m_polling_on && a == POLLING_OFFSET)
+	if (m_polling_on && a == polling_offset)
 	{
 		m_polling_count = 0;
 		m_polling_value = d;
@@ -214,7 +214,7 @@ void Dcs2::update_fast_pages()
 		case PG_IRAM: wp = &m_iram[w.offset]; break;
 		}
 		// the page of the polled word goes through data_read / data_write
-		if (m_polling_on && p == int(POLLING_OFFSET >> 8))
+		if (m_polling_on && p == int(polling_offset >> 8))
 			rp = wp = nullptr;
 		m_bus->drpage[p] = rp;
 		m_bus->dwpage[p] = wp;
@@ -435,6 +435,20 @@ uint16_t Dcs2::latch_status_r()
 	return result;
 }
 
+void Dcs2::fifo_notify(int count, int max)
+{
+	(void)max;
+	if (!hle_transfers || m_t_state == 0 || !fifo_data_r)
+	{
+		m_t_fifo_entries = 0;
+		return;
+	}
+	m_t_fifo_entries = count;
+	if (m_t_state != 5 || m_t_fifo_entries == m_t_writes_left || m_t_fifo_entries >= 256)
+		for (; m_t_fifo_entries; m_t_fifo_entries--)
+			preprocess_write(fifo_data_r());
+}
+
 void Dcs2::data_w(uint16_t data)
 {
 	stat_writes++;
@@ -535,12 +549,21 @@ uint16_t Dcs2::data2_r()
 
 // ---- HLE transfers (MAME's preprocess_write) -----------------------------------------------------
 
+void Dcs2::ack_later(int which)
+{
+	if (m_sched)
+		m_ack_timer[which - 1]->adjust(msched::attotime::from_usec(1));
+	else if (which == 1) m_s1_ack_next = int64_t(m_cyc) + CYC_1US;
+	else if (which == 2) m_s1_ack2_next = int64_t(m_cyc) + CYC_1US;
+	else m_s2_ack_next = int64_t(m_cyc) + CYC_1US;
+}
+
 void Dcs2::s1_ack_callback2()
 {
 	// if the output is full, stall for a usec
 	if (!(m_latch_control & LCTRL_OUTPUT_EMPTY))
 	{
-		m_s1_ack2_next = int64_t(m_cyc) + CYC_1US;
+		ack_later(2);
 		return;
 	}
 	output_latch_w(0x000a);
@@ -550,19 +573,19 @@ void Dcs2::s1_ack_callback1()
 {
 	if (!(m_latch_control & LCTRL_OUTPUT_EMPTY))
 	{
-		m_s1_ack_next = int64_t(m_cyc) + CYC_1US;
+		ack_later(1);
 		return;
 	}
 	output_latch_w(m_s1_ack_param);
 	// chain to the next word we need to write back
-	m_s1_ack2_next = int64_t(m_cyc) + CYC_1US;
+	ack_later(2);
 }
 
 void Dcs2::s2_ack_callback()
 {
 	if (!(m_latch_control & LCTRL_OUTPUT_EMPTY))
 	{
-		m_s2_ack_next = int64_t(m_cyc) + CYC_1US;
+		ack_later(3);
 		return;
 	}
 	output_latch_w(m_s2_ack_param);
@@ -646,7 +669,7 @@ int Dcs2::preprocess_stage_1(uint16_t data)
 			if (m_t_state == 0)
 			{
 				m_s1_ack_param = m_t_sum;
-				m_s1_ack_next = int64_t(m_cyc) + CYC_1US;
+				ack_later(1);
 			}
 			return 1;
 		}
@@ -695,9 +718,11 @@ int Dcs2::preprocess_stage_2(uint16_t data)
 		m_t_state++;
 		m_t_writes_left = m_t_stop - m_t_start + 1;
 		m_t_sum = 0;
-		// (MAME starts its FIFO watchdog here; it only drains the I/O ASIC's FIFO, which is not used here)
 		if (hle_transfers)
+		{
+			if (m_transfer_watchdog && fifo_watchdog) m_transfer_watchdog->adjust(msched::attotime::from_msec(1), m_t_writes_left);
 			return 1;
+		}
 		break;
 
 	case 5:
@@ -711,7 +736,8 @@ int Dcs2::preprocess_stage_2(uint16_t data)
 			if (m_t_state == 0)
 			{
 				m_s2_ack_param = m_t_sum;
-				m_s2_ack_next = int64_t(m_cyc) + CYC_1US;
+				ack_later(3);
+				if (m_transfer_watchdog) m_transfer_watchdog->reset();
 			}
 			return 1;
 		}
@@ -865,6 +891,16 @@ void Dcs2::attach(msched::scheduler &sched, msched::exec_device &host)
 	m_reg_timer = sched.timer_alloc([this](int32_t) { dcs_irq(); });
 	m_sport0_timer = sched.timer_alloc([this](int32_t) { sport0_irq(); });
 	m_internal_timer = sched.timer_alloc([this](int32_t) { internal_timer_fire(); });
+	m_transfer_watchdog = sched.timer_alloc([this](int32_t starting_writes_left) {
+		if (m_t_fifo_entries && starting_writes_left == m_t_writes_left && fifo_data_r)
+			for (; m_t_fifo_entries; m_t_fifo_entries--)
+				preprocess_write(fifo_data_r());
+		m_transfer_watchdog->adjust(msched::attotime::from_msec(1), m_t_writes_left);
+	});
+	// the HLE transfers' replies (MAME's timer_set(attotime::from_usec(1)))
+	m_ack_timer[0] = sched.timer_alloc([this](int32_t) { s1_ack_callback1(); });
+	m_ack_timer[1] = sched.timer_alloc([this](int32_t) { s1_ack_callback2(); });
+	m_ack_timer[2] = sched.timer_alloc([this](int32_t) { s2_ack_callback(); });
 	// what the legacy model had pending is MAME's timers' now
 	m_int_next = m_sp0_next = m_irq1_clear = NEVER;
 	m_reg_active = false;

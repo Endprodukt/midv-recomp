@@ -53,6 +53,8 @@ using GLchar_ = char;
 #define GL_TEXTURE_2D_ARRAY 0x8C1A
 #define GL_R32UI 0x8236
 #define GL_SRC1_COLOR 0x88F9
+#define GL_SHADER_STORAGE_BUFFER 0x90D2
+#define GL_DEPTH_COMPONENT32F 0x8CAC
 
 #define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
 #define WGL_CONTEXT_MINOR_VERSION_ARB 0x2092
@@ -103,7 +105,8 @@ using GLchar_ = char;
 	X(void *, glFenceSync, (GLenum, GLbitfield))                                                        \
 	X(GLenum, glClientWaitSync, (void *, GLbitfield, unsigned long long))                               \
 	X(void, glDeleteSync, (void *))                                                                     \
-	X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei))
+	X(void, glCopyImageSubData, (GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei)) \
+	X(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum))
 
 #define X(ret, name, args) using PFN_##name = ret(APIENTRY *) args;
 GL_FUNCS(X)
@@ -1122,9 +1125,227 @@ public:
 		glBindVertexArray(0);
 	}
 
+	// ---- California Speed's Voodoo 1 (video_backend.h, src/video/voodoo_gpu.cpp): its triangles on pages of their own (one
+	// per colour buffer, one depth buffer for all as the Voodoo's aux buffer), drawn by kVoodooFrag; the blend, the depth
+	// test and the write masks are the fixed-function stages'
+	bool voodoo_supported() const override { return true; }
+
+	bool voodoo_resources()
+	{
+		if (m_vd_ready) return m_prog_voodoo && m_prog_vblit && m_prog_vlatch;
+		m_vd_ready = true;
+		std::string err;
+		m_prog_voodoo = link(shader_src::kVoodooVert, shader_src::kVoodooFrag, err);
+		if (!m_prog_voodoo) std::fprintf(stderr, "voodoo shader: %s\n", err.c_str());
+		m_prog_vblit = link(shader_src::kRectVert, shader_src::kVoodooBlitFrag, err);
+		if (!m_prog_vblit) std::fprintf(stderr, "voodoo blit shader: %s\n", err.c_str());
+		m_prog_vlatch = link(shader_src::kRectVert, shader_src::kVoodooLatchFrag, err);
+		if (!m_prog_vlatch) std::fprintf(stderr, "voodoo latch shader: %s\n", err.c_str());
+		new_tex(m_tex_vram, GL_R32UI, 1024, 2048);
+		new_tex(m_tex_vlut, GL_RGBA8, 256, kVoodooLutRows);
+		new_tex(m_tex_vblit, GL_RGBA8, 512, 512);
+		glGenBuffers(2, m_ssbo_v);
+		glGenFramebuffers(1, &m_vd_disp_fbo);
+		return m_prog_voodoo && m_prog_vblit && m_prog_vlatch;
+	}
+
+	// the Voodoo's page as the framebuffer (made again when the pages' size changed)
+	void voodoo_bind(int page)
+	{
+		const int pw = page_w(), ph = page_h();
+		if (m_vd_w != pw || m_vd_h != ph)
+		{
+			if (m_vd_depth) glDeleteTextures(1, &m_vd_depth);
+			new_tex(m_vd_depth, GL_DEPTH_COMPONENT32F, pw, ph);
+			for (int i = 0; i < 3; i++)
+			{
+				if (m_vd_tex[i]) glDeleteTextures(1, &m_vd_tex[i]);
+				new_tex(m_vd_tex[i], GL_RGBA8, pw, ph);
+				if (i == 0)
+				{
+					if (m_vd_dst) glDeleteTextures(1, &m_vd_dst);
+					new_tex(m_vd_dst, GL_RGBA8, pw, ph);   // (what a blended batch reads: the page under it)
+				}
+				if (!m_vd_fbo[i]) glGenFramebuffers(1, &m_vd_fbo[i]);
+				glBindFramebuffer(GL_FRAMEBUFFER, m_vd_fbo[i]);
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_vd_tex[i], 0);
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_vd_depth, 0);
+				glViewport(0, 0, pw, ph);
+				glClearColor(0, 0, 0, 1);
+				glClearDepth(0.0);
+				glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+			}
+			m_vd_w = pw; m_vd_h = ph;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, m_vd_fbo[std::clamp(page, 0, 2)]);
+		glViewport(0, 0, pw, ph);
+	}
+
+	void voodoo_texram(int tmu, const uint8_t *ram, int first_row, int rows) override
+	{
+		if (!voodoo_resources() || rows <= 0) return;
+		first_row = std::clamp(first_row, 0, 1024);
+		rows = std::min(rows, 1024 - first_row);
+		CallPhase ph("voodoo texram", tmu, (long long)rows * 4096);
+		GpuScope gq(*this, GpuUpload);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vram);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, (tmu & 1) * 1024 + first_row, 1024, rows, GL_RED_INTEGER, GL_UNSIGNED_INT, ram + size_t(first_row) * 4096);
+	}
+
+	void voodoo_lut(int row, const uint32_t *argb) override
+	{
+		if (!voodoo_resources()) return;
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vlut);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, std::clamp(row, 0, kVoodooLutRows - 1), 256, 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, argb);
+		glActiveTexture(GL_TEXTURE0);
+	}
+
+	void voodoo_draw(int page, const GpuVoodooBatch &b, const uint32_t *tris, int count, const uint32_t *tex, int tex_count) override
+	{
+		if (count <= 0 || !voodoo_resources()) return;
+		CallPhase ph("voodoo triangles", page, (long long)count * kVoodooTriWords * 4);
+		GpuScope gq(*this, GpuPolygons);
+		voodoo_bind(page);
+		const int s = m_opt.scale;
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(b.clip_x0 * s, b.clip_y0 * s, (b.clip_x1 - b.clip_x0) * s, (b.clip_y1 - b.clip_y0) * s);
+		glEnable(GL_DEPTH_TEST);
+		glDepthFunc(GL_NEVER + GLenum(b.depth_func & 7));
+		glDepthMask(b.depth_write ? GL_TRUE : GL_FALSE);
+		glColorMask(b.rgb_write, b.rgb_write, b.rgb_write, b.alpha_write);
+		glDisable(GL_BLEND);   // (the shader blends, from the copy of the page)
+		if (b.blend)
+		{
+			const int x0 = std::max(b.dst_x0, b.clip_x0) * s, y0 = std::max(b.dst_y0, b.clip_y0) * s;
+			const int x1 = std::min(b.dst_x1, b.clip_x1) * s, y1 = std::min(b.dst_y1, b.clip_y1) * s;
+			if (x1 > x0 && y1 > y0)
+			{
+				glActiveTexture(GL_TEXTURE0 + 6);
+				glBindTexture(GL_TEXTURE_2D, m_vd_dst);
+				glCopyTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
+			}
+		}
+		glUseProgram(m_prog_voodoo);
+		// (above 1x: the bilinear filter's full fractions, and the LOD of the finer pixels)
+		set_params({page_w_px(), 512.0f, float(s), float(m_opt.wide_margin)}, {s > 1 ? 255.0f : 0.0f, std::round(256.0f * std::log2(float(s))), 0, 0});
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vram);
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vlut);
+		glActiveTexture(GL_TEXTURE0 + 2);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		glActiveTexture(GL_TEXTURE0 + 6);
+		glBindTexture(GL_TEXTURE_2D, m_vd_dst);
+		glActiveTexture(GL_TEXTURE0);
+		static const uint32_t none[kVoodooTexWords] = {};
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_ssbo_v[0]);
+		glBufferData(GL_SHADER_STORAGE_BUFFER, ptrdiff_t(count) * kVoodooTriWords * 4, tris, GL_DYNAMIC_DRAW);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, m_ssbo_v[0]);
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_ssbo_v[1]);
+		glBufferData(GL_SHADER_STORAGE_BUFFER, tex_count > 0 ? ptrdiff_t(tex_count) * kVoodooTexWords * 4 : ptrdiff_t(sizeof(none)), tex_count > 0 ? tex : none, GL_DYNAMIC_DRAW);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, m_ssbo_v[1]);
+		glBindVertexArray(m_vao_empty);
+		glDrawArrays(GL_TRIANGLES, 0, count * 3);
+		glBindVertexArray(0);
+		glDisable(GL_BLEND);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glDepthMask(GL_TRUE);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	void voodoo_clear(int page, int x0, int y0, int x1, int y1, int what, uint32_t argb, uint32_t depth) override
+	{
+		if (!voodoo_resources()) return;
+		x0 = std::max(x0, 0); y0 = std::max(y0, 0);
+		if (x1 <= x0 || y1 <= y0 || !(what & 7)) return;
+		CallPhase ph("voodoo clear", page);
+		voodoo_bind(page);
+		const int s = m_opt.scale;
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(x0 * s, y0 * s, (x1 - x0) * s, (y1 - y0) * s);
+		GLbitfield bits = 0;
+		if (what & 3)
+		{
+			glColorMask((what & 1) != 0, (what & 1) != 0, (what & 1) != 0, (what & 2) != 0);
+			glClearColor(float((argb >> 16) & 255) / 255.0f, float((argb >> 8) & 255) / 255.0f, float(argb & 255) / 255.0f, float(argb >> 24) / 255.0f);
+			bits |= GL_COLOR_BUFFER_BIT;
+		}
+		if (what & 4)
+		{
+			glDepthMask(GL_TRUE);
+			glClearDepth(double(depth & 0xffff) / 65536.0);
+			bits |= GL_DEPTH_BUFFER_BIT;
+		}
+		glClear(bits);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) override
+	{
+		if (!voodoo_resources()) return;
+		w = std::clamp(w, 1, 512); h = std::clamp(h, 1, 512);
+		CallPhase ph("voodoo blit", page);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vblit);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, argb);
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		voodoo_bind(page);
+		// the pixels over the 4:3 part of the page, each an arcade pixel
+		const float px = page_w_px(), m = float(m_opt.wide_margin);
+		set_params({m / px * 2 - 1, -1.0f, (m + float(w)) / px * 2 - 1, float(h) / 512.0f * 2 - 1}, {0, 0, float(w) / 512.0f, float(h) / 512.0f}, {0, 0, 0, 0});
+		glUseProgram(m_prog_vblit);
+		glBindVertexArray(m_vao_empty);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		glBindVertexArray(0);
+	}
+
+	void voodoo_latch(int page, int visible_rows, int lut_row) override
+	{
+		if (!voodoo_resources()) return;
+		CallPhase ph("voodoo latch", page);
+		GpuScope gq(*this, GpuLatch);
+		voodoo_bind(page);
+		m_vis_rows = std::clamp(visible_rows, 1, 512);
+		m_disp_cropped = false;
+		const GLuint src = m_vd_tex[std::clamp(page, 0, 2)];
+		const int rows = m_vis_rows * m_opt.scale;
+		if (lut_row < 0)
+		{
+			glCopyImageSubData(src, GL_TEXTURE_2D, 0, 0, 0, 0, m_disp_tex, GL_TEXTURE_2D, 0, 0, 0, 0, page_w(), rows, 1);
+			return;
+		}
+		// through the gamma table, pixel for pixel
+		glBindFramebuffer(GL_FRAMEBUFFER, m_vd_disp_fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_disp_tex, 0);
+		glViewport(0, 0, page_w(), page_h());
+		set_params({-1.0f, -1.0f, 1.0f, float(rows) / float(page_h()) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), 0, 0, 0});
+		glUseProgram(m_prog_vlatch);
+		glActiveTexture(GL_TEXTURE0 + 1);
+		glBindTexture(GL_TEXTURE_2D, m_tex_vlut);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, src);
+		glBindVertexArray(m_vao_empty);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		glBindVertexArray(0);
+		voodoo_bind(page);
+	}
+
 private:
 	static constexpr int MAX_BATCH = 8192;
 	GLuint m_prog_zeus = 0, m_vao_zeus = 0, m_vbo_zeus = 0, m_tex_zwave = 0, m_tex_zpal = 0, m_tex_zblit = 0;
+	bool m_vd_ready = false;
+	GLuint m_prog_voodoo = 0, m_prog_vblit = 0, m_prog_vlatch = 0, m_vd_disp_fbo = 0, m_tex_vram = 0, m_tex_vlut = 0, m_tex_vblit = 0, m_ssbo_v[2] = {0, 0};
+	GLuint m_vd_tex[3] = {0, 0, 0}, m_vd_fbo[3] = {0, 0, 0}, m_vd_depth = 0, m_vd_dst = 0;
+	int m_vd_w = 0, m_vd_h = 0;
 
 	GLuint compile(GLenum type, const char *body, std::string &err)
 	{

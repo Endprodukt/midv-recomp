@@ -5,6 +5,17 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 
 ## State (17 December 2026)
 
+- **California Speed (Atari, Seattle board) runs as the fifth game** (docs/CALSPEED.md, worktree
+  california-speed-recompile-6888f5, not merged). Launcher (Play California Speed, ROM and CHD rows, DIP switches,
+  bezel, textures, FFB strength), `California Speed.exe`, RecompLauncher entry, save folder `nvram/calspeed_2_1a`.
+  The MIPS program from `modules/calspeed-2.1a.dll`, static and strict (`mips3_recomp_attach`): a whole game (coins,
+  track and car selection, race) without a missing block. Enhancements as settings: GPU renderer (OpenGL, Vulkan) with
+  internal resolution, 16:9 / 21:9 real widescreen (the game's projection widened), HUD spread, texture export and
+  replacement, no LOD (cars at full detail at any distance, with an automatic MIPS overclock in races), bezel, Modern
+  force feedback from the car's state (`SeattleTelemetry`). The dust's blend as the Voodoo (RGB565, dither). Race at
+  16:9 2x with everything: 8.9 ms a frame for the machine. Open: the sound CPU (DCS2) is still translated as it runs;
+  no draw distance for scenery (the game has no limit, it draws what the track loaded); FFB values not tried on a
+  wheel; the shared `build` folder makes the module only with `CRUISN_ROMS` set.
 - **"Save for this game" in the pause menu** (the user: "so kann man auch grafikeinstellungen fuer einzelne spiele
   erlauben"). A tick above the menu's buttons; ticked, SAVE (and the save when the menu closes with changes) writes
   `midvunit.<usa|world|offroad|exotica>.ini` beside `midvunit.ini` with only the sections a game may have of its own:

@@ -168,7 +168,11 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		                                        "RECOMP_OUT=" + work + "\\p", "RECOMP_NAME=" + version,
 		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
 		if (play) extra.push_back("AUTOPILOT=1");
-		const std::string run = play ? " --frames 4000 --autoplay" : " --frames 1200";
+		// (California Speed, the Seattle board: the boot ROM loads the game from the hard disk, and the game loads more of
+		//  itself; its attract mode with the 3D begins after about 2100 frames. The recompiler follows what runs until then,
+		//  and its sound program is translated as it runs: no RECOMP_DCS_PARTS files)
+		const bool seattle = version.rfind("calspeed", 0) == 0;
+		const std::string run = seattle ? " --frames 3000" : play ? " --frames 4000 --autoplay" : " --frames 1200";
 		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + run, work, environment(extra), work + "\\recompile.log");
 		if (!h) return fail("the recompiler could not be started");
 		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");

@@ -274,6 +274,45 @@ interpreted, 50 million calls of the hand-written routines without a difference.
 ran from a copy of the package by autopilot (60.0 pictures a second; `recomp.log`: 0 blocks missing, module checked,
 0 without a block). Not done: play by hand, Cruis'n World from the package with this build.
 
+## California Speed (the Seattle board, MIPS)
+
+California Speed (`calspeed-2.1a`, MAME `calspeed`) has a QED R5000 (MIPS III/IV, little endian, 150 MHz). Its core is
+`src/cpu/mips3/` (MAME's mips3 behaviour), the recompiler `mips3_recomp.cpp`. The module is made like the others
+(`cruisn_mkmodule`, `recompile.cmake`: `calspeed.zip` in `CRUISN_ROMS` and its disk beside it in MAME's layout,
+`calspeed/calspeed.chd`; `-DCRUISN_MODULES=...;calspeed-2.1a` for an older build folder), but the machine is
+`calspeed_headless` and it runs 3000 frames: the boot ROM loads the game from the disk into RAM, and the game loads
+more of itself; its attract mode with 3D begins after about 2100 frames.
+
+- **What a block is**: the interpreter's rule (`Mips3::interpret_block`): up to a branch or jump and its delay slot,
+  or an ERET, SYSCALL or BREAK; an exception can end it anywhere. A recompiled block calls the handlers of
+  `mips3_ops.h` by name with the word and the address as constants, sets the program counter as the interpreter does
+  (devices read it: `--trace-io`), and takes its cycles off the count where it ends, as constants (the hotspots'
+  included; the set carries a number made of them). Interrupts are taken in the run loop, as before.
+- **Where the code is**: seeds are the exception vectors, every block the run started, and the targets of branches,
+  jumps and calls; then addresses into the code that memory holds (jump tables, function pointers) or that LUI and
+  ADDIU / ORI pairs make; gaps between code that read as instructions throughout, without 8 zero words in a row, are
+  code too. Every word of the code is a block's beginning (an ERET returns to any instruction; a branch may lead into
+  a delay slot). A run of code is one C++ function entered through a switch, 256 beginnings at most; the instructions
+  fall through as in the interpreter. Blocks the run started whose words memory no longer holds (the game loads parts
+  of itself over others: about 3900) are blocks of their own, and `Mips3::find_block` takes the one whose words
+  memory holds (several blocks per address).
+- **The layout**: the module has no copy of the core; it builds in the inline handlers and works on the program's
+  `Mips3`, whose plain members come first (std::function and the other library types after them). The generated files
+  check their places (`static_assert(offsetof(...))`, `mips3_recomp_layout`); what the handlers call outside
+  themselves (exceptions, COP0, TLB, memory that is not plain RAM) goes back into the program through `Mips3RcHost`
+  (`mips3_recomp_registry.h`, `mips3_rc_bridge.h`). The DLL exports `cruisn_recomp_mips3` beside `cruisn_recomp_module`.
+- **A game program**: `recomp_ensure(exe_dir, zip, "calspeed-2.1a", ...)` loads `modules\calspeed-2.1a.dll`;
+  `mips::mips3_recomp_attach(cpu, "calspeed-2.1a", log)` registers its blocks into the CPU (0 and the reason in `log`
+  when the module is missing or of another build); then `cpu.strict = true`. At the end `cpu.blocks_missing`,
+  `blocks_run` and `insns_interpreted` (0 in a static program) and `cpu.stopped_reason` say how it went.
+- **The sound CPU** (DCS2, ADSP-2115, its program uploaded by the main CPU) is still translated as it runs: the
+  Seattle class has no way yet to reach it from the headless tool.
+- **Test** (`calspeed_headless`): `--interp` against `RECOMP_DLL=<module> STATIC=2`, both with `--trace-io` (stderr),
+  `--frame-hashes FILE` (a number of the picture and one of the RAM per frame) and `--ram-out FILE`. 17 December 2026,
+  5400 frames: pictures, RAM in every frame, 1.14 million lines of sound and disk traffic identical; 0 blocks missing,
+  0 instructions interpreted. 300,000 words of code, 304,000 beginnings, a module of 47 MB, about 2 minutes to make.
+  Speed, 5400 frames: 61.3 s interpreted, 34.6 s with the module (the CPU's own time 51.9 s and 25.2 s).
+
 ## Files
 
 | File | |
@@ -290,4 +329,5 @@ ran from a copy of the package by autopilot (60.0 pictures a second; `recomp.log
 | `src/cpu/tms320c3x/tms320c3x_recomp.cpp` | the generator (`recomp_write`) and the lookup at run time (`recomp_find`) |
 | `src/cpu/adsp2100/adsp2100_recomp.cpp` | the same for the sound program |
 | `src/cpu/*/..._recomp_registry.h` | what a generated file registers |
+| `src/cpu/mips3/mips3_recomp.cpp`, `mips3_recomp.h`, `mips3_rc_bridge.h` | California Speed's MIPS code: finder, writer, attaching a module |
 | `MidVUnit::patch_sites`, `patch_images` (`src/machine/midvunit.cpp`) | the words the settings' patches can change |

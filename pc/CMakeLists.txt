@@ -40,6 +40,11 @@ target_link_libraries(machine_zeus2 PUBLIC machine cpu_c3x cpu_adsp miniz)   # (
 add_executable(exotica_headless src/main_zeus2_headless.cpp src/video/png_io.cpp src/machine/recomp_module.cpp src/input/ffb_modern.cpp)
 target_link_libraries(exotica_headless PRIVATE machine_zeus2)
 
+# the Seattle board (California Speed) and what it needs: the CHD reader, the Voodoo 1
+include(cmake/chd.cmake)
+include(cmake/voodoo.cmake)
+include(cmake/seattle.cmake)
+
 add_library(volk STATIC third_party/volk/volk.c)
 target_include_directories(volk PUBLIC third_party/volk third_party/vulkan/include)
 target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR VK_NO_PROTOTYPES)
@@ -52,7 +57,7 @@ target_include_directories(imgui PUBLIC third_party/imgui)
 target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 set(CRUISN_GUI_SOURCES
-  src/main_win.cpp src/main_zeus2_win.cpp
+  src/main_win.cpp src/main_zeus2_win.cpp src/main_seattle_win.cpp
   src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp
   src/video/gl_backend.cpp src/video/vk_backend.cpp src/video/bezel.cpp
   src/config/settings.cpp
@@ -65,7 +70,7 @@ set(CRUISN_GUI_SOURCES
 # loaded.
 include(tools/recomp/recompile.cmake)
 # ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe,
-# Off Road Challenge.exe and Cruis'n Exotica.exe are small starters with the game's name and icon: each starts it with --app <game>
+# Off Road Challenge.exe, Cruis'n Exotica.exe and California Speed.exe are small starters with the game's name and icon: each starts it with --app <game>
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
 add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
 target_include_directories(cruisn_launcher PRIVATE assets)
@@ -74,8 +79,8 @@ target_include_directories(cruisn_launcher PRIVATE assets)
 target_include_directories(cruisn_launcher PRIVATE third_party/SDL3/include)
 add_custom_command(TARGET cruisn_launcher POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "$<TARGET_FILE_DIR:cruisn_launcher>/" VERBATIM)
-target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 volk imgui)
-foreach(game IN ITEMS usa world offroad exotica)
+target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 machine_seattle volk imgui)
+foreach(game IN ITEMS usa world offroad exotica calspeed)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
   # (no symbols for the starter: a few lines)
@@ -88,6 +93,7 @@ set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
 set_target_properties(cruisn_exotica PROPERTIES OUTPUT_NAME "Cruis'n Exotica")
+set_target_properties(cruisn_calspeed PROPERTIES OUTPUT_NAME "California Speed")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
 # main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, SDL3.dll, the recompiled
@@ -123,7 +129,7 @@ if(NOT C3X_PROFILE)
 endif()
 if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    foreach(game IN ITEMS launcher usa world offroad exotica)
+    foreach(game IN ITEMS launcher usa world offroad exotica calspeed)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"

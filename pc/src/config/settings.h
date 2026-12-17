@@ -37,6 +37,7 @@ struct VideoSettings
 	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists (the game started:
 	                                          // its own switch below, chosen when it starts)
 	bool replace_textures_usa = true, replace_textures_world = true, replace_textures_offroad = true, replace_textures_exotica = true;   // per game (14 Dec 2026)
+	bool replace_textures_calspeed = true;
 	int supersampling = 2;                    // 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
 	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
 	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)
@@ -71,7 +72,7 @@ struct VideoSettings
 	int shadow_softness = 30;                 // penumbra radius in tenths of an arcade pixel
 	// A frame around the picture where the window is wider than it (video/bezel.h): a PNG of the folder "bezels" beside the
 	// programs, one per game, by file name; empty = none. Not part of the presets: a picture the player chose.
-	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica;
+	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica, bezel_calspeed;
 };
 
 struct AudioSettings
@@ -131,9 +132,9 @@ struct FfbSettings
 	std::string device;        // empty = the device steering is bound to, else the first wheel with a motor
 	int strength = 100;        // (always 100 since 27 November 2026: the strength is set per game)
 	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
-	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100;
-	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica)
-	int game_strength() const { return strength * (game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100, strength_calspeed = 100;
+	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica / kGameCalspeed)
+	int game_strength() const { return strength * (game == 5 ? strength_calspeed : game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
 	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
 	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
@@ -178,9 +179,12 @@ struct Settings
 	std::string rom_folder = "roms";
 	std::string rom_usa = "roms/crusnusa.zip", rom_world = "roms/crusnwld.zip", rom_offroad = "roms/offroadc.zip";
 	std::string rom_exotica = "roms/crusnexo.zip";   // (Cruis'n Exotica, the Zeus 2 board: src/main_zeus2_win.cpp)
+	// (California Speed, the Seattle board: src/main_seattle_win.cpp; its hard disk, MAME's CHD, in the folder calspeed
+	// beside the zip, as MAME looks for it)
+	std::string rom_calspeed = "roms/calspeed.zip";
 	void resolve_roms();
 	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica -> the MAME set's file name
-	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4";
+	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
@@ -223,6 +227,8 @@ struct Settings
 	// Cruis'n Exotica's DIPS port (MAME's crusnexo, DS1): USA, coin mode 1, dedicated, sit down, link off. The user's
 	// choice (14 Dec 2026): the force feedback needs a dedicated sit-down cabinet; MAME's default (0xffff) is stand up.
 	uint16_t dsw_exotica = 0xfbff;
+	// California Speed's DIPS port (MAME's calspeed): every switch off, MAME's default
+	uint16_t dsw_calspeed = 0xffff;
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
 
@@ -267,13 +273,20 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4")
+// California Speed's hard disk (MAME's CHD) beside its zip, where MAME looks for it: <folder>/calspeed/calspeed.chd
+inline std::string calspeed_chd_path(const std::string &zip)
+{
+	const size_t cut = zip.find_last_of("/\\");
+	return (cut == std::string::npos ? std::string() : zip.substr(0, cut + 1)) + "calspeed/calspeed.chd";
+}
+
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a")
 // (3 was War Gods, now a project of its own: the number stays free so that Exotica's stays 4)
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4 };
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5 };
 inline int game_of_version(const std::string &version)
 {
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
-	       version.rfind("exotica-", 0) == 0 ? kGameExotica : kGameUsa;
+	       version.rfind("exotica-", 0) == 0 ? kGameExotica : version.rfind("calspeed-", 0) == 0 ? kGameCalspeed : kGameUsa;
 }
 
 // list of actions (from actions.def)

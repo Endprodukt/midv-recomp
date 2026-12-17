@@ -1,0 +1,101 @@
+// California Speed's Voodoo 1 on the GPU: the internal resolution, the widescreen margin and the texture export and
+// replacement of the PC version, as Cruis'n Exotica's Zeus2Gpu gives them to the Zeus 2.
+//
+// The Voodoo's frame buffer is drawn as always (src/video/voodoo/, MAME's rasterizer: the game and its tests see MAME's
+// machine). As the Voodoo's draw sink (voodoo_sink.h) this class is told every triangle, fastfill, texture memory write
+// and linear frame buffer (LFB) write; it hands the triangles to the video backend (OpenGL / Vulkan) in batches, and the
+// backend draws them with the Voodoo's pixel pipeline (shader_src.h, kVoodooFrag) at N times the resolution on pages of
+// their own, one per colour buffer of the Voodoo, with one depth buffer as the Voodoo's aux buffer. At the end of each
+// frame the page of the front buffer is latched for the backend's present pass. Pixels the CPU wrote into the frame
+// buffer itself (the LFB: the game's boot text, 2D screens) are put on the pages from the Voodoo's frame buffer, at
+// their own size, before what is drawn after them.
+//
+// Use (the backend's context current on this thread):
+//   VoodooGpu vgpu;  vgpu.set_margin(m);  vgpu.texrepl.configure(...);
+//   vgpu.attach(backend);  vgpu.texrepl.load(backend);  voodoo.set_draw_sink(&vgpu);
+//   at each frame's end (voodoo1_device::frame_cb, after the machine's picture was taken):
+//   vgpu.latch(voodoo, w, h);  backend->present(w, h);
+#pragma once
+
+#include "video_backend.h"
+#include "voodoo_texrepl.h"
+#include "voodoo/voodoo_sink.h"
+
+#include <unordered_map>
+#include <vector>
+
+class voodoo1_device;
+
+class VoodooGpu final : public voodoo_draw_sink
+{
+public:
+	// the backend to draw on (its context current on this thread; nullptr: none - the texture export alone); everything of
+	// the texture memory and the lookups is sent again
+	void attach(IVideoBackend *be);
+	// widescreen: arcade columns more on each side (the backend's VideoOptions::wide_margin). Triangles and fastfills over
+	// the whole 4:3 picture are drawn over the margins too; what the game sends beyond the picture is drawn there.
+	void set_margin(int columns) { m_margin = columns < 0 ? 0 : columns; }
+	// with the margin: 0 the HUD in the 4:3 centre, 1 at the screen's edges. The HUD is what is drawn without the depth
+	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
+	void set_hud_spread(float f) { m_hud = f; }
+	void set_hud_shown(bool on) { m_hud_shown = on; }
+	VoodooTexRepl texrepl;   // texture export / replacement (configure, then load after attach)
+	// At the end of the machine's frame: the page of the front buffer is latched (the picture vis_w x vis_h arcade pixels)
+	void latch(voodoo1_device &v, int vis_w, int vis_h);
+
+	void triangle(const voodoo_draw_state &st, const voodoo_triangle_setup &s) override;
+	void fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t clipleft, uint16_t clipright, uint16_t cliptop, uint16_t clipbottom,
+	              uint32_t color1, uint32_t zacolor) override;
+	void lfb_write(const voodoo_draw_state &st, uint32_t offset, uint32_t data, uint32_t mem_mask) override;
+	void texture_write(const voodoo_draw_state &st, int tmu, uint32_t offset, uint32_t data) override;
+	void texture_written(int tmu, uint32_t byte_offset, uint32_t bytes) override;
+
+	// what was drawn (tests): triangles, fastfills, batches handed to the backend, LFB pixels written
+	struct Stats { uint64_t triangles = 0, fills = 0, batches = 0, lfb_pixels = 0; };
+	const Stats &stats() const { return m_stats; }
+
+private:
+	void flush();
+	void put_lfb(const voodoo_draw_state &st);
+	void sync_texram(const voodoo_draw_state &st);
+	int lut_row(const uint32_t *values, int &last);
+	uint32_t texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut);
+	static int page_of(const voodoo_draw_state &st, uint32_t offset);
+
+	IVideoBackend *m_be = nullptr;
+	int m_margin = 0;
+	float m_hud = 0.0f;
+	bool m_hud_shown = false;
+	int m_screen_w = 512;                                  // the picture's width (from latch)
+	Stats m_stats;
+
+	// the batch being collected: its page and state, its triangles, the textures they read
+	std::vector<uint32_t> m_tris, m_tex;
+	GpuVoodooBatch m_batch;
+	int m_page = -1;
+	int m_box[4] = {0, 0, 0, 0};                           // a blended batch: what its triangles cover (x0, y0, x1, y1)
+	uint32_t m_last_tex[2][IVideoBackend::kVoodooTexWords] = {};   // the last texture of each TMU in the batch, and its index + 1
+	uint32_t m_last_tex_index[2] = {0, 0};
+
+	// the TMUs' memory as the backend has it (rows of 4 KB), and when each row last changed
+	bool m_tex_dirty = true, m_texram_sent = false;
+	std::vector<uint8_t> m_shadow[2];
+	std::vector<uint64_t> m_row_gen[2];
+	std::vector<uint8_t> m_row_written[2];   // the rows written since the last sync (texture_written): only these are compared
+	uint64_t m_gen = 1;
+
+	// the backend's lookup rows: their contents, the rows the batch reads (a row is not written again before it is drawn)
+	std::vector<uint32_t> m_lut;                            // kVoodooLutRows x 256
+	std::vector<uint64_t> m_lut_hash;                       // each row's hash (0: none)...
+	std::unordered_map<uint64_t, int> m_lut_rows;           // ...and the row by its hash
+	std::vector<bool> m_lut_used;
+	int m_lut_next = 0;
+	int m_lut_last[3] = {-1, -1, -1};                       // the row last used per TMU, and for the fog table
+	uint32_t m_gamma[256] = {};                             // the gamma table as the backend has it (the last row)
+	bool m_gamma_sent = false;
+
+	// the pixels the CPU wrote since the last drawing, per colour buffer (512 x 512), and the corner they reach
+	struct Lfb { std::vector<uint8_t> mask; int x1 = 0, y1 = 0; bool any = false; };
+	Lfb m_lfb[3];
+	std::vector<uint32_t> m_ovl;
+};

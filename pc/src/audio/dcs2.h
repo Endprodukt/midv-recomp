@@ -34,6 +34,8 @@ public:
 	uint16_t data_r();                // DCS -> host (SOUNDIN read). Does not empty the latch: ack_w does (no auto-ack on DCS2)
 	uint16_t data2_r();               // the output control word (SOUNDSTAT bits 8-15)
 	uint16_t control_r();             // the latch control word: 0x0800 input empty, 0x0400 output empty
+	// the I/O ASIC's FIFO got a word (MAME's fifo_notify: an HLE transfer in progress takes the FIFO's words at once)
+	void fifo_notify(int count, int max);
 	void ack_w();                     // host has read the output latch (SOUNDIN write, or the I/O ASIC's auto-ack)
 	bool output_empty() const { return (m_latch_control & 0x400) != 0; }
 	// SOUNDSTAT as MAME's I/O ASIC composes it from the board and its own FIFO status
@@ -62,6 +64,8 @@ public:
 	// MAME transfers the host's program and sound data uploads itself for a RAM-based DCS2 (ENABLE_HLE_TRANSFERS, on for
 	// a RAM-based board): the words are written into memory and the checksum replies are sent by the board, not by the DSP program.
 	bool hle_transfers = true;
+	// a board whose I/O ASIC FIFO feeds the DCS (Seattle): run MAME's transfer watchdog (off: no extra timer for the others)
+	bool fifo_watchdog = false;
 
 	// MAME's speedup at the data word the idle loop polls (set_polling_offset(0x3839)): after five reads without a write
 	// every read eats 2000 cycles, at most the rest of the time slice. It changes the program's timing (the program's
@@ -69,6 +73,8 @@ public:
 	// to 1/60 s; with the caller's slices that long it is 3.09 s here), so it is on, as in MAME. Off: every instruction runs.
 	void set_polling_speedup(bool on) { m_polling_on = on; update_fast_pages(); }
 	static constexpr uint32_t POLLING_OFFSET = 0x3839;
+	// (California Speed's board: set_polling_offset(0x39c0); set before the board runs)
+	uint32_t polling_offset = POLLING_OFFSET;
 
 	bool halted() const { return m_halted; }
 	// (inside a time slice: what has run of it, the cycles the program ate included, the ones taken by an abort not)
@@ -157,6 +163,7 @@ private:
 	msched::scheduler *m_sched = nullptr;
 	msched::exec_device *m_exec = nullptr, *m_host = nullptr;
 	msched::timer *m_reg_timer = nullptr, *m_sport0_timer = nullptr, *m_internal_timer = nullptr;
+	msched::timer *m_transfer_watchdog = nullptr;   // (MAME's dcs_hle_timer: drains the I/O ASIC's FIFO in a transfer)
 
 	std::unique_ptr<adsp21xx_device::bus_t> m_bus;
 	std::unique_ptr<adsp21xx_device> m_cpu;
@@ -200,6 +207,7 @@ private:
 
 	// HLE transfer state (MAME's hle_transfer_state)
 	int32_t  m_t_dcs_state = 0, m_t_state = 0, m_t_start = 0, m_t_stop = 0, m_t_type = 0, m_t_temp = 0, m_t_writes_left = 0;
+	int32_t  m_t_fifo_entries = 0;
 	uint16_t m_t_sum = 0;
 
 	// time, in ADSP cycles
@@ -228,5 +236,7 @@ private:
 
 	// the reply timers of the HLE transfers (MAME's s1_ack, s1_ack2, s2_ack)
 	int64_t  m_s1_ack_next = NEVER, m_s1_ack2_next = NEVER, m_s2_ack_next = NEVER;
+	msched::timer *m_ack_timer[3] = {};
+	void ack_later(int which);   // 1: s1_ack_callback1, 2: s1_ack_callback2, 3: s2_ack_callback, 1 us from now
 	uint16_t m_s1_ack_param = 0, m_s2_ack_param = 0;
 };
