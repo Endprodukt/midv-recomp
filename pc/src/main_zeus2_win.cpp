@@ -44,6 +44,7 @@ namespace {
 bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false, z_shadow_key = false;
 int z_w = 0, z_h = 0;
 GameMenu *z_menu = nullptr;   // the options menu over the game (OpenGL), while it exists
+const ControlSettings *z_bindings = nullptr;   // the bindings: Esc quits only while no action has it
 
 LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -59,7 +60,7 @@ LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) z_toggle_fs = true;
 		if (w == VK_F12) z_shot = true;
 		if (w == VK_F4) z_shadow_key = true;   // (the shadow style, as in the V-Unit games)
-		if (w == VK_ESCAPE && !menu_open) z_quit = true;   // (in the options menu Esc is "back")
+		if (w == VK_ESCAPE && !menu_open && !(z_bindings && key_bound_anywhere(*z_bindings, "ESC"))) z_quit = true;   // (in the options menu Esc is "back")
 		return 0;
 	case WM_SYSCOMMAND:
 		if ((w & 0xfff0) == SC_KEYMENU) return 0;   // (no menu on Alt)
@@ -347,6 +348,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnExotica";
 	RegisterClassA(&wc);
+	z_bindings = &S.controls;
 	HWND hwnd = CreateWindowA("CruisnExotica", "Cruis'n Exotica (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	WindowMode mode = S.video.window_mode;
 	z_window_mode(hwnd, S.video, mode);

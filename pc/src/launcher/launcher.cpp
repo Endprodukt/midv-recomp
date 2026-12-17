@@ -61,6 +61,11 @@ struct Launcher
 	bool nav_focused = false, page_focused = false, tab = false, busy = false, back_held = false;
 	int focus_req = 1;
 	bool dirty = false;
+	// (the pause menu) "Save for this game": the settings go to the game's own file (Settings::game_ini_path), which the
+	// game program lays over the common one; ticked when the game already has one. Unticked, a save writes the common file
+	// and removes the game's own.
+	bool save_for_game = false;
+	std::string game_ini;
 	bool quit = false, play = false;
 	bool settings_world = false;
 	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
@@ -88,6 +93,7 @@ struct Launcher
 	// capture state
 	enum class Cap { None, Key, Pad, Axis } cap = Cap::None;
 	std::string cap_action;       // action id, or "steer"/"accel"/"brake"
+	int cap_slot = -1;            // keys and buttons: which of the action's bindings is replaced; -1 one more (the "+")
 	bool cap_steer_left = true;
 	std::vector<std::string> cap_prompt;
 	float cap_live = 0;
@@ -105,6 +111,25 @@ struct Launcher
 
 void nv_save(struct Launcher &L);
 void prepare_selected_nvram(Launcher &L);
+
+// the pause menu: which game, and whether it has settings of its own
+void set_in_game(Launcher &L)
+{
+	L.in_game = true;
+	L.game_ini = Settings::game_ini_path(L.ini_path, game_of_version(L.s.version));
+	L.save_for_game = GetFileAttributesA(L.game_ini.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// saves the settings where they belong: the launcher's into the common file; in the pause menu into the game's own file
+// ("Save for this game") or into the common file, the game's own then removed (the game takes the common settings again)
+bool save_settings(Launcher &L)
+{
+	if (!L.in_game || L.game_ini.empty()) return L.s.save(L.ini_path);
+	if (L.save_for_game) return L.s.save_game(L.game_ini);
+	if (!L.s.save(L.ini_path)) return false;
+	if (GetFileAttributesA(L.game_ini.c_str()) != INVALID_FILE_ATTRIBUTES) DeleteFileA(L.game_ini.c_str());
+	return true;
+}
 
 void game_selector(Launcher &L)
 {
@@ -374,6 +399,21 @@ void bezel_section(Launcher &L)
 void page_video(Launcher &L)
 {
 	VideoSettings &v = L.s.video;
+	if (!L.in_game)
+	{
+		// games with settings of their own (saved in their pause menu): what is set here does not reach them
+		static const struct { int game; const char *name; } games[] = {{kGameUsa, "Cruis'n USA"}, {kGameWorld, "Cruis'n World"}, {kGameOffroad, "Off Road Challenge"}, {kGameExotica, "Cruis'n Exotica"}};
+		for (const auto &g : games)
+		{
+			const std::string own = Settings::game_ini_path(L.ini_path, g.game);
+			if (GetFileAttributesA(own.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+			ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has its own settings (saved in its pause menu); these pages do not change them.", g.name);
+			ImGui::SameLine();
+			ImGui::PushID(g.game);
+			if (ImGui::SmallButton("Use the common settings")) DeleteFileA(own.c_str());
+			ImGui::PopID();
+		}
+	}
 	ImGui::SeparatorText("Presets");
 	{
 		// (the one the configuration is at the moment is marked)
@@ -647,7 +687,7 @@ void page_video(Launcher &L)
 	if (ImGui::Button("Save settings##video", ImVec2(180, 34)))
 	{
 		L.dirty = false;
-		L.status = L.s.save(L.ini_path) ? "Saved." : "Saving failed.";
+		L.status = save_settings(L) ? (L.in_game && L.save_for_game ? "Saved for this game." : "Saved.") : "Saving failed.";
 	}
 	if (!L.status.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", L.status.c_str()); }
 }
@@ -669,10 +709,15 @@ void page_audio(Launcher &L)
 
 void end_capture(Launcher &L) { L.cap = Launcher::Cap::None; L.cap_action.clear(); }
 
-void start_capture(Launcher &L, Launcher::Cap kind, const std::string &action, bool steer_left = true)
+// How long a key or button capture waits: then it ends by itself, binding nothing. (So that every key can be bound -
+// Esc and Enter too, which the user needs: no key cancels it.) The steering and pedals wait longer and Esc cancels them.
+constexpr double kCaptureSeconds = 5.0, kAxisCaptureSeconds = 15.0;
+
+void start_capture(Launcher &L, Launcher::Cap kind, const std::string &action, bool steer_left = true, int slot = 0)
 {
 	L.cap = kind;
 	L.cap_action = action;
+	L.cap_slot = slot;
 	L.cap_steer_left = steer_left;
 	L.cap_started = now_sec();
 	L.ctl.begin_capture();
@@ -694,7 +739,8 @@ void capture_popup(Launcher &L)
 	ImVec2 c = ImGui::GetMainViewport()->GetCenter();
 	ImGui::SetNextWindowPos(c, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(ImVec2(520, 0));
-	if (!ImGui::BeginPopupModal("Bind input", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize)) return;
+	// (no navigation inside: Enter, Space or the pad's accept are what is being bound, not a press of "Cancel")
+	if (!ImGui::BeginPopupModal("Bind input", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav)) return;
 
 	bool analog = L.cap == Launcher::Cap::Axis;
 	const char *what = L.cap_action.c_str();
@@ -709,27 +755,37 @@ void capture_popup(Launcher &L)
 		ImGui::Text("Press the key for \"%s\".", what);
 	else
 		ImGui::Text("Press a button (or hat direction) on any controller for \"%s\".", what);
-	ImGui::TextDisabled("Backspace clears the binding, Esc cancels.");
+	const double limit = analog ? kAxisCaptureSeconds : kCaptureSeconds, left = limit - (now_sec() - L.cap_started);
+	if (L.cap == Launcher::Cap::Key)
+		ImGui::TextDisabled("Any key, Esc and Enter too. Nothing pressed for %.0f s: nothing changes (%.0f).", limit, std::ceil(std::max(0.0, left)));
+	else
+		ImGui::TextDisabled("Esc cancels; nothing within %.0f s, too (%.0f).", limit, std::ceil(std::max(0.0, left)));
 	ImGui::Spacing();
-	ImGui::ProgressBar(std::clamp(float((now_sec() - L.cap_started) / 15.0), 0.0f, 1.0f), ImVec2(-1, 6), "");
+	ImGui::ProgressBar(std::clamp(float((now_sec() - L.cap_started) / limit), 0.0f, 1.0f), ImVec2(-1, 6), "");
+	bool done = ImGui::Button("Cancel", ImVec2(120, 0));   // (the mouse; the popup takes no keys or pad buttons for itself)
 
-	bool done = false;
-	if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) done = true;
-	else if ((GetAsyncKeyState(VK_BACK) & 0x8000) && now_sec() - L.cap_started > 0.3)
-	{
-		if (analog)
-		{
-			axis_target(L, L.cap_action) = AxisBinding{};
-		}
-		else if (L.cap == Launcher::Cap::Key) L.s.controls.key[L.cap_action] = "NONE";
-		else L.s.controls.pad[L.cap_action] = "";
-		L.dirty = true;
-		done = true;
-	}
+	// a key or button into the action's list: replaces the one clicked (cap_slot), or comes after the others ("+");
+	// a list that has it already keeps it once
+	auto put = [&](std::string &list, const std::string &one) {
+		std::vector<std::string> v = split_bindings(list);
+		if (L.cap_slot >= 0 && L.cap_slot < int(v.size())) v[size_t(L.cap_slot)] = one;
+		else v.push_back(one);
+		std::vector<std::string> u;
+		for (const std::string &x : v) if (std::find(u.begin(), u.end(), x) == u.end()) u.push_back(x);
+		list = join_bindings(u);
+	};
+	if (done) {}
+	else if (L.cap != Launcher::Cap::Key && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) done = true;
 	else if (L.cap == Launcher::Cap::Key && now_sec() - L.cap_started > 0.25)
 	{
 		std::string k = L.ctl.poll_capture_key();
-		if (!k.empty()) { L.s.controls.key[L.cap_action] = k; L.dirty = true; done = true; }
+		if (!k.empty())
+		{
+			std::string &list = L.s.controls.key[L.cap_action];
+			if (split_bindings(list).empty()) list.clear();   // ("NONE")
+			put(list, k);
+			L.dirty = true; done = true;
+		}
 	}
 	else if (L.cap == Launcher::Cap::Pad && now_sec() - L.cap_started > 0.25)
 	{
@@ -738,8 +794,14 @@ void capture_popup(Launcher &L)
 		{
 			// a controller button belongs to one action only: take it away from the previous owner
 			for (auto &kv : L.s.controls.pad)
-				if (kv.first != L.cap_action && kv.second == b) { kv.second.clear(); }
-			L.s.controls.pad[L.cap_action] = b;
+				if (kv.first != L.cap_action)
+				{
+					std::vector<std::string> v = split_bindings(kv.second);
+					const size_t n = v.size();
+					v.erase(std::remove(v.begin(), v.end(), b), v.end());
+					if (v.size() != n) kv.second = join_bindings(v);
+				}
+			put(L.s.controls.pad[L.cap_action], b);
 			L.dirty = true;
 			done = true;
 		}
@@ -755,9 +817,41 @@ void capture_popup(Launcher &L)
 			done = true;
 		}
 	}
-	if (now_sec() - L.cap_started > 15.0) done = true;
+	if (left <= 0) done = true;
 	if (done) { ImGui::CloseCurrentPopup(); end_capture(L); }
 	ImGui::EndPopup();
+}
+
+// A small square button with a drawn sign (the font has no such glyphs): a bin (clears a binding) or a plus (one more
+// binding). Works with the mouse, the keys and the pad like any button; the tooltip says what it does.
+enum class Icon { Bin, Plus };
+bool icon_button(const char *id, Icon icon, const char *tip)
+{
+	const float h = ImGui::GetFrameHeight();
+	const ImVec2 p = ImGui::GetCursorScreenPos();
+	const bool pressed = ImGui::InvisibleButton(id, ImVec2(h, h));
+	const bool hot = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+	ImDrawList *d = ImGui::GetWindowDrawList();
+	d->AddRectFilled(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(held ? ImGuiCol_ButtonActive : hot ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
+	const ImU32 c = ImGui::GetColorU32(ImGuiCol_Text);
+	const float u = h / 16.0f, t = std::max(1.0f, 1.4f * u);
+	if (icon == Icon::Plus)
+	{
+		d->AddLine(ImVec2(p.x + 8 * u, p.y + 4 * u), ImVec2(p.x + 8 * u, p.y + 12 * u), c, t * 1.2f);
+		d->AddLine(ImVec2(p.x + 4 * u, p.y + 8 * u), ImVec2(p.x + 12 * u, p.y + 8 * u), c, t * 1.2f);
+	}
+	else
+	{
+		// lid with its handle, then the can, narrower at the bottom, with two grooves
+		d->AddLine(ImVec2(p.x + 3.5f * u, p.y + 4.5f * u), ImVec2(p.x + 12.5f * u, p.y + 4.5f * u), c, t);
+		d->AddRect(ImVec2(p.x + 6.5f * u, p.y + 2.5f * u), ImVec2(p.x + 9.5f * u, p.y + 4.5f * u), c, 0, 0, t * 0.8f);
+		const ImVec2 can[4] = {ImVec2(p.x + 4.5f * u, p.y + 6 * u), ImVec2(p.x + 11.5f * u, p.y + 6 * u), ImVec2(p.x + 10.8f * u, p.y + 13.5f * u), ImVec2(p.x + 5.2f * u, p.y + 13.5f * u)};
+		d->AddPolyline(can, 4, c, ImDrawFlags_Closed, t);
+		d->AddLine(ImVec2(p.x + 7 * u, p.y + 7.5f * u), ImVec2(p.x + 7.1f * u, p.y + 12 * u), c, t * 0.7f);
+		d->AddLine(ImVec2(p.x + 9 * u, p.y + 7.5f * u), ImVec2(p.x + 8.9f * u, p.y + 12 * u), c, t * 0.7f);
+	}
+	if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tip);
+	return pressed;
 }
 
 void controls_devices(Launcher &L)
@@ -850,7 +944,7 @@ void controls_bindings(Launcher &L)
 			start_capture(L, Launcher::Cap::Axis, r.id, left);
 		}
 		ImGui::SameLine();
-		if (ImGui::SmallButton("Clear")) { *r.b = AxisBinding{}; L.dirty = true; }
+		if (icon_button("##clear", Icon::Bin, "Clear: every device's default")) { *r.b = AxisBinding{}; L.dirty = true; }
 		ImGui::SameLine();
 		ImGui::ProgressBar((r.live + 1.0f) * 0.5f, ImVec2(140, 0), "");
 		ImGui::PopID();
@@ -902,28 +996,56 @@ void controls_bindings(Launcher &L)
 			ImGui::PushID(a.id);
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn(); ImGui::TextUnformatted(std::string(a.id) == "start" ? "Start" : a.label);
+			// each binding its own box (a click binds it anew), then "+" (one more) on the last line and a bin (clears that one)
+			auto cell = [&](bool keys, float width) {
+				std::string &list = keys ? c.key[a.id] : c.pad[a.id];
+				std::vector<std::string> v = split_bindings(list);
+				const int n = std::max(1, int(v.size()));
+				const Launcher::Cap kind = keys ? Launcher::Cap::Key : Launcher::Cap::Pad;
+				for (int i = 0; i < n; i++)
+				{
+					ImGui::PushID(i + (keys ? 0 : 1000));
+					const std::string one = i < int(v.size()) ? v[size_t(i)] : std::string();
+					const std::string text = keys ? key_display_name(one.empty() ? "NONE" : one) : L.ctl.pad_label(one);
+					if (ImGui::Button((text + "##b").c_str(), ImVec2(width, 0))) start_capture(L, kind, a.id, true, i);
+					ImGui::SameLine(0, 4);
+					if (i == n - 1) { if (icon_button("##add", Icon::Plus, keys ? "One more key for this action" : "One more button for this action")) start_capture(L, kind, a.id, true, -1); }
+					else ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+					ImGui::SameLine(0, 4);
+					ImGui::BeginDisabled(one.empty());
+					if (icon_button("##del", Icon::Bin, "Remove this binding"))
+					{
+						v.erase(v.begin() + i);
+						list = keys && v.empty() ? std::string("NONE") : join_bindings(v);
+						L.dirty = true;
+					}
+					ImGui::EndDisabled();
+					if (keys && !one.empty() && mame_key_to_vk(one))
+					{
+						// a key shared with another action (MAME itself shares Ctrl and Alt) is flagged, not refused
+						for (const ActionInfo &o : action_table())
+						{
+							if (!for_game(o) || std::string(o.id) == a.id) continue;
+							const std::vector<std::string> ov = split_bindings(c.key[o.id]);
+							if (std::find(ov.begin(), ov.end(), one) == ov.end()) continue;
+							ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "also: %s", o.label);
+							break;
+						}
+					}
+					if (!keys && !one.empty())
+					{
+						size_t bar = one.rfind('|');
+						std::string dev = bar == std::string::npos ? std::string() : one.substr(0, bar);
+						while (!dev.empty() && (dev.back() == ' ' || dev.back() == '\t')) dev.pop_back();
+						if (dev.empty() || !L.ctl.binding_device_present(dev)) { ImGui::SameLine(); ImGui::TextDisabled("(not attached)"); }
+					}
+					ImGui::PopID();
+				}
+			};
 			ImGui::TableNextColumn();
-			std::string key = key_display_name(c.key[a.id]);
-			// a key shared with another action (MAME itself shares Ctrl and Alt) is flagged, not refused
-			bool shared = false;
-			std::string with;
-			if (mame_key_to_vk(c.key[a.id]))
-				for (const ActionInfo &o : action_table())
-					if (for_game(o) && std::string(o.id) != a.id && c.key[o.id] == c.key[a.id]) { shared = true; with = o.label; break; }
-			if (ImGui::Button((key + "##k").c_str(), ImVec2(150, 0))) start_capture(L, Launcher::Cap::Key, a.id);
-			if (shared) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "also: %s", with.c_str()); }
+			cell(true, 150);
 			ImGui::TableNextColumn();
-			std::string pl = L.ctl.pad_label(c.pad[a.id]);
-			bool present = c.pad[a.id].empty();
-			if (!present)
-			{
-				size_t bar = c.pad[a.id].rfind('|');
-				std::string dev = bar == std::string::npos ? std::string() : c.pad[a.id].substr(0, bar);
-				while (!dev.empty() && (dev.back() == ' ' || dev.back() == '\t')) dev.pop_back();
-				present = !dev.empty() && L.ctl.binding_device_present(dev);
-			}
-			if (ImGui::Button((pl + "##p").c_str(), ImVec2(260, 0))) start_capture(L, Launcher::Cap::Pad, a.id);
-			if (!present) { ImGui::SameLine(); ImGui::TextDisabled("(not attached)"); }
+			cell(false, 260);
 			ImGui::TableNextColumn();
 			if (L.ctl.action_active(a.id)) ImGui::TextColored(ImVec4(0.3f, 1, 0.3f, 1), "*");
 			ImGui::PopID();
@@ -1287,8 +1409,10 @@ void controls_ffb(Launcher &L)
 			fxl("Kerb tug", f.fx_kerb, f.ms_kerb, "A sideways tug when a wheel drops off the edge of the road.");
 			fxl("Bumps", f.fx_bump, f.ms_bump, "Bumps, road seams and rails.");
 			fxl("Collisions", f.fx_collision, f.ms_collision, "Other cars hitting the car from any side (also from behind), walls, trees and poles.");
-			fx("Spin-out", f.fx_spin, "The wheel is thrown to one side while the car spins out, and torn from side to side while it somersaults.");
+			fx("Spin-out", f.fx_spin, "The wheel goes with the car while it turns about itself on the road (a spin-out, or a slide that turns it round): "
+			                       "thrown into counter-steer and held there as long as it turns, harder the faster. Torn from side to side while it somersaults.");
 			fxl("Landing", f.fx_landing, f.ms_landing, "A thump when the car touches down after a jump.");
+			fx("Double press", f.fx_boost, "Let go of the accelerator and press it again at once: while the car then speeds up, the wheel shakes.");
 			fx("Engine", f.fx_engine, "Vibration that follows the engine revs.");
 			ImGui::SetNextItemWidth(300);
 			edited(L, ImGui::SliderInt("Engine pulse at idle", &f.engine_ms_idle, 4, 200, "%d ms"));
@@ -2222,11 +2346,20 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	// the buttons at the bottom: four games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
 	const int nb = L.in_game ? 4 : 6;
 	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
-	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
+	// (in the game, one line more above the buttons: "Save for this game")
+	const float extra = L.in_game ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
+	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - extra - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
 	else if (!L.status.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", L.status.c_str()); ImGui::PopTextWrapPos(); }
 	else ImGui::TextUnformatted("");
-	ImGui::SetCursorPosY(ImGui::GetWindowHeight() - nb * (bh + gap) - ImGui::GetStyle().WindowPadding.y);
+	ImGui::SetCursorPosY(ImGui::GetWindowHeight() - nb * (bh + gap) - extra - ImGui::GetStyle().WindowPadding.y);
+	if (L.in_game)
+	{
+		if (ImGui::Checkbox("Save for this game", &L.save_for_game)) L.dirty = true;
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("Ticked: SAVE keeps these settings (picture, sound, controls, force feedback, outputs) for this game alone.\n"
+			                  "Unticked: they are saved for all games, and this game's own settings are removed.");
+	}
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.45f, 0.26f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.58f, 0.33f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.70f, 0.40f, 1));
@@ -2246,7 +2379,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	{
 		L.dirty = false;
 		if (!L.in_game) nv_save(L);
-		L.status = L.s.save(L.ini_path) ? "Saved." : "Saving failed.";
+		L.status = save_settings(L) ? (L.in_game && L.save_for_game ? "Saved for this game." : "Saved.") : "Saving failed.";
 	}
 	if (L.in_game)
 	{
@@ -2320,7 +2453,7 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	}
 	// (the menu over the game: the logo of the game that runs)
 	m_impl->logo = load_picture(game_logo(game_of_version(settings.version)), m_impl->logo_w, m_impl->logo_h);
-	m_impl->L.in_game = true;
+	set_in_game(m_impl->L);
 	m_impl->L.page = P_VIDEO;
 	return true;
 }
@@ -2353,7 +2486,7 @@ void GameMenu::close()
 	m_open = false;
 	end_capture(m_impl->L);
 	m_impl->L.s.video.renderer = m_impl->L.pending_renderer;
-	if (m_impl->L.dirty) { m_impl->L.s.save(m_impl->L.ini_path); m_impl->L.dirty = false; }
+	if (m_impl->L.dirty) { save_settings(m_impl->L); m_impl->L.dirty = false; }
 }
 
 bool GameMenu::capturing() const { return m_impl && m_impl->L.cap != Launcher::Cap::None; }
@@ -2521,8 +2654,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	}
 
 	Launcher L(settings, ini_path, hub, controls);
-	L.in_game = in_game;
-	if (in_game) L.page = P_VIDEO;
+	if (in_game) { set_in_game(L); L.page = P_VIDEO; }
 	if (in_game && test_action == "controls") L.page = P_CONTROLS;   // (test: --pause-do controls shows that page, then exits)
 	if (const char *pg = std::getenv("CRUISN_PAGE")) L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));      // testing aid
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
@@ -2608,7 +2740,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	controls.game_override = -1;   // (the Controls page's choice: the game that is started reads its own inputs)
 	if (!in_game) nv_save(L);
 	else settings.video.renderer = L.pending_renderer;
-	if (L.dirty || L.play) L.s.save(L.ini_path);
+	if (L.dirty || L.play) save_settings(L);
 	if (logo) glDeleteTextures(1, &logo);
 	bezel_free(L);
 	if (backdrop) glDeleteTextures(1, &backdrop);

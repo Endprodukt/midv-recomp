@@ -104,6 +104,8 @@ bool ZeusTelemetry::read(MidZeus2 &m, Telemetry &t)
 			m_hit_long = jolt > 0.01f ? std::clamp(-dv_front / jolt, -1.0f, 1.0f) : 1.0f;   // pushed back: the other car was ahead
 			m_hit_lat = jolt > 0.01f ? std::fabs(dv_right) / jolt : 0.0f;
 			m_hit_rot = dv_right > 0 ? 0.001f : -0.001f;   // pushed to the right: the nose turns left
+			// pushed to the right: the other car came from the left (not known when it pushed straight along the car)
+			m_hit_side = m_hit_lat > 0.25f ? (dv_right > 0 ? -1.0f : 1.0f) : 0.0f;
 		};
 		// (at the end of a spin the tyres grip again and the velocity snaps to the heading: no hit)
 		if (kind == 0 && m_kind != 0) m_wall_cool = 20;
@@ -118,7 +120,7 @@ bool ZeusTelemetry::read(MidZeus2 &m, Telemetry &t)
 		}
 	}
 	if (m_wall_cool > 0) m_wall_cool--;
-	t.car_hits = m_car_hits; t.car_hit_speed = m_hit_speed; t.car_hit_rot = m_hit_rot; t.car_hit_long = m_hit_long; t.car_hit_lat = m_hit_lat;
+	t.car_hits = m_car_hits; t.car_hit_speed = m_hit_speed; t.car_hit_rot = m_hit_rot; t.car_hit_long = m_hit_long; t.car_hit_lat = m_hit_lat; t.car_hit_side = m_hit_side;
 	t.hits_hard = m_hits_hard;
 	t.hits_wall = m_hits_wall;
 	m_kind = kind;

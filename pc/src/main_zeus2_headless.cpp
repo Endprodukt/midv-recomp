@@ -308,13 +308,14 @@ int main(int argc, char **argv)
 			for (int k = 0; k < 4; k++) { const float o = fx.step(1.0 / 228.5); osum += o; omin = std::min(omin, o); omax = std::max(omax, o); on++; }
 			if (ok && tl_every > 0 && f >= tl_from && f % tl_every == 0)
 			{
-				std::fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f slip=%+.4f skid=%.0f rpm=%.1f gear=%d on=%X d2c=%+.0f air=%d%d spin=%d dy=%.1f/%.1f yv=%.1f/%.1f hits car=%u hard=%u wall=%u out=%+.3f (%+.2f..%+.2f) vib=%.2f\n",
+				std::fprintf(stderr, "T f%d whl=%d spd=%.1f turn=%+.4f yrot=%+.4f vrot=%+.4f drot=%+.4f slip=%+.4f skid=%.0f rpm=%.1f gear=%d on=%X d2c=%+.0f air=%d%d spin=%d dy=%.1f/%.1f yv=%.1f/%.1f rot=%d hits car=%u (side %+.0f) hard=%u wall=%u out=%+.3f (%+.2f..%+.2f) vib=%.2f\n",
 				             f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, fx.slip(), t.skid, t.rpm, t.gear, t.onroad, t.dist_to_center, t.air_front, t.air_rear,
-				             t.spin, t.susp_dy[1], t.susp_dy[2], t.susp_yv[1], t.susp_yv[2], t.car_hits, t.hits_hard, t.hits_wall, osum / float(std::max(1, on)), omin, omax, fx.vibration());
+				             t.spin, t.susp_dy[1], t.susp_dy[2], t.susp_yv[1], t.susp_yv[2], int(fx.rotating()), t.car_hits, t.car_hit_side, t.hits_hard, t.hits_wall, osum / float(std::max(1, on)), omin, omax, fx.vibration());
 				osum = 0; on = 0; omin = 1; omax = -1;
 			}
 		}
-		if (every > 0 && f % every == 0)
+		static const int every_from = std::getenv("EVERYFROM") ? std::atoi(std::getenv("EVERYFROM")) : 0;   // (EVERYFROM=<frame>: --every's pictures from then on)
+		if (every > 0 && f % every == 0 && f >= every_from)
 		{
 			char name[64];
 			std::snprintf(name, sizeof(name), "/frame_%05d.png", f);

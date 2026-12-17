@@ -5,6 +5,50 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 
 ## State (17 December 2026)
 
+- **"Save for this game" in the pause menu** (the user: "so kann man auch grafikeinstellungen fuer einzelne spiele
+  erlauben"). A tick above the menu's buttons; ticked, SAVE (and the save when the menu closes with changes) writes
+  `midvunit.<usa|world|offroad|exotica>.ini` beside `midvunit.ini` with only the sections a game may have of its own:
+  video, audio, controls (keys, buttons, axes), force feedback and its effects, outputs. ROM folder, versions, DIP
+  switches, adjustments and the link stay common. The game program lays that file over the common one after the
+  launcher (`Settings::load_game`, `main_win.cpp`), and the command line's switches again over both. The tick is set
+  when the game already has its file; unticked, SAVE writes the common file and removes the game's own. The launcher's
+  Video page names the games that have their own and offers "Use the common settings" (removes the file).
+- **Bindings: bin, plus, every key** (the user). Each binding of a key or controller button is its own box with a "+"
+  (one more binding, on the last line) and a bin (removes that one) to its right, drawn icons (`icon_button`); the
+  steering and pedal rows got the bin in place of "Clear". Several bindings are MAME's form, `LEFT OR A`,
+  `XInput | 1 OR Fanatec | 5` (`split_bindings` / `join_bindings`, controls.h); any of them works. A key or button
+  capture now ends by itself after 5 s without a press and no key cancels it, so Esc, Enter and Backspace can be bound
+  (ESC was not in the key table at all; added). The popup has a Cancel button for the mouse and no navigation of its
+  own (Enter is the key being bound, not "Cancel"). Esc quits a game only while no action has it.
+- **Force feedback, all four games** (the user: knocks in the right direction, the wheel goes with a spin, it shakes
+  after a double press):
+  - Knocks by other cars push the wheel to the side the other car came from ("a hit from the left jerks the wheel
+    left", the launcher's help), with the shake's first swing the same way. The side is measured from the cars'
+    positions (`Telemetry::car_hit_side`; V-Unit: the sign of the hook's sideways share, Exotica: the way the car was
+    pushed). Found on the way: (a) USA and World took the direction from the value the game's hook had in R0, which
+    agrees with the side in only half of the hits (values like -60 and +8: not a turn); (b) USA's CAR_SPIN is a timer
+    of 6 to 8 after a knock (PLYR.ASM "TIMED SPIN"), and every value but 0 was taken as a spin - it switched the
+    sideways push of the very knock off. Now USA takes only 1, as World did. Exotica pushed the wheel the other way.
+    Checked: synthetic knocks from both sides, and pictures at the hit frames (USA 2817 right / 7281 left, World 2783
+    right, Exotica 8201 left: the other car is where the side says).
+  - The car turning about itself: not only the game's spin flag but its turn rate - 0.05 rad a frame of two vblanks
+    while it moves clearly across its length, two frames in a row, not in the air (`FfbModern::rotating`). The wheel
+    is thrown into counter-steer and held as long as it turns, as before for flagged spins; Exotica's turn is taken
+    per two vblanks (it moves its car every vblank) and Off Road's turn is given on the ground too. Headless with the
+    autopilot, 30,000 frames each: USA and World only at the game's own spins (no false start in cornering), Off Road
+    5 turns of the truck, Exotica 1 picture of 21,130.
+  - Double press: pressed again within 0.4 s of letting go of the accelerator, the wheel shakes (24 Hz) for up to
+    1.6 s while the car gains more than 8 speed units a second, stronger the faster; new setting `[ffb_modern] boost`
+    (launcher "Double press", default 70). Measured from the pedal and the speed, the same in all games.
+  - Test switches: `HITLOG=1` (cruisn_headless: hit side against the car's push, ROTATE / ROTSUM lines), the debug
+    lines `CARHIT` (ROUTINES=1) / `World CARHIT` (WORLDHOOK_LOG=1) print the signed sideways share; exotica_headless'
+    TLOG has `rot=` and the side, `EVERYFROM=<frame>` starts `--every`'s pictures late.
+  **NOT tested:** any of the three in a game program's window (pause menu, Controls page, the in-game Esc) - built
+  only, the user's screen stays free; and the forces on a real wheel. The double press was tested with made-up
+  telemetry only (the headless autopilots do not pump the pedal); whether a game's own double-press trick shows as a
+  speed rise above 8 units a second is not measured. Changing the headless tool makes the modules again at the next
+  package build (10 minutes); `midvunit.h` is unchanged.
+
 - **Gamepads through SDL3** (the user, 17 December, after the SDL3 assessment): `src/input/sdl_pads.*`, SDL 3.4.10 in
   `third_party/SDL3` (headers, the official MinGW `SDL3.dll`, zlib licence; in LICENSES.txt). The DLL is loaded at run
   time from the program's folder; without it, or with `[controls] sdl_gamepads = false` (launcher, Controllers page),

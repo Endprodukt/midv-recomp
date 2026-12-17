@@ -256,71 +256,96 @@ void Settings::resolve_roms()
 	rom_exotica = folder + sep + rom_zip_name(kGameExotica);
 }
 
-bool Settings::load(const std::string &path)
+// The sections a game may have of its own ("Save for this game" in the pause menu): the picture, the sound, the controls,
+// the force feedback and the outputs. The ROM folder, the versions, the DIP switches, the adjustments and the link stay common.
+static bool own_section(const std::string &sec)
+{
+	static const char *const own[] = {"video", "audio", "controls", "digital", "gamepad", "analog", "keyboard_analog", "ffb", "ffb_modern", "outputs"};
+	for (const char *o : own) if (sec == o) return true;
+	return false;
+}
+
+std::string Settings::game_ini_path(const std::string &ini_path, int game)
+{
+	const char *key = game == kGameExotica ? "exotica" : game == kGameOffroad ? "offroad" : game == kGameWorld ? "world" : "usa";
+	std::string base = ini_path;
+	if (base.size() > 4 && lower(base.substr(base.size() - 4)) == ".ini") base.resize(base.size() - 4);
+	return base + "." + key + ".ini";
+}
+
+bool Settings::load(const std::string &path) { return load_file(path, false); }
+bool Settings::load_game(const std::string &path) { return load_file(path, true); }
+
+bool Settings::load_file(const std::string &path, bool own_only)
 {
 	std::ifstream f(path, std::ios::binary);
 	if (!f) return false;
 	std::stringstream ss;
 	ss << f.rdbuf();
 	Ini ini = parse_ini(ss.str());
+	// (a game's own file: only its own sections, laid over what the common file gave)
+	if (own_only) for (auto it = ini.begin(); it != ini.end();) it = own_section(it->first) ? std::next(it) : ini.erase(it);
 	Reader r{ini};
 
-	r.str("game", "rom", rom);
-	r.str("game", "version", version);
-	// (the three zips, as older configurations name them: the folder is taken from them when none is given)
-	std::string old_usa, old_world, old_offroad;
-	r.str("game", "rom_usa", old_usa);
-	r.str("game", "rom_world", old_world);
-	r.str("game", "version_usa", version_usa);
-	r.str("game", "version_world", version_world);
-	r.str("game", "rom_offroad", old_offroad);
-	if (old_usa.empty() && old_world.empty() && old_offroad.empty() && !rom.empty()) old_usa = rom;
-	if (!r.get("game", "rom_folder"))
+	if (!own_only)
 	{
-		for (const std::string *old : {&old_usa, &old_world, &old_offroad})
-			if (!old->empty())
-			{
-				const size_t cut = old->find_last_of("/\\");
-				rom_folder = cut == std::string::npos ? "." : old->substr(0, cut);
-				break;
-			}
+		r.str("game", "rom", rom);
+		r.str("game", "version", version);
+		// (the three zips, as older configurations name them: the folder is taken from them when none is given)
+		std::string old_usa, old_world, old_offroad;
+		r.str("game", "rom_usa", old_usa);
+		r.str("game", "rom_world", old_world);
+		r.str("game", "version_usa", version_usa);
+		r.str("game", "version_world", version_world);
+		r.str("game", "rom_offroad", old_offroad);
+		if (old_usa.empty() && old_world.empty() && old_offroad.empty() && !rom.empty()) old_usa = rom;
+		if (!r.get("game", "rom_folder"))
+		{
+			for (const std::string *old : {&old_usa, &old_world, &old_offroad})
+				if (!old->empty())
+				{
+					const size_t cut = old->find_last_of("/\\");
+					rom_folder = cut == std::string::npos ? "." : old->substr(0, cut);
+					break;
+				}
+		}
+		else r.str("game", "rom_folder", rom_folder);
+		if (rom_folder.empty()) rom_folder = "roms";
+		resolve_roms();
+		if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0) {}
+		else if (version.rfind("world-", 0) == 0)
+		{
+			if (!r.get("game", "version_world")) version_world = version;
+		}
+		else
+		{
+			if (!r.get("game", "version_usa")) version_usa = version;
+		}
+		// The versions the program offers (the launcher's Home page): Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5. A
+		// configuration that names another revision gets the default.
+		if (version_usa != "4.5") version_usa = "4.5";
+		if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
+		version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
+		version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
+		switch (game_of_version(version))
+		{
+		case kGameWorld: version = version_world; rom = rom_world; break;
+		case kGameOffroad: version = version_offroad; rom = rom_offroad; break;
+		case kGameExotica: version = version_exotica; rom = rom_exotica; break;
+		default: version = version_usa; rom = rom_usa; break;
+		}
+		r.str("game", "nvram", nvram);
+		r.boolean("game", "show_launcher", show_launcher);
+		r.boolean("game", "fast_boot", fast_boot);
+		r.integer("game", "rubberband", rubberband, 0, 300);
+		rubberband_usa = rubberband_world = rubberband;
+		r.integer("game", "rubberband_usa", rubberband_usa, 0, 300);
+		r.integer("game", "rubberband_world", rubberband_world, 0, 300);
+		r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
+		r.integer("game", "dsp_thread", dsp_thread, -1, 1);
+		r.boolean("game", "steady_cadence", steady_cadence);
+		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
-	else r.str("game", "rom_folder", rom_folder);
-	if (rom_folder.empty()) rom_folder = "roms";
-	resolve_roms();
-	if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0) {}
-	else if (version.rfind("world-", 0) == 0)
-	{
-		if (!r.get("game", "version_world")) version_world = version;
-	}
-	else
-	{
-		if (!r.get("game", "version_usa")) version_usa = version;
-	}
-	// The versions the program offers (the launcher's Home page): Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5. A
-	// configuration that names another revision gets the default.
-	if (version_usa != "4.5") version_usa = "4.5";
-	if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
-	version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
-	version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
-	switch (game_of_version(version))
-	{
-	case kGameWorld: version = version_world; rom = rom_world; break;
-	case kGameOffroad: version = version_offroad; rom = rom_offroad; break;
-	case kGameExotica: version = version_exotica; rom = rom_exotica; break;
-	default: version = version_usa; rom = rom_usa; break;
-	}
-	r.str("game", "nvram", nvram);
-	r.boolean("game", "show_launcher", show_launcher);
-	r.boolean("game", "fast_boot", fast_boot);
-	r.integer("game", "rubberband", rubberband, 0, 300);
-	rubberband_usa = rubberband_world = rubberband;
-	r.integer("game", "rubberband_usa", rubberband_usa, 0, 300);
-	r.integer("game", "rubberband_world", rubberband_world, 0, 300);
-	r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
-	r.integer("game", "dsp_thread", dsp_thread, -1, 1);
-	r.boolean("game", "steady_cadence", steady_cadence);
-	r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 
 	r.choice("video", "renderer", video.renderer, kRenderer);
 	r.choice("video", "window_mode", video.window_mode, kWindow);
@@ -473,60 +498,85 @@ bool Settings::load(const std::string &path)
 	r.integer("ffb_modern", "skid", ffb.fx_skid, 0, 200);
 	r.integer("ffb_modern", "air", ffb.fx_air, 0, 200);
 	r.integer("ffb_modern", "understeer", ffb.fx_understeer, 0, 200);
+	r.integer("ffb_modern", "boost", ffb.fx_boost, 0, 200);
 
 	r.choice("outputs", "mode", outputs.mode, kOutput);
 	r.integer("outputs", "port", outputs.port, 1, 65535);
 	r.str("outputs", "game_name", outputs.game_name);
 
-	int d = dsw;
-	r.integer("dip", "switches", d, 0, 0xffff);
-	if (d == 0xf9fe) d = 0xf9bf;   // the former default (motion on, link slave): never chosen by hand, follow the new default
-	dsw = uint16_t(d);
-	int du = dsw_usa, dw = dsw_world, dor = dsw_offroad;
-	r.integer("dip", "switches_offroad", dor, 0, 0xffff);
-	dsw_offroad = uint16_t(dor);
-	int dex = dsw_exotica;
-	r.integer("dip", "switches_exotica", dex, 0, 0xffff);
-	dsw_exotica = uint16_t(dex);
-	adjustments_exotica.clear();
-	for (int i = 1; i < 0x40; ++i)
+	if (!own_only)
 	{
-		const std::string key = "adj_" + std::to_string(i);
-		int n = 0;
-		if (r.get("adjustments_exotica", key)) { r.integer("adjustments_exotica", key.c_str(), n, -1000000, 1000000); adjustments_exotica[i] = n; }
-	}
-	adjustments_offroad.clear();
-	for (int i = 1; i < 48; ++i)
-	{
-		const std::string key = "adj_" + std::to_string(i);
-		int n = 0;
-		if (r.get("adjustments_offroad", key)) { r.integer("adjustments_offroad", key.c_str(), n, -1000000, 1000000); adjustments_offroad[i] = n; }
-	}
-	if (!r.get("dip", "switches_usa")) du = d;
-	r.integer("dip", "switches_usa", du, 0, 0xffff);
-	r.integer("dip", "switches_world", dw, 0, 0xffff);
-	dsw_usa = uint16_t(du); dsw_world = uint16_t(dw);
-	int world_schema = 0;
-	r.integer("adjustments_world", "schema", world_schema, 0, 2);
-	for (int i = 0; i <= 47; ++i)
-	{
-		int n = 0;
-		const std::string key = "adj_" + std::to_string(i);
-		if (r.get("adjustments_usa", key)) { r.integer("adjustments_usa", key.c_str(), n, 0, 1000000); adjustments_usa[i] = n; }
-		if (r.get("adjustments_world", key)) { r.integer("adjustments_world", key.c_str(), n, 0, 1000000); adjustments_world[i] = n; }
-	}
-	if (world_schema < 2)
-	{
-		// Early World builds copied USA's adjustment numbers for these three fields.
-		const auto old = adjustments_world;
-		for (int i : {25, 26, 28}) adjustments_world.erase(i);
-		for (const auto [from, to] : {std::pair{25, 26}, std::pair{26, 27}, std::pair{28, 29}})
-			if (auto it = old.find(from); it != old.end()) adjustments_world[to] = it->second;
+		int d = dsw;
+		r.integer("dip", "switches", d, 0, 0xffff);
+		if (d == 0xf9fe) d = 0xf9bf;   // the former default (motion on, link slave): never chosen by hand, follow the new default
+		dsw = uint16_t(d);
+		int du = dsw_usa, dw = dsw_world, dor = dsw_offroad;
+		r.integer("dip", "switches_offroad", dor, 0, 0xffff);
+		dsw_offroad = uint16_t(dor);
+		int dex = dsw_exotica;
+		r.integer("dip", "switches_exotica", dex, 0, 0xffff);
+		dsw_exotica = uint16_t(dex);
+		adjustments_exotica.clear();
+		for (int i = 1; i < 0x40; ++i)
+		{
+			const std::string key = "adj_" + std::to_string(i);
+			int n = 0;
+			if (r.get("adjustments_exotica", key)) { r.integer("adjustments_exotica", key.c_str(), n, -1000000, 1000000); adjustments_exotica[i] = n; }
+		}
+		adjustments_offroad.clear();
+		for (int i = 1; i < 48; ++i)
+		{
+			const std::string key = "adj_" + std::to_string(i);
+			int n = 0;
+			if (r.get("adjustments_offroad", key)) { r.integer("adjustments_offroad", key.c_str(), n, -1000000, 1000000); adjustments_offroad[i] = n; }
+		}
+		if (!r.get("dip", "switches_usa")) du = d;
+		r.integer("dip", "switches_usa", du, 0, 0xffff);
+		r.integer("dip", "switches_world", dw, 0, 0xffff);
+		dsw_usa = uint16_t(du); dsw_world = uint16_t(dw);
+		int world_schema = 0;
+		r.integer("adjustments_world", "schema", world_schema, 0, 2);
+		for (int i = 0; i <= 47; ++i)
+		{
+			int n = 0;
+			const std::string key = "adj_" + std::to_string(i);
+			if (r.get("adjustments_usa", key)) { r.integer("adjustments_usa", key.c_str(), n, 0, 1000000); adjustments_usa[i] = n; }
+			if (r.get("adjustments_world", key)) { r.integer("adjustments_world", key.c_str(), n, 0, 1000000); adjustments_world[i] = n; }
+		}
+		if (world_schema < 2)
+		{
+			// Early World builds copied USA's adjustment numbers for these three fields.
+			const auto old = adjustments_world;
+			for (int i : {25, 26, 28}) adjustments_world.erase(i);
+			for (const auto [from, to] : {std::pair{25, 26}, std::pair{26, 27}, std::pair{28, 29}})
+				if (auto it = old.find(from); it != old.end()) adjustments_world[to] = it->second;
+		}
 	}
 	return true;
 }
 
-bool Settings::save(const std::string &path) const
+bool Settings::save(const std::string &path) const { return write_file(path, ini_text()); }
+
+bool Settings::save_game(const std::string &path) const
+{
+	// the common file's text, of it only the game's own sections
+	std::istringstream in(ini_text());
+	std::string line, out = "; MidV Recomp -- this game's own settings (\"Save for this game\" in the pause menu), laid over midvunit.ini.\n"
+	                        "; Delete the file (or untick \"Save for this game\" and save) and the game takes the common settings again.\n\n";
+	bool keep = false;
+	while (std::getline(in, line))
+	{
+		if (!line.empty() && line[0] == '[')
+		{
+			const size_t e = line.find(']');
+			keep = own_section(lower(trim(line.substr(1, e == std::string::npos ? std::string::npos : e - 1))));
+		}
+		if (keep) out += line + "\n";
+	}
+	return write_file(path, out);
+}
+
+std::string Settings::ini_text() const
 {
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
@@ -625,7 +675,7 @@ bool Settings::save(const std::string &path) const
 	  << "\ncollision_ms = " << ffb.ms_collision << "\nobject_ms = " << ffb.ms_object << "\nlanding_ms = " << ffb.ms_landing
 	  << "\nkerb = " << ffb.fx_kerb << "\nbump = " << ffb.fx_bump << "\ncollision = " << ffb.fx_collision << "\nspin = " << ffb.fx_spin
 	  << "\nlanding = " << ffb.fx_landing << "\nengine = " << ffb.fx_engine << "\nskid = " << ffb.fx_skid << "\nair = " << ffb.fx_air
-	  << "\nundersteer = " << ffb.fx_understeer << "\n\n";
+	  << "\nundersteer = " << ffb.fx_understeer << "\nboost = " << ffb.fx_boost << "\n\n";
 
 	o << "[outputs]\n; mode: off | windows (MAMEOutput window, MameHooker) | network (TCP, Hook Of The Reaper)\nmode = "
 	  << to_string(outputs.mode) << "\nport = " << outputs.port << "\ngame_name = " << outputs.game_name << "\n\n";
@@ -648,12 +698,17 @@ bool Settings::save(const std::string &path) const
 	o << "\n[adjustments_exotica]\n";
 	for (const auto &[index, value] : adjustments_exotica) o << "adj_" << index << " = " << value << "\n";
 
+	return o.str();
+}
+
+bool Settings::write_file(const std::string &path, const std::string &text)
+{
 	// atomic replace: write a temp file, keep a .bak of the previous one
 	std::string tmp = path + ".tmp", bak = path + ".bak";
 	{
 		std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
 		if (!f) return false;
-		f << o.str();
+		f << text;
 		if (!f) return false;
 	}
 	std::remove(bak.c_str());

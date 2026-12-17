@@ -21,6 +21,6 @@ private:
 	float m_side = 1.0f;              // last side the car left the road to: +1 left, -1 right
 	int m_kind = 0;                   // the game's collision state the frame before (0x1145B)
 	uint32_t m_car_hits = 0, m_hits_hard = 0, m_hits_wall = 0;
-	float m_hit_speed = 0, m_hit_rot = 0, m_hit_long = 0, m_hit_lat = 0;
+	float m_hit_speed = 0, m_hit_rot = 0, m_hit_long = 0, m_hit_lat = 0, m_hit_side = 0;
 	int m_wall_cool = 0;
 };

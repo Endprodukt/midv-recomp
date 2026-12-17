@@ -98,6 +98,7 @@ bool g_toggle_fs = false;
 bool g_hide_mouse = true;      // no pointer over the game's picture
 bool g_menu_esc = false;       // Esc while the options menu is open: closes it
 GameMenu *g_menu = nullptr;    // the options menu of the running game, while it exists
+const ControlSettings *g_bindings = nullptr;   // the bindings: Esc quits only while no action has it
 int  g_size_w = 0, g_size_h = 0;
 
 LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -113,7 +114,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 	case WM_SYSKEYDOWN:
 		if (w < 256) { if (!g_keys[w]) g_pressed[w] = true; g_keys[w] = true; }
 		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) g_toggle_fs = true;
-		if (w == VK_ESCAPE && !menu_open) g_quit = true;   // (in the options menu Esc is "back")
+		if (w == VK_ESCAPE && !menu_open && !(g_bindings && key_bound_anywhere(*g_bindings, "ESC"))) g_quit = true;   // (in the options menu Esc is "back")
 		return 0;
 	case WM_KEYUP:
 	case WM_SYSKEYUP:
@@ -480,30 +481,34 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (!arg_value(a, "--version").empty()) (selected == kGameExotica ? S.version_exotica : selected == kGameOffroad ? S.version_offroad : selected == kGameWorld ? S.version_world : S.version_usa) = S.version;
 	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
-	// (tests) --preset original | modern: the launcher's presets, before the switches that follow on the command line
-	if (std::string v = arg_value(a, "--preset"); !v.empty()) S.apply_preset(v == "modern" ? Settings::kPresetModern : Settings::kPresetOriginal);
-	if (std::string v = arg_value(a, "--backend"); !v.empty())
-		S.video.renderer = (v == "vk" || v == "vulkan") ? Renderer::Vulkan : (v == "cpu" ? Renderer::Cpu : Renderer::OpenGL);
-	if (std::string v = arg_value(a, "--shadows"); !v.empty())
-		S.video.shadows = v == "off" ? ShadowMode::Off : v == "original" ? ShadowMode::Original : ShadowMode::Modern;
-	if (std::string v = arg_value(a, "--frame-unlock"); !v.empty()) S.smooth_frames = v != "0";   // experimental, breaks the game's timing
-	if (std::string v = arg_value(a, "--native-rate"); !v.empty()) S.native_rate = v != "0";   // (a try, 11 December 2026: MidVUnit::native_rate)
-	if (std::string v = arg_value(a, "--draw-distance"); !v.empty()) S.video.draw_distance = std::clamp(std::atoi(v.c_str()), 10, kMaxDrawDistanceSetting);
-	if (std::string v = arg_value(a, "--aspect"); !v.empty()) S.video.aspect = v == "16:9" ? AspectMode::Wide169 : v == "21:9" ? AspectMode::Wide219 : AspectMode::Native43;
-	if (std::string v = arg_value(a, "--hud"); !v.empty()) S.video.hud = v == "edges" ? HudPlacement::Edges : v == "25" ? HudPlacement::Quarter25 : v == "50" ? HudPlacement::Half50 : v == "75" ? HudPlacement::Quarter75 : HudPlacement::Centre;
-	if (a.find("--export-textures") != std::string::npos) S.video.export_textures = true;
-	// (the started game's own switch; --replace-textures overrides it)
-	{
-		const int g = game_of_version(S.version);
-		S.video.replace_textures = g == kGameOffroad ? S.video.replace_textures_offroad : g == kGameWorld ? S.video.replace_textures_world : S.video.replace_textures_usa;
-	}
-	if (std::string v = arg_value(a, "--replace-textures"); !v.empty()) S.video.replace_textures = v != "0";
-	if (std::string v = arg_value(a, "--scale"); !v.empty()) S.video.internal_scale = std::clamp(std::atoi(v.c_str()), 1, 8);
-	if (std::string v = arg_value(a, "--vsync"); !v.empty()) S.video.vsync = v != "0";
-	if (std::string v = arg_value(a, "--filter"); !v.empty()) S.video.texture_filter = v != "0";
-	if (std::string v = arg_value(a, "--smooth"); !v.empty()) S.video.smooth_output = v != "0";
-	if (a.find("--fullscreen") != std::string::npos) S.video.window_mode = WindowMode::Fullscreen;
-	if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
+	// the command line's switches of the settings: once here, and again over a game's own settings (below)
+	auto apply_setting_args = [&]() {
+		// (tests) --preset original | modern: the launcher's presets, before the switches that follow on the command line
+		if (std::string v = arg_value(a, "--preset"); !v.empty()) S.apply_preset(v == "modern" ? Settings::kPresetModern : Settings::kPresetOriginal);
+		if (std::string v = arg_value(a, "--backend"); !v.empty())
+			S.video.renderer = (v == "vk" || v == "vulkan") ? Renderer::Vulkan : (v == "cpu" ? Renderer::Cpu : Renderer::OpenGL);
+		if (std::string v = arg_value(a, "--shadows"); !v.empty())
+			S.video.shadows = v == "off" ? ShadowMode::Off : v == "original" ? ShadowMode::Original : ShadowMode::Modern;
+		if (std::string v = arg_value(a, "--frame-unlock"); !v.empty()) S.smooth_frames = v != "0";   // experimental, breaks the game's timing
+		if (std::string v = arg_value(a, "--native-rate"); !v.empty()) S.native_rate = v != "0";   // (a try, 11 December 2026: MidVUnit::native_rate)
+		if (std::string v = arg_value(a, "--draw-distance"); !v.empty()) S.video.draw_distance = std::clamp(std::atoi(v.c_str()), 10, kMaxDrawDistanceSetting);
+		if (std::string v = arg_value(a, "--aspect"); !v.empty()) S.video.aspect = v == "16:9" ? AspectMode::Wide169 : v == "21:9" ? AspectMode::Wide219 : AspectMode::Native43;
+		if (std::string v = arg_value(a, "--hud"); !v.empty()) S.video.hud = v == "edges" ? HudPlacement::Edges : v == "25" ? HudPlacement::Quarter25 : v == "50" ? HudPlacement::Half50 : v == "75" ? HudPlacement::Quarter75 : HudPlacement::Centre;
+		if (a.find("--export-textures") != std::string::npos) S.video.export_textures = true;
+		// (the started game's own switch; --replace-textures overrides it)
+		{
+			const int g = game_of_version(S.version);
+			S.video.replace_textures = g == kGameOffroad ? S.video.replace_textures_offroad : g == kGameWorld ? S.video.replace_textures_world : S.video.replace_textures_usa;
+		}
+		if (std::string v = arg_value(a, "--replace-textures"); !v.empty()) S.video.replace_textures = v != "0";
+		if (std::string v = arg_value(a, "--scale"); !v.empty()) S.video.internal_scale = std::clamp(std::atoi(v.c_str()), 1, 8);
+		if (std::string v = arg_value(a, "--vsync"); !v.empty()) S.video.vsync = v != "0";
+		if (std::string v = arg_value(a, "--filter"); !v.empty()) S.video.texture_filter = v != "0";
+		if (std::string v = arg_value(a, "--smooth"); !v.empty()) S.video.smooth_output = v != "0";
+		if (a.find("--fullscreen") != std::string::npos) S.video.window_mode = WindowMode::Fullscreen;
+		if (a.find("--no-fastboot") != std::string::npos) S.fast_boot = false;
+	};
+	apply_setting_args();
 	const bool world_requested = game_of_version(S.version) != kGameUsa;   // (not Cruis'n USA: its ROM set is not looked for)
 
 	// ---- the launcher executable always opens Home; game executables use the startup toggle or Shift
@@ -590,6 +595,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	{
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
 	}
+	// The game's own settings ("Save for this game" in the pause menu) over the common ones, and the command line over both.
+	// (Only now: the launcher and the first start's saves above work with the common file alone.)
+	if (S.load_game(Settings::game_ini_path(ini, game_of_version(S.version)))) apply_setting_args();
 	// Cruis'n Exotica is another board (Zeus 2): its own program from here on
 	if (game_of_version(S.version) == kGameExotica) { S.ffb.game = kGameExotica; return exotica_run(hi, a, S, ini, hub, controls); }
 	const bool world = S.version.rfind("world-", 0) == 0;
@@ -788,6 +796,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
 	wc.lpszClassName = "CruisnPC";
 	RegisterClassA(&wc);
+	g_bindings = &S.controls;
 	const char *game_title = offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
 	HWND hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);

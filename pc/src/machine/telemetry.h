@@ -39,7 +39,8 @@ struct Telemetry
 	float car_hit_speed = 0;     //   the closing speed (game speed units),
 	float car_hit_rot = 0;       //   the turn the game gives the player's car (sign as d_rot),
 	float car_hit_long = 0;      //   where the other car was: +1 straight ahead .. -1 straight behind,
-	float car_hit_lat = 0;       //   and how far to the side (0 in line .. 1 beside)
+	float car_hit_lat = 0;       //   and how far to the side (0 in line .. 1 beside),
+	float car_hit_side = 0;      //   on which side: +1 right of the car's centre line, -1 left, 0 not known
 	int wreck = 0;               // the player's car is somersaulting through the air (WRECKFLG)
 	// Off Road Challenge (game_force): what the game itself keeps of the truck's motion and of the ground
 	float lat_acc = 0;           // the truck's acceleration sideways, positive to its right (below 1 in a drive, 15 to 35 when it is hit or meets a wall)

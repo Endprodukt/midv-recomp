@@ -27,7 +27,7 @@ float wrap(float a)   // to -pi..pi
 }
 }
 
-void FfbModern::add_jolt(float amp, float hz, float decay)
+void FfbModern::add_jolt(float amp, float hz, float decay, float first)
 {
 	if (amp < 0.01f) return;
 	Jolt &j = m_jolts[m_next_jolt];
@@ -35,13 +35,48 @@ void FfbModern::add_jolt(float amp, float hz, float decay)
 	j.amp = std::min(amp, 1.0f);
 	j.hz = hz * (0.55f + 0.45f * std::min(m_speed_n, 1.0f));   // (hit slowly, the same thing is a duller knock)
 	j.decay = decay;
-	j.phase = 0;
+	j.phase = first < 0 ? PI_F : 0.0f;   // (the first swing to the left: half a turn on)
 }
 
-void FfbModern::frame(const Telemetry &t, float arcade, float steer)
+void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal)
 {
 	m_arcade = arcade;
 	m_steer = steer;
+	// ---- the double press: the accelerator let go and pressed again at once, and the car speeds up -----------------
+	// (every vblank, before the test for an unchanged game state below.) A press counts at 60 % of the pedal's travel,
+	// a release below 30 %; pressed again within 0.4 s of letting go is a double press, however long the first press
+	// was (a tap and a tap, or the pedal pumped in a race). Then for 1.6 s the wheel shakes for as long as
+	// the car gains speed, the harder the faster it does (the user, 17 December 2026: "wenn man einen double press macht
+	// und das auto beschleunigt muss das lenkrad rütteln"). The speed's rise is measured, not the game's own boost: it
+	// is the same in all four games.
+	{
+		const float gas = pedal >= 0 ? pedal : t.throttle;
+		constexpr float kVblank = 1.0f / 58.0f;
+		m_since_release += kVblank;
+		m_boost_window = std::max(0.0f, m_boost_window - kVblank);
+		if (!m_pedal_down && gas > 0.6f)
+		{
+			m_pedal_down = true;
+			if (m_since_release < 0.4f && t.valid) { m_boost_window = 1.6f; m_boost_quiet = 0; }
+		}
+		else if (m_pedal_down && gas < 0.3f) { m_pedal_down = false; m_since_release = 0; }
+		// the speed's rise per second, from the vblanks on which the game moved the car
+		if (t.valid && m_prev_speed >= 0 && t.speed != m_prev_speed)
+		{
+			const float rise = (t.speed - m_prev_speed) / (kVblank * float(std::clamp(m_steps + 1, 1, 4)));
+			m_accel += (rise - m_accel) * 0.5f;
+		}
+		else if (!t.valid) m_accel = 0;
+		m_prev_speed = t.valid ? t.speed : -1.0f;
+		m_boost_target = 0;
+		if (m_boost_window > 0 && m_pedal_down && t.valid && !t.spin && !t.wreck)
+		{
+			// (8 speed units a second: the car clearly gains; 60 and more: the shake at its strongest)
+			if (m_accel > 8.0f) { m_boost_quiet = 0; m_boost_target = std::clamp(0.35f + 0.65f * (m_accel - 8.0f) / 52.0f, 0.0f, 1.0f); }
+			else if ((m_boost_quiet += kVblank) > 0.2f) m_boost_window = 0;   // (it stopped speeding up: over)
+		}
+		if (!m_pedal_down) m_boost_window = 0;
+	}
 	if (!t.valid)
 	{
 		m_have_prev = false;
@@ -51,6 +86,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		m_sat_target = 0;
 		m_slip = m_prev_slip = 0;
 		m_steps = 0;
+		m_rotating = false;
 		return;
 	}
 	// The game computes a new frame every one or two vblanks (two in the original races, one with the smooth-frames mod). Calls
@@ -99,11 +135,22 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 	// The game turns the car by d_rot every frame (0.1 rad in a real spin, 0.02 in the straight kick-back after a hard hit).
 	// The front wheels are dragged along the direction of travel, so the wheel is thrown against the rotation and stays there
 	// until the car stops turning: one held force instead of the aligning torque, which would flip with every half turn.
-	const float rot_right = -t.d_rot;
-	if (t.spin && std::fabs(rot_right) > 0.004f) m_spin_dir = rot_right > 0 ? -1.0f : 1.0f;
-	if (!t.spin) m_spin_dir = 0;
+	// Not only the spins the game flags: whenever the car turns about itself on the road - quickly (0.05 rad a frame of
+	// two vblanks, three times a hard corner) while it moves clearly across its length - the wheel goes with it the
+	// same way, in every game (the user, 17 December 2026: "wenn das auto sich auf der straße dreht muss ffb mitgehen").
+	// The turn is taken per two vblanks, so that a game that moves its car every vblank (Exotica) gives the same force.
+	const float rot_right = -t.d_rot * per2;
+	const float across = t.game_force ? std::fabs(t.lat_vel) / std::max(5.0f, t.speed * (152.0f / 290.0f)) : std::fabs(slip_right);
+	const bool was_rotating = m_rotating;
+	// (not in the air: over a crest the flight's direction is not the car's travel; Off Road flags its turns in the air.
+	// And for two of the game's frames in a row: in a crash the car's velocity can jump for one frame.)
+	const bool turning = !t.wreck && !t.air_front && !t.air_rear && t.speed > 12.0f && std::fabs(rot_right) > (was_rotating ? 0.03f : 0.05f) && across > (was_rotating ? 0.3f : 0.45f);
+	m_turn_frames = turning ? m_turn_frames + 1 : 0;
+	m_rotating = t.spin || (turning && (was_rotating || m_turn_frames >= 2));
+	if (m_rotating && std::fabs(rot_right) > 0.004f) m_spin_dir = rot_right > 0 ? -1.0f : 1.0f;
+	if (!m_rotating) m_spin_dir = 0;
 	m_spin_target = m_spin_dir * std::min(0.85f, 0.35f + std::fabs(rot_right) * 4.5f) * m_c.spin;
-	if (t.spin || t.wreck) m_sat_target = 0;
+	if (m_rotating || t.wreck) m_sat_target = 0;
 	if (t.wreck) m_spin_target = 0;      // a somersault is felt as the wheel being torn to and fro (step), not as a held throw
 	if (known_surface(t.onroad)) m_off_road = !is_road(t.onroad);
 	if (!t.game_force || !t.contact) m_scrape_target = 0;
@@ -117,7 +164,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		// abrupt change of the slip angle between two frames = something hit the car: a kick that pulls the same way
 		// the aligning torque will pull (towards the direction the car now travels relative to the wheels)
 		float dslip = wrap(m_slip - m_prev_slip);
-		if (std::fabs(dslip) * per2 > 0.06f && t.speed > 15.0f && !t.spin && !p.spin)
+		if (std::fabs(dslip) * per2 > 0.06f && t.speed > 15.0f && !m_rotating && !was_rotating)
 		{
 			float amp = std::min(0.9f, (std::fabs(dslip) - 0.04f) * 3.0f) * sv * m_c.impact;
 			m_impact = (dslip > 0 ? -1.0f : 1.0f) * amp;   // slip grew to the right -> wheel jerked left
@@ -134,18 +181,24 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		}
 
 		// another car touches the car (the game's car collision routine, from any side). The closing speed sets the strength:
-		// 20 is what the game calls a big bump, above 50 it may spin the car. A shake both ways; a kick to the side when the
-		// other car came from the side; and when it came from behind a second, slower knock: the car is shoved forward.
+		// 20 is what the game calls a big bump, above 50 it may spin the car. A push to the side the other car came from -
+		// "a hit from the left jerks the wheel left" (the launcher's help): the front wheel it caught is pressed back - the
+		// more, the more it came from the side; a shake whose first swing goes the same way; and when it came from behind
+		// a second, slower knock: the car is shoved forward. The side is where the other car was (Telemetry::car_hit_side),
+		// in all four games alike; before 17 December 2026 USA and World took it from the turn the game gave the car (no
+		// push when that was small) and Exotica the other way round (the user: "in die richtige richtung").
 		const bool hit_car = t.car_hits != p.car_hits;
 		if (hit_car && m_car_cool <= 0)
 		{
 			const float inten = std::clamp(t.car_hit_speed / 60.0f, 0.0f, 1.0f);
 			const float amp = m_c.collision * (0.35f + 0.50f * inten);
-			add_jolt(amp * 0.8f, 13.0f, 9.0f / m_c.len_collision);
+			const float dir = t.car_hit_side != 0 ? t.car_hit_side : std::fabs(t.car_hit_rot) > 0.0005f ? (t.car_hit_rot > 0 ? 1.0f : -1.0f) : 0.0f;
+			const float beside = std::clamp((t.car_hit_lat - 0.1f) / 0.5f, 0.0f, 1.0f);
+			add_jolt(amp * 0.6f, 13.0f, 9.0f / m_c.len_collision, dir < 0 ? -1.0f : 1.0f);
 			if (t.car_hit_long < -0.4f) add_jolt(amp * 0.7f, 7.0f, 6.0f / m_c.len_collision);
-			if (!t.spin && std::fabs(t.car_hit_rot) > 0.0005f)
+			if (!m_rotating && dir != 0 && beside > 0)
 			{
-				m_impact = (t.car_hit_rot > 0 ? 1.0f : -1.0f) * amp * (0.25f + 0.55f * std::min(1.0f, t.car_hit_lat * 1.5f));
+				m_impact = dir * amp * (0.35f + 0.55f * beside);
 				m_impact_decay = 8.0f / m_c.len_collision;
 			}
 			m_car_cool = 0.12f;
@@ -290,7 +343,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer)
 		if (!t.wreck && p.wreck) add_jolt(m_c.landing * 0.9f, 16.0f, 6.0f / m_c.len_landing);
 
 		// spin-out start: a slam in the direction the wheel is about to be held
-		if (t.spin && !p.spin && m_spin_dir != 0)
+		if (m_rotating && !was_rotating && m_spin_dir != 0)
 		{
 			m_impact = m_spin_dir * 0.35f * m_c.spin;
 			m_impact_decay = 10.0f;
@@ -430,7 +483,13 @@ float FfbModern::step(double dt)
 		}
 		float k = m_skid_amp * float(std::sin(m_ph_skid));
 		float e = m_engine_amp * float(std::sin(m_ph_engine));
-		out += m_c.master * (s + k + e) * (t.spin == 1 ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
+		out += m_c.master * (s + k + e) * (m_rotating ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
+
+		// the double press: a quick, even shake while the car speeds up (frame()), on and off within a tenth of a second
+		m_boost = smooth(m_boost, m_boost_target * m_c.boost, fdt, m_boost_target > 0 ? 0.03f : 0.06f);
+		m_ph_boost += TWO_PI * 24.0 * dt;
+		out += m_c.master * 0.30f * m_boost * float(std::sin(m_ph_boost)) * airs;
+		vib += m_c.master * 0.6f * m_boost;
 		vib += m_c.master * (std::fabs(m_surface_amp) + m_skid_amp + m_engine_amp);
 
 		// kerb tug
@@ -458,6 +517,7 @@ float FfbModern::step(double dt)
 		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = m_lean_ref = 0;
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
+		m_boost = m_boost_target = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
 		out = m_c.menu * m_arcade;
 	}

@@ -29,6 +29,7 @@ struct FfbModernConfig
 	float skid = 1.0f;        // tyre rattle at the limit of grip
 	float air = 1.0f;         // the wheel goes light while airborne
 	float understeer = 1.0f;  // the wheel lightens when the tyres slide
+	float boost = 1.0f;       // the wheel shakes while the car speeds up after a double press of the accelerator
 	// Length of the one-off effects, relative to their default (1 = as designed; 2 = twice as long). The effects fade
 	// exponentially; "length" is the time until a tenth is left. The defaults in milliseconds, for the effect's main
 	// event (FfbSettings::ms_*): impact 290, kerb 255, bump 190, collision 190, object 190, landing 330.
@@ -39,8 +40,9 @@ class FfbModern
 {
 public:
 	void configure(const FfbModernConfig &c) { m_c = c; }
-	// once per emulated frame. `arcade` is the game's own force (-1..+1), `steer` the wheel position (-1 left .. +1 right)
-	void frame(const Telemetry &t, float arcade, float steer);
+	// once per emulated frame (vblank). `arcade` is the game's own force (-1..+1), `steer` the wheel position (-1 left ..
+	// +1 right), `pedal` the accelerator as the player works it (0..1; below 0: the telemetry's throttle)
+	void frame(const Telemetry &t, float arcade, float steer, float pedal = -1.0f);
 	// advance by dt seconds and return the total force, -1..+1
 	float step(double dt);
 	// 0..1 strength of the vibration part (for rumble motors)
@@ -48,13 +50,15 @@ public:
 	// the front tyre slip angle used last (radians, positive = the tyres point more to the right than the car travels)
 	float slip() const { return m_slip; }
 	float effects() const { return m_fx; }
+	bool rotating() const { return m_rotating; }   // the car turns about itself (a spin, flagged by the game or not)
+	float boost_level() const { return m_boost; }  // 0..1 the double press's shake
 	float terrain() const { return m_terrain; }   // (the part that follows the front wheels' suspension)
 	// 0..1 resistance against turning, for the wheel's own damper effect (standing / crawling car)
 	float damper() const { return m_damper; }
 
 private:
 	struct Jolt { float amp = 0, hz = 25, phase = 0, decay = 8; };   // decaying oscillation
-	void add_jolt(float amp, float hz, float decay);
+	void add_jolt(float amp, float hz, float decay, float first = 1.0f);   // first < 0: its first swing to the left
 
 	FfbModernConfig m_c;
 	Telemetry m_t, m_prev;
@@ -92,6 +96,14 @@ private:
 	float m_terrain_target = 0, m_terrain = 0; // ...and moved by the ground: the two front wheels' suspension against each other
 	float m_lean_ref = 0;                      // Off Road Challenge: the slope across the track the lean has got used to (frame())
 	float m_duck = 0;                          // seconds for which a hit stands alone: the ground's effects are held down
+	bool m_rotating = false;                   // the car turns about itself (frame())
+	int m_turn_frames = 0;                     // ...for how many of the game's frames in a row it has turned so
+	// the double press of the accelerator (frame()): the pedal's state, seconds since its last press, the time left in
+	// which the car's speeding up is felt, the speed a vblank before and its rise per second (smoothed), the shake
+	bool m_pedal_down = false;
+	float m_since_release = 10, m_boost_window = 0, m_boost_quiet = 0, m_prev_speed = -1, m_accel = 0;
+	float m_boost_target = 0, m_boost = 0;
+	double m_ph_boost = 0;
 	float m_air_time = 0;                      // seconds the car has been in the air (step()); the landing's weight
 	float m_fx = 0, m_vib_level = 0;
 };

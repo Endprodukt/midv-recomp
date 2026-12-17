@@ -790,6 +790,43 @@ int main(int argc, char **argv)
 			if (f % 600 == 599 && nf_addr && getenv("NFLOG")) fprintf(stderr, "CATCHUP %llu finished, %llu late%c", (unsigned long long)m.catchups, (unsigned long long)m.catchup_fails, 10);
 		if (f % 600 == 599 && nf_addr) { fprintf(stderr, "FRAMRATE=%u ", m.ram_word(0xC961)); fprintf(stderr, "NFRAMES hist 1:%d 2:%d 3:%d 4+:%d%c", hist[1], hist[2], hist[3], hist[4], 10); for (int &h : hist) h = 0; }
 		}
+		if (getenv("HITLOG"))
+		{   // another car's hits: the side it was measured on (Telemetry::car_hit_side) against which way the player's car was
+			// pushed - its direction of travel a few frames later against where it was heading before (positive: to the left).
+			// A hit from the right must push the car to the left: "agree" (17 December 2026, the force feedback's direction).
+			static float vr[16]; static int n = 0, due = -1, agree = 0, against = 0; static uint32_t hits = 0; static float side = 0;
+			Telemetry t;
+			// ...and the turns about itself the force feedback takes for a spin (FfbModern::rotating): each one's start, and
+			// how many pictures had it with and without the game's own spin flag
+			static FfbModern fx; static bool was_rot = false; static int rot_frames = 0, flagged = 0, unflagged_rot = 0;
+			{
+				const bool ok = m.read_telemetry(t);
+				fx.frame(ok ? t : Telemetry{}, 0.0f, (float(m.inputs.wheel) - 128.0f) / 112.0f);
+				for (int k = 0; k < 4; k++) fx.step(1.0 / 232.0);
+				if (ok && fx.rotating()) { rot_frames++; if (!t.spin) unflagged_rot++; }
+				if (ok && t.spin) flagged++;
+				if (ok && fx.rotating() && !was_rot) fprintf(stderr, "ROTATE f%d spd=%.0f drot=%+.3f slip=%+.2f spin=%d%c", f, t.speed, t.d_rot, fx.slip(), t.spin, 10);
+				was_rot = ok && fx.rotating();
+				if (f % 5000 == 4999) fprintf(stderr, "ROTSUM f%d rotating %d pictures (of them without the game's flag %d), flagged %d%c", f, rot_frames, unflagged_rot, flagged, 10);
+			}
+			if (m.read_telemetry(t))
+			{
+				vr[n % 16] = t.v_rot; n++;
+				if (t.car_hits != hits && due < 0 && n > 12 && t.car_hit_side != 0 && t.car_hit_lat > 0.4f) { due = n + 12; side = t.car_hit_side; }
+				hits = t.car_hits;
+				if (due >= 0 && n == due)
+				{
+					auto at = [&](int k) { return vr[((k % 16) + 16) % 16]; };
+					const int h = due - 12;   // (the hit's sample is h - 1)
+					const float trend = std::remainder(at(h - 2) - at(h - 10), 6.2831853f) / 8.0f;
+					const float moved = std::remainder(at(n - 1) - at(h - 2), 6.2831853f) - trend * float(n - 1 - (h - 2));
+					if (std::fabs(moved) > 0.004f) ((moved > 0) == (side > 0) ? agree : against)++;
+					fprintf(stderr, "HITSIDE f%d side %+.0f travel moved %+.4f rad (left +)  agree %d against %d%c", f, side, moved, agree, against, 10);
+					due = -1;
+				}
+			}
+			else { n = 0; due = -1; }
+		}
 		if (getenv("COLLOG"))
 		{   // object hits and spins, with the modern force feedback's output over the frame
 			static Telemetry pt; static FfbModern fx; Telemetry t;

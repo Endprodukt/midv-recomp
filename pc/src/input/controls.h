@@ -12,6 +12,13 @@
 int mame_key_to_vk(const std::string &name);          // 0 = NONE / unknown
 std::string vk_to_mame_key(int vk);                   // "" if the key has no MAME name
 std::string key_display_name(const std::string &mame);   // "Left Ctrl"
+// Several bindings of one action (a key or button each, any of them works): MAME's "OR" between them, in [digital] and
+// [gamepad] alike ("LEFT OR A", "XInput | 1 OR Fanatec | 5")
+inline constexpr const char *kBindingOr = " OR ";
+std::vector<std::string> split_bindings(const std::string &b);    // (empty parts and NONE left out)
+std::string join_bindings(const std::vector<std::string> &list);  // "" for none
+// whether a key (MAME name) is bound to any action: Esc quits a game only while it is not (it can be bound, 17 Dec 2026)
+bool key_bound_anywhere(const ControlSettings &c, const char *mame);
 
 // A controller stick's push (-1..1, after the deadzone) through the stick steering's sensitivity and linearity (percent,
 // ControlSettings): the wheel's position in direct mode (clamp it to -1..1), the turning speed's share in relative mode.
@@ -96,7 +103,8 @@ public:
 private:
 	bool button_bound(const std::string &binding) const;
 	bool key_down(const std::string &mame, bool focused) const;
-	bool pad_down(const std::string &binding) const;
+	bool pad_down(const std::string &bindings) const;          // any of them ("... OR ...")
+	bool pad_down_one(const std::string &binding) const;
 
 	Settings &m_s;
 	InputHub &m_hub;

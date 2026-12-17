@@ -5144,9 +5144,11 @@ void MidVUnit::setup_world_feedback_hooks()
 			m_car_hit[0] = float(m_cpu->reg_float(3));
 			m_car_hit[1] = float(m_cpu->reg_float(0));
 			m_car_hit[2] = float((dx * fx + dz * fz) / len);
-			m_car_hit[3] = float(std::fabs(dx * fz - dz * fx) / len);
+			// (with its sign: the game's angles grow to the left, its left is the front turned by +90 degrees, (-fz, fx); so
+			// the cross product is positive with the other car on the right. Telemetry takes side and amount apart.)
+			m_car_hit[3] = float((dx * fz - dz * fx) / len);
 			++m_car_hits;
-			if (std::getenv("WORLDHOOK_LOG")) std::fprintf(stderr, "World CARHIT frame %llu speed %.1f turn %+.3f long %+.2f lat %.2f\n",
+			if (std::getenv("WORLDHOOK_LOG")) std::fprintf(stderr, "World CARHIT frame %llu speed %.1f turn %+.3f long %+.2f lat %+.2f (+ right)\n",
 				(unsigned long long)m_frame_count, m_car_hit[0], m_car_hit[1], m_car_hit[2], m_car_hit[3]);
 		}
 		else if (pc == wall_pc)
@@ -5567,9 +5569,11 @@ void MidVUnit::setup_idle_hooks()
 			m_car_hit[0] = float(m_cpu->reg_float(3));
 			m_car_hit[1] = float(m_cpu->reg_float(0));
 			m_car_hit[2] = float((dx * fx + dz * fz) / len);
-			m_car_hit[3] = float(std::fabs(dx * fz - dz * fx) / len);
+			// (with its sign: the game's angles grow to the left, its left is the front turned by +90 degrees, (-fz, fx); so
+			// the cross product is positive with the other car on the right. Telemetry takes side and amount apart.)
+			m_car_hit[3] = float((dx * fz - dz * fx) / len);
 			m_car_hits++;
-			if (debug_routines) std::fprintf(stderr, "CARHIT frame %llu closing %.1f turn %+.3f long %+.2f lat %.2f\n", (unsigned long long)m_frame_count, m_car_hit[0], m_car_hit[1], m_car_hit[2], m_car_hit[3]);
+			if (debug_routines) std::fprintf(stderr, "CARHIT frame %llu closing %.1f turn %+.3f long %+.2f lat %+.2f (+ right)\n", (unsigned long long)m_frame_count, m_car_hit[0], m_car_hit[1], m_car_hit[2], m_car_hit[3]);
 			return false;
 		}
 		if (pc == hit_pc)

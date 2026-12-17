@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <sstream>
 #include <atomic>
 #include <mutex>
@@ -44,6 +45,7 @@ const std::vector<KeyEntry> &key_table()
 		{"LSHIFT", VK_LSHIFT, "Left Shift"}, {"RSHIFT", VK_RSHIFT, "Right Shift"},
 		{"LALT", VK_LMENU, "Left Alt"}, {"RALT", VK_RMENU, "Right Alt"},
 		{"SPACE", VK_SPACE, "Space"}, {"ENTER", VK_RETURN, "Enter"}, {"TAB", VK_TAB, "Tab"}, {"BACKSPACE", VK_BACK, "Backspace"},
+		{"ESC", VK_ESCAPE, "Esc"},
 		{"MINUS", VK_OEM_MINUS, "-"}, {"EQUALS", VK_OEM_PLUS, "="}, {"COMMA", VK_OEM_COMMA, ","}, {"STOP", VK_OEM_PERIOD, "."},
 		{"SLASH", VK_OEM_2, "/"}, {"COLON", VK_OEM_1, ";"}, {"QUOTE", VK_OEM_7, "'"}, {"OPENBRACE", VK_OEM_4, "["},
 		{"CLOSEBRACE", VK_OEM_6, "]"}, {"BACKSLASH", VK_OEM_5, "\\"}, {"TILDE", VK_OEM_3, "`"},
@@ -138,15 +140,61 @@ std::string key_display_name(const std::string &mame)
 
 // ---- state evaluation -------------------------------------------------------------------------------
 
-bool Controls::key_down(const std::string &mame, bool focused) const
+std::vector<std::string> split_bindings(const std::string &b)
 {
-	int vk = mame_key_to_vk(mame);
-	if (!vk) return false;
-	if (!focused && !m_s.controls.background_input) return false;
-	return (GetAsyncKeyState(vk) & 0x8000) != 0;
+	std::vector<std::string> out;
+	size_t at = 0;
+	while (at <= b.size())
+	{
+		size_t e = b.find(kBindingOr, at);
+		if (e == std::string::npos) e = b.size();
+		std::string one = b.substr(at, e - at);
+		const size_t s0 = one.find_first_not_of(" \t"), s1 = one.find_last_not_of(" \t");
+		one = s0 == std::string::npos ? std::string() : one.substr(s0, s1 - s0 + 1);
+		if (!one.empty() && upper(one) != "NONE") out.push_back(one);
+		at = e + std::strlen(kBindingOr);
+	}
+	return out;
 }
 
-bool Controls::pad_down(const std::string &binding) const
+std::string join_bindings(const std::vector<std::string> &list)
+{
+	std::string out;
+	for (const std::string &one : list)
+	{
+		if (one.empty()) continue;
+		if (!out.empty()) out += kBindingOr;
+		out += one;
+	}
+	return out;
+}
+
+bool key_bound_anywhere(const ControlSettings &c, const char *mame)
+{
+	const int vk = mame_key_to_vk(mame);
+	for (const auto &kv : c.key)
+		for (const std::string &one : split_bindings(kv.second))
+			if (mame_key_to_vk(one) == vk) return true;
+	return false;
+}
+
+bool Controls::key_down(const std::string &mame, bool focused) const
+{
+	if (!focused && !m_s.controls.background_input) return false;
+	// (several keys: "LEFT OR A", any of them)
+	for (const std::string &one : split_bindings(mame))
+		if (const int vk = mame_key_to_vk(one); vk && (GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+	return false;
+}
+
+bool Controls::pad_down(const std::string &bindings) const
+{
+	for (const std::string &one : split_bindings(bindings))
+		if (pad_down_one(one)) return true;
+	return false;
+}
+
+bool Controls::pad_down_one(const std::string &binding) const
 {
 	std::string device, what;
 	if (!split_binding(binding, device, what)) return false;
@@ -443,7 +491,8 @@ std::string Controls::poll_capture_key()
 	for (const KeyEntry &e : key_table())
 	{
 		bool down = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
-		if (down && !prev[e.vk & 255] && e.vk != VK_BACK && e.vk != VK_ESCAPE && found.empty()) found = e.name;
+		// (every key, Esc, Enter and Backspace too: the capture ends by itself when nothing is pressed - the launcher)
+		if (down && !prev[e.vk & 255] && found.empty()) found = e.name;
 		prev[e.vk & 255] = down;
 	}
 	return found;
@@ -690,7 +739,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		cfg.master = 1.0f;   /* the Strength slider is the only master */ cfg.surface = p(c.fx_offroad); cfg.object = p(c.fx_object); cfg.standstill = p(c.fx_standstill);
 		cfg.engine_ms_idle = float(c.engine_ms_idle); cfg.engine_ms_max = float(c.engine_ms_max); cfg.kerb = p(c.fx_kerb); cfg.bump = p(c.fx_bump);
 		cfg.collision = p(c.fx_collision); cfg.spin = p(c.fx_spin); cfg.landing = p(c.fx_landing); cfg.engine = p(c.fx_engine);
-		cfg.skid = p(c.fx_skid); cfg.air = p(c.fx_air); cfg.understeer = p(c.fx_understeer);
+		cfg.skid = p(c.fx_skid); cfg.air = p(c.fx_air); cfg.understeer = p(c.fx_understeer); cfg.boost = p(c.fx_boost);
 		// (lengths relative to the designed ones, which are FfbSettings' defaults)
 		static const FfbSettings kDef;
 		auto len = [](int ms, int def) { return float(std::clamp(ms, 30, 1500)) / float(def); };
@@ -701,7 +750,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		m_fx->synth.configure(cfg);
 		Telemetry sample = telemetry ? *telemetry : Telemetry{};
 		sample.world = world;
-		m_fx->synth.frame(sample, f, m_steer_out);
+		m_fx->synth.frame(sample, f, m_steer_out, m_accel_out);
 		extra = m_fx->vibration;
 	}
 	else

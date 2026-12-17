@@ -105,7 +105,7 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 		t.hits_wall = m_obj_hits[2];
 		t.hits_animal = m_obj_hits[3];
 		t.hits_hard = m_obj_hits[4];
-		t.car_hits = m_car_hits; t.car_hit_speed = m_car_hit[0]; t.car_hit_rot = m_car_hit[1]; t.car_hit_long = m_car_hit[2]; t.car_hit_lat = m_car_hit[3];
+		t.car_hits = m_car_hits; t.car_hit_speed = m_car_hit[0]; t.car_hit_rot = m_car_hit[1]; t.car_hit_long = m_car_hit[2]; t.car_hit_lat = std::fabs(m_car_hit[3]); t.car_hit_side = m_car_hit[3] > 0.05f ? 1.0f : m_car_hit[3] < -0.05f ? -1.0f : 0.0f;
 		t.wreck = m_wreck_addr ? int(m_ram0[m_wreck_addr] != 0) : 0;
 		return true;
 	}
@@ -121,7 +121,12 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 	t.rpm = f(57); t.y_vel = f(41); t.x_mom = f(40); t.z_mom = f(42); t.x_lean = f(66); t.z_lean = f(67);
 	t.y_rot = f(44); t.v_rot = f(45); t.d_rot = f(46); t.over_rot = f(47);
 	t.dist_to_center = f(70); t.road_friction = f(68); t.offroad_friction = f(69);
-	t.onroad = n(30); t.bump = n(51); t.spin = n(49); t.air_front = n(31); t.air_rear = n(32); t.gear = n(56);
+	t.onroad = n(30); t.bump = n(51); t.air_front = n(31); t.air_rear = n(32); t.gear = n(56);
+	// CAR_SPIN is 1 while the car spins out (PLYR.ASM, CARSPIN: "ANGULAR SPIN"); 2 and more is a time the game counts down
+	// ("TIMED SPIN": after a knock from another car, 6 to 8, mostly without any turn). As in World (above), only 1 is a
+	// spin: the timer had switched off the aligning torque and the sideways push of the very knock that set it (found
+	// 17 December 2026). A timed spin that does turn the car is found by its turn (FfbModern: rotating).
+	t.spin = n(49) == 1 ? 1 : 0;
 	const int yv[5] = {4, 10, 16, 22, 28};
 	for (int i = 0; i < 5; i++)
 	{
@@ -134,7 +139,7 @@ bool MidVUnit::read_telemetry(Telemetry &t) const
 	t.hits_wall = m_obj_hits[2];
 	t.hits_animal = m_obj_hits[3];
 	t.hits_hard = m_obj_hits[4];
-	t.car_hits = m_car_hits; t.car_hit_speed = m_car_hit[0]; t.car_hit_rot = m_car_hit[1]; t.car_hit_long = m_car_hit[2]; t.car_hit_lat = m_car_hit[3];
+	t.car_hits = m_car_hits; t.car_hit_speed = m_car_hit[0]; t.car_hit_rot = m_car_hit[1]; t.car_hit_long = m_car_hit[2]; t.car_hit_lat = std::fabs(m_car_hit[3]); t.car_hit_side = m_car_hit[3] > 0.05f ? 1.0f : m_car_hit[3] < -0.05f ? -1.0f : 0.0f;
 	t.wreck = m_wreck_addr ? int(m_ram0[m_wreck_addr] != 0) : 0;
 	return true;
 }
@@ -225,9 +230,11 @@ bool MidVUnit::offroad_telemetry(Telemetry &t) const
 	// In the air: turning about its upright axis faster than about 50 degrees a second is given as a spin (the wheel is
 	// thrown against the turn and held), rolling or nodding faster than about 100 degrees a second as the somersault
 	// (the wheel is torn from side to side). On the ground the turn is steering, and the game's own force has it.
+	// The turn about the upright axis is given on the ground too: a truck that turns round on the track is felt like a
+	// car's spin (FfbModern: "rotating"); only in the air does the game's own force have nothing of it.
+	t.d_rot = -m_or_rate[1];
 	if (t.air_front && t.air_rear)
 	{
-		t.d_rot = -m_or_rate[1];
 		t.spin = std::fabs(m_or_rate[1]) > 0.030f;
 		t.wreck = std::fabs(m_or_rate[0]) + std::fabs(m_or_rate[2]) > 0.060f;
 	}
