@@ -4,6 +4,11 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed even at 60 Hz** (the user: stutter at 1x 21:9 Vulkan; CALSPEED.md "Stutter"): with VSync on a
+  ~60 Hz display one game frame per refresh (the game 0.6 % slower, the sound with it); Vulkan waits until the last
+  picture is on the display (VK_KHR_present_wait). Measured in fullscreen: 1763 of 1763 race pictures one refresh each
+  (before: frames 10 and 22 ms apart in turn). Open: OpenGL in exclusive fullscreen still uneven (window / borderless
+  even).
 - **The open points of 18 Dec done** (the user: "mach jetzt bitte die offenen Punkte alle"):
   - **California Speed's game settings in the launcher** (docs/CALSPEED.md "Game options"): GAME and COIN OPTIONS of
     the service menu, `[adjustments_calspeed]`, written into the save's CMOS (Hamming record) before each start.

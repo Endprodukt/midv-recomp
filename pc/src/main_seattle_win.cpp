@@ -7,6 +7,8 @@
 #include <mmsystem.h>
 
 #include <algorithm>
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -612,7 +614,49 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	const bool audio_ok = S.audio.enabled && audio.start();
 	audio.set_volume(float(S.audio.volume) / 100.0f);
 	audio.set_latency_ms(S.audio.latency_ms);
-	if (audio_ok) m.on_audio = [&audio](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate); };
+	// The pace with VSync (18 Dec 2026, the user: "können wir das Spiel nicht auf 60 Hertz machen ... es ist so nah dran"):
+	// the board runs at 60.39 Hz, a 60 Hz display a little slower. Paced by the board's clock the swap held the loop back
+	// at every refresh the clock was ahead of, and the pictures came 10 and 22 ms apart in turn. With VSync on and a
+	// display within 1.5 % of the board's rate, one game frame per refresh and the buffer swap is the pace: every picture
+	// shown for one refresh, the game 0.6 % slower at 60 Hz (0.7 % at 59.94), the sound played at the same factor. Not
+	// on other displays (120, 144 Hz: the board's clock as before), not when the swap turns out not to wait (VSync forced
+	// off in the driver, variable refresh): then the clock paces again. Test pictures (--shot without --frames) stay unpaced.
+	// (the board's rate is the one the game sets in the Voodoo's video registers, 57 Hz before: decided at every frame,
+	// noted in recomp.log when it changes)
+	double sync_speed = 1.0, display_hz = 0.0, sync_done = 0, span_t0 = 0;
+	bool sync_on = false, sync_clock = false;
+	int sync_fast = 0, span_n = 0;   // (the check that the swap waits, from the moment the swap paces)
+	bool pace_display = false;
+	// (Vulkan paced by the display: the refreshes each picture of the race stayed up, from the moments they went up)
+	std::array<uint32_t, 5> race_shown{};
+	double last_shown = 0;
+	if (video && S.video.vsync)
+	{
+		MONITORINFOEXW mi{}; mi.cbSize = sizeof(mi);
+		DEVMODEW dm{}; dm.dmSize = sizeof(dm);
+		if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+		{
+			display_hz = double(dm.dmDisplayFrequency);
+			if (dm.dmDisplayFrequency % 60 == 59) display_hz = (display_hz + 1.0) * 1000.0 / 1001.0;   // 59 = the NTSC rate 59.94
+		}
+	}
+	auto update_sync = [&]() {
+		const double speed = display_hz / m.refresh_hz();
+		// (not in the power-up: its grey test screens and the loading picture are not presented at every frame)
+		const bool on = display_hz > 0 && !sync_clock && !raster_on && speed > 0.985 && speed < 1.015;
+		if (on != sync_on)
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+			{
+				std::fprintf(f, "%s pace: display %.2f Hz, the board %.2f Hz - %s\n", version.c_str(), display_hz, m.refresh_hz(),
+				             on ? "one game frame per refresh (paced by the buffer swap)" : "the board's clock");
+				std::fclose(f);
+			}
+		if (on && !sync_on) { sync_done = 0; sync_fast = 0; span_n = 0; }
+		if (on != sync_on && video) pace_display = video->set_pace_by_display(on);   // (Vulkan: one frame per refresh, evenly)
+		sync_on = on;
+		sync_speed = on ? speed : 1.0;
+	};
+	if (audio_ok) m.on_audio = [&audio, &sync_speed](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate * sync_speed); };
 	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is calspeed unless one is set
 	static const SOutputNames out_names;
 	Outputs outputs;
@@ -640,6 +684,23 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	SScript sc;
 	MachineInputs mi;
 	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
+	// (recomp.log at the end: the frames in a race by their time in the machine and in the whole loop, in milliseconds -
+	// a frame longer than the board's 16.6 ms is a picture shown twice)
+	std::array<uint32_t, 8> race_machine_ms{}, race_loop_ms{};
+	double race_machine_max = 0, race_loop_max = 0, t_loop = now_sec();
+	// (and the display's refreshes between two presents in the race, from the compositor's count: 1 = every picture shown
+	// for one refresh; 0 = a picture replaced before it was shown, 2 and more = a picture held - a visible hitch)
+	std::array<uint32_t, 5> race_refreshes{};
+	long long last_refresh = -1;
+	auto refresh_now = []() -> long long {
+		DWM_TIMING_INFO ti{};
+		ti.cbSize = sizeof(ti);
+		if (FAILED(DwmGetCompositionTimingInfo(nullptr, &ti)) || !ti.qpcRefreshPeriod) return -1;
+		LARGE_INTEGER q; QueryPerformanceCounter(&q);
+		const long long since = q.QuadPart - (long long)ti.qpcVBlank, per = (long long)ti.qpcRefreshPeriod;
+		return (long long)ti.cRefresh + (since >= 0 ? since / per : -((-since + per - 1) / per));
+	};
+	auto ms_bin = [](double ms) { return ms < 4 ? 0 : ms < 8 ? 1 : ms < 12 ? 2 : ms < 16.6 ? 3 : ms < 20 ? 4 : ms < 25 ? 5 : ms < 33.3 ? 6 : 7; };
 	const double t_start = now_sec();
 	SeattleTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
 	Telemetry tele;
@@ -764,9 +825,30 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (no_lod_from > 0 && frame == no_lod_from) m.no_lod = true;
 		}
 		s_map_inputs(mi, sc, m.inputs);
+		// TEST (the service menu): the board draws again - the menu's tests read the chip's pictures back as the power-up's
+		// do, and with the rasteriser off the screen stayed black (the user, 18 Dec 2026: "das testmenü kommt immer noch
+		// nicht ... dann schwarzes bild"). Off again once the game's colourful pictures are back (raster_check).
+		{
+			static bool test_held = false;
+			const bool t = !(m.inputs.system & 0x0010);
+			if (t && !test_held && !raster_on)
+			{
+				raster_on = true;
+				raster_from = frame + 600;
+				m.voodoo().set_software_raster(true);
+			}
+			test_held = t;
+		}
 		const double t_run = now_sec();
 		m.run_frame();
 		t_machine += now_sec() - t_run;
+		const bool in_race = m.peek32(SeattleTelemetry::kRaceFlag & 0x1fffffffu) == 1;
+		if (in_race)
+		{
+			const double mms = (now_sec() - t_run) * 1000.0;
+			race_machine_ms[size_t(ms_bin(mms))]++;
+			race_machine_max = std::max(race_machine_max, mms);
+		}
 		if (raster_on && frame > raster_from && frame % 30 == 0) raster_check();
 		// A guest whose host is gone: the game ends and says so, as the other games'
 		static bool had_host = false;
@@ -799,6 +881,14 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			const double t_pr = now_sec();
 			video->present(m.frame_w(), m.frame_h());
 			t_present += now_sec() - t_pr;
+			if (const double sh = video->last_shown(); sh > 0 && sh != last_shown)
+			{
+				if (in_race && last_shown > 0 && display_hz > 0) race_shown[size_t(std::clamp<long long>(std::llround((sh - last_shown) * display_hz), 0, 4))]++;
+				last_shown = sh;
+			}
+			const long long r = refresh_now();
+			if (in_race && r >= 0 && last_refresh >= 0) race_refreshes[size_t(std::clamp<long long>(r - last_refresh, 0, 4))]++;
+			last_refresh = r;
 		}
 		else
 		{
@@ -828,7 +918,31 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (shot.empty()) MessageBoxA(hwnd, ("California Speed stopped: " + why + "\n\n(recomp.log beside the programs)").c_str(), game_name, MB_ICONERROR);
 			break;
 		}
-		if (!unpaced)
+		{
+			const double tl = now_sec(), lms = (tl - t_loop) * 1000.0;
+			t_loop = tl;
+			if (in_race) { race_loop_ms[size_t(ms_bin(lms))]++; race_loop_max = std::max(race_loop_max, lms); }
+		}
+		update_sync();
+		if (sync_on && !unpaced)
+		{
+			// paced by the swap (above): the next frame at once. Eight pictures in a row faster than three quarters of a
+			// refresh, or sixty in less than 97 % of sixty refreshes: the swap does not wait, the clock paces from now on
+
+			const double period = 1.0 / (m.refresh_hz() * sync_speed), done = now_sec();
+			sync_fast = (sync_done > 0 && done - sync_done < period * 0.75) ? sync_fast + 1 : 0;
+			sync_done = done;
+			if (span_n == 0) span_t0 = done;
+			if (++span_n > 60) { if (done - span_t0 < 60.0 * period * 0.97) sync_fast = 8; span_n = 0; }
+			if (sync_fast >= 8)
+			{
+				sync_clock = true;
+				update_sync();
+				next = done;
+				if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s pace: the buffer swap does not wait for the display - the board's clock paces from frame %d\n", version.c_str(), frame); std::fclose(f); }
+			}
+		}
+		else if (!unpaced)
 		{
 			// the board's own rate (60.39 Hz, as the Voodoo's video registers set it): a frame every 1 / refresh_hz seconds;
 			// far behind, the clock starts again
@@ -845,6 +959,26 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
 		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted,
 		             (unsigned long long)d.recomp_used, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted, now_sec() - t_start, t_machine, t_present);
+		{
+			auto line = [&](const char *what, const std::array<uint32_t, 8> &h, double mx) {
+				std::fprintf(f, "%s race frames, %s: <4 ms %u, 4-8 %u, 8-12 %u, 12-16.6 %u, 16.6-20 %u, 20-25 %u, 25-33 %u, more %u; longest %.1f ms\n",
+				             version.c_str(), what, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], mx);
+			};
+			if (race_machine_ms[0] + race_machine_ms[1] + race_machine_ms[2] + race_machine_ms[3] + race_machine_ms[4] + race_machine_ms[5] + race_machine_ms[6] + race_machine_ms[7])
+			{
+				line("the machine", race_machine_ms, race_machine_max);
+				line("the whole loop (machine, present, wait)", race_loop_ms, race_loop_max);
+				DWM_TIMING_INFO ti{};
+				ti.cbSize = sizeof(ti);
+				const double hz = SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.rateRefresh.uiDenominator ? double(ti.rateRefresh.uiNumerator) / ti.rateRefresh.uiDenominator : 0.0;
+				if (pace_display || race_shown[1] + race_shown[2] + race_shown[3])
+					std::fprintf(f, "%s race frames, refreshes each picture stayed on the display (Vulkan, measured): 0: %u, 1: %u, 2: %u, 3: %u, 4+: %u\n", version.c_str(),
+					             race_shown[0], race_shown[1], race_shown[2], race_shown[3], race_shown[4]);
+				std::fprintf(f, "%s race frames, display refreshes between two presents: 0: %u, 1: %u, 2: %u, 3: %u, 4+: %u (display %.2f Hz, the board %.2f Hz, vsync %s, %s)\n", version.c_str(),
+				             race_refreshes[0], race_refreshes[1], race_refreshes[2], race_refreshes[3], race_refreshes[4], hz, m.refresh_hz(),
+				             S.video.vsync ? "on" : "off", mode == WindowMode::Fullscreen ? "fullscreen" : mode == WindowMode::Borderless ? "borderless" : "window");
+			}
+		}
 		if (frame > 0)
 		{
 			const VoodooGpu::Stats &g = vgpu.stats();

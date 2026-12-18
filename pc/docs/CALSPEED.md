@@ -189,6 +189,14 @@ about 8 s after TEST, with any save and also pressed right after the power-up. T
 (the power-up's frame measurement) run as before; attract mode and races checked.
 `calspeed_headless --test-at N [--test-len K] [--nvram DIR]` replays it.
 
+In the game program the screen still stayed black after TEST (the user, 18 Dec 2026: "das testmenü kommt immer noch
+nicht ... dann schwarzes bild"): the headless tool always rasterises, the game program switches the board's
+rasteriser off once the game runs (the GPU draws). The service menu's tests read the chip's pictures back, as the
+power-up's do. Now TEST switches it on again (`calspeed_run`, the press of SYSTEM 0x10), off again once the game's
+colourful pictures are back. Checked in the game program (Vulkan, the user's settings): TEST held 3 s in the attract -
+black for about 4 s, then the SELF TEST menu; a press of 0.1 s - a dark picture for a moment, then the attract again
+(the game wants it held, as the user says the original does). Before: black with any length.
+
 ## Game options in the launcher (18 December 2026)
 
 The launcher's Game page for California Speed has the GAME OPTIONS and COIN OPTIONS of the service menu (free play,
@@ -224,6 +232,21 @@ NETWORK.md, "California Speed". Two linked boards reached a linked race in the t
 - Linked play: tested on one PC only (NETWORK.md). Two PCs and more than two cabinets are not tried; a ping above about
   300 ms does not link (the game's own start messages give up).
 - The launcher's Game page for California Speed was built and not looked at (tests stay headless).
+- Stutter (the user, 18 Dec 2026: "selbst bei einmal in Widescreen hatte ich schon Stottern"; Vulkan 1x 21:9
+  fullscreen, vsync): not missing static code (recomp.log: 0 interpreted, 0 missing) and not the machine (8-12 ms a race
+  frame, 10 % 12-16 ms, none over the 16.6 ms budget). The pace: the board runs at 60.39 Hz, a 60 Hz display a little
+  slower; paced by the board's clock with VSync, the FIFO swapchain filled up and the loop's frames came 10 and 22 ms
+  apart in turn. Now (the user: "können wir das Spiel nicht auf 60 Hertz machen ... das sind 0,6 %"): with VSync on and
+  a display within 1.5 % of the board's rate one game frame per refresh, the swap is the pace, the sound played at the
+  same factor (the game 0.6 % slower at 60 Hz); other rates (120, 144 Hz) and a swap that does not wait keep the board's
+  clock (recomp.log "pace:" lines). In Vulkan each present waits until the picture before it is on the display
+  (VK_KHR_present_wait, `IVideoBackend::set_pace_by_display`), which also measures it. Measured, 4600 frames with the
+  user's settings (race part, 1763 pictures): Vulkan fullscreen every picture on the display for exactly one refresh
+  (1763 of 1763), the loop 12-19 ms; Vulkan in a window 1759 of 1763. recomp.log keeps three race lines at the end of
+  each run (the machine's and the loop's frame times, the refreshes each picture stayed up in Vulkan).
+- OpenGL in exclusive fullscreen still alternates 10 / 22 ms (133 of 1763 race frames over 33 ms); in a window or
+  borderless OpenGL is even (1 refresh a picture). The Windows compositor's refresh count says nothing in Vulkan or
+  exclusive fullscreen (it reported 2 and 3 refreshes a picture while the pictures came at 60 a second).
 - The volume settings and the calibration stay in the game's own menus (not in the launcher's options).
 - The module is made by the build only with `CRUISN_ROMS` set (calspeed in the default `CRUISN_MODULES`).
 - The force feedback's values are tuned by the recorded drive only, not on a wheel: the heights of the wheels above

@@ -177,8 +177,34 @@ public:
 		float prio = 1.0f;
 		VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
 		qci.queueFamilyIndex = m_qfam; qci.queueCount = 1; qci.pQueuePriorities = &prio;
-		const char *dext[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+		// (VK_KHR_present_id + VK_KHR_present_wait where the device has them: set_pace_by_display)
+		const char *dext[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, nullptr, nullptr};
+		uint32_t dext_n = 1;
+		VkPhysicalDevicePresentWaitFeaturesKHR pwf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+		VkPhysicalDevicePresentIdFeaturesKHR pif{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+		{
+			uint32_t en = 0;
+			vkEnumerateDeviceExtensionProperties(m_pd, nullptr, &en, nullptr);
+			std::vector<VkExtensionProperties> ex(en);
+			vkEnumerateDeviceExtensionProperties(m_pd, nullptr, &en, ex.data());
+			bool id = false, wait = false;
+			for (const auto &e : ex)
+			{
+				if (std::strcmp(e.extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME) == 0) id = true;
+				if (std::strcmp(e.extensionName, VK_KHR_PRESENT_WAIT_EXTENSION_NAME) == 0) wait = true;
+			}
+			if (id && wait)
+			{
+				pif.pNext = &pwf;
+				VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+				f2.pNext = &pif;
+				vkGetPhysicalDeviceFeatures2(m_pd, &f2);
+				m_has_present_wait = pif.presentId && pwf.presentWait;
+			}
+			if (m_has_present_wait) { dext[dext_n++] = VK_KHR_PRESENT_ID_EXTENSION_NAME; dext[dext_n++] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME; pif.pNext = &pwf; }
+		}
 		VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+		if (m_has_present_wait) dci.pNext = &pif;
 		dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
 		// (BC7 for texture packs; every desktop GPU has it)
 		VkPhysicalDeviceFeatures have{}, want{};
@@ -192,7 +218,7 @@ public:
 		want.dualSrcBlend = have.dualSrcBlend;   // (Cruis'n Exotica: the Zeus 2's blend, a factor for the picture of its own)
 		m_has_dual = have.dualSrcBlend != 0;
 		dci.pEnabledFeatures = &want;
-		dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = dext;
+		dci.enabledExtensionCount = dext_n; dci.ppEnabledExtensionNames = dext;
 		VKCHECK(vkCreateDevice(m_pd, &dci, nullptr, &m_dev), "vkCreateDevice");
 		volkLoadDevice(m_dev);
 		vkGetDeviceQueue(m_dev, m_qfam, 0, &m_q);
@@ -1021,8 +1047,25 @@ public:
 		VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
 		pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &m_sem_rel_img[idx];
 		pi.swapchainCount = 1; pi.pSwapchains = &m_sc; pi.pImageIndices = &idx;
+		// Paced by the display (set_pace_by_display): every present carries a number, and the one before it is waited for
+		// until it is on the display. The FIFO swapchain otherwise takes up to three pictures, and the loop ran into a full
+		// queue every other frame: California Speed's frames came 10 and 22 ms apart in turn (18 Dec 2026).
+		const bool pace = m_pace_display && m_has_present_wait && m_sc_fifo;
+		VkPresentIdKHR pid{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+		const uint64_t present_id = ++m_present_id;
+		if (pace) { pid.swapchainCount = 1; pid.pPresentIds = &present_id; pi.pNext = &pid; }
 		VkResult pr = vkQueuePresentKHR(m_q, &pi);
 		if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR) m_sc_dirty = true;
+		if (pace && m_last_paced_id + 1 == present_id && present_id > 1 && !m_sc_dirty)
+		{
+			CallPhase w("wait-shown");
+			if (vkWaitForPresentKHR(m_dev, m_sc, present_id - 1, 100000000ull) == VK_SUCCESS)
+			{
+				LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+				m_shown = double(q.QuadPart) / double(f.QuadPart);
+			}
+		}
+		m_last_paced_id = pace ? present_id : 0;
 
 		m_recording = false;
 		m_inflight[m_slot] = true;
@@ -1032,6 +1075,11 @@ public:
 
 	double last_gpu_ms() const override { return m_gpu_ms; }
 	void set_debug(int flags) override { m_debug = flags; }
+	bool set_pace_by_display(bool on) override { m_pace_display = on && m_has_present_wait; return m_pace_display; }
+	double last_shown() const override { return m_pace_display ? m_shown : 0.0; }
+	bool m_has_present_wait = false, m_pace_display = false, m_sc_fifo = false;
+	uint64_t m_present_id = 0, m_last_paced_id = 0;
+	double m_shown = 0.0;
 	int m_debug = 0;
 
 	bool read_display(std::vector<uint32_t> &out, int &w, int &h) override
@@ -1725,6 +1773,8 @@ private:
 		sci.imageExtent = ext; sci.imageArrayLayers = 1; sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 		sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; sci.preTransform = caps.currentTransform;
 		sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; sci.presentMode = mode; sci.clipped = VK_TRUE;
+		m_sc_fifo = mode == VK_PRESENT_MODE_FIFO_KHR;
+		m_present_id = 0; m_last_paced_id = 0;   // (a new swapchain counts its presents anew)
 		VKCHECK(vkCreateSwapchainKHR(m_dev, &sci, nullptr, &m_sc), "vkCreateSwapchainKHR");
 		m_sc_ext = ext;
 

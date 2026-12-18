@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
 	std::string frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
-	bool pace = false, ether_unpaced = false;
+	bool pace = false, ether_unpaced = false, no_lod = false;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
 	int link_log = 0;
@@ -98,6 +98,7 @@ int main(int argc, char **argv)
 		else if (a == "--link-log") link_log = std::atoi(next());   // (every N frames: the frames sent and taken)
 		else if (a == "--options") options_arg = next();   // (key=choice,...: the operator options, machine/calspeed_options.h)
 		else if (a == "--pace") pace = true;
+		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--ether-unpaced") ether_unpaced = true;   // (Seattle::ether_paced off)
 		else if (a == "--serial") serial_offset = uint32_t(std::atoi(next()));   // (Seattle::serial_offset)
 		else if (a == "--ether-log") m_ether_log = next();   // (every frame on the cable into that file)               // (in real time, as the game program: for linked tests)   // ("<frame> SYSTEM|IN1 <mask hex> 0|1", "<frame> ANALOG0|1|2 <value>", as the game program's)
@@ -144,6 +145,7 @@ int main(int argc, char **argv)
 	Seattle m;
 	std::string err;
 	m.serial_offset = serial_offset;
+	m.no_lod = no_lod;
 	m.ether_paced = !ether_unpaced;
 	if (!m.load(zip, chd, version, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
 	std::unique_ptr<mips::Mips3Recompiler> recomp;

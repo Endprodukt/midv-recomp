@@ -293,6 +293,11 @@ public:
 	virtual void set_profiling(bool on) { (void)on; }      // measure GPU and swap time (--perf)
 	virtual void set_debug(int flags) { (void)flags; }     // experiments for the profiler. OpenGL: 1 = glFinish before the swap, 2 = glFlush, 64 = extra GPU load (flags >> 8 full-window passes). Vulkan: 16 = two frames in flight
 	virtual double last_swap_ms() const { return -1.0; }   // duration of the last buffer swap call
+	// Pace by the display (Vulkan with VK_KHR_present_wait, FIFO): present() returns once the picture before this one is on
+	// the display, so that the caller runs one frame per refresh, evenly; false if the device cannot. last_shown() is the
+	// moment (QueryPerformanceCounter seconds) that picture went up, 0 when not known.
+	virtual bool set_pace_by_display(bool on) { (void)on; return false; }
+	virtual double last_shown() const { return 0.0; }
 	virtual double last_gpu_ms() const { return -1.0; }
 	// ...and of that frame by render phase, where the backend measures it (OpenGL): the GPU's time for the phase's own calls
 	enum GpuPhase { GpuPolygons, GpuShadows, GpuOverlay, GpuLatch, GpuPresent, GpuUpload, kGpuPhases };
