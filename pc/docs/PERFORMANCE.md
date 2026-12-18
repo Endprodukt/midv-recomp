@@ -1641,7 +1641,10 @@ scene_depth Vulkan 230 -> 250 / 424 -> 446 / 233 -> 235, OpenGL 245 -> 247 / 423
 
 **Checked**: 44 pictures identical to the build before, both renderers - the five games at 8x 21:9 (20), and World,
 Off Road and USA at 1x, at 3x, with hard shadows, and at 3x with softness 20 and scene_depth off (24). 0 blocks
-missing. No validation layer on this machine: the open render pass is checked by these pictures only.
+missing. Vulkan's validation layer (SDK 1.4.370, installed for this; `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`,
+`VK_ADD_LAYER_PATH` the SDK's Bin, `VK_KHRONOS_VALIDATION_LOG_FILENAME`): no message in any of the five games, nor with
+`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` - after the one it found: the mask passes' dependency lacked the read
+access the loading pass needs.
 
 **Open**: hard shadows in Cruis'n World (160 frames a second, as before); the 24 frames a second still between soft
 shadows and none.

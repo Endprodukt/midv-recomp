@@ -1386,7 +1386,9 @@ private:
 			VkSubpassDependency md[2]{};
 			md[0].srcSubpass = VK_SUBPASS_EXTERNAL; md[0].dstSubpass = 0;
 			md[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; md[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-			md[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			// (read as well: the pass that keeps what the target holds, below, loads it, and the pipelines made for this
+			// pass are used in both, so the two must agree in this)
+			md[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 			md[1].srcSubpass = 0; md[1].dstSubpass = VK_SUBPASS_EXTERNAL;
 			md[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; md[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 			md[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; md[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
