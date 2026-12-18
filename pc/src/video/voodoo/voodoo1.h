@@ -41,6 +41,7 @@ public:
 	// configuration, before device_start
 	void set_scheduler(msched::scheduler *sched, msched::exec_device *cpu);
 	void set_status_cycles(uint32_t cycles);
+	void set_vretrace_cycles(uint32_t cycles);   // the CPU cycles a read of vRetrace takes (MAME: 2)
 	void set_screen_defaults(int width, int height, uint32_t refresh_hz);   // the screen until the video registers are set (640x480, 57 Hz)
 
 	// hooks; vblank_cb / pciint_cb / frame_cb / screen_changed_cb / log_cb may change at any time, stall_cb is looked

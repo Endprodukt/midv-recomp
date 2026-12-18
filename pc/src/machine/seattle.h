@@ -7,13 +7,16 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <deque>
 
 #include "../emu/mame_sched.h"
+#include "vunit_comm.h"
 
 namespace mips { class Mips3; }
 class Dcs2;
@@ -78,6 +81,22 @@ public:
 	// the game wrote to its disk: each a 4-byte LBA and 512 bytes). load_nvram: false when none of them was there.
 	bool load_nvram(const std::string &dir);
 	bool save_nvram(const std::string &dir) const;
+	// Linked cabinets: the widget board's Ethernet (the SMC91C94, seattle.cpp) on the room's transport, the V-Unit games'
+	// (machine/vunit_comm.h: one game hosts, the others join; docs/NETWORK.md). Started by the program; while it is
+	// active every frame the game sends goes to the other cabinets and theirs come in, polled every millisecond of the
+	// game's time. Counts for the tests.
+	VunitComm link;
+	// The board's serial number (the PIC's), moved by this many tens: set before load(), or by set_serial before reset().
+	// The game makes its Ethernet address from it (00:A0:AF and three bytes of the serial): two cabinets with the same
+	// serial have the same address, and each takes the other's frames for its own - linked cabinets need their own.
+	uint32_t serial_offset = 0;
+	void set_serial(uint32_t offset) { serial_offset = offset; pic_generate_serial(); }
+	uint64_t ether_frames_out = 0, ether_frames_in = 0, ether_frames_dropped = 0;
+	uint64_t ether_waits = 0, ether_catchups = 0;   // (pictures a sender's frames were held for one more; two given at once)
+	bool ether_paced = true;   // (tests: false hands every frame to the chip as it arrives)
+	FILE *ether_log = nullptr;   // (tests: every frame sent and taken, its time and bytes)
+	// the CMOS's words, for the operator options the game program writes into it before a start (machine/calspeed_options.h)
+	uint32_t *cmos_words() { return m_cmos.data(); }
 
 	mips::Mips3 &cpu() { return *m_cpu; }
 	Dcs2 *dcs() { return m_dcs.get(); }   // the sound board (its ADSP-2115: recompiled as the other games' sound programs)
@@ -193,6 +212,17 @@ private:
 	std::unique_ptr<ChdReader> m_chd;
 	std::unique_ptr<Dcs2> m_dcs;
 	std::unique_ptr<SeattleSmc> m_smc;
+	msched::timer *m_link_timer = nullptr;
+	void ether_send(const uint8_t *frame, int length);
+	void ether_poll();
+	uint8_t m_link_sender = 0;   // (this game's mark on its packets, random: the frames are put together again by it)
+	uint16_t m_link_seq = 0;
+	struct Partial { uint16_t seq = 0, length = 0; uint8_t have = 0, count = 0; uint32_t frame = 0; std::vector<uint8_t> data; };
+	std::unordered_map<uint8_t, Partial> m_link_partial;
+	struct Arrived { uint32_t frame; double at; std::vector<uint8_t> data; };   // (a whole frame, its sender's picture)
+	std::unordered_map<uint8_t, std::deque<Arrived>> m_link_rx;
+	uint32_t m_vblanks = 0;
+	void ether_deliver();
 
 	std::vector<uint8_t> m_ram;             // SIMM 0: 8 MB
 	std::vector<uint8_t> m_rom;             // boot ROM, 512 KB at 0x1fc00000

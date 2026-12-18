@@ -2317,7 +2317,7 @@ private:
 		vkCmdEndRenderPass(m_cb);
 	}
 
-	void voodoo_latch(int page, int visible_rows, int lut_row) override
+	void voodoo_latch(int page, int visible_rows, int lut_row, int black_margin) override
 	{
 		if (!voodoo_ready()) return;
 		CallPhase ph("voodoo latch", page);
@@ -2330,7 +2330,8 @@ private:
 		if (lut_row >= 0)
 		{
 			// through the gamma table into the fourth page, pixel for pixel
-			const uint32_t dyn[3] = {write_params(Params{{-1.0f, -1.0f, 1.0f, float(rows) / float(m_vd_h) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), 0, 0, 0}}), 0, 0};
+			const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((512 + black_margin) * m_opt.scale) : 1e9f;
+			const uint32_t dyn[3] = {write_params(Params{{-1.0f, -1.0f, 1.0f, float(rows) / float(m_vd_h) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), bl, br, 0}}), 0, 0};
 			voodoo_begin_pass(3);
 			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pipe_latch);
 			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pl, 0, 1, &m_vd_set_latch[page], 3, dyn);

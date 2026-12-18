@@ -334,6 +334,12 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	}
 	float vy[3];
 	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - svy[i] : svy[i];
+	// (something of this picture in the margins: see latch)
+	if (m > 0 && page >= 0 && page < 4 && !m_margin_drawn[page] && (b.clip_x0 < m || b.clip_x1 > 512 + m))
+	{
+		const float lo = std::min({vx[0], vx[1], vx[2]}) + float(dx), hi = std::max({vx[0], vx[1], vx[2]}) + float(dx);
+		if (lo < -0.5f || hi > 512.5f) m_margin_drawn[page] = true;
+	}
 
 	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
 	// which reads the page as the ones before left it
@@ -472,7 +478,7 @@ void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t
 	flush();
 	const int m = m_margin;
 	int x0 = clipleft, x1 = clipright;
-	if (m > 0 && x0 <= 0 && x1 >= m_screen_w) { x0 = -m; x1 = 512 + m; }
+	if (m > 0 && x0 <= 0 && x1 >= m_screen_w) { x0 = -m; x1 = 512 + m; if (page < 4 && rgb) m_margin_drawn[page] = false; }   // (a new picture: see latch)
 	const int what = (rgb ? 1 : 0) | (aux && planes ? 2 : 0) | (aux && !planes ? 4 : 0);
 	m_be->voodoo_clear(page, x0 + m, std::clamp(r0, 0, 512), x1 + m, std::clamp(r1, 0, 512), what, (color1 & 0xffffff) | ((zacolor & 0xff) << 24), zacolor & 0xffff);
 }
@@ -555,6 +561,7 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 				m_ovl[size_t(y) * w + x] = 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
 			}
 		m_be->voodoo_blit(page, m_ovl.data(), w, w, h);
+		if (w >= 448 && h >= 320) m_margin_drawn[page] = false;   // (a 2D picture over the screen: see latch)
 		l.any = false;
 		l.x1 = l.y1 = 0;
 	}
@@ -571,6 +578,13 @@ void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 	put_lfb(st);
 	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
 	if (page < 0) return;
+	// A 4:3 picture has black margins (the user, 18 Dec 2026: "die Ränder links und rechts müssen schwarz bei 4:3
+	// bildern"). The game's 2D pictures - the title, the high scores, the logos - cover the 4:3 screen and are written
+	// by the CPU (LFB), so the margins kept the last 3D picture's sides or the grey of the game's fill, which the
+	// widescreen stretches over the whole width. A page whose picture - since its last fill over the whole width or its
+	// last 2D picture over the screen - has no triangle reaching into the margins gets them black when it is shown,
+	// after the gamma table (whose black is this game's dark grey, 28).
+	const int black = (page < 4 && m_margin > 0 && !m_margin_drawn[page]) ? m_margin : 0;
 	// the gamma table (voodoo_1_device::update: the 8-bit channel between two of the 33 entries), black while blanked
 	uint32_t gamma[256] = {};
 	if (st.clut && !((st.fbi_regs[kRegFbiInit1] >> 12) & 1))
@@ -587,5 +601,5 @@ void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 		m_gamma_sent = true;
 		m_be->voodoo_lut(kGammaRow, gamma);
 	}
-	m_be->voodoo_latch(page, std::clamp(vis_h, 1, 512), kGammaRow);
+	m_be->voodoo_latch(page, std::clamp(vis_h, 1, 512), kGammaRow, black);
 }

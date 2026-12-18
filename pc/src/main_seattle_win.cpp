@@ -22,6 +22,7 @@
 #include "main_zeus2_win.h"
 #include "machine/midvunit.h"
 #include "machine/seattle.h"
+#include "machine/calspeed_options.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
@@ -29,6 +30,7 @@
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
 #include "cpu/mips3/mips3.h"
+#include "net/room.h"
 #include "cpu/mips3/mips3_recomp.h"
 #include "audio/dcs2.h"
 #include "video/bezel.h"
@@ -38,6 +40,8 @@
 #include "video/voodoo/voodoo1.h"
 
 #pragma comment(lib, "winmm.lib")
+
+void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
 
 namespace {
 
@@ -161,9 +165,12 @@ void make_dirs(const std::string &dir)
 
 std::string s_arg(const std::string &a, const char *key)
 {
+	// (the key as a whole word: "--link" is not the start of "--link-port", "--shot" not of "--shot-frames")
+	const size_t kl = std::strlen(key);
 	size_t p = a.find(key);
+	while (p != std::string::npos && p + kl < a.size() && a[p + kl] != ' ') p = a.find(key, p + 1);
 	if (p == std::string::npos) return {};
-	p += std::strlen(key);
+	p += kl;
 	while (p < a.size() && a[p] == ' ') p++;
 	if (p < a.size() && a[p] == '"') { const size_t e = a.find('"', p + 1); return a.substr(p + 1, e == std::string::npos ? e : e - p - 1); }
 	const size_t e = a.find(' ', p);
@@ -447,9 +454,82 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			vgpu.latch(m.voodoo(), m.frame_w(), m.frame_h());
 		};
 
-	// the save; the launcher's DIP switches go in before each start
+	// Linked cabinets (Seattle::link: the widget board's Ethernet between the programs; docs/NETWORK.md): as the other
+	// games - the launcher's room, the local network's master / slave, or --link host|join, --link-address, --link-port,
+	// --link-cabinet, --link-cabinets for testing. The cabinet is the game's "Unit Number for Link" (GAME OPTIONS): the
+	// master car 1, the slaves their cabinet number. Without a unit number the game does not open its network.
+	int link_unit = 0;
+	{
+		Settings::Network &n = S.network;
+		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }
+		if (std::string v = s_arg(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
+		if (std::string v = s_arg(a, "--link-address"); !v.empty()) n.address = v;
+		if (std::string v = s_arg(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
+		if (std::string v = s_arg(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 8);
+		if (std::string v = s_arg(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 8);
+		if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
+		{
+			// a further cabinet of a local link: the master's game is looked for in the network for up to twenty seconds
+			std::string found;
+			const DWORD until = GetTickCount() + 20000;
+			say("Looking for the first cabinet in the network...");
+			while (found.empty() && GetTickCount() < until && !s_quit)
+			{
+				for (const room::Found &r : room::lan_find(n.port, 700)) if (r.game == "calspeed" && found.empty()) found = r.address;
+				pump();
+			}
+			if (found.empty())
+			{
+				room::log("local network: no master's game of calspeed answered on UDP port %d within 20 seconds - this game runs by itself", n.port);
+				n.mode = 0;
+			}
+			else { n.address = found; room::log("local network: the master's game of calspeed is at %s", found.c_str()); }
+		}
+		std::string err;
+		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
+		{
+			m.link.room_cabinets = n.cabinets;
+			int cabinet = n.mode == 1 ? 1 : n.cabinet;
+			if (n.mode == 2)
+			{
+				// the host gives the cabinet number and the room's size (up to fifteen seconds; the window answers meanwhile)
+				say("Connecting to the host's game...");
+				const DWORD until = GetTickCount() + 15000;
+				while (!m.link.assigned_cabinet() && GetTickCount() < until && !s_quit) { m.link.poll(); pump(); Sleep(30); }
+				if (m.link.assigned_cabinet()) { if (n.room_mode) cabinet = m.link.assigned_cabinet(); }
+				else room::log("link: the host's game at %s:%d has not answered within 15 seconds - this game starts anyway and keeps trying", n.address.c_str(), n.port);
+			}
+			link_unit = cabinet;
+			room::log("link: %s starts as car %d (%s)", version.c_str(), cabinet, cabinet == 1 ? "master" : "slave");
+			if (n.mode == 1)
+			{
+				room::Found me;
+				me.game = "calspeed"; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
+				m.link.lan_question = room::kLanQuestion;
+				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+				const bool upnp = n.upnp && (n.room_mode != 0 || !s_arg(a, "--link").empty());
+				room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), version);
+			}
+		}
+		else if (n.mode) MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
+	}
+
+	// the save; the launcher's DIP switches go in before each start, its game and coin options (Game page,
+	// [adjustments_calspeed]) into the save's CMOS - with a link the unit number is the cabinet's, without one the
+	// launcher's (or the save's). A first start has no record yet: the game makes it, the options go in at the next.
 	m.inputs.dips = S.dsw_calspeed;
 	m.load_nvram(nv_dir);
+	auto apply_options = [&]() {
+		return calspeed_options::apply(m.cmos_words(), [&](const char *key, int &v) {
+			if (link_unit && std::strcmp(key, "link_unit") == 0) { v = link_unit; return true; }
+			auto it = S.adjustments_calspeed.find(key);
+			if (it == S.adjustments_calspeed.end()) return false;
+			v = it->second;
+			return true;
+		});
+	};
+	if (!apply_options() && link_unit) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
+	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
 	if (s_quit) return 0;
 
@@ -555,7 +635,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
 		}
 	};
-	const bool unpaced = !shot.empty();   // (a picture for a test: as fast as it goes; --frames keeps the game's pace)
+	const bool unpaced = !shot.empty() && end_frames == 0;   // (a picture for a test: as fast as it goes; with --frames at the game's pace, as a linked test needs)
 	double next = now_sec();
 	SScript sc;
 	MachineInputs mi;
@@ -668,6 +748,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 					make_dirs(nv_dir);
 					m.save_nvram(nv_dir);
 					m.load_nvram(nv_dir);
+					apply_options();
 					m.reset();
 					power_up();
 					splash.hide();
@@ -687,18 +768,34 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		m.run_frame();
 		t_machine += now_sec() - t_run;
 		if (raster_on && frame > raster_from && frame % 30 == 0) raster_check();
+		// A guest whose host is gone: the game ends and says so, as the other games'
+		static bool had_host = false;
+		if (S.network.mode == 2 && m.link.active() && !s_quit)
+		{
+			if (m.link.peers()) had_host = true;
+			else if (had_host)
+			{
+				room::log("link: the host is gone - this game ends (\"Host disconnected\")");
+				if (shot.empty()) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+				s_quit = true;
+			}
+		}
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		// The game's own wheel force (output mode 4, a signed byte, as the other games' wheel latch); with the Modern force
 		// feedback the wheel feels the car as in the other games (src/machine/seattle_telemetry.cpp)
 		const bool tele_ok = telemetry.read(m, tele);
-		controls.ffb_update(m.outputs.wheel_motor, tele_ok ? &tele : nullptr, false);
+		// (the game's byte grows towards the side the wheel is turned to - a centring force at its positive values pushes to
+		// the left; the other games' latch pushes to the right at those: the board's driver inverts it, MAME's wheel_force
+		// is ~byte as well. Sent as it was, the menus' and the power-up's centring threw the wheel to the stops - the user,
+		// 18 Dec 2026: "ffb ist invertiert")
+		controls.ffb_update(uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
 		s_output_values(m.outputs, out_values);
 		outputs.update_values(out_values.data(), out_values.size());
 		if (video)
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
-			vgpu.set_hud_shown(m.peek32(0x000FA528) == 1);
+			vgpu.set_hud_shown(m.peek32(SeattleTelemetry::kRaceFlag & 0x1fffffffu) == 1);
 			const double t_pr = now_sec();
 			video->present(m.frame_w(), m.frame_h());
 			t_present += now_sec() - t_pr;

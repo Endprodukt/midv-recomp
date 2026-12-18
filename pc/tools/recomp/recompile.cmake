@@ -10,7 +10,7 @@
 # belongs to one build of the program. Without ROMs or without Zig nothing is made, and a program without its module
 # translates the code when the ROMs are loaded.
 set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroadc.zip / crusnexo.zip / calspeed.zip (+ calspeed/calspeed.chd): the modules that come with the programs are recompiled from them")
-set(CRUISN_MODULES "4.5;world-2.4;world-2.5;offroad-1.63;exotica-2.4;calspeed-2.1a" CACHE STRING "versions a recompiled module is made for")
+set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a" CACHE STRING "versions a recompiled module is made for")
 set(CRUISN_ZIG "${CMAKE_SOURCE_DIR}/third_party/zig/zig.exe")
 set(CRUISN_MODULE_FILES "")
 

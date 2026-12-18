@@ -673,6 +673,7 @@ generic_voodoo_device::generic_voodoo_device(const machine_config &mconfig, devi
 	m_tmumem0_in_mb(0),
 	m_tmumem1_in_mb(0),
 	m_status_cycles(0),
+	m_vretrace_cycles(2),
 	m_cpu(*this, finder_base::DUMMY_TAG),
 	m_vblank_cb(*this),
 	m_stall_cb(*this),
@@ -2003,7 +2004,8 @@ u32 voodoo_1_device::reg_vretrace_r(u32 chipmask, u32 regnum)
 {
 	// sfrush needs this to be at least 1 extra cycle slower or else it won't boot
 	// mace needs this to be at least 2 extra cycles
-	m_cpu->eat_cycles(2);
+	// (this project: set_vretrace_cycles, the PCI read's time on the board; 2 as MAME when not set)
+	m_cpu->eat_cycles(m_vretrace_cycles);
 
 	// return 0 if vblank is active
 	return m_vblank ? 0 : screen().vpos();

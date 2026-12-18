@@ -541,7 +541,7 @@ Video page (and of the game's options menu), `--preset original | modern` on a g
   models, shadows and textures, no perspective, fade, exact corners, depth test or corrections
   (clean sky, clean cut-outs, car parts by depth), no display sync, the cabinet's timing with its slowdowns
   (`steady_cadence = false`), rubber band 100 %.
-- **Modern**: all of those on, draw distance 600 %, full models, soft shadows, HUD at the edges, supersampling; 4x
+- **Modern**: all of those on, draw distance 400 % (600 % until 18 Dec 2026), full models, soft shadows, HUD at the edges, supersampling; 4x
   if the resolution was 1x, a graphics renderer if it was the software one. The aspect stays as it is (the widescreen
   content is on and shows with a wide aspect).
 

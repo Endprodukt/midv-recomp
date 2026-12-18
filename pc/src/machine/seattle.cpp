@@ -10,10 +10,12 @@
 #include "../video/voodoo/voodoo1.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 
 #include "../../third_party/miniz/miniz.h"
 
@@ -76,50 +78,324 @@ const CalspeedSet kSets[] = {
 	{ "calspeed-2.1a", "caspd1_2.u32", "calspeed" },
 };
 
-// a minimal SMC91C94 (the widget board's Ethernet chip): its registers as MAME's device_start / device_reset leave them,
-// bank switching and the busy / FIFO bits the game polls. No frames are sent or received (no link between cabinets yet).
+// The SMC91C94 (the widget board's Ethernet chip), as MAME's devices/machine/smc91c9x.cpp (Aaron Giles, Ted Green): its
+// registers, the MMU with 16 buffers of 1536 bytes, the transmit queue and the completion FIFOs, the interrupt. The cable
+// is the room's transport (Seattle::link, the V-Unit games' VunitComm): a frame the game sends goes to every other
+// cabinet of the room as it would on the hub, a frame that arrives goes through the chip's address filter as on the
+// cable. Time as MAME's: the frame starts 10 us after the game queues it and is done after its time on a 10 Mbit wire.
 struct Smc91c94
 {
+	enum : int {
+		B0_TCR = 0, B0_EPH_STATUS = 1, B0_RCR = 2, B0_COUNTER = 3, B0_MIR = 4, B0_MCR = 5, B0_BANK = 7,
+		B1_CONFIG = 8, B1_BASE = 9, B1_IA0_1 = 10, B1_IA2_3 = 11, B1_IA4_5 = 12, B1_GENERAL_PURP = 13, B1_CONTROL = 14,
+		B2_MMU_COMMAND = 16, B2_PNR_ARR = 17, B2_FIFO_PORTS = 18, B2_POINTER = 19, B2_DATA_0 = 20, B2_DATA_1 = 21, B2_INTERRUPT = 22,
+		B3_MT0_1 = 24, B3_MT2_3 = 25, B3_MT4_5 = 26, B3_MT6_7 = 27, B3_MGMT = 28, B3_REVISION = 29, B3_ERCV = 30,
+	};
+	enum : uint8_t { EINT_RCV = 0x01, EINT_TX = 0x02, EINT_TX_EMPTY = 0x04, EINT_ALLOC = 0x08, EINT_RX_OVRN = 0x10, EINT_EPH = 0x20, EINT_ERCV = 0x40 };
+	enum : uint16_t {
+		LINK_OK = 0x4000, LOST_CARR = 0x0400, LATCOL = 0x0200, LTX_BRD = 0x0040, SQET = 0x0020, E16COL = 0x0010, TX_SUC = 0x0001,
+		AUTO_RELEASE = 0x0800, LE_ENABLE = 0x0080,
+		FDSE = 0x8000, EPH_LOOP = 0x2000, FDUPLX = 0x0800, NOCRC = 0x0100, PAD_EN = 0x0080, LOOP = 0x0002, TXENA = 0x0001,
+		SOFT_RST = 0x8000, STRIP_CRC = 0x0200, RXEN = 0x0100, ALMUL = 0x0004, PRMS = 0x0002,
+		BRODCAST = 0x4000, ODDFRM = 0x1000, MULTCAST = 0x0001,
+	};
+	static constexpr int kBuffers = 16, kBufferSize = 256 * 6, kFifo = 32;
+
 	uint16_t reg[64] = {}, mask[64] = {};
+	std::vector<uint8_t> mem = std::vector<uint8_t>(size_t(kBuffers) * kBufferSize, 0);
+	uint32_t alloc_rx = 0, alloc_tx = 0;
+	bool alloc_pending = false;
+	uint8_t irq_state = 0, rx_hash = 0;
+	int tx_active = 0, rx_active = 0, loopback_result = 0;
+	struct Fifo
+	{
+		uint8_t d[kFifo] = {};
+		int h = 0, t = 0;
+		void clear() { h = t = 0; }
+		void push(uint8_t v) { d[h++] = v; h &= kFifo - 1; }
+		uint8_t pop() { const uint8_t v = d[t++]; t &= kFifo - 1; return v; }
+		bool empty() const { return h == t; }
+		uint8_t curr() const { return d[t]; }
+	} queued_tx, completed_tx, completed_rx;
+
+	std::function<void(int)> irq_cb;                       // the chip's interrupt line
+	std::function<void(const uint8_t *, int)> send_cb;     // a frame to the cable (with its CRC)
+	msched::timer *tx_timer = nullptr, *done_timer = nullptr;
+	int done_length = 0;
+
+	static uint32_t crc32(const uint8_t *p, int n)
+	{
+		uint32_t c = 0xffffffffu;
+		for (int i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1))); }
+		return ~c;
+	}
+
+	// device_start's registers (they stay over a reset) and device_reset
+	void start()
+	{
+		reg[B1_CONFIG] = 0x0030; mask[B1_CONFIG] = 0x17c6;
+		reg[B1_BASE] = 0x1866; mask[B1_BASE] = 0xfffe;
+		mask[B1_IA0_1] = mask[B1_IA2_3] = mask[B1_IA4_5] = 0xffff;
+		reg[B3_REVISION] = 0x3345; reg[B0_MIR] = 0x1212;   // (91C94)
+	}
 	void reset()
 	{
-		std::memset(reg, 0, sizeof(reg)); std::memset(mask, 0, sizeof(mask));
-		reg[8 + 0] = 0x0030; mask[8 + 0] = 0x17c6;        // B1_CONFIG
-		reg[8 + 1] = 0x1866; mask[8 + 1] = 0xfffe;        // B1_BASE
-		mask[8 + 2] = mask[8 + 3] = mask[8 + 4] = 0xffff; // B1_IA
-		reg[3 * 8 + 5] = 0x3345;                          // B3_REVISION (91C94)
-		reg[4] = 0x1212;                                  // B0_MIR
-		reg[0] = 0x0000; mask[0] = 0xbd87;                // B0_TCR
-		reg[1] = 0x4000;                                  // B0_EPH_STATUS
-		reg[2] = 0x0000; mask[2] = 0xc307;                // B0_RCR
-		reg[5] = 0x3300; mask[5] = 0x00ff;                // B0_MCR
-		reg[7] = 0x3330; mask[7] = 0x0007;                // B0_BANK
-		mask[8 + 5] = 0xffff;                             // B1_GENERAL_PURP
-		reg[8 + 6] = 0x0100; mask[8 + 6] = 0x68e7;        // B1_CONTROL
-		mask[16 + 0] = 0x00e7;                            // B2_MMU_COMMAND
-		reg[16 + 1] = 0x8000; mask[16 + 1] = 0x00ff;      // B2_PNR_ARR
-		reg[16 + 2] = 0x8080;                             // B2_FIFO_PORTS
-		mask[16 + 3] = 0xf7ff; mask[16 + 4] = mask[16 + 5] = 0xffff;
-		reg[16 + 6] = 0x0004; mask[16 + 6] = 0x7f00;      // B2_INTERRUPT
-		for (int i = 0; i < 4; i++) mask[24 + i] = 0xffff;
-		reg[24 + 4] = 0x3030; mask[24 + 4] = 0x0f0f;      // B3_MGMT
-		reg[24 + 6] = 0x331f; mask[24 + 6] = 0x009f;      // B3_ERCV
+		irq_state = 0; tx_active = 0; rx_active = 0;
+		reg[B0_TCR] = 0x0000; mask[B0_TCR] = 0xbd87;
+		reg[B0_EPH_STATUS] = 0x4000; mask[B0_EPH_STATUS] = 0;
+		reg[B0_RCR] = 0x0000; mask[B0_RCR] = 0xc307;
+		reg[B0_COUNTER] = 0; mask[B0_COUNTER] = 0;
+		reg[B0_MCR] = 0x3300; mask[B0_MCR] = 0x00ff;
+		reg[B0_BANK] = 0x3330; mask[B0_BANK] = 0x0007;
+		reg[B1_GENERAL_PURP] = 0; mask[B1_GENERAL_PURP] = 0xffff;
+		reg[B1_CONTROL] = 0x0100; mask[B1_CONTROL] = 0x68e7;
+		reg[B2_MMU_COMMAND] = 0; mask[B2_MMU_COMMAND] = 0x00e7;
+		reg[B2_PNR_ARR] = 0x8000; mask[B2_PNR_ARR] = 0x00ff;
+		reg[B2_FIFO_PORTS] = 0x8080; mask[B2_FIFO_PORTS] = 0;
+		reg[B2_POINTER] = 0; mask[B2_POINTER] = 0xf7ff;
+		reg[B2_DATA_0] = reg[B2_DATA_1] = 0; mask[B2_DATA_0] = mask[B2_DATA_1] = 0xffff;
+		reg[B2_INTERRUPT] = 0x0004; mask[B2_INTERRUPT] = 0x7f00;
+		for (int i = B3_MT0_1; i <= B3_MT6_7; i++) { reg[i] = 0; mask[i] = 0xffff; }
+		reg[B3_MGMT] = 0x3030; mask[B3_MGMT] = 0x0f0f;
+		reg[B3_ERCV] = 0x331f; mask[B3_ERCV] = 0x009f;
+		update_irq();
+		mmu_reset();
 	}
-	int eff(int off) const { off &= 7; return off == 7 ? 7 : off + 8 * (reg[7] & 7); }
-	uint16_t read(int off)
+	void mmu_reset()
+	{
+		alloc_rx = alloc_tx = 0; alloc_pending = false;
+		reg[B0_MIR] &= 0xff; reg[B0_MIR] |= reg[B0_MIR] << 8;
+		reset_tx_fifos();
+		completed_rx.clear();
+		update_irq();
+	}
+	void reset_tx_fifos() { if (tx_timer) tx_timer->enable(false); queued_tx.clear(); completed_tx.clear(); }
+	bool alloc_req(bool tx, int &n)
+	{
+		const uint32_t cur = alloc_rx | alloc_tx;
+		for (int i = 0; i < kBuffers; i++)
+			if (!(cur & (1u << i))) { n = i; (tx ? alloc_tx : alloc_rx) |= 1u << i; return true; }
+		return false;
+	}
+	void alloc_release(int n)
+	{
+		alloc_tx &= ~(1u << n); alloc_rx &= ~(1u << n);
+		int p = 0;
+		if (alloc_pending && alloc_req(true, p)) { alloc_pending = false; alloc_tx_complete(p); }
+	}
+	void alloc_tx_complete(int n)
+	{
+		reg[B2_PNR_ARR] = uint16_t((reg[B2_PNR_ARR] & ~0xff00) | (n << 8));
+		reg[B2_INTERRUPT] |= EINT_ALLOC;
+		update_irq();
+	}
+	void update_irq()
+	{
+		if (completed_tx.empty()) reg[B2_INTERRUPT] &= ~EINT_TX; else reg[B2_INTERRUPT] |= EINT_TX;
+		if (completed_rx.empty()) reg[B2_INTERRUPT] &= ~EINT_RCV; else reg[B2_INTERRUPT] |= EINT_RCV;
+		const uint8_t st = uint8_t((reg[B2_INTERRUPT] >> 8) & reg[B2_INTERRUPT]);
+		if (st != irq_state) { irq_state = st; if (irq_cb) irq_cb(st ? 1 : 0); }
+	}
+
+	// ---- receiving -------------------------------------------------------------------------------------------------
+	int address_filter(const uint8_t *b)
+	{
+		if (reg[B0_RCR] & PRMS) return 1;
+		if (b[0] & 1)
+		{
+			static const uint8_t bc[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+			if (!std::memcmp(bc, b, 6)) return 2;
+			if (reg[B0_RCR] & ALMUL) return 3;
+			const uint32_t crc = crc32(b, 6);
+			rx_hash = 0;
+			for (int i = 0; i < 6; i++) rx_hash = uint8_t(rx_hash | ((((~crc) >> i) & 1) << (5 - i)));
+			const uint64_t mt = uint64_t(reg[B3_MT0_1]) | uint64_t(reg[B3_MT2_3]) << 16 | uint64_t(reg[B3_MT4_5]) << 32 | uint64_t(reg[B3_MT6_7]) << 48;
+			return (mt >> rx_hash) & 1 ? 3 : 0;
+		}
+		uint8_t ia[6];
+		for (int i = 0; i < 3; i++) { ia[2 * i] = uint8_t(reg[B1_IA0_1 + i]); ia[2 * i + 1] = uint8_t(reg[B1_IA0_1 + i] >> 8); }
+		return std::memcmp(ia, b, 6) ? 0 : 1;
+	}
+	int receive(const uint8_t *b, int length)
+	{
+		if (!(reg[B0_RCR] & RXEN)) return -1;
+		const int filter = address_filter(b);
+		if (!filter) return -1;
+		int n;
+		if (!alloc_req(false, n)) return -2;
+		rx_active = 1;
+		uint8_t *p = &mem[size_t(n) * kBufferSize];
+		if (reg[B0_RCR] & STRIP_CRC) length -= 4;
+		std::memcpy(&p[4], b, size_t(length));
+		uint16_t st = 0;
+		if (filter == 2) st |= BRODCAST;
+		if (filter == 3) st |= uint16_t((rx_hash << 1) | MULTCAST);
+		uint16_t blen;
+		if (length & 1) { st |= ODDFRM; p[length + 4] = 0x40 | 0x20; blen = uint16_t(length + 5); }
+		else { p[length + 4] = 0; p[length + 5] = 0x40; blen = uint16_t(length + 6); }
+		p[0] = uint8_t(st); p[1] = uint8_t(st >> 8); p[2] = uint8_t(blen); p[3] = uint8_t(blen >> 8);
+		return n + 1;
+	}
+	void recv_complete(int result)
+	{
+		if (result > 0) completed_rx.push(uint8_t(result - 1));
+		else if (result == -2) reg[B2_INTERRUPT] |= EINT_RX_OVRN;
+		update_irq();
+		rx_active = 0;
+	}
+	// a frame from the cable (recv_start_cb)
+	void from_cable(const uint8_t *b, int length)
+	{
+		if (reg[B0_TCR] & (EPH_LOOP | LOOP)) return;
+		if (length < 64 || length > kBufferSize - 6) return;
+		// (MAME drops a frame that comes while the chip sends - a collision, after which on the cable both are sent again.
+		//  Here nobody would send it again: it is taken.)
+		recv_complete(receive(b, length));
+	}
+
+	// ---- sending -----------------------------------------------------------------------------------------------------
+	void tx_poll()
+	{
+		if (!(reg[B0_TCR] & TXENA) || queued_tx.empty()) return;
+		const int n = queued_tx.curr();
+		uint8_t *b = &mem[size_t(n) * kBufferSize];
+		int length = (b[2] | b[3] << 8) & 0x7ff;
+		const uint8_t control = b[length - 1];
+		length -= (control & 0x20) ? 1 : 2;
+		while (length < 64 && (reg[B0_TCR] & PAD_EN)) b[length++] = 0;
+		if ((control & 0x10) || !(reg[B0_TCR] & NOCRC))
+		{
+			const uint32_t c = crc32(b + 4, length - 4);
+			for (int i = 0; i < 4; i++) b[length + i] = uint8_t(c >> (8 * i));
+			length += 4;
+		}
+		length -= 4;
+		reg[B0_EPH_STATUS] &= LINK_OK;
+		tx_active = 1;
+		if (tx_timer) tx_timer->enable(false);
+		loopback_result = (reg[B0_TCR] & (EPH_LOOP | LOOP | FDUPLX)) ? receive(b + 4, length) : 0;
+		if (!(reg[B0_TCR] & (EPH_LOOP | LOOP)) && send_cb) send_cb(b + 4, length);
+		// done after the frame's time on the wire: preamble, the frame, the gap (0.8 us a byte at 10 Mbit/s)
+		done_length = length;
+		if (done_timer) done_timer->adjust(msched::attotime::from_nsec(int64_t(length + 20) * 800));
+		else send_complete();
+	}
+	void send_complete()
+	{
+		const int n = queued_tx.pop();
+		uint8_t *b = &mem[size_t(n) * kBufferSize];
+		reg[B0_EPH_STATUS] |= TX_SUC;
+		static const uint8_t bc[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+		if (!std::memcmp(bc, b + 4, 6)) reg[B0_EPH_STATUS] |= LTX_BRD;
+		if (queued_tx.empty()) reg[B2_INTERRUPT] |= EINT_TX_EMPTY;
+		if (reg[B1_CONTROL] & AUTO_RELEASE) alloc_release(n);
+		else
+		{
+			b[0] = uint8_t(reg[B0_EPH_STATUS]); b[1] = uint8_t(reg[B0_EPH_STATUS] >> 8);
+			completed_tx.push(uint8_t(n));
+		}
+		update_irq();
+		if (loopback_result) recv_complete(loopback_result);
+		if ((reg[B0_TCR] & TXENA) && !queued_tx.empty() && tx_timer) tx_timer->adjust(msched::attotime::from_usec(10));
+		tx_active = 0;
+	}
+	void command(uint16_t data)
+	{
+		switch ((data >> 4) & 0xf)
+		{
+		case 2:   // allocate memory for TX
+		{
+			int n;
+			if (alloc_req(true, n)) alloc_tx_complete(n);
+			else { reg[B2_PNR_ARR] |= 0x8000; reg[B2_INTERRUPT] &= ~EINT_ALLOC; alloc_pending = true; update_irq(); }
+			break;
+		}
+		case 4: mmu_reset(); break;
+		case 7: if (!completed_tx.empty()) completed_tx.pop(); break;
+		case 8: alloc_release(completed_rx.curr()); [[fallthrough]];
+		case 6: if (!completed_rx.empty()) completed_rx.pop(); update_irq(); break;
+		case 10: alloc_release(reg[B2_PNR_ARR] & 0xff); break;
+		case 12:   // enqueue the packet for TX
+			if (reg[B0_TCR] & TXENA)
+			{
+				queued_tx.push(uint8_t(reg[B2_PNR_ARR] & 0xff));
+				if (!tx_active && tx_timer && !tx_timer->enabled()) tx_timer->adjust(msched::attotime::from_usec(10));
+			}
+			break;
+		case 14: reset_tx_fifos(); break;
+		default: break;
+		}
+		reg[B2_MMU_COMMAND] |= 1;   // (busy until the next read)
+	}
+
+	// ---- the registers -----------------------------------------------------------------------------------------------
+	int eff(int off) const { off &= 7; return off == 7 ? 7 : off + 8 * (reg[B0_BANK] & 7); }
+	uint16_t read(int off, uint16_t m)
 	{
 		const int o = eff(off);
 		uint16_t r = reg[o];
-		if (o == 16 + 0) reg[o] &= ~1;
-		if (o == 16 + 2) r = 0x8080;
-		if (o == 16 + 4 || o == 16 + 5) r = 0;
+		switch (o)
+		{
+		case B2_MMU_COMMAND: reg[o] &= ~1; break;
+		case B2_PNR_ARR: if (m & 0xff00) { reg[B2_INTERRUPT] &= ~EINT_ALLOC; update_irq(); } break;
+		case B2_FIFO_PORTS:
+			r = uint16_t((completed_tx.empty() ? 0x80 : completed_tx.curr()) | ((completed_rx.empty() ? 0x80 : completed_rx.curr()) << 8));
+			break;
+		case B2_DATA_0: case B2_DATA_1:
+		{
+			int addr = reg[B2_POINTER] & 0x7ff;
+			const uint8_t *b = &mem[size_t((reg[B2_POINTER] & 0x8000) ? completed_rx.curr() : (reg[B2_PNR_ARR] & 0x1f) % kBuffers) * kBufferSize];
+			r = 0;
+			if (m & 0x00ff) r = b[addr++ % kBufferSize];
+			if (m & 0xff00) r |= uint16_t(b[addr++ % kBufferSize] << 8);
+			if (reg[B2_POINTER] & 0x4000) reg[B2_POINTER] = uint16_t((reg[B2_POINTER] & ~0x7ff) | (addr & 0x7ff));
+			break;
+		}
+		default: break;
+		}
 		return r;
 	}
 	void write(int off, uint16_t data, uint16_t m)
 	{
 		const int o = eff(off);
+		const uint16_t old = reg[o];
 		const uint16_t wm = m & mask[o];
 		reg[o] = uint16_t((reg[o] & ~wm) | (data & wm));
+		switch (o)
+		{
+		case B0_TCR:
+			if ((data & TXENA) && (reg[B0_EPH_STATUS] & (LOST_CARR | SQET | LATCOL | E16COL)))
+			{
+				reg[B0_EPH_STATUS] &= ~(LOST_CARR | SQET | LATCOL | E16COL);
+				reg[B2_INTERRUPT] &= ~EINT_EPH;
+				update_irq();
+			}
+			break;
+		case B0_RCR:
+			if (data & SOFT_RST) reset();
+			if ((old & RXEN) && !(reg[o] & RXEN)) completed_rx.clear();
+			if (data & RXEN) reg[B0_EPH_STATUS] |= LINK_OK;
+			break;
+		case B1_CONTROL:
+			if ((old & LE_ENABLE) && !(reg[o] & LE_ENABLE)) { reg[B2_INTERRUPT] &= ~EINT_EPH; update_irq(); }
+			break;
+		case B2_MMU_COMMAND: command(data); break;
+		case B2_DATA_0: case B2_DATA_1:
+		{
+			int addr = reg[B2_POINTER] & 0x7ff;
+			uint8_t *b = &mem[size_t((reg[B2_POINTER] & 0x8000) ? completed_rx.curr() : (reg[B2_PNR_ARR] & 0x1f) % kBuffers) * kBufferSize];
+			if (m & 0x00ff) b[addr++ % kBufferSize] = uint8_t(data);
+			if (m & 0xff00) b[addr++ % kBufferSize] = uint8_t(data >> 8);
+			if (reg[B2_POINTER] & 0x4000) reg[B2_POINTER] = uint16_t((reg[B2_POINTER] & ~0x7ff) | (addr & 0x7ff));
+			break;
+		}
+		case B2_INTERRUPT:
+			if ((old & data & EINT_TX) && !completed_tx.empty()) completed_tx.pop();
+			reg[B2_INTERRUPT] &= ~(data & (EINT_ERCV | EINT_RX_OVRN | EINT_TX_EMPTY | EINT_TX));
+			update_irq();
+			break;
+		default: break;
+		}
 	}
 };
 } // namespace
@@ -154,6 +430,12 @@ Seattle::Seattle()
 	m_voodoo = std::make_unique<voodoo1_device>(2, 4, 0);
 	m_voodoo->set_scheduler(m_sched.get(), m_exec);
 	m_voodoo->set_status_cycles(1000);
+	// A read of vRetrace (the beam's line) takes its time on the board: R5000, GT-64010, PCI, the Voodoo - about 0.7 us
+	// here. MAME counts 2 cycles. With those, California Speed's service mode hung: its wait for the line (0x800A6A58)
+	// reads the line twice and goes on only when the two differ past line 388. A loop of 10 cycles and a line of exactly
+	// 600 loops put every change of line between the loops, never between the two reads, until an interrupt moved the
+	// phase: 20 s of grey and more (forever with some saves; MAME the same, 9 s with its own save). (18 Dec 2026)
+	m_voodoo->set_vretrace_cycles(100);
 	m_voodoo->set_screen_defaults(640, 480, 57);
 	m_voodoo->vblank_cb = [this](int s) { vblank_assert(s); };
 	m_voodoo->stall_cb = [this](int s) { pci_stall(s); };
@@ -177,6 +459,14 @@ Seattle::Seattle()
 	m_ide->dma_write32 = [this](uint32_t a, uint32_t d, uint32_t m) { pci_mem_write(a & ~3u, d, m); };
 
 	m_smc = std::make_unique<SeattleSmc>();
+	m_smc->chip.start();
+	m_smc->chip.irq_cb = [this](int st) { m_ethernet_irq_state = uint8_t(st); update_widget_irq(); };   // (ethernet_interrupt)
+	m_smc->chip.send_cb = [this](const uint8_t *f, int n) { ether_send(f, n); };
+	m_smc->chip.tx_timer = m_sched->timer_alloc([this](int32_t) { m_smc->chip.tx_poll(); });
+	m_smc->chip.done_timer = m_sched->timer_alloc([this](int32_t) { m_smc->chip.send_complete(); });
+	// the cable: what has come from the other cabinets goes into the chip every millisecond of the game's time
+	m_link_timer = m_sched->timer_alloc([this](int32_t) { ether_poll(); });
+	m_link_timer->adjust(msched::attotime::from_msec(1), 0, msched::attotime::from_msec(1));
 }
 
 Seattle::~Seattle() = default;
@@ -293,6 +583,7 @@ void Seattle::reset()
 	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false;
 	if (m_dcs) { m_dcs->reset_w(0); m_dcs->reset_w(1); }
 	m_widget_ethernet_addr = 0; m_widget_irq_mask = 0;   // widget_reset (the IRQ number stays)
+	m_link_rx.clear(); m_link_partial.clear();
 	m_smc->chip.reset();
 	m_frame_done = false;
 }
@@ -346,7 +637,7 @@ double Seattle::refresh_hz() const { return m_voodoo->screen_timing().refresh_hz
 bool Seattle::run_frame()
 {
 	// the overclock while a race runs with a change on (seattle.h auto_overclock; the race flag as SeattleTelemetry reads it)
-	m_cpu->overclock_q4 = auto_overclock && (no_lod || m_wide_columns > 0) && enhancements_supported() && ram32(0x800FA528) == 1 ? 8 : 4;
+	m_cpu->overclock_q4 = auto_overclock && (no_lod || m_wide_columns > 0) && enhancements_supported() && ram32(0x806E3EF4) == 1 ? 8 : 4;   // (SeattleTelemetry::kRaceFlag)
 	m_frame_done = false;
 	const msched::attotime limit = m_sched->time() + msched::attotime::from_msec(250);
 	while (!m_frame_done && m_cpu->stopped_reason.empty())
@@ -1070,7 +1361,7 @@ uint32_t Seattle::cs_read(int cs, uint32_t off, uint32_t mask)
 			case WREG_INTERRUPT: return ~(uint32_t(m_ethernet_irq_state) << WINT_ETHERNET_SHIFT);
 			case WREG_OUTPUT: return 0;
 			case WREG_ANALOG: return m_pending_analog_read;
-			case WREG_ETHER_DATA: return m_smc->chip.read(m_widget_ethernet_addr & 7);
+			case WREG_ETHER_DATA: return m_smc->chip.read(m_widget_ethernet_addr & 7, uint16_t(mask));
 			default: return 0xffffffffu;
 			}
 		}
@@ -1181,10 +1472,115 @@ void Seattle::update_vblank_irq()
 void Seattle::vblank_assert(int state)
 {
 	m_vblank_state = uint8_t(state);
+	if (state) { m_vblanks++; ether_deliver(); }
 	if ((state && !(m_interrupt_enable & 0x100)) || (!state && (m_interrupt_enable & 0x100)))
 	{
 		m_vblank_latch = 1;
 		update_vblank_irq();
+	}
+}
+
+// The Ethernet's cable between the cabinets: the room's transport carries packets of 0x300 bytes, an Ethernet frame is up
+// to 1518. A frame goes in one or two of them: [0] 45h (a frame; the transport's own are FE and FF), [1] the sender's
+// mark, [2] the piece, [3] the pieces, [4..5] the frame's length, [6..7] its number, [8..11] the sender's picture (its
+// vblanks), then up to 756 bytes of the frame. The host passes every packet on to all other cabinets, as the hub of the
+// original link does.
+//
+// In the race every cabinet sends its car once a picture, the master the eight computer cars as well (four a picture).
+// On the cabinets' cable they arrive at once; here two programs whose pictures are not in step, Windows' timing and the
+// network put them on either side of the receiver's picture: measured on one PC, a sixth of the pictures got no update
+// of the other car and as many got two, up to 87 ms without one - the other car stuttered. So what arrives is handed to
+// the chip at the receiver's vblank, one picture of each sender per picture (ether_deliver), with one picture of the
+// sender's kept in hand: a picture's frames go in once the next picture's have begun to come (or after 40 ms, for the
+// single messages of the menus). When more than three are waiting (the sender's clock is ahead) two go in at once.
+namespace { constexpr int kHead = 12, kPiece = 0x300 - kHead; }
+
+namespace {
+void log_frame(FILE *f, const char *dir, double t, const uint8_t *b, int n)
+{
+	std::fprintf(f, "%.4f %s %4d ", t, dir, n);
+	for (int i = 0; i < n && i < 96; i++) std::fprintf(f, "%02x", b[i]);
+	std::fprintf(f, "\n");
+	std::fflush(f);
+}
+}
+
+void Seattle::ether_send(const uint8_t *frame, int length)
+{
+	if (ether_log) log_frame(ether_log, "out", m_sched->time().as_double(), frame, length);
+	if (!link.active() || length <= 0 || length > 2 * kPiece) return;
+	if (!m_link_sender) m_link_sender = uint8_t(1 + (uint32_t(std::rand()) ^ uint32_t(std::time(nullptr))) % 250);
+	const int count = (length + kPiece - 1) / kPiece;
+	const uint16_t seq = m_link_seq++;
+	for (int i = 0; i < count; i++)
+	{
+		uint8_t p[0x300] = {0x45, m_link_sender, uint8_t(i), uint8_t(count), uint8_t(length), uint8_t(length >> 8), uint8_t(seq), uint8_t(seq >> 8),
+		                    uint8_t(m_vblanks), uint8_t(m_vblanks >> 8), uint8_t(m_vblanks >> 16), uint8_t(m_vblanks >> 24)};
+		const int n = std::min(kPiece, length - i * kPiece);
+		std::memcpy(p + kHead, frame + i * kPiece, size_t(n));
+		link.raw_send(p, sizeof p);
+	}
+	ether_frames_out++;
+}
+
+void Seattle::ether_poll()
+{
+	if (!link.active()) return;
+	link.poll();
+	std::array<uint8_t, 0x300> p;
+	while (link.raw_recv(p))
+	{
+		if (p[0] != 0x45 || p[3] == 0 || p[2] >= p[3]) continue;
+		Partial &q = m_link_partial[p[1]];
+		const uint16_t seq = uint16_t(p[6] | p[7] << 8), length = uint16_t(p[4] | p[5] << 8);
+		if (p[2] == 0 || q.seq != seq)
+		{
+			if (q.have && q.have != q.count) ether_frames_dropped++;
+			q = Partial{seq, length, 0, p[3], uint32_t(p[8] | p[9] << 8 | p[10] << 16 | uint32_t(p[11]) << 24), std::vector<uint8_t>(length)};
+		}
+		if (length != q.length || length > 2 * kPiece) continue;
+		const int at = p[2] * kPiece, n = std::min(kPiece, int(length) - at);
+		if (n <= 0) continue;
+		std::memcpy(q.data.data() + at, p.data() + kHead, size_t(n));
+		if (++q.have == q.count)
+		{
+			ether_frames_in++;
+			if (!ether_paced)
+			{
+				if (ether_log) log_frame(ether_log, "in ", m_sched->time().as_double(), q.data.data(), q.length);
+				m_smc->chip.from_cable(q.data.data(), q.length);
+			}
+			else
+			{
+				if (ether_log) std::fprintf(ether_log, "%.4f arr %d %u %u\n", m_sched->time().as_double(), int(m_vblanks - q.frame), m_vblanks, q.frame);
+				m_link_rx[p[1]].push_back(Arrived{q.frame, m_sched->time().as_double(), std::move(q.data)});
+			}
+		}
+	}
+}
+
+void Seattle::ether_deliver()
+{
+	if (m_link_rx.empty()) return;
+	const double now = m_sched->time().as_double();
+	for (auto &[sender, q] : m_link_rx)
+	{
+		if (q.empty()) continue;
+		int pictures = 1;
+		for (size_t i = 1; i < q.size(); i++) if (q[i].frame != q[i - 1].frame) pictures++;
+		int give = pictures >= 4 ? 2 : pictures >= 2 ? 1 : (now - q.back().at > 0.040 ? 1 : 0);
+		if (give == 0) { ether_waits++; continue; }
+		if (give == 2) ether_catchups++;
+		while (give-- > 0 && !q.empty())
+		{
+			const uint32_t f = q.front().frame;
+			while (!q.empty() && q.front().frame == f)
+			{
+				if (ether_log) log_frame(ether_log, "in ", now, q.front().data.data(), int(q.front().data.size()));
+				m_smc->chip.from_cable(q.front().data.data(), int(q.front().data.size()));
+				q.pop_front();
+			}
+		}
 	}
 }
 
@@ -1383,7 +1779,7 @@ void Seattle::pic_generate_serial()
 	// generate_serial_data(upper = 328): the system's year 1998, the serial number's low digit 6 (MAME's default),
 	// machine().rand() as 0 (the port's runs repeat)
 	const int year = PIC_YEAR, month = 12, day = 11;
-	const uint32_t serial_number = 123450 + PIC_UPPER * 1000000u + PIC_SERIAL_DIGIT;
+	const uint32_t serial_number = 123450 + (serial_offset % 10000) * 10 + PIC_UPPER * 1000000u + PIC_SERIAL_DIGIT;
 	uint8_t sd[9];
 	for (int i = 0; i < 9; i++)
 	{

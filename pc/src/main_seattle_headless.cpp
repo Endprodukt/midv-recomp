@@ -23,6 +23,7 @@
 #include "video/png_io.h"
 #include "video/voodoo/voodoo1.h"
 #include "seattle_gpu_headless.h"
+#include "machine/calspeed_options.h"
 
 #include <chrono>
 #include <memory>
@@ -33,6 +34,18 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#endif
 
 static bool save_png(const Seattle &m, const std::string &path)
 {
@@ -51,12 +64,16 @@ static bool save_png(const Seattle &m, const std::string &path)
 int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
-	std::string frame_hashes, ram_out;
+	std::string frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
+	bool pace = false, ether_unpaced = false;
+	uint32_t serial_offset = 0;
+	std::string m_ether_log;
+	int link_log = 0;
 	bool chd_given = false, rom_given = false;
-	int frames = 600, shot_every = 0, start_at = -1, gas_at = -1;
+	int frames = 600, shot_every = 0, start_at = -1, gas_at = -1, test_at = -1, test_len = 30;
 	bool interp = false, trace = false, dump = false, vlog = false;
 	uint32_t dump_pc = 0, dump_len = 0x40;
-	int prof_from = -1;
+	int prof_from = -1, prof_top = 40;
 	double trace_t0 = -1, trace_t1 = -1;
 	bool trace_io = false;   // --pc-trace T0 T1: the blocks run between those emulated times
 	std::unordered_map<uint32_t, uint64_t> prof;
@@ -74,6 +91,16 @@ int main(int argc, char **argv)
 		else if (a == "--ver") version = next();
 		else if (a == "--frame-hashes") frame_hashes = next();
 		else if (a == "--ram-out") ram_out = next();
+		else if (a == "--nvram") nvram_dir = next();   // (a save folder to start from, as the game program's; not written back)
+		else if (a == "--nvram-out") nvram_out = next();   // (the save as it is at the end, into that folder)
+		else if (a == "--inputs") inputs_file = next();
+		else if (a == "--link") link_arg = next();         // (host:<port> or join:<address>:<port>: linked cabinets, Seattle::link)
+		else if (a == "--link-log") link_log = std::atoi(next());   // (every N frames: the frames sent and taken)
+		else if (a == "--options") options_arg = next();   // (key=choice,...: the operator options, machine/calspeed_options.h)
+		else if (a == "--pace") pace = true;
+		else if (a == "--ether-unpaced") ether_unpaced = true;   // (Seattle::ether_paced off)
+		else if (a == "--serial") serial_offset = uint32_t(std::atoi(next()));   // (Seattle::serial_offset)
+		else if (a == "--ether-log") m_ether_log = next();   // (every frame on the cable into that file)               // (in real time, as the game program: for linked tests)   // ("<frame> SYSTEM|IN1 <mask hex> 0|1", "<frame> ANALOG0|1|2 <value>", as the game program's)
 		else if (a == "--version") version = next();
 		else if (a == "--frames") frames = std::atoi(next());
 		else if (a == "--shot-every") shot_every = std::atoi(next());
@@ -83,6 +110,7 @@ int main(int argc, char **argv)
 		else if (a == "--voodoo-log") vlog = true;
 		else if (a == "--dump") dump = true;
 		else if (a == "--profile-from") prof_from = std::atoi(next());
+		else if (a == "--profile-top") prof_top = std::atoi(next());   // (how many blocks the profile lists)
 		else if (a == "--trace-io") trace_io = true;
 		else if (a == "--pc-trace") { trace_t0 = std::atof(next()); trace_t1 = std::atof(next()); }
 		else if (a == "--dump-pc") { dump = true; dump_pc = uint32_t(std::strtoul(next(), nullptr, 16)); }
@@ -90,6 +118,8 @@ int main(int argc, char **argv)
 		else if (a == "--trace-unmapped") trace = true;
 		else if (a == "--start-at") start_at = std::atoi(next());
 		else if (a == "--gas-at") gas_at = std::atoi(next());
+		else if (a == "--test-at") test_at = std::atoi(next());   // (the TEST switch held from that frame, --test-len frames)
+		else if (a == "--test-len") test_len = std::atoi(next());
 		else if (a == "--gpu") gpu_scale = std::atoi(next());
 		else if (a == "--gpu-margin") gpu_margin = std::atoi(next());
 		else if (a == "--gpu-backend") gpu_backend = next();
@@ -113,6 +143,8 @@ int main(int argc, char **argv)
 
 	Seattle m;
 	std::string err;
+	m.serial_offset = serial_offset;
+	m.ether_paced = !ether_unpaced;
 	if (!m.load(zip, chd, version, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
 	std::unique_ptr<mips::Mips3Recompiler> recomp;
 	if (recomp_out)
@@ -141,6 +173,27 @@ int main(int argc, char **argv)
 		const char *st = std::getenv("STATIC");
 		m.cpu().strict = st && std::atoi(st) >= 2;
 	}
+	if (!nvram_dir.empty()) m.load_nvram(nvram_dir);
+	if (!options_arg.empty())
+	{
+		std::map<std::string, int> o;
+		std::istringstream ls(options_arg);
+		for (std::string kv; std::getline(ls, kv, ',');)
+			if (const size_t eq = kv.find('='); eq != std::string::npos) o[kv.substr(0, eq)] = std::atoi(kv.c_str() + eq + 1);
+		const bool ok = calspeed_options::apply(m.cmos_words(), [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; });
+		std::printf("options: %s\n", ok ? "written into the save" : "the save has no record yet");
+	}
+	if (!link_arg.empty())
+	{
+		std::string lerr, addr = "127.0.0.1";
+		const bool host = link_arg.rfind("host:", 0) == 0;
+		int port = 7770;
+		if (host) port = std::atoi(link_arg.c_str() + 5);
+		else if (link_arg.rfind("join:", 0) == 0) { const size_t c = link_arg.find(':', 5); addr = link_arg.substr(5, c - 5); port = std::atoi(link_arg.c_str() + c + 1); }
+		m.link.room_cabinets = 8;
+		if (!m.link.start(host, addr, port, lerr)) { std::fprintf(stderr, "link: %s\n", lerr.c_str()); return 1; }
+		if (!m_ether_log.empty()) m.ether_log = std::fopen(m_ether_log.c_str(), "w");
+	}
 	m.fixed_clock = true;
 	m.trace_unmapped = trace;
 	m.trace_io = trace_io;
@@ -152,12 +205,53 @@ int main(int argc, char **argv)
 	gpu.gpu().texrepl.configure(gpu_tex);
 	if (gpu_scale > 0 && !gpu.start(m, gpu_backend, gpu_scale, gpu_margin, err)) { std::fprintf(stderr, "gpu: %s\n", err.c_str()); return 1; }
 
+	// the input script: the bits it holds down (active low on the board) and the analog values it sets
+	std::multimap<int, std::pair<std::string, std::pair<uint32_t, int>>> script;
+	if (!inputs_file.empty())
+	{
+		std::ifstream in(inputs_file);
+		if (!in) { std::fprintf(stderr, "no input script %s\n", inputs_file.c_str()); return 1; }
+		std::string line;
+		while (std::getline(in, line))
+		{
+			std::istringstream ls(line);
+			int fr; std::string port; uint32_t mask = 0; int value = 0;
+			if (!(ls >> fr >> port) || port[0] == '#') continue;
+			if (port.rfind("ANALOG", 0) == 0) ls >> value; else ls >> std::hex >> mask >> std::dec >> value;
+			script.emplace(fr, std::make_pair(port, std::make_pair(mask, value)));
+		}
+	}
+	uint16_t held_sys = 0, held_in1 = 0;
 	const auto t0 = std::chrono::steady_clock::now();
 	int shown_at = -1;
+#ifdef _WIN32
+	if (pace) timeBeginPeriod(1);   // (as the game program: sleeps of a millisecond, not of the default 15.6)
+#endif
 	for (int f = 0; f < frames; f++)
 	{
+		if (pace) { const double due = m.emu_seconds(); while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < due) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+		if (link_log > 0 && f % link_log == 0 && m.link.active())
+			std::printf("link f%d t%.1f: out %llu in %llu dropped %llu, held %llu, two at once %llu, peers %d\n", f, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+			            (unsigned long long)m.ether_frames_out, (unsigned long long)m.ether_frames_in, (unsigned long long)m.ether_frames_dropped,
+			            (unsigned long long)m.ether_waits, (unsigned long long)m.ether_catchups, m.link.peers());
 		// a press of start, and the gas pedal, when asked
 		if (start_at >= 0) m.inputs.system = (f >= start_at && f < start_at + 10) ? uint16_t(0xffff & ~0x0004) : uint16_t(0xffff);
+		if (test_at >= 0 && f >= test_at && f < test_at + test_len) m.inputs.system &= uint16_t(~0x0010);
+		else if (test_at >= 0 && start_at < 0) m.inputs.system = 0xffff;
+		if (!script.empty())
+		{
+			for (auto [it, end] = script.equal_range(f); it != end; ++it)
+			{
+				const std::string &port = it->second.first;
+				const uint32_t mask = it->second.second.first; const int value = it->second.second.second;
+				if (port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(port.c_str() + 6); if (n >= 0 && n < 8) m.inputs.analog[n] = uint8_t(value); continue; }
+				uint16_t &h = port == "SYSTEM" ? held_sys : held_in1;
+				if (value) h |= uint16_t(mask); else h &= uint16_t(~mask);
+			}
+			if (start_at < 0 && test_at < 0) m.inputs.system = 0xffff;
+			m.inputs.system = uint16_t(m.inputs.system & ~held_sys);
+			m.inputs.in1 = uint16_t(0xffff & ~held_in1);
+		}
 		if (gas_at >= 0) m.inputs.analog[1] = (f >= gas_at) ? 0xff : 0x00;
 		if (f == 0 && trace_t0 >= 0)
 			m.cpu().on_block_start = [&m, trace_t0, trace_t1](uint32_t pc) {
@@ -208,6 +302,7 @@ int main(int argc, char **argv)
 		(unsigned long long)m.frames(), m.emu_seconds(), wall, shown_at, (unsigned long long)m.outputs.motor_writes);
 	save_png(m, out + "/cs_last.png");
 	if (hashes) std::fclose(hashes);
+	if (!nvram_out.empty() && !m.save_nvram(nvram_out)) std::fprintf(stderr, "could not write the save to %s\n", nvram_out.c_str());
 	if (!ram_out.empty())
 		if (FILE *f = std::fopen(ram_out.c_str(), "wb")) { std::fwrite(m.ram(), 1, m.ram_size(), f); std::fclose(f); }
 	std::printf("CPU: %llu recompiled blocks run, %llu instructions interpreted, %llu blocks missing in the module; pc %08X\n",
@@ -222,7 +317,7 @@ int main(int argc, char **argv)
 	{
 		std::vector<std::pair<uint32_t, uint64_t>> v(prof.begin(), prof.end());
 		std::sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.second > b.second; });
-		for (size_t i = 0; i < v.size() && i < 40; i++) std::printf("block %08X  %llu\n", v[i].first, (unsigned long long)v[i].second);
+		for (size_t i = 0; i < v.size() && i < size_t(prof_top); i++) std::printf("block %08X  %llu\n", v[i].first, (unsigned long long)v[i].second);
 	}
 	if (dump)
 	{

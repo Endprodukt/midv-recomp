@@ -1271,10 +1271,11 @@ static const char *const kVoodooLatchFrag = R"GLSL(
 layout(location = 0) in vec2 v_uv;
 layout(BIND(0)) uniform sampler2D u_page;
 layout(BIND(1)) uniform sampler2D u_lut;
-layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pc.x: the table's lookup row
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pc.x: the table's lookup row; pc.y, pc.z: black left of / from (pixels)
 layout(location = 0) out vec4 o_color;
 void main()
 {
+	if (gl_FragCoord.x < u_par.pc.y || gl_FragCoord.x >= u_par.pc.z) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
 	ivec3 c = ivec3(round(texelFetch(u_page, ivec2(gl_FragCoord.xy), 0).rgb * 255.0));
 	int row = int(u_par.pc.x);
 	o_color = vec4(texelFetch(u_lut, ivec2(c.r, row), 0).r, texelFetch(u_lut, ivec2(c.g, row), 0).g, texelFetch(u_lut, ivec2(c.b, row), 0).b, 1.0);

@@ -3,7 +3,24 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
-## State (17 December 2026)
+## State (18 December 2026)
+- **The open points of 18 Dec done** (the user: "mach jetzt bitte die offenen Punkte alle"):
+  - **California Speed's game settings in the launcher** (docs/CALSPEED.md "Game options"): GAME and COIN OPTIONS of
+    the service menu, `[adjustments_calspeed]`, written into the save's CMOS (Hamming record) before each start.
+  - **California Speed linked** (docs/NETWORK.md "California Speed"): the widget board's SMC91C94 as MAME's, on the
+    room's transport, up to four cabinets as the other games; each cabinet its own board serial (the game's Ethernet
+    address comes from it - with MAME's serial on both boards the race never linked); frames handed to the chip at the
+    receiver's picture, one picture of each sender per picture (92 % of the other car's updates one picture apart
+    instead of 68 %). Two linked test tools and two linked game programs raced together ("1/2", "2/2", the other car
+    marked P1); with delay up to 150 ms each way (a ping of 300 ms) still linked, from 200 ms the game's own start
+    gives up. Not tried: two PCs, three or four cabinets. The launcher's Game page was not looked at.
+  - **Cruis'n World 1.3** in the launcher's ROM version list, with its module (WORLD_STATUS.md).
+- **California Speed, 18 Dec** (docs/CALSPEED.md): the service mode comes up about 8 s after TEST (it stayed grey:
+  the wait for the beam's line never saw the line change between its two reads; a vRetrace read now takes 100 cycles,
+  MAME 2). 4:3 pictures (menus, title, logos) have black margins in 16:9 / 21:9, after the gamma table (OpenGL and
+  Vulkan; races identical). The race flag is `0x806E3EF4` (`0x800FA528` stayed 0): Modern force feedback, the HUD
+  spread and the overclock now come on in a race. The game's wheel byte is sent inverted ("ffb ist invertiert").
+  Modern's default draw distance 400 %.
 - **Soft shadows prepared together** (18 Dec; docs/PERFORMANCE.md, last section): the shadow batches of a flush are
   announced and their masks made in 16 layers at once instead of three changes of render target a batch; in Vulkan a
   page's render pass stays open between its uses. Cruis'n World at 8x, 400 % draw distance, unpaced: OpenGL

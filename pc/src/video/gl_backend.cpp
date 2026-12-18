@@ -1389,7 +1389,7 @@ public:
 		glBindVertexArray(0);
 	}
 
-	void voodoo_latch(int page, int visible_rows, int lut_row) override
+	void voodoo_latch(int page, int visible_rows, int lut_row, int black_margin) override
 	{
 		if (!voodoo_resources()) return;
 		CallPhase ph("voodoo latch", page);
@@ -1408,7 +1408,8 @@ public:
 		glBindFramebuffer(GL_FRAMEBUFFER, m_vd_disp_fbo);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_disp_tex, 0);
 		glViewport(0, 0, page_w(), page_h());
-		set_params({-1.0f, -1.0f, 1.0f, float(rows) / float(page_h()) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), 0, 0, 0});
+		const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((512 + black_margin) * m_opt.scale) : 1e9f;
+		set_params({-1.0f, -1.0f, 1.0f, float(rows) / float(page_h()) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), bl, br, 0});
 		glUseProgram(m_prog_vlatch);
 		glActiveTexture(GL_TEXTURE0 + 1);
 		glBindTexture(GL_TEXTURE_2D, m_tex_vlut);

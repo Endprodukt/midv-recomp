@@ -1,8 +1,9 @@
 # Linked play
 
-State of 27 November 2026; Cruis'n Exotica since 16 December 2026. Cruis'n USA links two cabinets, Cruis'n World, Off
-Road Challenge and Cruis'n Exotica up to four. One game hosts a room, the others join it - on the local network or over
-the internet. Cruis'n Exotica's link is a FireWire bus, not the V-Unit games' twelve lines: see "Cruis'n Exotica" below.
+State of 27 November 2026; Cruis'n Exotica since 16 December 2026, California Speed since 18 December 2026. Cruis'n USA
+links two cabinets, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed up to four. One game hosts a
+room, the others join it - on the local network or over the internet. Cruis'n Exotica's link is a FireWire bus, not the
+V-Unit games' twelve lines: see "Cruis'n Exotica" below; California Speed's is Ethernet: see "California Speed".
 
 ## The page
 
@@ -193,6 +194,52 @@ Before the master answered for the slaves (the bus alone): direct the same race,
 no start. A stretch of two races at 60 ms: see STATUS.md. Not tried: the game programs (only the test tools: the same
 machine, not the program's start of the link, its windows or the launcher's pages), two PCs, the internet, people.
 
+## California Speed (18 December 2026)
+
+The widget board has an SMC91C94 Ethernet chip (MAME has the chip, `devices/machine/smc91c9x.cpp`, and a network only
+through the host's network card). `Seattle` (`src/machine/seattle.cpp`, from the struct `Smc91c94` on; the comments
+there say it in full) has the chip as MAME's: registers, the MMU with 16 buffers, the transmit queue, the completion
+FIFOs, the address filter (its own address, broadcast, the multicast table), the interrupt on the widget board.
+
+- **The game's link** (2.1a): at its start it opens the network only when GAME OPTIONS "Unit Number for Link" is set
+  (car 1 to 8; otherwise "No Network ID Has Been Set"). Its frames are Ethernet type 558Fh: at the start broadcasts
+  (who is there, 00/02/03/09/0A/0B), then to the multicast addresses "Atari0", "Atari1" ... (each car's channel) the
+  race: every car its state once a picture (type 10h, 64 bytes), the leader (car 1) also the computer cars, four a
+  picture (type 14h, 212 bytes).
+- **The Ethernet address comes from the board's serial number** (00:A0:AF and three bytes of it). Two boards with the
+  same serial - every board here had MAME's - send with the same address and the race never came about (each game
+  sent its 15 frames and raced alone). Linked, each cabinet gets its own serial (`Seattle::set_serial`, the cabinet
+  number); without a link the serial stays MAME's.
+- **The program sets it up** (`calspeed_run`): the room as the other games (host, join, the local network's master and
+  slave, `--link` and the others for tests); the cabinet number goes into the save as the Unit Number for Link
+  (`machine/calspeed_options.h`, written before each start) and into the serial. A first start has no save yet: the
+  game makes it with its factory values, the number goes in at the next start (network.log says so).
+- **The transport** is the V-Unit games' (`VunitComm`, `raw_send` / `raw_recv`): a frame goes in one or two packets of
+  0x300 bytes ([0] 45h, the sender's mark, the piece, the frame's length and number, the sender's picture). The host
+  passes everything on to every other cabinet, as the hub of the cable would.
+- **In step with the picture.** On the cable a car's state arrives at once; here two programs whose pictures are not
+  in step, Windows' timing and the network put each on either side of the receiver's picture. Measured on one PC
+  (two linked test tools in real time, a race): 16 % of the pictures got no update of the other car and as many got
+  two, up to 87 ms without one. So what arrives is handed to the chip at the receiver's vblank, one picture of each
+  sender per picture, with one in hand (a picture's frames go in once the next picture's have begun to come, or after
+  40 ms for the single messages of the menus; with more than three waiting, two go in). Measured again: 92 % of the
+  updates one picture apart, 4 % none and 4 % two (the remaining ones are the test PC: two boards with the software
+  renderer on one CPU fell behind real time by up to half a second). With `VUNITCOMM_LAG=60 VUNITCOMM_BURST=30` the
+  race stayed linked, 82 % one picture apart.
+- **Delay** (`VUNITCOMM_LAG` delays every packet on its way in, one direction; plus 40 ms bursts): one way 150 ms
+  (a ping of 300 ms) still raced linked (66-71 % of the updates one picture apart, the other car about 150 ms behind
+  where it is); 200 and 250 ms one way did not - the game's own start messages (types 03 and 05, sent again every
+  two pictures) give up before the answer comes, and each cabinet races alone. The limit is the game's, not the
+  transport's: a ping up to about 300 ms links.
+
+The test tool: `calspeed_headless --link host:<port> | join:<address>:<port> --options link_unit=1,free_play=1
+--serial 1 --pace --link-log 300 --ether-log FILE` (`--ether-unpaced`: frames into the chip as they arrive). Two of
+them with the coin-up script reached a linked race: places "1/2" and "2/2", the other car marked "P1". The same with
+two game programs (`--play calspeed ... --link host|join --link-address 127.0.0.1 --link-cabinet 2 --frames 4500
+--hidden`, each from its own folder, OpenGL 2x 16:9): joined as cabinet 2, about 1100 packets each way per ten seconds
+in the race, linked race on both, the guest ended with "Host disconnected" when the host's run ended; free play from
+`[adjustments_calspeed]` showed in the attract.
+
 ## Tested
 
 **The game programs, two of each on this PC** (windows, one hosting and one joining 127.0.0.1, both driven by the
@@ -285,3 +332,5 @@ to another guest goes through the host), then the bursts.
 - The lobby's service (`tools/lobby/worker.js`) was written and not run: there is no account to run it on yet. The
   program's side of it (`room::lobby_*`) was therefore not tried against it.
 - The Network / Link page was built and not looked at in the launcher.
+- California Speed: on one PC only (two test tools, two game programs) - no two PCs, no third or fourth cabinet, no
+  race to its finish, nothing played by people. The first start of a new save runs without the link (the save has no unit number yet).

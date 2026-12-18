@@ -12,6 +12,7 @@
 #include <GL/gl.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "../machine/calspeed_options.h"
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
 #include "../machine/default_world_nvram.h"
@@ -1697,31 +1699,78 @@ void page_game_exotica(Launcher &L)
 	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
 }
 
+// California Speed 2.1a: the GAME OPTIONS and COIN OPTIONS of its service menu (machine/calspeed_options.h: where the
+// save keeps them, the choices as the menus list them, the factory values marked there)
+void page_game_calspeed(Launcher &L)
+{
+	ImGui::SeparatorText("ROM version");
+	ImGui::TextUnformatted("2.1a (17 April 1998), MAME's calspeed set");
+	std::string dir = default_nvram_for_version(L.s.version_calspeed);
+	if (dir.size() > 3 && dir.compare(dir.size() - 3, 3, ".nv") == 0) dir.resize(dir.size() - 3);
+	std::vector<uint32_t> cmos(0x8000, 0xffffffffu);
+	bool have = false;
+	if (FILE *f = std::fopen(exe_relative(dir + "/nvram").c_str(), "rb")) { have = std::fread(cmos.data(), 4, cmos.size(), f) == cmos.size(); std::fclose(f); }
+	std::array<uint8_t, calspeed_options::kRecordBytes> rec{};
+	const bool valid = have && calspeed_options::read_record(cmos.data(), rec);
+	const uint32_t word[2] = {valid ? calspeed_options::get_adj(rec, calspeed_options::kCoinAdj) : 0u, valid ? calspeed_options::get_adj(rec, calspeed_options::kGameAdj) : 0u};
+	ImGui::SeparatorText("Game options");
+	ImGui::TextWrapped("The game's GAME OPTIONS and COIN OPTIONS, so you never need the service menu. They are written into the save "
+	                   "at the next start and then stay; a change made later in the service menu is replaced by them at the start after. "
+	                   "Volume and calibration stay in the game's own menu (TEST, F2 by default).");
+	if (!valid) ImGui::TextDisabled("No save yet: showing the factory values. The game makes its save at the first start; the options go in at the start after.");
+	ImGui::Spacing();
+	int n = 0;
+	const calspeed_options::Option *t = calspeed_options::options(n);
+	for (int i = 0; i < n; i++)
+	{
+		const calspeed_options::Option &o = t[i];
+		if (i == 0) ImGui::TextDisabled("Coins");
+		if (i > 0 && o.adj != t[i - 1].adj) { ImGui::Spacing(); ImGui::TextDisabled("Game"); }
+		ImGui::PushID(o.key);
+		auto it = L.s.adjustments_calspeed.find(o.key);
+		int v = it != L.s.adjustments_calspeed.end() ? it->second : valid ? calspeed_options::field(word[o.adj == calspeed_options::kCoinAdj ? 0 : 1], o) : o.def;
+		if (v < 0 || v >= o.count) v = o.def;
+		int nv = v;
+		ImGui::SetNextItemWidth(260);
+		if (o.count == 2 && o.choices[0] == std::string("No"))
+		{
+			bool on = v != 0;
+			if (ImGui::Checkbox(o.label, &on)) nv = on ? 1 : 0;
+		}
+		else if (ImGui::BeginCombo(o.label, o.choices[v]))
+		{
+			for (int k = 0; k < o.count; k++) if (ImGui::Selectable(o.choices[k], k == v)) nv = k;
+			ImGui::EndCombo();
+		}
+		if (o.help && *o.help) help(o.help);
+		if (nv != v) { L.s.adjustments_calspeed[o.key] = nv; L.dirty = true; }
+		ImGui::PopID();
+	}
+	ImGui::Spacing();
+	if (ImGui::Button("Restore factory values")) { for (int i = 0; i < n; i++) L.s.adjustments_calspeed[t[i].key] = t[i].def; L.dirty = true; }
+	help("Sets every option of this list to the game's factory value (written at the next start).");
+	ImGui::SameLine();
+	if (ImGui::Button("Keep the save's values")) { L.s.adjustments_calspeed.clear(); L.dirty = true; }
+	help("The launcher writes nothing: the game keeps what its own service menu set.");
+	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
+}
+
 void page_game(Launcher &L)
 {
 	game_selector(L);
 	if (L.settings_exotica) { page_game_exotica(L); return; }
-	if (L.settings_calspeed)
-	{
-		// California Speed keeps its adjustments (difficulty, prices, volume, the high scores) in the board's CMOS, set in
-		// the game's own menus: the TEST button (F2 by default) opens them in the running game
-		ImGui::SeparatorText("ROM version");
-		ImGui::TextUnformatted("2.1a (17 April 1998), MAME's calspeed set");
-		ImGui::SeparatorText("Adjustments");
-		ImGui::TextWrapped("The game's adjustments are set in its own operator menus: start the game and press TEST (see Controls). "
-		                   "They are kept in the game's save (nvram/calspeed_2_1a beside the programs).");
-		return;
-	}
-	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5 and 2.4, Off Road Challenge 1.63. The
+	if (L.settings_calspeed) { page_game_calspeed(L); return; }
+	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5, 2.4 and 1.3 (the first one sold; the
+	// user, 18 Dec 2026), Off Road Challenge 1.63. The
 	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
 	if (L.settings_world)
 	{
-		static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)"};
-		static const char *const world_ids[] = {"world-2.5", "world-2.4"};
+		static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "1.3"};
+		static const char *const world_ids[] = {"world-2.5", "world-2.4", "world-1.3"};
 		ImGui::SeparatorText("ROM version");
-		int vi = L.s.version_world == world_ids[0] ? 0 : 1;
+		int vi = L.s.version_world == world_ids[0] ? 0 : L.s.version_world == world_ids[2] ? 2 : 1;
 		if (combo(L, "Version", vi, world_versions)) { nv_save(L); L.s.version_world = world_ids[vi]; L.nv_loaded = false; prepare_selected_nvram(L); }
-		help("Which program of the Cruis'n World ROM set is run: 2.5 (the last one) or 2.4. Each has its own save file.");
+		help("Which program of the Cruis'n World ROM set is run: 2.5 (the last one), 2.4 or 1.3 (the first one). Each has its own save file.");
 	}
 	else ImGui::TextDisabled(L.settings_offroad ? "ROM version 1.63" : "ROM version 4.5");
 	if (!L.nv_loaded) nv_load(L);
@@ -2033,9 +2082,9 @@ void page_outputs(Launcher &L)
 // The waiting room (net/waitroom.h): the players meet in the launcher, see who is there, and the host starts the game
 // for all of them. One for the program; polled every frame whatever page is shown (draw_ui).
 WaitRoom g_room;
-const char *const kRoomGames[4] = {"usa", "world", "offroad", "exotica"};
-const char *const kRoomGameNames[4] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica"};
-int room_game_index(const std::string &id) { return id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
+const char *const kRoomGames[5] = {"usa", "world", "offroad", "exotica", "calspeed"};
+const char *const kRoomGameNames[5] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica", "California Speed"};
+int room_game_index(const std::string &id) { return id == "calspeed" ? 4 : id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
 
 void choose_game(Launcher &L, int game, HWND hwnd);
 
@@ -2051,7 +2100,7 @@ void room_tick(Launcher &L, HWND hwnd)
 	n.room_address = g_room.address();
 	n.port = g_room.port();
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
-	choose_game(L, game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
+	choose_game(L, game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
 	if (!L.play) { n.room_mode = 0; L.page = P_HOME; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
@@ -2059,7 +2108,7 @@ void page_network(Launcher &L)
 {
 	Settings::Network &n = L.s.network;
 	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World, "
-	                   "Off Road Challenge and Cruis'n Exotica.");
+	                   "Off Road Challenge, Cruis'n Exotica and California Speed.");
 	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
 	ImGui::TextWrapped("Work in progress: online play is switched off in this version. Linked play in the local network is unfinished too: "
 	                   "expect games that do not find each other, lose the connection or run out of step.");
@@ -2082,7 +2131,7 @@ void page_network(Launcher &L)
 		ImGui::SetNextItemWidth(300);
 		if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
 		ImGui::SetNextItemWidth(300);
-		ImGui::Combo("Game", &game, kRoomGameNames, 4);
+		ImGui::Combo("Game", &game, kRoomGameNames, 5);
 		if (ImGui::Button("Open a room", ImVec2(220, 0)))
 		{
 			room_error.clear();

@@ -335,8 +335,9 @@ public:
 	// leave the page as it is
 	virtual void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) { (void)page; (void)argb; (void)stride; (void)w; (void)h; }
 	// the page the monitor shows, as latch() does for the other pages; its colours through the lookup row lut_row (the
-	// Voodoo's gamma table: r, g, b of the 256 entries) unless it is -1
-	virtual void voodoo_latch(int page, int visible_rows, int lut_row) { (void)page; (void)visible_rows; (void)lut_row; }
+	// Voodoo's gamma table: r, g, b of the 256 entries) unless it is -1; black_margin > 0: that many columns (the page's,
+	// before the scale) on each side of the 512 shown black, after the table (whose black may be a grey)
+	virtual void voodoo_latch(int page, int visible_rows, int lut_row, int black_margin = 0) { (void)page; (void)visible_rows; (void)lut_row; (void)black_margin; }
 };
 
 std::unique_ptr<IVideoBackend> create_gl_backend();

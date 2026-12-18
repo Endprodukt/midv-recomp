@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <utility>
 #include "settings.h"
+#include "../machine/calspeed_options.h"
 
 std::string default_nvram_for_version(const std::string &version)
 {
@@ -195,7 +196,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.interpolate, modern && VideoSettings::kInterpolateAvailable);
 	field(v.subpixel, modern);
 	field(v.scene_depth, modern);
-	field(v.draw_distance, modern ? 600 : 100);
+	field(v.draw_distance, modern ? 400 : 100);   // (Modern 400: the user, 18 Dec 2026)
 	field(v.no_lod, modern);
 	field(v.shadows, modern ? ShadowMode::Modern : ShadowMode::Original);
 	field(v.clean_sky, modern);
@@ -327,7 +328,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		// The versions the program offers (the launcher's Home page): Cruis'n USA 4.5, Cruis'n World 2.4 and 2.5. A
 		// configuration that names another revision gets the default.
 		if (version_usa != "4.5") version_usa = "4.5";
-		if (version_world != "world-2.4" && version_world != "world-2.5") version_world = "world-2.4";
+		if (version_world != "world-2.4" && version_world != "world-2.5" && version_world != "world-1.3") version_world = "world-2.4";
 		version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
 		version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
 		version_calspeed = "calspeed-2.1a";   // (California Speed: MAME's parent set, version 2.1a of 17 April 1998)
@@ -536,6 +537,16 @@ bool Settings::load_file(const std::string &path, bool own_only)
 			int n = 0;
 			if (r.get("adjustments_exotica", key)) { r.integer("adjustments_exotica", key.c_str(), n, -1000000, 1000000); adjustments_exotica[i] = n; }
 		}
+		adjustments_calspeed.clear();
+		{
+			int n = 0;
+			const calspeed_options::Option *t = calspeed_options::options(n);
+			for (int i = 0; i < n; ++i)
+			{
+				int v = 0;
+				if (r.get("adjustments_calspeed", t[i].key)) { r.integer("adjustments_calspeed", t[i].key, v, 0, t[i].count - 1); adjustments_calspeed[t[i].key] = v; }
+			}
+		}
 		adjustments_offroad.clear();
 		for (int i = 1; i < 48; ++i)
 		{
@@ -713,6 +724,8 @@ std::string Settings::ini_text() const
 	for (const auto &[index, value] : adjustments_offroad) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_exotica]\n";
 	for (const auto &[index, value] : adjustments_exotica) o << "adj_" << index << " = " << value << "\n";
+	o << "\n[adjustments_calspeed]\n; California Speed's game and coin options, the number of the choice (0: the first one the menu lists)\n";
+	for (const auto &[key, value] : adjustments_calspeed) o << key << " = " << value << "\n";
 
 	return o.str();
 }

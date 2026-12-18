@@ -64,7 +64,9 @@ coins, start, track and car selection and a race with gas, steering and brake (f
   read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` makes the
   first level's distance endless while `no_lod` is on and gives the game's own back when it is off.
 - **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80), the race
-  flag `0x800FA528`; the record's layout is written at the top of seattle_telemetry.cpp. Checked on a drive: speed
+  flag `0x806E3EF4` (`SeattleTelemetry::kRaceFlag`: 1 from the start lights to the race's end, 0 in the attract
+  mode and its demo races, the menus and the car and transmission selection; `0x800FA528`, used until 18 Dec 2026,
+  stayed 0 in every race, so the Modern force feedback, the HUD spread and the overclock never came on); the record's layout is written at the top of seattle_telemetry.cpp. Checked on a drive: speed
   against the dashboard (180 mph at frame 3700), steering left raises the heading, right lowers it, sand (kind 0x08)
   and grass (0x02) beside the road, a spin and three knocks.
 
@@ -110,9 +112,15 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
 
 - GPU renderer (OpenGL, Vulkan) in `calspeed_run`: internal resolution and supersampling as the other games, the
   margins of 16:9 / 21:9 with "real widescreen" (`wide_margin_for`: 86 / 192 columns, the game's projection widened by
-  `Seattle::set_wide_columns`), HUD spread while the race flag (0x800FA528) is 1, texture export / replacement under
+  `Seattle::set_wide_columns`), HUD spread while the race flag (0x806E3EF4) is 1, texture export / replacement under
   textures/calspeed, bezel, the options menu over the game (OpenGL) or in its window (Vulkan, CPU). Checked: 16:9 and
   21:9 races (the world fills the margins), 182 textures exported, the pause menu.
+- Black margins for 4:3 pictures (18 Dec 2026, the user): in 16:9 / 21:9 the title, the high scores, the logos, the
+  menus and the boot and service screens (pictures the CPU writes, LFB) kept the last 3D picture's sides or the grey of
+  the game's fill in the margins. A shown page with no triangle in the margins since its last fill over the whole width
+  or its last 2D picture over the screen (`VoodooGpu::latch`, `m_margin_drawn`) has its margins made black after the
+  gamma table (`voodoo_latch` black_margin, in the latch shader of OpenGL and Vulkan): the game's own black is a dark
+  grey (28) through that table, in MAME too.
 - No LOD (`[video] no_lod`, `--no-lod 0|1`, `--no-lod-from <frame>` for tests): every car at its first model and at
   any distance (past the last level the game drew none). More cars and detail cost the board's CPU more than its frame
   (40 % fewer pictures at the board's clock): `Seattle::auto_overclock` gives the MIPS twice its instructions while a
@@ -170,6 +178,40 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   dropped before the shader. 8x race, 6000 frames: 107 -> 123 frames a second in OpenGL, 113 -> 129 in Vulkan;
   pictures identical at 1x, 3x 4:3 and 8x in both.
 
+## Service mode (18 December 2026)
+
+TEST (SYSTEM 0x10) brought a grey screen that stayed - in MAME too with some saves, about 9 s with MAME's own. The
+service mode's wait for the beam (`0x800A6A58`) reads vRetrace twice and goes on only when the two reads differ past
+line 388. MAME counts 2 cycles for the read: a loop of 10 cycles, a line of exactly 600 loops, and every change of line
+fell between two loops, never between the two reads, until an interrupt moved the phase. The read now takes 100
+cycles (`voodoo1_device::set_vretrace_cycles`, about 0.7 us: R5000, GT-64010, PCI, the Voodoo): the test menu is up
+about 8 s after TEST, with any save and also pressed right after the power-up. The other places that read vRetrace
+(the power-up's frame measurement) run as before; attract mode and races checked.
+`calspeed_headless --test-at N [--test-len K] [--nvram DIR]` replays it.
+
+## Game options in the launcher (18 December 2026)
+
+The launcher's Game page for California Speed has the GAME OPTIONS and COIN OPTIONS of the service menu (free play,
+prices, difficulty, people, girls, language, movie, speed display, steering feedback, high score clearing, contest,
+unit number for link). `[adjustments_calspeed]` keeps them by name; the game program writes them into the save's CMOS
+before each start (`machine/calspeed_options.h`, also the layout):
+
+- The adjustments are one record of 0x5C bytes, at CMOS word 0 and again at word 100, one byte a word, with a Hamming
+  code over them (8007D04C reads it, 8007B648 loads the RAM copy at 80485978). Adjustment n (8007BA24, table at
+  800EE328) is a run of nibbles of the record read as one little-endian number: 20 the coin options, 22 the game
+  options, each a word of bit fields. The menu tables name each field by a byte before its title (first bit * 8 +
+  width) and mark the factory value with "*".
+- Checked headless: the options written into a save decode in both copies with the new values and the rest unchanged;
+  with free play set the attract mode shows FREE PLAY. A new save has no record before the game's first start: the
+  options go in at the start after.
+- `calspeed_headless --options key=value,...` writes them for tests, `--nvram-out DIR` keeps the save at the end,
+  `--inputs FILE` replays an input script (the game program's format).
+
+## Linked play (18 December 2026)
+
+The widget board's Ethernet (SMC91C94) is the chip of MAME's, on the room's transport of the other games: see
+NETWORK.md, "California Speed". Two linked boards reached a linked race in the test tool and as two game programs.
+
 ## Open
 
 - Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost for the pixels that are seen; the game draws much blended over itself
@@ -179,8 +221,13 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
 - Draw distance for the world: the game has no distance limit for objects (far plane 524288, the object test uses only
   the projection's slopes); what is drawn is what the track has loaded. Cars: no_lod draws them at any distance. A
   longer view of the scenery would need the track's loading, not found.
+- Linked play: tested on one PC only (NETWORK.md). Two PCs and more than two cabinets are not tried; a ping above about
+  300 ms does not link (the game's own start messages give up).
+- The launcher's Game page for California Speed was built and not looked at (tests stay headless).
+- The volume settings and the calibration stay in the game's own menus (not in the launcher's options).
 - The module is made by the build only with `CRUISN_ROMS` set (calspeed in the default `CRUISN_MODULES`).
 - The force feedback's values are tuned by the recorded drive only, not on a wheel: the heights of the wheels above
   the ground (`susp_dy`, times 8) and the knock threshold (a change of velocity of 10 a frame) may need adjusting.
-- The game's own wheel motor (output mode 4) goes to the Classic force feedback as the other games' wheel latch;
-  its sign and scale against the other games are not compared on a wheel.
+- The game's own wheel motor (output mode 4) goes to the force feedback inverted (`wheel_force`, MAME's `~byte`): its
+  byte grows towards the side the wheel is turned to (measured: wheel right +84, left -86); sent as it was, the menus'
+  centring threw the wheel to the stops (the user, 18 Dec 2026). Its scale against the other games is not compared.

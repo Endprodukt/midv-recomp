@@ -16,9 +16,9 @@
 //   +400              gear (integer), +404 speed (mph / 1.575)
 //   +408..+410        velocity in the world, per frame of the game (30 a second)
 //   +68C..+6AC        orientation, a 3 x 3 matrix by rows: column 0 the car's left, column 2 its front
-// RAM 0x800FA528 is 1 from the car selection to the race's end, 0 in the attract mode and the menus.
+// The race flag: SeattleTelemetry::kRaceFlag.
 namespace {
-constexpr uint32_t kRace = 0x800FA528, kCarPtr = 0x80491740;
+constexpr uint32_t kRace = SeattleTelemetry::kRaceFlag, kCarPtr = 0x80491740;
 constexpr float kMph = 1.575f;                  // the record's speed to mph
 constexpr float kSpeedScale = 290.0f / 200.0f;  // mph to the V-Unit games' speed units (FfbModern: 290 = full speed)
 

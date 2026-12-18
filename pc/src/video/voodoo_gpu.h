@@ -69,6 +69,7 @@ private:
 	int m_margin = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
+	bool m_margin_drawn[4] = {};   // (a triangle of the page's picture reaches into the margins: latch)
 	bool m_smooth = false;
 	int m_screen_w = 512;                                  // the picture's width (from latch)
 	Stats m_stats;

@@ -233,6 +233,9 @@ struct Settings
 	uint16_t dsw_calspeed = 0xffff;
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
+	// California Speed's GAME OPTIONS and COIN OPTIONS by the names of machine/calspeed_options.h (the choice's number);
+	// written into the save at each start
+	std::map<std::string, int> adjustments_calspeed;
 
 	Settings();
 	void reset_controls_to_defaults();
