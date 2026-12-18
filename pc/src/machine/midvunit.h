@@ -603,6 +603,7 @@ private:
 	std::vector<uint32_t> m_gs_obj;
 	std::vector<float> m_gs_depth;
 	std::vector<GpuQuad> m_shadow_q;
+	std::vector<std::pair<int, int>> m_shadow_runs;   // (the shadow batches of a flush in m_shadow_q: first, count)
 	bool shadow_hidden(const GpuQuad &shadow, uint32_t obj, float own_depth, const GpuQuad *world, const std::array<float, 4> *wz, size_t world_count);
 	// (...for which the painted quads that can hide anything are kept by the place they cover: cells of 16 pixels,
 	// filled as m_painted grows - Cruis'n World paints 550 pieces of shadow a picture, and looking through all of the

@@ -3176,18 +3176,37 @@ void MidVUnit::gpu_flush_quads()
 		}
 	}
 	painted_reset();
+	// The shadow batches are worked out before anything is painted and announced to the renderer, which can then make
+	// the masks of many of them at once (IVideoBackend::shadows_ahead; Cruis'n World has some 260 a picture at 400 %
+	// draw distance). scene_depth: a shadow whose car is hidden behind the ground at that place is not painted - by
+	// what is painted before it, so the order is walked here as below.
+	m_shadow_q.clear();
+	m_shadow_runs.clear();
+	for (const GSeg &s : m_gseg)
+	{
+		if (s.kind == 1)
+		{
+			const int first = int(m_shadow_q.size());
+			for (int i = s.first; i < s.first + s.count; i++)
+				if (!scene_depth || !shadow_hidden(m_gs[size_t(i)], m_gs_obj[size_t(i)], m_gs_depth[size_t(i)], m_gq.data(), m_gq_z.data(), m_gq.size())) m_shadow_q.push_back(m_gs[size_t(i)]);
+			m_shadow_runs.push_back({first, int(m_shadow_q.size()) - first});
+		}
+		else if (scene_depth && (s.kind == 0 || s.kind == 3)) m_painted.push_back({s.first, s.count});
+	}
+	if (!m_shadow_runs.empty())
+	{
+		painted_reset();
+		m_gpu->shadows_ahead(m_gq_page, m_shadow_q.data(), m_shadow_runs.data(), int(m_shadow_runs.size()));
+	}
+	size_t shadow_run = 0;
 	for (const GSeg &s : m_gseg)
 	{
 		perf_draws++;
-		if (s.kind == 1 && scene_depth)
+		if (s.kind == 1)
 		{
-			// (a shadow whose car is hidden behind the ground at that place is not painted)
-			m_shadow_q.clear();
-			for (int i = s.first; i < s.first + s.count; i++)
-				if (!shadow_hidden(m_gs[size_t(i)], m_gs_obj[size_t(i)], m_gs_depth[size_t(i)], m_gq.data(), m_gq_z.data(), m_gq.size())) m_shadow_q.push_back(m_gs[size_t(i)]);
-			if (!m_shadow_q.empty()) m_gpu->draw_shadows(m_gq_page, m_shadow_q.data(), int(m_shadow_q.size()));
+			const std::pair<int, int> run = m_shadow_runs[shadow_run++];
+			if (run.second > 0) m_gpu->draw_shadows(m_gq_page, m_shadow_q.data() + run.first, run.second);
 		}
-		else if (s.kind == 1) m_gpu->draw_shadows(m_gq_page, m_gs.data() + s.first, s.count);
 		else if (s.kind == 0) { m_gpu->draw(m_gq_page, m_gq.data() + s.first, s.count); if (scene_depth) m_painted.push_back({s.first, s.count}); }
 		else if (s.kind == 3)
 		{
@@ -3222,6 +3241,7 @@ void MidVUnit::gpu_flush_quads()
 			car_draw(m_gq_page, m_gq.data(), m_gq_z.data(), m_gq.size(), g, nullptr, s.count, true, scene_depth && car_tested(s.obj, s.count), 0);
 		}
 	}
+	if (!m_shadow_runs.empty()) m_gpu->shadows_ahead(m_gq_page, nullptr, nullptr, 0);
 	m_gq.clear();
 	m_gq_z.clear();
 	m_gs_obj.clear();

@@ -670,6 +670,32 @@ public:
 		CallPhase ph("shadows", page, (long long)count * (long long)sizeof(GpuQuad));
 		GpuScope gq(*this, GpuShadows);
 		if (count <= 0 || shadows_empty(q, count)) return;
+		// An announced batch (shadows_ahead): its masks are made together with those of the batches after it, and here it
+		// only darkens the page. What follows below is a batch alone - one not announced, or one no layer was free for.
+		if (const int at = m_splan.find(q, count); at >= 0)
+		{
+			ShadowPlan::Batch &a = m_splan.b[size_t(at)];
+			if (!a.live) return;
+			if (a.layer < 0) shadow_round(at);
+			a.live = false;
+			if (a.layer >= 0)
+			{
+				bind_page(page);
+				glEnable(GL_SCISSOR_TEST);
+				glScissor(a.rp[0], a.rp[1], a.rp[2] - a.rp[0], a.rp[3] - a.rp[1]);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				glUseProgram(m_prog_scomp);
+				glActiveTexture(GL_TEXTURE0);
+				glBindTexture(GL_TEXTURE_2D, m_maskl_tex[a.layer][1]);
+				set_params({-1, -1, 1, 1}, {0, 0, 1, 1}, {m_opt.shadow_strength, 0, 0, 0});
+				glBindVertexArray(m_vao_empty);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 1);
+				glDisable(GL_BLEND);
+				glDisable(GL_SCISSOR_TEST);
+				return;
+			}
+		}
 		// Soft shadows in three small steps instead of one large one. Before, every pixel of the batch's rectangle on the page
 		// read the mask 49 times: at 6x and with a few cars near the camera that alone took longer than a display refresh
 		// (15-20 ms on the GPU, the cause of the hitches in traffic). Now the mask is drawn at no more than twice the arcade
@@ -745,6 +771,71 @@ public:
 		set_params({-1, -1, 1, 1}, {0, 0, 1, 1}, {m_opt.shadow_strength, 0, 0, 0});
 		glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 1);
 		glDisable(GL_BLEND);
+		glDisable(GL_SCISSOR_TEST);
+	}
+
+	void shadows_ahead(int page, const GpuQuad *quads, const std::pair<int, int> *runs, int n) override
+	{
+		(void)page;
+		m_splan.set(quads, runs, n, std::max(0.5f, m_opt.shadow_soft), mask_scale(m_opt), mask_w(), mask_h(), float(m_opt.scale), page_w(), page_h());
+	}
+
+	// The masks of batch `first` and of the later announced batches that find a layer (ShadowPlan): a layer's mask takes
+	// the quads of all its batches, then each of them is blurred into the layer's second mask - the same two steps as
+	// for a batch alone, see draw_shadows.
+	void shadow_round(int first)
+	{
+		m_splan.round(first, mask_scale(m_opt) <= 2 ? kShadowLayers : 0, size_t(1) << 20, m_spick);
+		if (m_spick.empty()) return;
+		const int ms = mask_scale(m_opt), mw = mask_w(), mh = mask_h();
+		const float radius = std::max(0.5f, m_opt.shadow_soft);
+		glViewport(0, 0, mw, mh);
+		glEnable(GL_SCISSOR_TEST);
+		glClearColor(0, 0, 0, 0);
+		glActiveTexture(GL_TEXTURE0);
+		glBindBuffer(GL_ARRAY_BUFFER, m_vbo_inst);
+		for (int l = 0; l < kShadowLayers; l++)
+		{
+			// (the layer's quads, and the rectangle its mask is cleared in: all of its batches' `rm`)
+			m_sround_q.clear();
+			int u[4] = {0, 0, 0, 0};
+			for (int i : m_spick)
+			{
+				const ShadowPlan::Batch &a = m_splan.b[size_t(i)];
+				if (a.layer != l) continue;
+				if (m_sround_q.empty()) for (int k = 0; k < 4; k++) u[k] = a.rm[k];
+				else { u[0] = std::min(u[0], a.rm[0]); u[1] = std::min(u[1], a.rm[1]); u[2] = std::max(u[2], a.rm[2]); u[3] = std::max(u[3], a.rm[3]); }
+				m_sround_q.insert(m_sround_q.end(), a.q, a.q + a.count);
+			}
+			if (m_sround_q.empty()) continue;
+			glBindFramebuffer(GL_FRAMEBUFFER, m_maskl_fbo[l][0]);
+			glScissor(u[0], u[1], u[2] - u[0], u[3] - u[1]);
+			glClear(GL_COLOR_BUFFER_BIT);
+			glUseProgram(m_prog_smask);
+			glBindTexture(GL_TEXTURE_2D, m_tex_ram);
+			set_params({0, page_w_px(), 0, 0}, {0, 0, 0, 0});
+			glBindVertexArray(m_vao_quad);
+			const int count = int(m_sround_q.size());
+			for (int done = 0; done < count;)
+			{
+				int n = std::min(count - done, MAX_BATCH);
+				glBufferData(GL_ARRAY_BUFFER, ptrdiff_t(n) * sizeof(GpuQuad), m_sround_q.data() + done, GL_DYNAMIC_DRAW);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
+				done += n;
+			}
+			glBindFramebuffer(GL_FRAMEBUFFER, m_maskl_fbo[l][1]);
+			glUseProgram(m_prog_sblur);
+			glBindTexture(GL_TEXTURE_2D, m_maskl_tex[l][0]);
+			set_params({-1, -1, 1, 1}, {0, 0, 1, 1}, {0, radius * float(ms), 1.0f / float(mw), 1.0f / float(mh)});
+			glBindVertexArray(m_vao_empty);
+			for (int i : m_spick)
+			{
+				const ShadowPlan::Batch &a = m_splan.b[size_t(i)];
+				if (a.layer != l) continue;
+				glScissor(a.rb[0], a.rb[1], a.rb[2] - a.rb[0], a.rb[3] - a.rb[1]);
+				glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 1);
+			}
+		}
 		glDisable(GL_SCISSOR_TEST);
 	}
 
@@ -1480,10 +1571,14 @@ private:
 		}
 		new_tex(m_disp_tex, GL_RGBA8, pw, sz);
 		// the two shadow masks (see draw_shadows)
-		for (int i = 0; i < 2; i++)
+		// (and the pairs of masks the announced batches are prepared in, see shadow_round; none for hard shadows, whose
+		// masks are as large as the page)
+		m_splan.clear();
+		for (int i = 0; i < 2 + 2 * kShadowLayers; i++)
 		{
-			GLuint &tex = i ? m_mask2_tex : m_mask_tex, &fbo = i ? m_mask2_fbo : m_mask_fbo;
+			GLuint &tex = i >= 2 ? m_maskl_tex[(i - 2) / 2][i & 1] : i ? m_mask2_tex : m_mask_tex, &fbo = i >= 2 ? m_maskl_fbo[(i - 2) / 2][i & 1] : i ? m_mask2_fbo : m_mask_fbo;
 			if (tex) { glDeleteTextures(1, &tex); tex = 0; }
+			if (i >= 2 && mask_scale(m_opt) > 2) continue;
 			new_tex(tex, GL_R8, mask_w(), mask_h());
 			if (!fbo) glGenFramebuffers(1, &fbo);
 			glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -1545,6 +1640,10 @@ private:
 
 	GLuint m_prog_quad = 0, m_prog_present = 0, m_prog_ovl = 0, m_prog_smask = 0, m_prog_scomp = 0;
 	GLuint m_mask_tex = 0, m_mask_fbo = 0, m_mask2_tex = 0, m_mask2_fbo = 0, m_prog_sblur = 0;
+	GLuint m_maskl_tex[kShadowLayers][2] = {}, m_maskl_fbo[kShadowLayers][2] = {};   // (mask and second mask of each layer)
+	ShadowPlan m_splan;
+	std::vector<int> m_spick;
+	std::vector<GpuQuad> m_sround_q;
 	GLuint m_vao_empty = 0, m_vao_quad = 0, m_vbo_inst = 0, m_ubo = 0;
 	GLuint m_tex_ram = 0, m_tex_pal = 0, m_tex_ovl = 0;
 	GLuint m_page_tex[3] = {0, 0, 0}, m_fbo[3] = {0, 0, 0}, m_disp_tex = 0;

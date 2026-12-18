@@ -5,10 +5,13 @@
 // palette at draw time, and present the display page scaled to the window.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef NOMINMAX
@@ -174,6 +177,98 @@ public:
 		}
 		return true;
 	}
+	// announces the shadow batches draw_shadows will be called with next, in this order and with these pointers
+	// (`runs`: first and count in `quads`, a count of 0 for a batch that will not come); n 0 ends it. A backend can
+	// then make the masks of several batches in one go (ShadowPlan) instead of changing its target three times a batch.
+	virtual void shadows_ahead(int page, const GpuQuad *quads, const std::pair<int, int> *runs, int n) { (void)page; (void)quads; (void)runs; (void)n; }
+	// The announced shadow batches, and which of them can be prepared together so that every one comes out as it does
+	// alone. A batch alone: its quads into the mask (cleared in `rm`), the mask blurred into the second mask in `rb`,
+	// the second mask laid on the page in `rp` (rp inside rb inside rm, and what the blur reads inside rm). Together:
+	// there are several pairs of masks ("layers"); a batch goes into a layer where its `rm` touches no batch that is
+	// prepared there and not on the page yet. Then each layer's mask takes the quads of all its batches at once and
+	// each batch is blurred into the layer's second mask - the same primitives and the same rectangles as alone, with
+	// two changes of target a layer instead of three a batch (the change is what costs: Cruis'n World at 8x and 400 %
+	// draw distance, 170 batches a picture, 163 frames a second unpaced against 226 without shadows). The page gets the
+	// batches one by one, in the game's order, between the polygons.
+	struct ShadowPlan
+	{
+		struct Batch { const GpuQuad *q; int count; int rm[4], rb[4], rp[4]; int layer; bool live; };   // rects x0 y0 x1 y1; layer -1: not prepared
+		std::vector<Batch> b;
+		size_t next = 0;
+		// the three rectangles of a batch (false: nothing of it on the page). radius in arcade pixels, ms / sc the masks'
+		// and the page's multiple of the arcade's size.
+		static bool rects(const GpuQuad *q, int count, float radius, int ms, int mw, int mh, float sc, int pw, int ph, int rm[4], int rb[4], int rp[4])
+		{
+			float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
+			for (int i = 0; i < count; i++)
+				for (int k = 0; k < 4; k++)
+				{
+					minx = std::min(minx, q[i].p[k * 2]); maxx = std::max(maxx, q[i].p[k * 2]);
+					miny = std::min(miny, q[i].p[k * 2 + 1]); maxy = std::max(maxy, q[i].p[k * 2 + 1]);
+				}
+			auto rect = [&](float g, float k, int w, int h, int r[4]) {
+				r[0] = std::clamp(int(std::floor((minx - radius * g - 1) * k)), 0, w); r[2] = std::clamp(int(std::ceil((maxx + radius * g + 1) * k)), 0, w);
+				r[1] = std::clamp(int(std::floor((miny - radius * g - 1) * k)), 0, h); r[3] = std::clamp(int(std::ceil((maxy + radius * g + 1) * k)), 0, h);
+				return r[2] > r[0] && r[3] > r[1];
+			};
+			if (!rect(2, float(ms), mw, mh, rm) || !rect(1, float(ms), mw, mh, rb) || !rect(1, sc, pw, ph, rp)) return false;
+			// (the page's rectangle stays inside what the blur writes, see the backends' draw_shadows)
+			const int lim[4] = {0, 0, mw, mh};
+			for (int k = 0; k < 2; k++)
+			{
+				if (rb[k] > lim[k]) rp[k] = std::max(rp[k], int(std::ceil((float(rb[k]) + 0.5f) * sc / float(ms) - 0.5f)));
+				if (rb[k + 2] < lim[k + 2]) rp[k + 2] = std::min(rp[k + 2], int(std::floor((float(rb[k + 2]) - 0.5f) * sc / float(ms) - 0.5f)) + 1);
+			}
+			return rp[2] > rp[0] && rp[3] > rp[1];
+		}
+		void clear() { b.clear(); next = 0; }
+		void set(const GpuQuad *quads, const std::pair<int, int> *runs, int n, float radius, int ms, int mw, int mh, float sc, int pw, int ph)
+		{
+			clear();
+			for (int i = 0; i < n; i++)
+			{
+				Batch a{quads + runs[i].first, runs[i].second, {}, {}, {}, -1, false};
+				a.live = a.count > 0 && !shadows_empty(a.q, a.count) && rects(a.q, a.count, radius, ms, mw, mh, sc, pw, ph, a.rm, a.rb, a.rp);
+				b.push_back(a);
+			}
+		}
+		// the announced batch draw_shadows was called with, or -1
+		int find(const GpuQuad *q, int count)
+		{
+			for (size_t i = next; i < b.size(); i++)
+				if (b[i].q == q && b[i].count == count) { next = i + 1; return int(i); }
+			return -1;
+		}
+		static bool touch(const int a[4], const int c[4]) { return a[0] < c[2] && c[0] < a[2] && a[1] < c[3] && c[1] < a[3]; }
+		std::vector<int> held[16];   // (round: the batches in each layer)
+		// A round that begins with batch `first`: it and the later batches that find a layer, into `picked` (empty: no
+		// layer is free where `first` lies). Not more than max_quads quads in all.
+		void round(int first, int layers, size_t max_quads, std::vector<int> &picked)
+		{
+			picked.clear();
+			layers = std::min(layers, 16);
+			for (int l = 0; l < layers; l++) held[l].clear();
+			for (size_t i = size_t(first); i < b.size(); i++)
+				if (b[i].live && b[i].layer >= 0 && b[i].layer < layers) held[b[i].layer].push_back(int(i));
+			size_t quads = 0;
+			for (size_t i = size_t(first); i < b.size(); i++)
+			{
+				Batch &a = b[i];
+				if (!a.live || a.layer >= 0) continue;
+				int layer = -1;
+				if (quads + size_t(a.count) <= max_quads)
+					for (int l = 0; layer < 0 && l < layers; l++)
+					{
+						bool is_free = true;
+						for (size_t k = 0; is_free && k < held[l].size(); k++) is_free = !touch(a.rm, b[size_t(held[l][k])].rm);
+						if (is_free) layer = l;
+					}
+				if (layer >= 0) { a.layer = layer; held[layer].push_back(int(i)); picked.push_back(int(i)); quads += size_t(a.count); }
+				else if (int(i) == first) return;
+			}
+		}
+	};
+	static constexpr int kShadowLayers = 16;
 	// freeze the given page as the displayed image (what the monitor shows at vblank); draws recorded
 	// afterwards (the game already renders the next frame) must not show up
 	virtual void latch(int page, int visible_rows) = 0;   // freeze the picture of a page (only the rows the monitor shows are copied)

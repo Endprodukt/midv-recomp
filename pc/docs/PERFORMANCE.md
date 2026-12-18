@@ -1586,13 +1586,7 @@ renderer's cost; 58 a second is what the game needs. Two other measures were tri
   by its last bits). Not worth new seams.
 * Replacement textures cost about a fifth of the polygon time in USA (twelve texel reads and an anisotropic one per
   pixel for the palette correction). Left: it is the feature.
-* **Cruis'n World's soft shadows are the largest item left**: with the arcade's shadows 226 frames a second, with the
-  modern ones 165. A race picture at 400 % has about 260 shadow batches, almost all a single quad of one or two pixels
-  (far cars), each followed by that car's polygons at the same place, so they can neither be drawn together nor in
-  another order; each costs three changes of render target (mask, blur, page). An atlas of masks would save the
-  changes but not give the same pixels (the blurred mask is read with the card's filter: moving it changes the last
-  bit of the weights). Exact would be masks in the layers of one array texture, each batch its own layer, drawn and
-  blurred for a whole flush at once and only composited in order. Open.
+* Cruis'n World's soft shadows, the largest item left that night: done the next morning, see below.
 * Exotica is limited by the emulated machine, not by the card: 1x and 8x take the same 27 s for 4000 frames, the
   present 0.3 s. The Zeus shader writes its depth per pixel like the Voodoo's did; a depth floor would lower the
   card's load (35 % at half clock) and no frame rate. Open, small.
@@ -1601,3 +1595,53 @@ renderer's cost; 58 a second is what the game needs. Two other measures were tri
 **Which renderer.** OpenGL and Vulkan draw the same pictures. OpenGL is ahead in the V-Unit games and Exotica by 1 to
 6 % (the Vulkan path spends more of the main thread on handing over: World "gpu feed" 1.2 against 0.9 ms a frame),
 Vulkan in California Speed by 5 %. Nothing here is a reason to change the default (OpenGL).
+
+## Soft shadows prepared together - 18 December 2026
+
+Cruis'n World with modern shadows at 400 % draw distance: 165 frames a second unpaced at 8x against 226 with the
+arcade's shadows (section above). A race picture has some 170 shadow batches that reach the page, nearly all one quad
+of a far car, each followed by that car's polygons.
+
+**Where the time went** (OpenGL, switches in the shadow pass for the test, removed again):
+* the shadow passes left out, the polygons still split into 260 runs: 226 - the splitting costs nothing in OpenGL;
+* without the composite on the page, or with it on one pixel: 162 - the page's pixels cost nothing;
+* at 1x 237 against 260 without shadows - what costs grows with the page, though the masks are 2x at most;
+* all masks of a flush made in one go (wrong picture where shadows overlap): 219.
+So it is the change of render target, three a batch, away from the 8x page and back; some 9 microseconds of the card's
+time each, 4.5 ms a game picture. Not the 49 reads of the blur: 1,400 pixels a batch.
+
+**What was built** (`IVideoBackend::shadows_ahead`, `ShadowPlan` in video_backend.h, `shadow_round` in both backends):
+the machine works out a flush's shadow batches before it paints anything (with scene_depth the hidden ones are left
+out by what is painted before them, so the order is walked once more for that) and announces them. The backend has
+16 pairs of masks ("layers") beside the old pair. When the first announced batch comes, all of them are given a layer
+in which their rectangle touches no other batch waiting there; each layer's mask takes the quads of all its batches at
+once, and each batch is blurred into the layer's second mask with its own scissor - the same primitives, viewport and
+rectangles as alone, so the same pixels. A batch then only darkens the page. Two changes of target a layer in use
+instead of three a batch. A batch no layer is free for, or one that was not announced (the pictures in between),
+takes the old path with the old pair of masks. Hard shadows (softness below 10) have masks as large as the page and
+no layers: they take the old path and are as fast as before. The layers take 32 masks of twice the arcade's size:
+60 MB at 21:9.
+
+Vulkan needed a second thing: every use of a page was a render pass of its own (260 runs of polygons, 170 shadows).
+A page's render pass now stays open from one use to the next and is ended by what cannot stand inside one - another
+render pass, a barrier, a copy, the end of the command buffer (`close_pass`, through the call macros at the top of
+vk_backend.cpp). With the layers alone Vulkan reached 167, with this 199.
+
+| frames a second unpaced, 8x 21:9 | OpenGL before | now | Vulkan before | now |
+|---|---|---|---|---|
+| Cruis'n USA | 189 | 186 | 187 | 189 |
+| Cruis'n World | 165 | 202 | 155 | 200 |
+| Off Road Challenge | 219 | 224 | 217 | 222 |
+| Cruis'n Exotica (4000 frames, s) | 31.3 | 32.2 | 33.0 | 33.7 |
+| California Speed (6000 frames, s) | 48.9 | 48.5 | 46.4 | 46.3 |
+
+(USA, Exotica and California Speed within what two runs differ by; Exotica and California Speed do not use these paths.)
+Other settings, World / Off Road / USA: 1x Vulkan 224 -> 237 / 415 -> 464 / 229 -> 231; 3x 4:3 softness 20 without
+scene_depth Vulkan 230 -> 250 / 424 -> 446 / 233 -> 235, OpenGL 245 -> 247 / 423 -> 435 / 236 -> 237.
+
+**Checked**: 44 pictures identical to the build before, both renderers - the five games at 8x 21:9 (20), and World,
+Off Road and USA at 1x, at 3x, with hard shadows, and at 3x with softness 20 and scene_depth off (24). 0 blocks
+missing. No validation layer on this machine: the open render pass is checked by these pictures only.
+
+**Open**: hard shadows in Cruis'n World (160 frames a second, as before); the 24 frames a second still between soft
+shadows and none.

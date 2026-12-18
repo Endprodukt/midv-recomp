@@ -20,19 +20,19 @@
 #define vkBeginCommandBuffer(...) traced_call("vkBeginCommandBuffer", vkBeginCommandBuffer, __VA_ARGS__)
 #define vkBindBufferMemory(...) traced_call("vkBindBufferMemory", vkBindBufferMemory, __VA_ARGS__)
 #define vkBindImageMemory(...) traced_call("vkBindImageMemory", vkBindImageMemory, __VA_ARGS__)
-#define vkCmdBeginRenderPass(...) traced_call("vkCmdBeginRenderPass", vkCmdBeginRenderPass, __VA_ARGS__)
+#define vkCmdBeginRenderPass(...) (close_pass(), traced_call("vkCmdBeginRenderPass", vkCmdBeginRenderPass, __VA_ARGS__))
 #define vkCmdBindDescriptorSets(...) traced_call("vkCmdBindDescriptorSets", vkCmdBindDescriptorSets, __VA_ARGS__)
 #define vkCmdBindPipeline(...) traced_call("vkCmdBindPipeline", vkCmdBindPipeline, __VA_ARGS__)
 #define vkCmdBindVertexBuffers(...) traced_call("vkCmdBindVertexBuffers", vkCmdBindVertexBuffers, __VA_ARGS__)
 #define vkCmdClearAttachments(...) traced_call("vkCmdClearAttachments", vkCmdClearAttachments, __VA_ARGS__)
-#define vkCmdClearColorImage(...) traced_call("vkCmdClearColorImage", vkCmdClearColorImage, __VA_ARGS__)
-#define vkCmdCopyBufferToImage(...) traced_call("vkCmdCopyBufferToImage", vkCmdCopyBufferToImage, __VA_ARGS__)
-#define vkCmdCopyImage(...) traced_call("vkCmdCopyImage", vkCmdCopyImage, __VA_ARGS__)
-#define vkCmdCopyImageToBuffer(...) traced_call("vkCmdCopyImageToBuffer", vkCmdCopyImageToBuffer, __VA_ARGS__)
+#define vkCmdClearColorImage(...) (close_pass(), traced_call("vkCmdClearColorImage", vkCmdClearColorImage, __VA_ARGS__))
+#define vkCmdCopyBufferToImage(...) (close_pass(), traced_call("vkCmdCopyBufferToImage", vkCmdCopyBufferToImage, __VA_ARGS__))
+#define vkCmdCopyImage(...) (close_pass(), traced_call("vkCmdCopyImage", vkCmdCopyImage, __VA_ARGS__))
+#define vkCmdCopyImageToBuffer(...) (close_pass(), traced_call("vkCmdCopyImageToBuffer", vkCmdCopyImageToBuffer, __VA_ARGS__))
 #define vkCmdDraw(...) traced_call("vkCmdDraw", vkCmdDraw, __VA_ARGS__)
 #define vkCmdEndRenderPass(...) traced_call("vkCmdEndRenderPass", vkCmdEndRenderPass, __VA_ARGS__)
-#define vkCmdPipelineBarrier(...) traced_call("vkCmdPipelineBarrier", vkCmdPipelineBarrier, __VA_ARGS__)
-#define vkCmdResetQueryPool(...) traced_call("vkCmdResetQueryPool", vkCmdResetQueryPool, __VA_ARGS__)
+#define vkCmdPipelineBarrier(...) (close_pass(), traced_call("vkCmdPipelineBarrier", vkCmdPipelineBarrier, __VA_ARGS__))
+#define vkCmdResetQueryPool(...) (close_pass(), traced_call("vkCmdResetQueryPool", vkCmdResetQueryPool, __VA_ARGS__))
 #define vkCmdSetScissor(...) traced_call("vkCmdSetScissor", vkCmdSetScissor, __VA_ARGS__)
 #define vkCmdSetViewport(...) traced_call("vkCmdSetViewport", vkCmdSetViewport, __VA_ARGS__)
 #define vkCmdWriteTimestamp(...) traced_call("vkCmdWriteTimestamp", vkCmdWriteTimestamp, __VA_ARGS__)
@@ -75,7 +75,7 @@
 #define vkDestroySurfaceKHR(...) traced_call("vkDestroySurfaceKHR", vkDestroySurfaceKHR, __VA_ARGS__)
 #define vkDestroySwapchainKHR(...) traced_call("vkDestroySwapchainKHR", vkDestroySwapchainKHR, __VA_ARGS__)
 #define vkDeviceWaitIdle(...) traced_call("vkDeviceWaitIdle", vkDeviceWaitIdle, __VA_ARGS__)
-#define vkEndCommandBuffer(...) traced_call("vkEndCommandBuffer", vkEndCommandBuffer, __VA_ARGS__)
+#define vkEndCommandBuffer(...) (close_pass(), traced_call("vkEndCommandBuffer", vkEndCommandBuffer, __VA_ARGS__))
 #define vkEnumeratePhysicalDevices(...) traced_call("vkEnumeratePhysicalDevices", vkEnumeratePhysicalDevices, __VA_ARGS__)
 #define vkFreeMemory(...) traced_call("vkFreeMemory", vkFreeMemory, __VA_ARGS__)
 #define vkGetBufferMemoryRequirements(...) traced_call("vkGetBufferMemoryRequirements", vkGetBufferMemoryRequirements, __VA_ARGS__)
@@ -260,6 +260,7 @@ public:
 		vkDestroyPipeline(m_dev, m_pipe_scomp, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_sblur, nullptr);
 		vkDestroyRenderPass(m_dev, m_rp_mask, nullptr);
+		vkDestroyRenderPass(m_dev, m_rp_maskl, nullptr);
 		vkDestroyPipelineLayout(m_dev, m_pl, nullptr);
 		vkDestroyDescriptorPool(m_dev, m_dpool, nullptr);
 		vkDestroyDescriptorSetLayout(m_dev, m_dsl, nullptr);
@@ -411,7 +412,7 @@ public:
 		r[1].rect = {{int32_t(uint32_t(page_w()) - m), 0}, {m, uint32_t(page_h())}};
 		r[0].layerCount = r[1].layerCount = 1;
 		vkCmdClearAttachments(m_cb, 1, &ca, 2, r);
-		vkCmdEndRenderPass(m_cb);
+		end_page_pass();
 	}
 
 	void set_overlay_offsets(int l, int c, int r) override { m_ovl_off[0] = l; m_ovl_off[1] = c; m_ovl_off[2] = r; }
@@ -479,7 +480,7 @@ public:
 			ca.clearValue.depthStencil = {0.0f, 0};
 			VkClearRect r{{{0, 0}, {uint32_t(page_w()), uint32_t(page_h())}}, 0, 1};
 			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
-			vkCmdEndRenderPass(m_cb);
+			end_page_pass();
 			m_depth_next[p] = 1;
 		}
 		const unsigned base = m_depth_next[p];
@@ -530,7 +531,7 @@ public:
 			VkDeviceSize off = m_instbuf_off;
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
 			vkCmdDraw(m_cb, 4, uint32_t(n), 0, 0);
-			vkCmdEndRenderPass(m_cb);
+			end_page_pass();
 			m_instbuf_off += size_t(n) * stride;
 			done += n;
 		}
@@ -672,7 +673,7 @@ public:
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
 			vkCmdDraw(m_cb, 4, uint32_t(count), 0, 0);
 			vkCmdClearAttachments(m_cb, 1, &ca, 1, &r);
-			vkCmdEndRenderPass(m_cb);
+			end_page_pass();
 			m_instbuf_off += total * stride;
 			break;
 		}
@@ -683,6 +684,28 @@ public:
 		CallPhase ph("shadows", page, (long long)count * (long long)sizeof(GpuQuad));
 		if (count <= 0 || shadows_empty(q, count)) return;
 		begin_cb();
+		// An announced batch (shadows_ahead): its masks are made together with those of the batches after it, and here it
+		// only darkens the page. What follows below is a batch alone - one not announced, or one no layer was free for.
+		if (const int at = m_splan.find(q, count); at >= 0)
+		{
+			ShadowPlan::Batch &a = m_splan.b[size_t(at)];
+			if (!a.live) return;
+			if (a.layer < 0) shadow_round(at);
+			a.live = false;
+			if (a.layer >= 0)
+			{
+				Params pc{{-1, -1, 1, 1}, {0, 0, 1, 1}, {m_opt.shadow_strength, 0, 0, 0}};
+				uint32_t dyn2 = write_params(pc);
+				const VkRect2D rp{{a.rp[0], a.rp[1]}, {uint32_t(a.rp[2] - a.rp[0]), uint32_t(a.rp[3] - a.rp[1])}};
+				begin_page_pass(page);
+				vkCmdSetScissor(m_cb, 0, 1, &rp);
+				vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_scomp);
+				vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_maskl[a.layer][1], 1, &dyn2);
+				vkCmdDraw(m_cb, 4, 1, 0, 0);
+				end_page_pass();
+				return;
+			}
+		}
 		// Soft shadows in three small steps instead of one large one. Before, every pixel of the batch's rectangle on the page
 		// read the mask 49 times: at 6x and with a few cars near the camera that alone took longer than a display refresh
 		// (15-20 ms on the GPU, the cause of the hitches in traffic). Now the mask is drawn at no more than twice the arcade
@@ -779,6 +802,82 @@ public:
 			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_scomp);
 			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_shadow2, 1, &dyn2);
 			vkCmdDraw(m_cb, 4, 1, 0, 0);
+			end_page_pass();
+		}
+	}
+
+	void shadows_ahead(int page, const GpuQuad *quads, const std::pair<int, int> *runs, int n) override
+	{
+		(void)page;
+		m_splan.set(quads, runs, n, std::max(0.5f, m_opt.shadow_soft), mask_scale(m_opt), mask_w(), mask_h(), float(m_opt.scale), page_w(), page_h());
+	}
+
+	// The masks of batch `first` and of the later announced batches that find a layer (ShadowPlan): a layer's mask takes
+	// the quads of all its batches in one render pass, then each of them is blurred into the layer's second mask in
+	// another - the same two steps as for a batch alone, see draw_shadows.
+	void shadow_round(int first)
+	{
+		const size_t stride = sizeof(GpuQuad);
+		const int layers = mask_scale(m_opt) <= 2 ? kShadowLayers : 0;
+		if ((m_inst_end - m_instbuf_off) / stride < 4096) { CallPhase full("inst-full"); submit_wait(); begin_cb(); }
+		m_splan.round(first, layers, (m_inst_end - m_instbuf_off) / stride, m_spick);
+		if (m_spick.empty()) return;
+		const int ms = mask_scale(m_opt), mw = mask_w(), mh = mask_h();
+		const float radius = std::max(0.5f, m_opt.shadow_soft);
+		const VkViewport mvp{0, 0, float(mw), float(mh), 0, 1};
+		Params pm{{0, page_w_px(), 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+		const uint32_t dyn = write_params(pm);
+		Params pb{{-1, -1, 1, 1}, {0, 0, 1, 1}, {0, radius * float(ms), 1.0f / float(mw), 1.0f / float(mh)}};
+		const uint32_t dynb = write_params(pb);
+		VkClearValue clear{};
+		for (int l = 0; l < layers; l++)
+		{
+			// (the layer's quads, and the rectangle its mask is cleared in: all of its batches' `rm`)
+			const VkDeviceSize off = m_instbuf_off;
+			uint32_t n = 0;
+			int u[4] = {0, 0, 0, 0};
+			for (int i : m_spick)
+			{
+				const ShadowPlan::Batch &a = m_splan.b[size_t(i)];
+				if (a.layer != l) continue;
+				if (!n) for (int k = 0; k < 4; k++) u[k] = a.rm[k];
+				else { u[0] = std::min(u[0], a.rm[0]); u[1] = std::min(u[1], a.rm[1]); u[2] = std::max(u[2], a.rm[2]); u[3] = std::max(u[3], a.rm[3]); }
+				std::memcpy(m_instbuf.map + m_instbuf_off, a.q, size_t(a.count) * stride);
+				m_instbuf_off += size_t(a.count) * stride;
+				n += uint32_t(a.count);
+			}
+			if (!n) continue;
+			const VkRect2D ur{{u[0], u[1]}, {uint32_t(u[2] - u[0]), uint32_t(u[3] - u[1])}};
+			VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+			rbi.renderPass = m_rp_mask; rbi.framebuffer = m_maskl_fb[l][0];
+			rbi.renderArea = ur;
+			rbi.clearValueCount = 1; rbi.pClearValues = &clear;
+			vkCmdBeginRenderPass(m_cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+			vkCmdSetViewport(m_cb, 0, 1, &mvp);
+			vkCmdSetScissor(m_cb, 0, 1, &ur);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_smask);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_quad, 1, &dyn);
+			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
+			vkCmdDraw(m_cb, 4, n, 0, 0);
+			vkCmdEndRenderPass(m_cb);
+
+			// (this pass keeps what the second mask holds: the batches prepared earlier and not on the page yet)
+			const VkRect2D all{{0, 0}, {uint32_t(mw), uint32_t(mh)}};
+			rbi.renderPass = m_rp_maskl; rbi.framebuffer = m_maskl_fb[l][1];
+			rbi.renderArea = all;
+			rbi.clearValueCount = 0; rbi.pClearValues = nullptr;
+			vkCmdBeginRenderPass(m_cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+			vkCmdSetViewport(m_cb, 0, 1, &mvp);
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_sblur);
+			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_maskl[l][0], 1, &dynb);
+			for (int i : m_spick)
+			{
+				const ShadowPlan::Batch &a = m_splan.b[size_t(i)];
+				if (a.layer != l) continue;
+				const VkRect2D rb{{a.rb[0], a.rb[1]}, {uint32_t(a.rb[2] - a.rb[0]), uint32_t(a.rb[3] - a.rb[1])}};
+				vkCmdSetScissor(m_cb, 0, 1, &rb);
+				vkCmdDraw(m_cb, 4, 1, 0, 0);
+			}
 			vkCmdEndRenderPass(m_cb);
 		}
 	}
@@ -1143,14 +1242,29 @@ private:
 		m_stage_off += (bytes + 255) & ~size_t(255);
 	}
 
+	// The render pass of a page stays open from one use to the next (end_page_pass leaves it): a race picture of Cruis'n
+	// World with soft shadows is some 260 runs of polygons, 170 shadows and the cars, and each was a render pass of its
+	// own. It is ended (close_pass) by what cannot stand inside one - another render pass, a barrier, a copy, the end of
+	// the command buffer: the macros at the top of this file see to that.
+	void close_pass()
+	{
+		if (m_pass_page < 0) return;
+		m_pass_page = -1;
+		vkCmdEndRenderPass(m_cb);
+	}
+	void end_page_pass() {}
 	void begin_page_pass(int page, const VkRect2D *scissor = nullptr)
 	{
 		int sz = page_h(), pw = page_w();
-		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-		rb.renderPass = m_rp_page;
-		rb.framebuffer = m_page_fb[pidx(page)];
-		rb.renderArea = {{0, 0}, {uint32_t(pw), uint32_t(sz)}};
-		vkCmdBeginRenderPass(m_cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
+		if (m_pass_page != pidx(page))
+		{
+			VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+			rb.renderPass = m_rp_page;
+			rb.framebuffer = m_page_fb[pidx(page)];
+			rb.renderArea = {{0, 0}, {uint32_t(pw), uint32_t(sz)}};
+			vkCmdBeginRenderPass(m_cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
+			m_pass_page = pidx(page);
+		}
 		VkViewport vp{0, 0, float(pw), float(sz), 0, 1};
 		VkRect2D sc{{0, 0}, {uint32_t(pw), uint32_t(sz)}};
 		vkCmdSetViewport(m_cb, 0, 1, &vp);
@@ -1164,7 +1278,7 @@ private:
 		vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 		vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &set, 1, &dyn);
 		vkCmdDraw(m_cb, 4, 1, 0, 0);
-		vkCmdEndRenderPass(m_cb);
+		end_page_pass();
 	}
 
 	// ---- resource creation -------------------------------------------------------------------------
@@ -1281,6 +1395,9 @@ private:
 			VkSubpassDescription msp = sp; msp.pDepthStencilAttachment = nullptr;
 			mr.pSubpasses = &msp;
 			VKCHECK(vkCreateRenderPass(m_dev, &mr, nullptr, &m_rp_mask), "render pass (mask)");
+			// (the same, keeping what the target holds: for the layers of shadow_round)
+			ma.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ma.initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			VKCHECK(vkCreateRenderPass(m_dev, &mr, nullptr, &m_rp_maskl), "render pass (mask layers)");
 		}
 
 		// swapchain pass: clear, present
@@ -1323,15 +1440,22 @@ private:
 		VKCHECK(vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_pl), "pipeline layout");
 
 		// (two sets more for Cruis'n Exotica's, made when it first draws: zeus_resources)
-		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 45}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 9}};
+		VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 45 + 10 * kShadowLayers}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 9 + 2 * kShadowLayers}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		pi.maxSets = 9; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
+		pi.maxSets = 9 + 2 * kShadowLayers; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
 		VKCHECK(vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_dpool), "descriptor pool");
 		VkDescriptorSetLayout layouts[7] = {m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl, m_dsl};
 		VkDescriptorSet sets[7];
 		VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
 		ai.descriptorPool = m_dpool; ai.descriptorSetCount = 7; ai.pSetLayouts = layouts;
 		VKCHECK(vkAllocateDescriptorSets(m_dev, &ai, sets), "vkAllocateDescriptorSets");
+		{
+			VkDescriptorSetLayout ll[2 * kShadowLayers];
+			for (VkDescriptorSetLayout &l : ll) l = m_dsl;
+			VkDescriptorSetAllocateInfo al{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+			al.descriptorPool = m_dpool; al.descriptorSetCount = 2 * kShadowLayers; al.pSetLayouts = ll;
+			VKCHECK(vkAllocateDescriptorSets(m_dev, &al, &m_set_maskl[0][0]), "vkAllocateDescriptorSets (mask layers)");
+		}
 		m_set_quad = sets[0]; m_set_ovl = sets[1]; m_set_present[0] = sets[2]; m_set_present[1] = sets[3]; m_set_shadow = sets[4]; m_set_shadow2 = sets[5]; m_set_bezel = sets[6];
 
 		write_set(m_set_quad, m_tex_ram.view, m_samp_nearest, m_tex_pal.view, m_samp_nearest);
@@ -1370,6 +1494,8 @@ private:
 		VkSampler s = m_opt.smooth_output ? m_samp_linear : m_samp_nearest;
 		if (m_mask.view) write_set(m_set_shadow, m_mask.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_mask2.view) write_set(m_set_shadow2, m_mask2.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
+		for (int i = 0; i < 2 * kShadowLayers; i++)
+			if (m_maskl[i / 2][i & 1].view) write_set(m_set_maskl[i / 2][i & 1], m_maskl[i / 2][i & 1].view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 		if (m_disp.view) write_set(m_set_present[0], m_disp.view, s, m_tex_pal.view, m_samp_nearest);
 		if (m_bezel_img.view) write_set(m_set_bezel, m_bezel_img.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
 	}
@@ -1499,7 +1625,23 @@ private:
 			fi.width = uint32_t(mask_w()); fi.height = uint32_t(mask_h()); fi.layers = 1;
 			VKCHECK(vkCreateFramebuffer(m_dev, &fi, nullptr, i ? &m_mask2_fb : &m_mask_fb), "framebuffer (mask)");
 		}
+		// (and the pairs of masks the announced batches are prepared in, see shadow_round; none for hard shadows, whose
+		// masks are as large as the page)
+		m_splan.clear();
+		for (int i = 0; i < 2 * kShadowLayers && mask_scale(m_opt) <= 2; i++)
+		{
+			Img &img = m_maskl[i / 2][i & 1];
+			if (!make_image(img, mask_w(), mask_h(), VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, err)) return false;
+			VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+			fi.renderPass = (i & 1) ? m_rp_maskl : m_rp_mask; fi.attachmentCount = 1; fi.pAttachments = &img.view;
+			fi.width = uint32_t(mask_w()); fi.height = uint32_t(mask_h()); fi.layers = 1;
+			VKCHECK(vkCreateFramebuffer(m_dev, &fi, nullptr, &m_maskl_fb[i / 2][i & 1]), "framebuffer (mask layer)");
+		}
 		begin_cb();
+		for (int i = 0; i < kShadowLayers; i++)
+			if (m_maskl[i][1].img)
+				barrier(m_maskl[i][1].img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+				        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
 		{
 			barrier(m_disp.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1543,6 +1685,12 @@ private:
 		if (m_mask2_fb) { vkDestroyFramebuffer(m_dev, m_mask2_fb, nullptr); m_mask2_fb = VK_NULL_HANDLE; }
 		destroy_img(m_mask);
 		destroy_img(m_mask2);
+		for (int i = 0; i < 2 * kShadowLayers; i++)
+		{
+			VkFramebuffer &fb = m_maskl_fb[i / 2][i & 1];
+			if (fb) { vkDestroyFramebuffer(m_dev, fb, nullptr); fb = VK_NULL_HANDLE; }
+			destroy_img(m_maskl[i / 2][i & 1]);
+		}
 		destroy_img(m_disp);
 	}
 
@@ -1761,7 +1909,7 @@ private:
 			VkDeviceSize off = m_instbuf_off;
 			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_instbuf.buf, &off);
 			vkCmdDraw(m_cb, uint32_t(n), 1, 0, 0);
-			vkCmdEndRenderPass(m_cb);
+			end_page_pass();
 			m_instbuf_off += size_t(n) * stride;
 			done += n;
 		}
@@ -1782,7 +1930,7 @@ private:
 		ca[1].clearValue.depthStencil = {float(double(std::clamp(depth, 0, 0xffffff)) / 16777216.0), 0};
 		VkClearRect cr{{{0, row0 * s}, {uint32_t(page_w()), uint32_t((row1 - row0) * s)}}, 0, 1};
 		vkCmdClearAttachments(m_cb, 2, ca, 1, &cr);
-		vkCmdEndRenderPass(m_cb);
+		end_page_pass();
 	}
 
 	void zeus_blit(int page, const uint32_t *rgb, int stride, int w, int h) override
@@ -2253,6 +2401,14 @@ private:
 	VkFramebuffer m_mask_fb = VK_NULL_HANDLE, m_mask2_fb = VK_NULL_HANDLE;
 	Img m_mask, m_mask2;
 	VkDescriptorSet m_set_shadow = VK_NULL_HANDLE, m_set_shadow2 = VK_NULL_HANDLE;
+	// (shadow_round: mask and second mask of each layer)
+	VkRenderPass m_rp_maskl = VK_NULL_HANDLE;
+	int m_pass_page = -1;   // the page whose render pass is open (begin_page_pass), or -1
+	VkFramebuffer m_maskl_fb[kShadowLayers][2] = {};
+	Img m_maskl[kShadowLayers][2];
+	VkDescriptorSet m_set_maskl[kShadowLayers][2] = {};
+	ShadowPlan m_splan;
+	std::vector<int> m_spick;
 	bool m_has_clamp = false;
 	VkPipeline m_pipe_quad_late = VK_NULL_HANDLE, m_pipe_quad_where = VK_NULL_HANDLE, m_pipe_occ_always = VK_NULL_HANDLE;
 	VkPipeline m_pipe_quad_late_occ = VK_NULL_HANDLE, m_pipe_quad_late_order = VK_NULL_HANDLE;   // draw_depth: its occluders; parts in their order
