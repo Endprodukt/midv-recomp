@@ -136,7 +136,15 @@ public:
 	// instructions (Mips3::overclock_q4 16) and the Voodoo's time for what it works off (voodoo1_device::set_work_time) -
 	// so the picture is done before every vblank; the refresh, the timers and the game's clock stay the board's. Four
 	// times: at three, one picture in 300 still took two frames; at six and eight single pictures took longer (18 Dec
-	// 2026). Goes before auto_overclock.
+	// 2026). Goes before auto_overclock. Two things of the game were made for fewer pictures and go with it:
+	// - The computer's cars are moved every second frame only (five of the nine a turn, 8001BD5C). For every picture the
+	//   game carries their position on to the picture's time, but not their turn - a car rolling through the air turned
+	//   30 times a second - and for a car in the air with the speed it last drove at, which threw it forward and back by
+	//   17 units every frame. hook_car_pose carries the turn on as well, and a car in the air by its own movement. (With
+	//   a picture every second frame every picture shows the same one of the two.)
+	// - The corners of the 3D view are rounded to an eighth of a pixel before the textures' slopes are worked out. On the
+	//   sky, whose far edge is almost infinitely far away, that moved the clouds by up to a third of a pixel to and fro
+	//   from one picture to the next. hook_fine_corners makes the step 1/1024.
 	bool full_rate = false;
 	// The game's copy routine (8007FF40, a megabyte a frame in a race: a sixth of the CPU's instructions) copies eight
 	// bytes per turn of a six-instruction loop. The turns the CPU would run one after the other anyway - plain memory on
@@ -151,12 +159,20 @@ public:
 	// after "out of time" it stays 0 - no overclock, the HUD in the middle, no Modern force feedback. 0x800FA528,
 	// used before that, stays 0 always.)
 	bool racing() const { return ram32(0x806E1DF8) == 3 && ram32(0x806E3C70) != 0; }
+	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 12 the race, 15 over the finish line and 13 out of time
+	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
+	// selection.
+	uint32_t phase() const { return ram32(0x80701D80); }
+	bool race_over() const { return racing() && (phase() == 15 || phase() == 13); }
 	// the game's code where the changes go in is the 2.1a program (checked by its words); false: another program
 	bool enhancements_supported();
 	// the CPU calls these at the entries (mips3 PC hooks, installed by load)
 	void hook_set_projection();
 	void hook_draw_car();
 	void hook_copy_loop();
+	void hook_car_pose();
+	void hook_fine_corners(int reg);
+	void hook_fine_clipped();
 
 private:
 	// ---- the physical bus (CPU side) ----
@@ -295,6 +311,8 @@ private:
 	uint32_t m_fifo_force_empty_pc = 0;
 	int m_wide_columns = 0;
 	std::unordered_map<uint32_t, uint32_t> m_lod_dist;   // car record -> its first level's own distance (float bits)
+	struct CarMoves { uint32_t time = 0, step = 0; float now[9] = {}, before[9] = {}, at[3] = {}, was[3] = {}; };
+	std::unordered_map<uint32_t, CarMoves> m_car_moves;  // car record -> its orientation and place after its last two moves
 	uint32_t ram32(uint32_t va) const;
 	void set_ram32(uint32_t va, uint32_t v);
 	uint8_t m_pic_data[16] = {}, m_pic_buffer[16] = {}, m_pic_nvram[256] = {}, m_pic_time_buf[8] = {};

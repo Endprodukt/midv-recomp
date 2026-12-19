@@ -46,6 +46,8 @@ bool SeattleGpuHeadless::start(Seattle &m, const std::string &backend, int scale
 	if (!m_be->init(HWND(m_hwnd), o, err)) return false;
 	if (!m_be->voodoo_supported()) { err = std::string(m_be->name()) + " has no Voodoo renderer"; return false; }
 	m_vgpu.set_margin(m_margin);
+	m_vgpu.set_upscaled(m_scale > 1);
+	m.set_wide_columns(m_margin);   // (as the game program: the game sends the world beside the 4:3 picture)
 	m_vgpu.attach(m_be.get());
 	const std::string log = m_vgpu.texrepl.load(m_be.get());
 	if (!log.empty()) std::printf("%s\n", log.c_str());
@@ -55,6 +57,7 @@ bool SeattleGpuHeadless::start(Seattle &m, const std::string &backend, int scale
 	m_prev_cb = m.voodoo().frame_cb;
 	m.voodoo().frame_cb = [this]() {
 		if (m_prev_cb) m_prev_cb();
+		m_vgpu.set_flat_screen(m_m->phase() == 16);
 		m_vgpu.latch(m_m->voodoo(), m_m->frame_w(), m_m->frame_h());
 	};
 	return true;

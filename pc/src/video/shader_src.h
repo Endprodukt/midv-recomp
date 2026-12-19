@@ -987,9 +987,10 @@ ivec4 texel_at(uint k, uint fmt, uint texbase, int s, int t)
 }
 
 // rasterizer_texture::fetch_texel. lod: the triangle's LOD base in, the LOD used out. orig: the texture's own texel where
-// a replacement picture is drawn (for the chroma key)
+// a replacement picture is drawn (for the chroma key). keep: the picture kept inside its texture (bit 0 s, bit 1 t), in the
+// repeat rep (s low, t high)
 )GLSL" R"GLSL(
-ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, ivec2 xy, out ivec4 orig)
+ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, ivec2 xy, uint keep, uint rep, out ivec4 orig)
 {
 	uint mode = X(k, 0u), fmt = bits(mode, 8u, 4u), lm = X(k, 4u);
 	int lodmin = int(X(k, 1u)), lodmax = int(X(k, 2u)), lodbias = int(X(k, 3u));
@@ -1009,6 +1010,8 @@ ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, 
 		t = toint(itert * 256.0);
 	}
 	if (bit(mode, 3u) && iterw < 0.0) s = t = 0;
+	if (bit(keep, 0u)) { s -= bitfieldExtract(int(rep), 0, 16) * ((wmask + 1) << 8); mode |= 0x40u; }
+	if (bit(keep, 1u)) { t -= bitfieldExtract(int(rep), 16, 16) * ((hmask + 1) << 8); mode |= 0x80u; }
 	// a replacement picture: over the whole texture, filtered with its own levels
 	uint repl = X(k, 20u);
 	vec4 rc = vec4(0.0);
@@ -1114,14 +1117,18 @@ void main()
 	float sc = u_par.pa.z;
 	uint fbzcp = T(55u), fbzmode = T(56u), alphamode = T(57u), fogmode = T(58u);
 	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row). The
-	// Voodoo takes a pixel's values half a pixel before the centre its coverage is tested at: at 1x half an arcade pixel;
-	// above 1x half a pixel of the page, the same rule on the finer grid. (Half an arcade pixel there took the first
-	// pixels inside a rectangle up to a texel before its picture's edge: a repeating texture showed its other edge - the
-	// lines along the tiles of California Speed's map.)
-	vec2 pc = gl_FragCoord.xy / sc - 0.5 / sc;
+	// Voodoo takes a pixel's values half a pixel before the centre its coverage is tested at, and the game's values are
+	// made for that: half an arcade pixel, at any scale - the corners then have the texture coordinates of the model.
+	// (Half a pixel of the page above 1x put the world's textures 3/8 of an arcade pixel off at 4x: on a distant car's
+	// shadow, an arcade pixel high, that is 30 texels, into the red and green digits beside it in the texture.)
+	// A rectangle of the 2D pictures (word 62 bit 1): half a pixel of the page, the same rule on the finer grid. (Half an
+	// arcade pixel there took the first pixels inside a rectangle up to a texel before its picture's edge: a repeating
+	// texture showed its other edge - the lines along the tiles of California Speed's map.)
+	float before = bit(T(62u), 1u) ? 0.5 / sc : 0.5;
+	vec2 pc = gl_FragCoord.xy / sc - before;
 	// (with the y origin at the bottom the Voodoo's rows count the other way: its "before" is the page's "after"; at 1x
 	//  both are the row's number)
-	float yv = bit(fbzmode, 17u) ? float(TI(59u)) + 1.0 - gl_FragCoord.y / sc - 0.5 / sc : pc.y;
+	float yv = bit(fbzmode, 17u) ? float(TI(59u)) + 1.0 - gl_FragCoord.y / sc - before : pc.y;
 	// a rectangle: the place inside the pixels the Voodoo covers with it (word 62 bit 1, VoodooGpu: no change at 1x)
 	if (bit(T(62u), 1u))
 	{
@@ -1138,7 +1145,7 @@ void main()
 	// place. Rotating mode: the register turns a bit for each pixel of a scanline from its first; here by the column.
 	if (bit(fbzmode, 2u))
 	{
-		int sx = int(floor(pc.x)) - int(u_par.pa.w), sy = int(floor(yv));
+		int sx = xy.x, sy = bit(fbzmode, 17u) ? TI(59u) - xy.y : xy.y;
 		uint idx = bit(fbzmode, 12u) ? uint(((sy & 3) << 3) | (~sx & 7)) : uint(sx & 31);
 		if (!bit(T(61u), idx)) discard;
 	}
@@ -1154,6 +1161,7 @@ void main()
 	// the texture pipeline: TMU 1, then TMU 0 with TMU 1's texel as its c_other
 	ivec4 texel = ivec4(0), orig = ivec4(0);
 	int lodshift = int(u_par.pb.y);
+	uint keep = sc > 1.0 && !bit(T(62u), 1u) ? bits(T(62u), 2u, 2u) : 0u;   // (VoodooGpu: a cut-out picture past its texture's edge)
 	for (int i = 1; i >= 0; i--)
 	{
 		uint k = T(46u + uint(i));
@@ -1165,7 +1173,7 @@ void main()
 		float tw = TF(b + 2u) + rel.x * TF(b + 5u) + rel.y * TF(b + 8u);
 		int lod = TI(44u + uint(i)) - lodshift;
 		ivec4 o;
-		ivec4 c = fetch_texel(k, s, t, tw, lod, xy, o);
+		ivec4 c = fetch_texel(k, s, t, tw, lod, xy, i == 0 ? keep : 0u, T(63u), o);
 		uint mode = X(k, 0u);
 		orig = combine_texture(k, mode, o, orig, lod);
 		texel = combine_texture(k, mode, c, texel, lod);

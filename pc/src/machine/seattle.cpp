@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -477,6 +478,14 @@ namespace {
 // the entries of the game's functions the PC version changes (2.1a) and their first words
 constexpr uint32_t kSetProjection = 0x80024A10, kSetProjectionWord = 0x460C6180;   // add.s f6,f12,f12
 constexpr uint32_t kDrawCar = 0x8004F214, kDrawCarWord = 0x3C028049;               // lui v0,$8049
+// the end of the routine that takes a car's pose for the picture (Seattle::full_rate)
+constexpr uint32_t kCarPose = 0x80016508, kCarPoseWord = 0x0C00443A;               // jal $800110e8
+// the 3D view's corners (Seattle::full_rate): the two object loops, a block before each rounds (the register that holds
+// the rounding's 1048576.0), and the returns of the clipper's five sides from the routine that makes a new corner
+constexpr uint32_t kCorners1 = 0x8004E6E4, kCorners1Word = 0x4608A9C3;             // div.s f7,f21,f8
+constexpr uint32_t kCorners2 = 0x8004E94C, kCorners2Word = 0x8E920000;             // lw s2,(s4)
+constexpr uint32_t kClipped[5] = { 0x80051D30, 0x80051F20, 0x80052108, 0x800522D8, 0x800524A8 };
+constexpr uint32_t kClippedWord = 0x8E030014;                                      // lw v1,$14(s0)
 // the copy routine's loop of eight bytes a turn (Seattle::fast_copy)
 constexpr uint32_t kCopyLoop = 0x8007FFFC;
 constexpr uint32_t kCopyLoopWords[6] = {
@@ -543,6 +552,11 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_cpu->add_pc_hook(kSetProjection, [this](mips::Mips3 &) { hook_set_projection(); });
 	m_cpu->add_pc_hook(kDrawCar, [this](mips::Mips3 &) { hook_draw_car(); });
 	m_cpu->add_pc_hook(kCopyLoop, [this](mips::Mips3 &) { hook_copy_loop(); });
+	m_cpu->add_pc_hook(kCarPose, [this](mips::Mips3 &) { hook_car_pose(); });
+	m_cpu->add_pc_hook(kCorners1, [this](mips::Mips3 &) { if (ram32(kCorners1) == kCorners1Word) hook_fine_corners(12); });
+	m_cpu->add_pc_hook(kCorners2, [this](mips::Mips3 &) { if (ram32(kCorners2) == kCorners2Word) hook_fine_corners(22); });
+	for (uint32_t at : kClipped)
+		m_cpu->add_pc_hook(at, [this, at](mips::Mips3 &) { if (ram32(at) == kClippedWord) hook_fine_clipped(); });
 	return true;
 }
 
@@ -551,6 +565,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 void Seattle::reset()
 {
 	m_lod_dist.clear();
+	m_car_moves.clear();
 	// the devices in MAME's order: CPU, GT64010, IDE, Voodoo, DCS, I/O ASIC; then the driver's machine_reset
 	m_exec->reset();
 
@@ -797,6 +812,101 @@ void Seattle::hook_draw_car()
 		if (ram32(at) == endless) set_ram32(at, it->second);
 		m_lod_dist.erase(it);
 	}
+}
+
+// The end of 80016228, which takes a car's pose for the next picture (s0 the car, s5 the copy at car + 66C: the matrix at
+// +20, the angles at +50, the position at +68, the four wheels' from +94, 14 apart). The position is already carried on
+// from the car's last move to now, by the speed at car + 450; here the orientation is, by the part of the turn between the
+// car's last two moves that belongs to the time since, and the same is done for the place of a car in the air (state 2 at
+// car + 520), where the game leaves the speed at car + 450 as it was on the road.
+void Seattle::hook_car_pose()
+{
+	if (m_cpu->overclock_q4 != 16 || ram32(kCarPose) != kCarPoseWord) return;
+	const uint32_t car = uint32_t(m_cpu->r[16]), copy = uint32_t(m_cpu->r[21]);
+	const uint32_t moved = ram32(car + 0x660);
+	CarMoves &t = m_car_moves[car];
+	if (moved != t.time)
+	{
+		t.step = moved - t.time;
+		t.time = moved;
+		std::memcpy(t.before, t.now, sizeof(t.now));
+		std::memcpy(t.was, t.at, sizeof(t.at));
+		for (uint32_t i = 0; i < 9; i++) t.now[i] = f_of(ram32(car + 0x4bc + 4 * i));
+		for (uint32_t i = 0; i < 3; i++) t.at[i] = f_of(ram32(car + 0x1e4 + 4 * i));
+	}
+	// (the player's car moves every frame: its time is this frame's. The count runs at 75 MHz)
+	const int32_t behind = int32_t(ram32(ram32(0x80491740) + 0x660) - moved);
+	if (car == ram32(0x80491740) || behind < 0 || t.step == 0 || t.step > 75000000u / 10) return;
+	// the time the game carried the position on by (a little more than since the last move: up to this moment)
+	double since = double(behind) / 75000000.0, speed2 = 0, along = 0;
+	for (uint32_t i = 0; i < 3; i++)
+	{
+		const double v = f_of(ram32(car + 0x450 + 4 * i));
+		speed2 += v * v;
+		along += v * (double(f_of(ram32(copy + 0x68 + 4 * i))) - double(t.at[i]));
+	}
+	if (speed2 > 100.0) since = std::clamp(along / speed2, since, since + 0.016);
+	const double part = std::min(1.5, since * 75000000.0 / double(t.step));
+	if (ram32(car + 0x520) == 2)
+	{
+		float go[3];
+		for (int i = 0; i < 3; i++) go[i] = (t.at[i] - t.was[i]) * float(part);
+		if (go[0] * go[0] + go[1] * go[1] + go[2] * go[2] < 100.0f * 100.0f)   // (else set down somewhere else)
+			for (uint32_t i = 0; i < 3; i++)
+			{
+				set_ram32(copy + 0x68 + 4 * i, w_of(t.at[i] + go[i]));
+				for (uint32_t w = 0; w < 4; w++)
+					set_ram32(copy + 0x94 + 0x14 * w + 4 * i, w_of(f_of(ram32(car + 0x214 + 0x40 * w + 4 * i)) + go[i]));
+			}
+	}
+	// the turn between the two moves: now = d * before
+	double d[3][3];
+	for (int i = 0; i < 3; i++)
+		for (int j = 0; j < 3; j++)
+		{
+			d[i][j] = 0;
+			for (int k = 0; k < 3; k++) d[i][j] += double(t.now[3 * i + k]) * double(t.before[3 * j + k]);
+		}
+	const double c = std::clamp((d[0][0] + d[1][1] + d[2][2] - 1) / 2, -1.0, 1.0), angle = std::acos(c);
+	if (!(angle > 1e-5) || angle > 1.0) return;   // (nothing, or set down somewhere else)
+	const double n = 2 * std::sin(angle);
+	const double x = (d[2][1] - d[1][2]) / n, y = (d[0][2] - d[2][0]) / n, z = (d[1][0] - d[0][1]) / n;
+	const double s = std::sin(angle * part), o = std::cos(angle * part), v = 1 - o;
+	const double e[3][3] = {
+		{ o + x * x * v, x * y * v - z * s, x * z * v + y * s },
+		{ y * x * v + z * s, o + y * y * v, y * z * v - x * s },
+		{ z * x * v - y * s, z * y * v + x * s, o + z * z * v } };
+	double m[3][3];
+	for (int i = 0; i < 3; i++)
+		for (int j = 0; j < 3; j++)
+		{
+			m[i][j] = 0;
+			for (int k = 0; k < 3; k++) m[i][j] += e[i][k] * double(t.now[3 * k + j]);
+			set_ram32(copy + 0x20 + 4 * uint32_t(3 * i + j), w_of(float(m[i][j])));
+		}
+	// the game draws from the angles
+	set_ram32(copy + 0x50, w_of(float(std::asin(std::clamp(m[2][1], -1.0, 1.0)))));
+	set_ram32(copy + 0x54, w_of(float(-std::atan2(m[2][0], m[2][2]))));
+	set_ram32(copy + 0x58, w_of(float(-std::atan2(m[0][1], m[1][1]))));
+}
+
+// The object loops round a corner by adding and subtracting 1048576.0 (2^20: steps of 1/8). With 8192.0 the steps are 1/1024.
+void Seattle::hook_fine_corners(int reg)
+{
+	if (m_cpu->overclock_q4 != 16) return;
+	uint64_t &f = m_cpu->cpr1[reg];
+	if (uint32_t(f) == w_of(1048576.0f)) f = (f & 0xffffffff00000000ull) | w_of(8192.0f);
+}
+
+// A corner the clipper has made (a2): projected as 800517D0 does, without its rounding at the end. (Where that routine
+// copied a corner, a2 is past it, at the next free one: what is written there is written over when that one is made.)
+void Seattle::hook_fine_clipped()
+{
+	if (m_cpu->overclock_q4 != 16) return;
+	const uint32_t v = uint32_t(m_cpu->r[6]);
+	const float over_z = f_of(ram32(v + 0x14));
+	set_ram32(v, w_of(f_of(ram32(v + 0x20)) * over_z * f_of(ram32(0x806DD550)) + f_of(ram32(0x806DD558))));
+	set_ram32(v + 4, w_of(f_of(ram32(v + 0x24)) * over_z * f_of(ram32(0x806DD554)) + f_of(ram32(0x806DD55C))));
 }
 
 bool Seattle::load_nvram(const std::string &dir)

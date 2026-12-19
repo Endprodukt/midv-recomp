@@ -720,6 +720,7 @@ protected:
 
 		// optional observer of what is drawn (voodoo_sink.h); nullptr: none
 	::voodoo_draw_sink *m_draw_sink = nullptr;
+	float m_sink_w[2][3] = {};                 // each TMU's last startW, dWdX, dWdY written as floats, for the sink
 	void sink_state(::voodoo_draw_state &state);
 	void sink_triangle(voodoo::poly_data const &poly, voodoo::voodoo_renderer::vertex_t const *vert);
 	void sink_fastfill(voodoo::poly_data const &poly);

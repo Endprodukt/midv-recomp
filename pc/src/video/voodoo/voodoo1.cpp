@@ -74,6 +74,13 @@ void voodoo_1_device::sink_triangle(voodoo::poly_data const &poly, voodoo::voodo
 		s.tmu[1] = {};
 	else
 		sink_texture(s.tmu[1], poly.tex1);
+	for (int t = 0; t < 2; t++)
+	{
+		// (the register if something else has written it since: the float is what was cut off to it)
+		auto exact = [](float f, s64 reg) { const double v = double(f) * 4294967296.0; return std::fabs(v - double(reg)) < 1.0 ? v : double(reg); };
+		auto &u = s.tmu[t];
+		u.exact_startw = exact(m_sink_w[t][0], u.startw); u.exact_dwdx = exact(m_sink_w[t][1], u.dwdx); u.exact_dwdy = exact(m_sink_w[t][2], u.dwdy);
+	}
 	s.color0 = poly.color0; s.color1 = poly.color1; s.chromakey = poly.chromakey; s.chromarange = poly.chromarange;
 	s.fogcolor = poly.fogcolor; s.zacolor = poly.zacolor; s.stipple = poly.stipple; s.alpharef = poly.alpharef;
 	s.clipleft = poly.clipleft; s.clipright = poly.clipright; s.cliptop = poly.cliptop; s.clipbottom = poly.clipbottom;

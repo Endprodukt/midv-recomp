@@ -39,9 +39,16 @@ public:
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
 	void set_hud_shown(bool on) { m_hud_shown = on; }
+	// a 2D screen whose picture reaches some way into the margins all the same (California Speed's initials: the tyre): it
+	// takes more than that for the margins to count as drawn (latch)
+	void set_flat_screen(bool on) { m_flat_screen = on; }
 	// smooth colours (VideoSettings::no_dither): the blend at 8 bits a channel instead of the Voodoo's dithered RGB565,
 	// and the LOD's dither pattern replaced by its mean
 	void set_smooth(bool on) { m_smooth = on; }
+	// the internal resolution is above 1x: the textures' W as the game wrote it, not cut off to the Voodoo's register. On
+	// California Speed's sky, whose far edge is almost infinitely far away, one step of the register moves the clouds by a
+	// third of a pixel: they trembled from picture to picture
+	void set_upscaled(bool on) { m_upscaled = on; }
 	VoodooTexRepl texrepl;   // texture export / replacement (configure, then load after attach)
 	// At the end of the machine's frame: the page of the front buffer is latched (the picture vis_w x vis_h arcade pixels)
 	void latch(voodoo1_device &v, int vis_w, int vis_h);
@@ -50,6 +57,7 @@ public:
 	void fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t clipleft, uint16_t clipright, uint16_t cliptop, uint16_t clipbottom,
 	              uint32_t color1, uint32_t zacolor) override;
 	void lfb_write(const voodoo_draw_state &st, uint32_t offset, uint32_t data, uint32_t mem_mask) override;
+	void swap(const voodoo_draw_state &st) override;
 	void texture_write(const voodoo_draw_state &st, int tmu, uint32_t offset, uint32_t data) override;
 	void texture_written(int tmu, uint32_t byte_offset, uint32_t bytes) override;
 
@@ -71,8 +79,12 @@ private:
 	int m_margin = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
-	bool m_margin_drawn[4] = {};   // (a triangle of the page's picture reaches into the margins: latch)
+	bool m_flat_screen = false;
+	double margin_limit() const { return (m_flat_screen ? 0.5 : 0.1) * 2 * m_margin * 384; }   // (pixels of the margins: see m_margin_area)
+	bool m_margin_drawn[4] = {};   // (the page's picture fills the margins: latch)
+	double m_screen_area = 0, m_margin_area = 0;   // the picture being drawn, since the last swap: the pixels its triangles cover on the 4:3 screen and beside it (swap)
 	bool m_smooth = false;
+	bool m_upscaled = false;
 	int m_screen_w = 512;                                  // the picture's width (from latch)
 	Stats m_stats;
 	bool m_timing = false;

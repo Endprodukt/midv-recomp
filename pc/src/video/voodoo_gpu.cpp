@@ -34,6 +34,7 @@ enum VoodooTri : uint32_t
 	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth); bit 1: the place is kept in the rectangle of the
 	                     // pixels the Voodoo covers (bits 2-11 its first row, 12-21 the row after it, in the Voodoo's y)
 	kClampX = 63,        // ...and its first column (low 16 bits) and the column after it (high 16 bits), page pixels at 1x
+	                     // without bit 1: kFlags bits 2, 3 a cut-out picture kept inside its texture (s, t), kClampX the repeat it lies in
 };
 // A texture's words
 enum VoodooTex : uint32_t
@@ -250,6 +251,17 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 	return m_last_tex_index[tmu];
 }
 
+// of a triangle's area the part left of a column
+static double s_area_left(const float *vx, double area, double at)
+{
+	double x[3] = {vx[0], vx[1], vx[2]};
+	std::sort(x, x + 3);
+	if (at <= x[0]) return 0;
+	if (at >= x[2]) return area;
+	if (at < x[1]) return area * (at - x[0]) * (at - x[0]) / ((x[2] - x[0]) * (x[1] - x[0]));
+	return area - area * (x[2] - at) * (x[2] - at) / ((x[2] - x[0]) * (x[2] - x[1]));
+}
+
 void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setup &s)
 {
 	if (!m_be && !texrepl.active()) return;
@@ -348,11 +360,15 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	}
 	float vy[3];
 	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - svy[i] : svy[i];
-	// (something of this picture in the margins: see latch)
-	if (m > 0 && page >= 0 && page < 4 && !m_margin_drawn[page] && (b.clip_x0 < m || b.clip_x1 > 512 + m))
+	// (what of this picture lies in the margins, where the game drew it - the HUD moved out says nothing: see latch. Not any
+	// triangle that reaches over the edge: the track selection's tiles do, by a pixel)
+	if (m > 0 && page >= 0 && page < 4)
 	{
-		const float lo = std::min({vx[0], vx[1], vx[2]}) + float(dx), hi = std::max({vx[0], vx[1], vx[2]}) + float(dx);
-		if (lo < -0.5f || hi > 512.5f) m_margin_drawn[page] = true;
+		const double area = 0.5 * std::fabs(double(vx[1] - vx[0]) * double(svy[2] - svy[0]) - double(svy[1] - svy[0]) * double(vx[2] - vx[0]));
+		const double beside = (b.clip_x0 < m || b.clip_x1 > 512 + m) ? s_area_left(vx, area, 0.0) + area - s_area_left(vx, area, 512.0) : 0.0;
+		m_screen_area += area - beside;
+		m_margin_area += beside;
+		if (beside > 0 && m_margin_area >= margin_limit()) m_margin_drawn[page] = true;
 	}
 
 	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
@@ -415,6 +431,11 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		if (!u.enabled) continue;
 		const int64_t v[9] = {u.starts, u.startt, u.startw, u.dsdx, u.dtdx, u.dwdx, u.dsdy, u.dtdy, u.dwdy};
 		for (int i = 0; i < 9; i++) w[kTmu + 9 * t + i] = fbits(float(double(v[i]) * k32));
+		if (m_upscaled)
+		{
+			const double x[3] = {u.exact_startw, u.exact_dwdx, u.exact_dwdy};
+			for (int i = 0; i < 3; i++) w[kTmu + 9 * t + 2 + 3 * i] = fbits(float(x[i] * k32));
+		}
 		w[kLodBase + t] = uint32_t(compute_lodbase(u.dsdx, u.dsdy, u.dtdx, u.dtdy));
 		w[kTex + t] = texture(st, s, t, repl[t], lut[t]);
 	}
@@ -472,6 +493,34 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		{
 			w[kFlags] |= 2u | (uint32_t(cy0) << 2) | (uint32_t(cy1) << 12);
 			w[kClampX] = uint32_t(cx0) | (uint32_t(cx1) << 16);
+		}
+	}
+	// A cut-out picture (chroma key: trees, signs) that goes up to two texels past its texture's edge: a kind of tree in
+	// California Speed's Santa Cruz has its top corners 1.3 texels above the picture, and the repeating texture showed the
+	// foot of the trunk there, a line over the tree. Above 1x the shader keeps such a picture inside its texture (bits 2
+	// and 3: s, t; the repeat the picture lies in: word 63). At 1x it is the Voodoo's.
+	else if ((fbz & 2) && s.tmu[0].enabled && st.tmu_regs[0])
+	{
+		const voodoo_triangle_setup::tmu_setup &u = s.tmu[0];
+		const uint32_t mode = st.tmu_regs[0][kRegTextureMode];
+		const double ox = double(s.ax >> 4) + 0.5, oy = double(s.ay >> 4) + 0.5;
+		const double start[2] = {double(u.starts), double(u.startt)}, ddx[2] = {double(u.dsdx), double(u.dtdx)}, ddy[2] = {double(u.dsdy), double(u.dtdy)};
+		const int size[2] = {u.wmask + 1, u.hmask + 1};
+		for (int c = 0; c < 2; c++)
+		{
+			if (mode & (0x40u << c)) continue;   // (the Voodoo's own clamp)
+			double lo = 1e300, hi = -1e300;
+			for (int i = 0; i < 3; i++)
+			{
+				const double px = double(s.vx[i]) - ox, py = double(s.vy[i]) - oy;
+				const double q = (mode & 1) ? double(u.startw) + px * double(u.dwdx) + py * double(u.dwdy) : 4294967296.0;
+				const double v = q > 0 ? (start[c] + px * ddx[c] + py * ddy[c]) / q : 1e300;
+				lo = std::min(lo, v); hi = std::max(hi, v);
+			}
+			const double n = double(size[c]), rep = std::floor((lo + hi) / 2 / n), out = std::max(rep * n - lo, hi - (rep + 1) * n);
+			if (!(out > 0.25 && out <= 2.0) || std::fabs(rep) > 16000.0) continue;
+			w[kFlags] |= 4u << c;
+			w[kClampX] |= (uint32_t(int(rep)) & 0xffffu) << (16 * c);
 		}
 	}
 }
@@ -582,6 +631,15 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 	}
 }
 
+// A picture is done. One whose triangles cover the 4:3 screen and leave the margins alone is a 2D one (see latch): the
+// screens after a race - continue, the records, the track selection - are drawn from tiles without a fill before them.
+void VoodooGpu::swap(const voodoo_draw_state &st)
+{
+	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
+	if (page >= 0 && page < 4 && m_margin_area < margin_limit() && m_screen_area >= 0.9 * 512 * 384) m_margin_drawn[page] = false;
+	m_screen_area = m_margin_area = 0;
+}
+
 void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 {
 	const SinkTime timed(m_timing, m_stats.sink_ms);
@@ -596,9 +654,9 @@ void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 	if (page < 0) return;
 	// A 4:3 picture has black margins (the user, 18 Dec 2026: "die Ränder links und rechts müssen schwarz bei 4:3
 	// bildern"). The game's 2D pictures - the title, the high scores, the logos - cover the 4:3 screen and are written
-	// by the CPU (LFB), so the margins kept the last 3D picture's sides or the grey of the game's fill, which the
-	// widescreen stretches over the whole width. A page whose picture - since its last fill over the whole width or its
-	// last 2D picture over the screen - has no triangle reaching into the margins gets them black when it is shown,
+	// by the CPU (LFB) or drawn from tiles (swap), so the margins kept the last 3D picture's sides or the grey of the
+	// game's fill, which the widescreen stretches over the whole width. A page whose picture - since its last
+	// fill over the whole width or its last 2D picture over the screen - does not fill the margins gets them black when it is shown,
 	// after the gamma table (whose black is this game's dark grey, 28).
 	const int black = (page < 4 && m_margin > 0 && !m_margin_drawn[page]) ? m_margin : 0;
 	// the gamma table (voodoo_1_device::update: the 8-bit channel between two of the 33 entries), black while blanked

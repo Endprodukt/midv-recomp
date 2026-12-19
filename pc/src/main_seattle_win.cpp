@@ -459,6 +459,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		vgpu.set_margin(vopt.wide_margin);
 		vgpu.set_hud_spread(hud_spread());
 		vgpu.set_smooth(S.video.no_dither);
+		vgpu.set_upscaled(vopt.scale > 1);
 		// Texture export and replacement (Video page; voodoo_texrepl.h): textures/calspeed/dump and textures/calspeed/replace
 		// beside the program. Both need the GPU renderer.
 		VoodooTexRepl::Config tc;
@@ -630,6 +631,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		vgpu.set_margin(vopt.wide_margin);
 		vgpu.set_hud_spread(hud_spread());
 		vgpu.set_smooth(S.video.no_dither);
+		vgpu.set_upscaled(vopt.scale > 1);
 	};
 
 	// controls, force feedback, sound
@@ -940,7 +942,9 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		// the left; the other games' latch pushes to the right at those: the board's driver inverts it, MAME's wheel_force
 		// is ~byte as well. Sent as it was, the menus' and the power-up's centring threw the wheel to the stops - the user,
 		// 18 Dec 2026: "ffb ist invertiert")
-		controls.ffb_update(uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
+		// (Modern: nothing from the finish line on - the user, 19 Dec 2026: "schaltet nach rennen nicht instant ab")
+		const bool ffb_off = m.race_over() && S.ffb.mode == FfbMode::Modern;
+		controls.ffb_update(ffb_off ? 0 : uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
 		s_output_values(m.outputs, out_values);
 		outputs.update_values(out_values.data(), out_values.size());
 		if (prof.on) rec.ffb = float(perf_now_ms() - pr_ffb);
@@ -948,6 +952,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
 			vgpu.set_hud_shown(m.racing());
+			vgpu.set_flat_screen(m.phase() == 16);
 			const double t_pr = now_sec();
 			video->present(m.frame_w(), m.frame_h());
 			t_present_last = now_sec() - t_pr;

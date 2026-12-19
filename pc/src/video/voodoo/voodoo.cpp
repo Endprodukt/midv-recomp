@@ -2226,6 +2226,8 @@ u32 voodoo_1_device::reg_dwdy_w(u32 chipmask, u32 regnum, u32 data)
 u32 voodoo_1_device::reg_fstartw_w(u32 chipmask, u32 regnum, u32 data)
 {
 	s64 data64 = float_to_int64(data, 32);
+	for (int t = 0; t < 2; t++)
+		if (BIT(chipmask, 1 + t)) std::memcpy(&m_sink_w[t][0], &data, 4);
 	if (BIT(chipmask, 0))          m_reg.write_start_w(data64);
 	if (BIT(chipmask, 1)) m_tmu[0].regs().write_start_w(data64);
 	if (BIT(chipmask, 2)) m_tmu[1].regs().write_start_w(data64);
@@ -2234,6 +2236,8 @@ u32 voodoo_1_device::reg_fstartw_w(u32 chipmask, u32 regnum, u32 data)
 u32 voodoo_1_device::reg_fdwdx_w(u32 chipmask, u32 regnum, u32 data)
 {
 	s64 data64 = float_to_int64(data, 32);
+	for (int t = 0; t < 2; t++)
+		if (BIT(chipmask, 1 + t)) std::memcpy(&m_sink_w[t][1], &data, 4);
 	if (BIT(chipmask, 0))          m_reg.write_dw_dx(data64);
 	if (BIT(chipmask, 1)) m_tmu[0].regs().write_dw_dx(data64);
 	if (BIT(chipmask, 2)) m_tmu[1].regs().write_dw_dx(data64);
@@ -2242,6 +2246,8 @@ u32 voodoo_1_device::reg_fdwdx_w(u32 chipmask, u32 regnum, u32 data)
 u32 voodoo_1_device::reg_fdwdy_w(u32 chipmask, u32 regnum, u32 data)
 {
 	s64 data64 = float_to_int64(data, 32);
+	for (int t = 0; t < 2; t++)
+		if (BIT(chipmask, 1 + t)) std::memcpy(&m_sink_w[t][2], &data, 4);
 	if (BIT(chipmask, 0))          m_reg.write_dw_dy(data64);
 	if (BIT(chipmask, 1)) m_tmu[0].regs().write_dw_dy(data64);
 	if (BIT(chipmask, 2)) m_tmu[1].regs().write_dw_dy(data64);

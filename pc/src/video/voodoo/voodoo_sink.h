@@ -24,6 +24,8 @@ struct voodoo_triangle_setup
 		int64_t starts, startt, startw;              // S,T 14.18 (in 64 bits, << 14), W 2.30 (<< 2)
 		int64_t dsdx, dtdx, dwdx;
 		int64_t dsdy, dtdy, dwdy;
+		// W again, in the units of the above, with what the registers cut off where the game wrote them as floats
+		double exact_startw, exact_dwdx, exact_dwdy;
 		// the texture as the rasterizer decoded it from the TMU's registers (MAME's rasterizer_texture)
 		const uint32_t *lookup;                      // texel -> 0xAARRGGBB: 256 entries (65536 for formats 10-12)
 		uint32_t lodoffset[9];                       // byte offset of each LOD in the TMU's memory

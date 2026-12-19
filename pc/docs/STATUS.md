@@ -4,13 +4,18 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed, the user's faults of 19 December** (CALSPEED.md "Faults after the first long drive"): coloured
+  shadows of distant cars, lines over trees, the trembling sky, crashed opponents moving in jerks, open sides on
+  the initials / records / track selection, the force feedback running on 3.8 s after the finish. In RELEASE
+  since 19 Dec. Open: the force feedback's end on a real wheel; a rest of the sky's trembling (about
+  0.15 arcade pixels).
 - **California Speed's performance gone through** (the user: "echt schlecht"; CALSPEED.md "Performance"). Three faults
   corrected: the GPU renderer's list of blended triangles was never emptied (frames of 30 to 84 ms, more the longer the
   game ran); a race continued after "out of time" was not known as a race (no overclock: 19 to 26 pictures a second, HUD
   in the middle, no Modern force feedback; `Seattle::racing`); the widescreen's margins cost the Voodoo's time (one race
   picture in seven at 20 a second). Measured with the user's settings, two races: 8253 of 8253 pictures one refresh
   each, the machine's longest frame 17.4 ms. The game itself draws 30 pictures a second on the board, as in MAME
-  (measured there too); `--perf` for California Speed. In the worktree's build only: not in RELEASE yet.
+  (measured there too); `--perf` for California Speed. In RELEASE since 19 Dec.
 - **California Speed: a picture every frame in the race** (the user: 60 frames at 21:9 and 4x; CALSPEED.md
   "A picture every frame"). `[game] calspeed_full_rate` (launcher: Game page, "Frame rate in the race"; Modern and
   default on, Original off): while a race runs the board's CPU and Voodoo work four times as fast, the game's clock
@@ -18,9 +23,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   begins, loads and stores without a call (a race frame at four times the clock 13.9 ms -> 7.7 ms). Checked hidden
   with the user's settings: 16723 of 16727 race pictures a frame apart over 36000 frames, the machine 7.7 ms on
   average, 99.9 % under 14.6 ms, the card 6.1 ms a picture; module against interpreter identical. A new module
-  (`MIPS3_RC_ABI` 2): the package needs `calspeed-2.1a.dll` made by this build. In the worktree's build only, not in
-  RELEASE. Open: the fullscreen run on the display with the setting on; not played.
-- **California Speed, the search for one more boost that is felt** (19 December 2026): none at the user's settings on this PC. 28700 frames of three races with one machine frame over 16.6 ms (in the power-up); the time of a race frame is spread - the module's code 37 %, the Voodoo's writes and reads 29 %, the rest sound, timers, present - and the four parts estimated at 6 to 25 % each were built or tried the same day: only the copy loop holds (4.1 % less machine time, `Seattle::fast_copy`, identical pictures, RAM and device traffic), the Voodoo's write path and the recompiler gave nothing and are out again, the GPU renderer's thread was not built (docs/CALSPEED.md, "Where a race frame's time goes"). New for the search: `--profile <from>,<to>` in the game program (samples with their callers, profiler.h) and recomp.log's count of race frames on a slower core (platform/cpu_cores.h; E cores: 1.78 times the time, Windows 11 never chose them in the tests). The user's game folder still holds the build of 18 Dec 14:42: none of the corrections of 18 Dec evening or the picture every frame are in it.
+  (`MIPS3_RC_ABI` 2): the package needs `calspeed-2.1a.dll` made by this build. In RELEASE since
+  19 Dec and played by the user.
+- **California Speed, the search for one more boost that is felt** (19 December 2026): none at the user's settings on this PC. 28700 frames of three races with one machine frame over 16.6 ms (in the power-up); the time of a race frame is spread - the module's code 37 %, the Voodoo's writes and reads 29 %, the rest sound, timers, present - and the four parts estimated at 6 to 25 % each were built or tried the same day: only the copy loop holds (4.1 % less machine time, `Seattle::fast_copy`, identical pictures, RAM and device traffic), the Voodoo's write path and the recompiler gave nothing and are out again, the GPU renderer's thread was not built (docs/CALSPEED.md, "Where a race frame's time goes"). New for the search: `--profile <from>,<to>` in the game program (samples with their callers, profiler.h) and recomp.log's count of race frames on a slower core (platform/cpu_cores.h; E cores: 1.78 times the time, Windows 11 never chose them in the tests).
 - **Cruis'n Exotica's own picture rate measured** (the user: whether California Speed's way works for the other
   titles). `exotica_headless` with `FRAMELOG=<file>` (a line per frame: race flag, a number of the picture, the page
   shown, the player's car), the autopilot's race of 7833 frames: Exotica draws a picture every frame by itself (57.13

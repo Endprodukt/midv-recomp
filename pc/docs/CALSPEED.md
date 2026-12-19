@@ -122,7 +122,7 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   21:9 races (the world fills the margins), 182 textures exported, the pause menu.
 - Black margins for 4:3 pictures (18 Dec 2026, the user): in 16:9 / 21:9 the title, the high scores, the logos, the
   menus and the boot and service screens (pictures the CPU writes, LFB) kept the last 3D picture's sides or the grey of
-  the game's fill in the margins. A shown page with no triangle in the margins since its last fill over the whole width
+  the game's fill in the margins. (Since 19 Dec judged by area: see "Faults after the first long drive".) A shown page with no triangle in the margins since its last fill over the whole width
   or its last 2D picture over the screen (`VoodooGpu::latch`, `m_margin_drawn`) has its margins made black after the
   gamma table (`voodoo_latch` black_margin, in the latch shader of OpenGL and Vulkan): the game's own black is a dark
   grey (28) through that table, in MAME too.
@@ -163,7 +163,7 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
     Voodoo's coverage closes the gap, above 1x it was a line. A 2D triangle (drawn over everything, axis-parallel
     sides) is put on the pixels the Voodoo covers (MAME's round_coordinate), and its values are taken inside them
     (triangle words 62 bits 1-21, 63; the shader clamps). Pixel values are taken half a pixel of the page before the
-    centre (half an arcade pixel before), the y origin's direction respected. Only 2D: a 3D triangle snapped alone
+    centre (half an arcade pixel before; since 19 Dec for these 2D pieces only, a 3D triangle's again half an arcade pixel), the y origin's direction respected. Only 2D: a 3D triangle snapped alone
     left small gaps beside its neighbours ("kleine Striche überall", fixed the same evening).
   - Checked: map frame 2300 at 1x (identical to before), 2x, 3x, 4x, 8x, 4:3 / 16:9 / 21:9, supersampling, OpenGL and
     Vulkan (3x: at most 3 / 255 apart, 8x identical): no seam lines; race frames 4000 / 6000 at 16:9 and 21:9: tracks
@@ -411,10 +411,41 @@ sampled between those frames (`profiler.h`), with the callers of each sample: fu
 lines, functions with what they called, and the callers of the functions with the most samples. The module has no
 symbols: a sample in it is named by its chunk, "chunk 8004E558" (`Mips3::chunk_functions`).
 
+## Faults after the first long drive (19 December 2026, the user's list)
+
+- **Coloured shadows of distant cars, lines over trees** ("bunte schatten auf entfernung", "oben einen strich drüber"):
+  the GPU renderer took a 3D triangle's values half a pixel of the page before the centre, so at 4x every texture lay
+  0.375 arcade pixels off. A distant car's shadow lies in the atlas beside red and green digits, a tree's top beside
+  the foot of its trunk. The game's start values are made for the arcade pixel's centre: 3D triangles take half an
+  arcade pixel at any scale now, only the snapped 2D pieces half a page pixel. One kind of tree in Santa Cruz has its
+  top corners 1.3 texels past the picture in the model itself: above 1x a chroma-keyed triangle that goes 0.25 to 2
+  texels past a repeat is kept inside its texture (word 62 bits 2, 3, word 63). Mean difference of 4x to the machine's
+  own picture 6.3 -> 4.6 of 255; 1x identical to before (27 pictures); Vulkan and OpenGL identical at 4x.
+- **The sky trembles** (second track): the far edge of the sky is almost infinitely far away, and the Voodoo's register
+  cuts the textures' W off to 2^-32 (`float_to_int64`): one step of dW/dX moved the clouds by 0.37 pixels, differently
+  in every picture. Above 1x the GPU takes the float the game wrote (`tmu_setup::exact_*`, `VoodooGpu::set_upscaled`).
+  With a picture every frame the corners are also rounded to 1/1024 pixel and not to 1/8 (`Seattle::hook_fine_corners`,
+  `hook_fine_clipped`). Second difference of the clouds' place from picture to picture, smooth steering, four places:
+  standard deviation 0.22..0.33 -> 0.14..0.16 arcade pixels. Not zero.
+- **Crashed opponents fly in jerks**: the game moves opponents 30 times a second and carries only their place on
+  in between, by the road speed, which is stale in the air; the turn stood still every second picture.
+  `Seattle::hook_car_pose` (with a picture every frame only) carries the turn on for all opponents and the place of a car
+  in the air by its own last movement. In a forced crash the turn advances the same amount in every picture.
+- **Open sides on the initials, records and track selection**: these screens are drawn from tiles without a fill, some a
+  pixel over the edge, so the margins kept the race's last picture. Judged now by the area drawn in the margins
+  (`margin_limit`: 10 % of them, 50 % in phase 16, the initials) at the swap (`VoodooGpu::swap`).
+- **Force feedback after the race**: `Seattle::racing` stays true for 228 frames (3.8 s) after the finish line.
+  `Seattle::race_over` (`0x80701D80`: 15 finish line, 13 out of time; 12 race, 16 initials, 2 records, 4 track
+  selection, 11 grid, 9 tunnel) ends the Modern effects and the board's force at once; the vanilla mode keeps the
+  game's own force.
+
+Checked: without `calspeed_full_rate` every frame's hash as before (two races of 6000 frames); strict, no block missing;
+the game program at 21:9 4x: every race frame a new picture, the machine's longest 13.5 ms.
+
 ## Open
 
-- A picture every frame ("Performance", last part): not yet run in fullscreen on the display with the user's
-  settings, and not played. The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
+- A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
+  The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
   will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.
 - The main thread is not kept on the fast cores: on an E core a frame takes 1.78 times as long. Seen once (18 Dec, a
   stretch of 0.7 s in a hidden run with the PC in use), not again in the tests of 19 Dec ("Performance"); recomp.log
@@ -456,3 +487,7 @@ symbols: a sample in it is named by its chunk, "chunk 8004E558" (`Mips3::chunk_f
 - The game's own wheel motor (output mode 4) goes to the force feedback inverted (`wheel_force`, MAME's `~byte`): its
   byte grows towards the side the wheel is turned to (measured: wheel right +84, left -86); sent as it was, the menus'
   centring threw the wheel to the stops (the user, 18 Dec 2026). Its scale against the other games is not compared.
+- The Modern force feedback's end at the finish line is not tried on a real wheel (19 Dec 2026). In the initials and
+  records the game's own small force (-7 / -3 of 126) stays.
+- Opponents on the road keep the game's own place between their moves (carrying it on by their last movement was better
+  on one track, worse on another); only their turn is carried on.

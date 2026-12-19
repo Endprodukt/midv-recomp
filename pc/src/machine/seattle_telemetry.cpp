@@ -16,7 +16,7 @@
 //   +400              gear (integer), +404 speed (mph / 1.575)
 //   +408..+410        velocity in the world, per frame of the game (30 a second)
 //   +68C..+6AC        orientation, a 3 x 3 matrix by rows: column 0 the car's left, column 2 its front
-// Whether the player races: Seattle::racing.
+// Whether the player races: Seattle::racing, until the finish line or the end of the time (Seattle::race_over).
 namespace {
 constexpr uint32_t kCarPtr = 0x80491740;
 constexpr float kMph = 1.575f;                  // the record's speed to mph
@@ -29,7 +29,7 @@ bool SeattleTelemetry::read(Seattle &m, Telemetry &t)
 {
 	t = Telemetry{};
 	const uint32_t car = m.peek32(phys(kCarPtr));
-	if (!m.racing() || (car & 0xff000000u) != 0x80000000u || (car & 3)) { m_have = false; return false; }
+	if (!m.racing() || m.race_over() || (car & 0xff000000u) != 0x80000000u || (car & 3)) { m_have = false; return false; }
 	auto u = [&](uint32_t off) { return m.peek32(phys(car + off)); };
 	auto f = [&](uint32_t off) { const uint32_t w = u(off); float v; std::memcpy(&v, &w, 4); return v; };
 	float mx[9];
