@@ -197,6 +197,8 @@ struct Settings
 	// second, nothing in between (MidVUnit::native_rate; a try of 11 December 2026, so off in both presets until it has
 	// been played). Needs the native schedule, which the game program then takes whatever steady_cadence says.
 	bool native_rate = false;
+	// California Speed: a game picture every frame in the race instead of every second or third (Seattle::full_rate)
+	bool calspeed_full_rate = true;
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on

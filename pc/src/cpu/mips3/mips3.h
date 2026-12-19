@@ -44,7 +44,9 @@ constexpr int TLB_ENTRIES = 48;
 
 // what a handler did: go on with the next instruction, an exception was taken (pc is the vector), or a branch-likely was
 // not taken (its delay slot is skipped)
-enum : int { R_OK = 0, R_EXC = 1, R_NULLIFY = 2 };
+// (R_SLOW: only the recompiled blocks' short memory handlers, mips3_ops.h `fast`: the access is not plain memory and
+//  nothing was done; the instruction is run the full way)
+enum : int { R_OK = 0, R_EXC = 1, R_NULLIFY = 2, R_SLOW = 3 };
 
 class Mips3;
 using block_fn = void (*)(Mips3 &);
@@ -81,8 +83,13 @@ public:
 	// before the block that starts at `pc` runs, interpreted or recompiled alike (the run loop calls it). It does not run
 	// when the address is reached inside a block (only a branch's, jump's or call's target, or an exception's return, begin
 	// one). Without hooks this costs one test per block.
-	void add_pc_hook(uint32_t pc, std::function<void(Mips3 &)> fn) { m_pc_hooks[pc] = std::move(fn); m_has_pc_hooks = true; }
-	void clear_pc_hooks() { m_pc_hooks.clear(); m_has_pc_hooks = false; }
+	void add_pc_hook(uint32_t pc, std::function<void(Mips3 &)> fn)
+	{
+		m_pc_hooks[pc] = std::move(fn);
+		m_hook_bits |= 1ull << ((pc >> 2) & 63);
+		unchain(pc);
+	}
+	void clear_pc_hooks() { m_pc_hooks.clear(); m_hook_bits = 0; }
 
 	// MAME's DRC hotspots: when the instruction at `pc` (with word `opcode`) runs, `cycles` more are eaten
 	void add_hotspot(uint32_t pc, uint32_t opcode, uint32_t cycles);
@@ -105,6 +112,23 @@ public:
 	bool checkints = false;
 	int badcop_value = 0;
 	bool user_check = false;           // SR says a user / supervisor mode access must be checked (KSU set, EXL and ERL clear)
+	// A block's bookkeeping (block_end, mips3_ops.h), done by the run loop and by a recompiled chunk that goes on with its
+	// next block without the run loop.
+	// The PC version's overclock: q4 / 4 times the instructions in the same emulated time (4: the board's own clock; the
+	// enhancements' extra work, Seattle::run_frame). Each block's cycles are partly given back to the slice, unless a
+	// device ended the slice in it (abort, eat: slice_break).
+	int overclock_q4 = 4;
+	uint32_t slice_break = 0;          // set by the scheduler when a device ends the slice (exec_device::breakptr)
+	int oc_rest = 0;                   // the overclock's fraction of a cycle carried to the next block
+	int block_before = 0;              // the count when the block began
+	uint64_t blocks_run = 0;           // (statistics)
+	// a chunk may go on with its next block (the CPU that registered the blocks first: their flags are the module's)
+	bool chain = false;
+	// set by a recompiled block that left at an instruction whose memory access is not plain memory (R_SLOW), pc at that
+	// instruction: the run loop interprets the rest of the block. Bits 0-1 - 1: from pc to the block's end; 2: pc is the
+	// delay slot of a branch already run. From bit 2: the cycles of the block's instructions before pc, not yet taken
+	// from icount (a block's cycles are taken at its end: the device the access goes to sees the time of its start)
+	uint32_t resume = 0;
 
 	struct TlbEntry { uint64_t page_mask = 0, entry_hi = 0, entry_lo[2] = {}; };
 	TlbEntry tlb[TLB_ENTRIES];
@@ -112,23 +136,29 @@ public:
 	uint32_t *vtlb = nullptr;          // virtual page -> physical page | flags  (1 << 20 entries)
 	uint8_t **rfast = nullptr;         // physical page -> host memory, or nullptr (1 << 20 entries)
 	uint8_t **wfast = nullptr;         // the same for writes (nullptr: read only, or a page with recompiled code)
+	// The two steps above as one, for the recompiled blocks (mips3_ops.h `fast`): virtual page -> the host address of
+	// its memory minus the page's own address (host = entry + address), or 0 where vtlb and rfast / wfast do not both
+	// allow the access. With user_check on, both point to an empty table: every access the long way.
+	uintptr_t *vr = nullptr, *vw = nullptr;
 
 	PhysBus bus;                       // the physical addresses that are not plain memory (map_ram)
 
 	// ---- the recompiled code (mips3_recomp.cpp) ----
-	struct Block { uint32_t pc; uint32_t words; const uint32_t *code; block_fn fn; };
+	// chain: the block's flag in its module - set while the block is known to hold memory's words and no hook stands at
+	// its address: a block of the same chunk that ends with a branch there goes on with it without the run loop
+	struct Block { uint32_t pc; uint32_t words; const uint32_t *code; block_fn fn; uint8_t *chain; };
 	// a block for a pc: compiled in, checked against memory; nullptr: interpret
 	block_fn find_block(uint32_t pc);
 	void register_blocks(const Block *blocks, size_t n);
+	// (a profile's names: every function of the registered blocks - a chunk of the module - with the lowest address of
+	// its blocks, sorted by the function's address)
+	std::vector<std::pair<uintptr_t, uint32_t>> chunk_functions() const;
 	bool use_blocks = true;            // (tests) false: interpret everything
 	bool strict = false;               // a static program: a missing block stops the machine (stopped_reason)
-	// The PC version's overclock: q4 / 4 times the instructions in the same emulated time (4: the board's own clock; the
-	// enhancements' extra work, Seattle::update_clock). Each block's cycles are partly given back to the slice, unless a
-	// device ended the slice in it (abort, eat: m_slice_break).
-	int overclock_q4 = 4;
 	std::string stopped_reason;
 	uint64_t exc_counts[32] = {};      // exceptions taken, by code (statistics)
-	uint64_t blocks_run = 0, insns_interpreted = 0, blocks_missing = 0;
+	uint64_t insns_interpreted = 0, blocks_missing = 0;
+	uint64_t side_exits = 0;           // blocks whose end the interpreter ran (resume; statistics)
 	// a write into a page that holds recompiled code: the page's blocks are checked again at their next use
 	void code_page_written(uint32_t ppage);
 	// a device (DMA) wrote memory behind the CPU's back: blocks on that page are checked again
@@ -137,6 +167,8 @@ public:
 	void clear_fast_maps();
 	// (recompiler) every block start seen while interpreting
 	std::function<void(uint32_t pc)> on_block_start;
+	// (recompiler) an instruction's access went to a device or into a protected page: its address
+	std::function<void(uint32_t ipc)> on_slow_access;
 
 	// ---- helpers the handlers use ----
 	uint64_t total_cycles() const;
@@ -157,7 +189,8 @@ public:
 	void write32_slow(uint32_t pa, uint32_t data, uint32_t mask);
 
 	// interpret one block from pc (up to a branch's delay slot or an exception)
-	void interpret_block();
+	void interpret_block(int cycles_before = 0);   // (cycles_before: of the block's instructions a recompiled block has run already)
+	void interpret_delay_slot(int cycles_before);  // the delay slot at pc of a branch already run, and the branch taken (resume 2)
 	int exec_one(uint32_t op, uint32_t ipc);   // one instruction (the handlers' dispatch)
 
 	msched::exec_device *exec = nullptr;
@@ -173,15 +206,16 @@ private:
 
 	std::unique_ptr<uint32_t[]> m_vtlb;
 	std::unique_ptr<uint8_t *[]> m_rfast, m_wfast;
+	std::unique_ptr<uintptr_t[]> m_vr, m_vw, m_vnone;   // vr / vw; the empty table of user_check (made when first needed)
+	void fast_vpage(uint32_t vp);                 // vr / vw of a virtual page, from vtlb, rfast and wfast
+	void fast_ppage(uint32_t pp);                 // of every virtual page that maps a physical page
 	std::vector<uint8_t *> m_wfast_saved;         // a code page's write pointer while it is protected
 	// per TLB entry slot (2 per entry, 2 fixed): the range it loaded, to unload
 	struct VtlbSlot { uint32_t vpage = 0, count = 0; };
 	VtlbSlot m_slots[2 * TLB_ENTRIES + 2];
 
 	std::unordered_map<uint32_t, std::function<void(Mips3 &)>> m_pc_hooks;
-	bool m_has_pc_hooks = false;
-	uint32_t m_slice_break = 0;   // set by the scheduler when a device ends the slice (exec_device::breakptr)
-	int m_oc_rest = 0;            // the overclock's fraction of a cycle carried to the next block
+	uint64_t m_hook_bits = 0;     // bit (pc >> 2) & 63 set for every hook's address
 
 	struct Hotspot { uint32_t opcode, cycles; };
 	std::unordered_map<uint32_t, Hotspot> m_hotspots;
@@ -192,6 +226,8 @@ private:
 	std::unordered_map<uint32_t, BlockRef> m_blocks;
 	std::vector<BlockRef> m_alt;
 	bool check_block(BlockRef &ref);
+	void unchain(uint32_t pc);    // the chain flags of the blocks at pc cleared
+	void unchain_all();
 	std::unordered_map<uint32_t, std::vector<uint32_t>> m_page_blocks;   // physical page -> block pcs
 	// the blocks found last, by address: a direct-mapped cache in front of m_blocks (the run loop asks at every block). A
 	// slot is emptied when its block is to be checked again (code_page_written), all of them when the blocks change.

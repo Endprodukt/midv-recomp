@@ -2,6 +2,7 @@
 #include "voodoo_gpu.h"
 
 #include "voodoo/voodoo1.h"
+#include "../perf.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +74,14 @@ int32_t fast_log2(double value, int fracbits)
 	const int32_t exp = int32_t(ival >> 7) - 1023 - fracbits;
 	return (exp * 256) | kLog2[ival & 127];
 }
+// (--perf: the time of a call of the sink, added to the statistics)
+struct SinkTime
+{
+	double *sum;
+	double t0;
+	SinkTime(bool on, double &s) : sum(on ? &s : nullptr), t0(on ? perf_now_ms() : 0.0) {}
+	~SinkTime() { if (sum) *sum += perf_now_ms() - t0; }
+};
 int32_t compute_lodbase(int64_t dsdx, int64_t dsdy, int64_t dtdx, int64_t dtdy)
 {
 	const double texdx = double(dsdx) * double(dsdx) + double(dtdx) * double(dtdx);
@@ -145,6 +154,10 @@ void VoodooGpu::flush()
 	}
 	m_tris.clear();
 	m_tex.clear();
+	// (the batch's blended triangles with it: left in, the list grew by every blended triangle ever drawn - three million
+	// after four minutes - each new one was compared with all of them, single frames took 30 to 80 ms, and a triangle
+	// over one of an earlier frame started a batch of its own)
+	m_blend_tris.clear();
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	std::fill(m_lut_used.begin(), m_lut_used.end(), false);
 }
@@ -240,6 +253,7 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setup &s)
 {
 	if (!m_be && !texrepl.active()) return;
+	const SinkTime timed(m_timing, m_stats.sink_ms);
 	sync_texram(st);
 	uint32_t repl[2] = {0, 0};
 	if (texrepl.active())
@@ -473,6 +487,7 @@ void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t
 	int r0 = cliptop, r1 = clipbottom;
 	if ((fbzmode >> 17) & 1) { r0 = st.yorigin - int(clipbottom) + 1; r1 = st.yorigin - int(cliptop) + 1; }
 	if (!m_be) return;
+	const SinkTime timed(m_timing, m_stats.sink_ms);
 	put_lfb(st);
 	m_stats.fills++;
 	flush();
@@ -569,6 +584,7 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 
 void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 {
+	const SinkTime timed(m_timing, m_stats.sink_ms);
 	texrepl.frame_end();
 	if (vis_w > 0) m_screen_w = vis_w;
 	if (!m_be) return;

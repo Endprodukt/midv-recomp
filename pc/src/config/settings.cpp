@@ -209,6 +209,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	// smooth" in Off Road Challenge: without it about every thirteenth game picture stands for three refreshes.)
 	field(v.display_sync, false);
 	field(s.steady_cadence, modern);
+	field(s.calspeed_full_rate, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
 	{
@@ -350,6 +351,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
 		r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 		r.boolean("game", "steady_cadence", steady_cadence);
+		r.boolean("game", "calspeed_full_rate", calspeed_full_rate);
 		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
 
@@ -612,6 +614,7 @@ std::string Settings::ini_text() const
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
+	  << "\n; California Speed: a game picture every frame in the race (the board runs four times as fast between two refreshes;\n; the game's clock stays its own). false = as the board: a picture every second frame, every third in busy scenes\ncalspeed_full_rate = " << b(calspeed_full_rate)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"

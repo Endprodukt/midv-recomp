@@ -127,13 +127,36 @@ public:
 	// The extra work of these changes (more cars, more detail, more of the world at the sides) takes the board's CPU longer
 	// than its frame: the race drew 40 % fewer pictures with no_lod at the board's clock. While a race runs with a change
 	// on, the CPU gets twice its instructions in the same time (Mips3::overclock_q4; 1.5 times was enough, measured
-	// 17 Dec 2026), as the V-Unit games' auto_overclock. Off: the board's clock.
+	// 17 Dec 2026), as the V-Unit games' auto_overclock, and the Voodoo takes no time for the pixels of the widescreen's
+	// margins (voodoo1_device::set_pixel_time). Off: the board's clock.
 	bool auto_overclock = true;
+	// A game picture every frame in the race. The game draws as fast as the board lets it: on the board a picture every
+	// second frame, in busy scenes every third (docs/CALSPEED.md "Performance"), and its own clock, not the pictures,
+	// moves the race. While a race runs, the board works four times as fast between two refreshes - the CPU's
+	// instructions (Mips3::overclock_q4 16) and the Voodoo's time for what it works off (voodoo1_device::set_work_time) -
+	// so the picture is done before every vblank; the refresh, the timers and the game's clock stay the board's. Four
+	// times: at three, one picture in 300 still took two frames; at six and eight single pictures took longer (18 Dec
+	// 2026). Goes before auto_overclock.
+	bool full_rate = false;
+	// The game's copy routine (8007FF40, a megabyte a frame in a race: a sixth of the CPU's instructions) copies eight
+	// bytes per turn of a six-instruction loop. The turns the CPU would run one after the other anyway - plain memory on
+	// both sides, cycles left in the slice - are done as one copy, with the registers, the cycles and the block count as
+	// after those turns; the last turn and everything else is the game's code. false: every turn as code (tests).
+	bool fast_copy = true;
+	// The player races - on the grid, from eight frames before the start lights, to the race's end: the game's state word
+	// 0x806E1DF8 is 3 (0 the attract mode's screens, the track selection and "press start to continue"; 1 the attract
+	// mode's demo race; 5 the car and transmission selection; 4 the loading after it; 3 from the drive through the tunnel
+	// to the end of the race) and the word 0x806E3C70 is set (0 in the tunnel). Measured over three races of one session,
+	// 18 Dec 2026. (0x806E3EF4, used until then, is 1 only in a game started from the attract mode: in a race continued
+	// after "out of time" it stays 0 - no overclock, the HUD in the middle, no Modern force feedback. 0x800FA528,
+	// used before that, stays 0 always.)
+	bool racing() const { return ram32(0x806E1DF8) == 3 && ram32(0x806E3C70) != 0; }
 	// the game's code where the changes go in is the 2.1a program (checked by its words); false: another program
 	bool enhancements_supported();
 	// the CPU calls these at the entries (mips3 PC hooks, installed by load)
 	void hook_set_projection();
 	void hook_draw_car();
+	void hook_copy_loop();
 
 private:
 	// ---- the physical bus (CPU side) ----

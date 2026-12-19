@@ -42,6 +42,11 @@ public:
 	void set_scheduler(msched::scheduler *sched, msched::exec_device *cpu);
 	void set_status_cycles(uint32_t cycles);
 	void set_vretrace_cycles(uint32_t cycles);   // the CPU cycles a read of vRetrace takes (MAME: 2)
+	// the chip's time for the pixels of a triangle or a fill, num / den of MAME's (1 pixel a clock; a fill 2): 1 / 1 the chip. Any time
+	void set_pixel_time(uint32_t num, uint32_t den);
+	// the chip's time for everything it works off (triangles with their set-up, fills, the rest of the FIFO), num / den of
+	// MAME's. Any time
+	void set_work_time(uint32_t num, uint32_t den);
 	void set_screen_defaults(int width, int height, uint32_t refresh_hz);   // the screen until the video registers are set (640x480, 57 Hz)
 
 	// hooks; vblank_cb / pciint_cb / frame_cb / screen_changed_cb / log_cb may change at any time, stall_cb is looked

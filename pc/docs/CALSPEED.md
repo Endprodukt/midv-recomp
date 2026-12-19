@@ -63,10 +63,15 @@ coins, start, track and car selection and a race with gas, steering and brake (f
   the others about 196..554 and 4300). It takes the first level whose distance lies beyond the car's depth (+0x1A0);
   read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` makes the
   first level's distance endless while `no_lod` is on and gives the game's own back when it is off.
-- **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80), the race
-  flag `0x806E3EF4` (`SeattleTelemetry::kRaceFlag`: 1 from the start lights to the race's end, 0 in the attract
-  mode and its demo races, the menus and the car and transmission selection; `0x800FA528`, used until 18 Dec 2026,
-  stayed 0 in every race, so the Modern force feedback, the HUD spread and the overclock never came on); the record's layout is written at the top of seattle_telemetry.cpp. Checked on a drive: speed
+- **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80); the
+  record's layout is written at the top of seattle_telemetry.cpp.
+- **Whether the player races** (`Seattle::racing`, for the overclock, the HUD spread, the Modern force feedback and
+  recomp.log's race lines): the state word `0x806E1DF8` is 3 (0 the attract mode's screens, the track selection and
+  "press start to continue"; 1 the attract mode's demo race; 5 the car and transmission selection; 4 the loading after
+  it; 3 from the drive through the tunnel to the race's end) and `0x806E3C70` is set (0 in the tunnel; set eight frames
+  before the start lights). Measured over three races of one session. `0x806E3EF4`, used until the evening of 18 Dec
+  2026, is 1 only in a game started from the attract mode and stays 0 in a race continued after "out of time" (see
+  "Performance"); `0x800FA528`, used before that, stayed 0 in every race. Checked on a drive: speed
   against the dashboard (180 mph at frame 3700), steering left raises the heading, right lowers it, sand (kind 0x08)
   and grass (0x02) beside the road, a spin and three knocks.
 
@@ -125,6 +130,8 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   any distance (past the last level the game drew none). More cars and detail cost the board's CPU more than its frame
   (40 % fewer pictures at the board's clock): `Seattle::auto_overclock` gives the MIPS twice its instructions while a
   race runs with a change on (`Mips3::overclock_q4`: each block's cycles partly back to the slice; 1.5 times was enough).
+  The Voodoo with it: the pixels of the widescreen's margins take none of its time while the overclock is on
+  (`voodoo1_device::set_pixel_time`, 512 / the widened width; see "Performance").
   With the change on the game's timing shifts a little (the chip has more to draw), as any extra drawing would.
 - Speed (race, 16:9 2x, no_lod, overclock): the machine 8.9 ms a frame (was 19 ms). Found with a sampling profiler:
   - the GPU renderer compared the whole 4 MB of texture memory at every texture upload (60 % of the time): the device
@@ -224,6 +231,7 @@ before each start (`machine/calspeed_options.h`, also the layout):
 - Checked headless: the options written into a save decode in both copies with the new values and the rest unchanged;
   with free play set the attract mode shows FREE PLAY. A new save has no record before the game's first start: the
   options go in at the start after.
+- Above them on the page: "Frame rate in the race" (`[game] calspeed_full_rate`, "Performance" below).
 - `calspeed_headless --options key=value,...` writes them for tests, `--nvram-out DIR` keeps the save at the end,
   `--inputs FILE` replays an input script (the game program's format).
 
@@ -232,8 +240,189 @@ before each start (`machine/calspeed_options.h`, also the layout):
 The widget board's Ethernet (SMC91C94) is the chip of MAME's, on the room's transport of the other games: see
 NETWORK.md, "California Speed". Two linked boards reached a linked race in the test tool and as two game programs.
 
+## Performance (18 December 2026, evening; the user: "die ist echt schlecht ... das sollte definitiv besser laufen")
+
+Measured with the user's build (RELEASE of 18 Dec) and settings: Vulkan, fullscreen 3440x1440 at 60 Hz, internal scale
+4, 21:9, VSync, no_lod; i5-13600K, RTX 3060. Scripted sessions (coins, start, full throttle) of up to 23500 frames, the
+same in a hidden window without VSync for the machine's own numbers. Three faults, each corrected:
+
+1. **The renderer's list of blended triangles was never emptied** (`VoodooGpu::flush`, `m_blend_tris`; in since the
+   per-triangle overlap test, 02ffc05). It grew by every blended triangle ever drawn - 3.3 million after 16000 frames -
+   and each new one was compared with all of them: up to 19 million comparisons in a frame, 109 frames of 30 to 84 ms
+   in 16000 (the first after about 40 s, then more and longer the longer the game ran), and a triangle over one of an
+   earlier frame started a batch of its own (188 batches a frame, now 70; the card's time for a race frame 4.2 ms, now
+   3.1). Emptied with the batch now: no frame's renderer part over 1.6 ms. 32 pictures of a session identical.
+2. **The race was known only in a game started from the attract mode.** `0x806E3EF4` stays 0 in a race continued
+   after "out of time" (the session's second race, frames 8408 to 19510): no overclock there - the game drew 19 to 26
+   pictures a second instead of 30 - the HUD in the middle of the wide picture, no Modern force feedback, no race lines
+   in recomp.log. `Seattle::racing` (above) holds in every race: three races of a session, each from eight frames before
+   its start lights to its end.
+3. **The widescreen's margins cost the Voodoo's time.** The chip takes a clock (50 MHz) per pixel; at 21:9 a picture
+   has 1.75 times the pixels, which alone took longer than a frame: one race picture in seven stayed three frames (20 a
+   second). While the overclock is on the margins' pixels take no time (`set_pixel_time`).
+
+The game's own picture rate - the frames each picture of a race stays, counted by the screen clears - is not fixed at
+two: the game draws as fast as the board lets it, and its timing follows the clock (the same timer and place at the
+same frame with 30 and with 50 pictures a second).
+
+| | 1 frame (60/s) | 2 frames (30/s) | 3 frames (20/s) | the machine, a race frame |
+|---|---|---|---|---|
+| MAME 0.289, calspeed as it is (tools: a Lua script comparing each frame's screen) | 2.8 % | 91.5 % | 5.5 % | |
+| here, the cabinet's settings (4:3, the board's clock) | 8.7 % | 88.6 % | 2.6 % | 6.1 ms |
+| 21:9, no_lod, CPU 2x, before | 0 % | 86.4 % | 13.5 % | 8.1 ms |
+| the same, a continued race, before (no overclock) | | 0.32 to 0.44 pictures a frame | | 6.7 ms |
+| 21:9, no_lod, CPU 2x, the margins free (now) | 24.4 % | 75.5 % | 0 % | 9.2 ms, 99 % under 14.4 |
+| tried: no pixel time at all, CPU 2x | 74.4 % | 25.6 % | 0 % | 11.5 ms, 0.14 % over 16.6 |
+| tried: no pixel time, CPU 4x | 100 % | 0 % | 0 % | 13.9 ms, 17 % over 16.6 |
+
+So 30 pictures a second is what MAME's model of the board gives, and this port gives the same. Checked against MAME's
+source of December 2026: src/video/voodoo/voodoo.cpp is MAME's in everything that concerns timing, the vsync counter's
+correction of April 2022 (996640946) included; MAMETesters 08810 (open, compared with a board) reports California
+Speed in MAME at a higher picture rate than the board's, not a lower one.
+
+After, with the user's settings in fullscreen, two races (8253 race frames): every picture on the display for exactly
+one refresh (8253 of 8253; before 4149 of 4153 in the first race alone), the machine's longest frame 17.4 ms (20.2),
+the loop's 19.1 ms, the card 32 % busy.
+
+Where a race frame's time goes (sampling profiler, CPU 2x): the module's code 47 %, `Mips3::run` 19 %, `find_block`
+5 %, the scheduler's `local_time` 3 %, the Voodoo device 9 %, the GPU renderer 3 %. Tried and not kept: the overclock's
+give-back without the division (9.33 and 9.34 ms a frame).
+
+### A picture every frame (18 December 2026, night; the user: "es muss doch mit einem Recomp möglich sein, dass wir es auf 60 Frames bekommen ... auch bei 21:9 mit 4-mal interner Auflösung")
+
+**The setting** (`[game] calspeed_full_rate`, the launcher's Game page "Frame rate in the race"; on in Modern and by
+default, off in Original; `Seattle::full_rate`, `--full-rate 0|1`): while a race runs (`Seattle::racing`) the board
+works four times as fast between two refreshes - the CPU's instructions (`Mips3::overclock_q4` 16) and the Voodoo's
+time for everything it works off (`voodoo1_device::set_work_time(1, 4)`: triangles, their set-up, fills, the FIFO's
+rest) - and the game finishes a picture before every vblank. The refresh, the timers and the game's own clock are the
+board's: the race is as long as before. Off: the behaviour above (twice the CPU with a change on, the margins free).
+Why four, measured over the scripted race: CPU and Voodoo at three times 99.6 % of the pictures in one frame, at four
+100 %; at six 99.9 % and at eight 100 %, with single machine frames of 23 and 32 ms. The CPU alone at four times with the
+Voodoo's time as it is: 46 %; the Voodoo's pixel time gone and the CPU at twice: 74 %.
+
+**What made room for it: the MIPS recompiler** (`mips3_recomp.cpp`, its head comment; tools/recomp/README.md). At four
+times the clock a race frame runs about 700000 blocks, 10 million instructions; the module of 17 December needed
+13.9 ms for it, with one frame in six over the 16.6 ms there are. Three changes that leave what the program does as it
+was ("Checked" below):
+
+1. **Blocks go on by themselves.** A block that ends with a branch or jump to a beginning in its own chunk continues
+   there with a goto when the run loop would start that block next anyway (cycles left, no interrupt to look at, the
+   target found in memory before and without a hook: a flag per block, `Mips3::Block::chain`, `block_chain`). 13.9 ms
+   to 11.7 ms.
+2. **Ways in only where blocks begin.** Every word of the code had been a `case` of its chunk's switch, so the
+   compiler could keep nothing in a register from one instruction to the next. Now a chunk has a way in only at the
+   targets of branches, jumps and calls, after every block's end, after a write of a COP0 register, at addresses
+   memory holds or the code makes, at the vectors and wherever the recompiler's run began a block; any other word is
+   registered as a block without a function and the interpreter runs it if the program ever begins there.
+3. **Loads and stores without a call.** One table per direction from virtual page to host memory
+   (`Mips3::vr` / `vw`; no entry for devices, write-protected code pages, pages without a mapping) and handlers that
+   are a shift, a load and the access (`mips::fast`). An access the table has nothing for leaves the block
+   (`R_SLOW`, `Mips3::resume`) and the interpreter runs the block's rest - the same instructions, and the block's
+   cycles taken at its end as always, so the device sees the same time. Instructions the recompiler's run saw going
+   to a device keep the full handler. With 2: 11.7 ms to 7.7 ms. The module is 46 MB (64).
+
+Found by the picture comparison on the way: the first version took the cycles of the instructions before a side exit
+off the count before the interpreter ran the access, so a device read in the middle of a block saw a time a few clocks
+later than in a block that runs through. The race at twice the clock went another way after 6500 frames (the cabinet's
+settings not at all). The cycles now ride in `resume` and are taken at the block's end.
+
+**Checked** (hidden window, the user's settings: Vulkan, 4x, 21:9, no_lod; scripted sessions):
+- The module against the interpreter, `calspeed_headless --interp` and `RECOMP_DLL STATIC=2` with `--trace-io` and
+  `--frame-hashes`, 6000 frames into the race, three ways (as the cabinet; `--no-lod`; `--no-lod --full-rate`):
+  the picture and the RAM of every frame and 1.19 million lines of sound and disk traffic identical each time, 0
+  blocks missing.
+- With the setting off, against the build before the recompiler's changes: 16 of 16 pictures of 15500 frames
+  identical at 21:9 with no_lod (5570777893 blocks in both) and with the cabinet's settings (3139402127 in both).
+- With the setting on, 15500 frames: 11237 race pictures a frame apart, none two; twice the same run, 16 of 16
+  pictures identical. At the game's pace: the machine 8.1 ms a race frame on average, 99 % under 11.6 ms; the card
+  6.1 ms a picture (99 % 7.6, longest 11.7; RTX 3060, 3580x1536 internal). 4:3: 10868 pictures a frame apart, the
+  machine's longest frame 13.8 ms.
+- 36000 frames with three stretches of racing on two tracks (16727 race frames): 16723 pictures a frame apart, 0
+  blocks missing; the machine 7.7 ms on average, 99.9 % under 14.6 ms. The fullest scenes (the second track's grid,
+  3300 to 3500 triangles) take 14 to 15 ms; one frame 73 frames into the second race took 17.6 and 18.0 ms in two runs.
+- Blocks finished by the interpreter (recomp.log's end line): 7562 in 15500 frames with the setting on, 69258 with
+  the cabinet's settings, of 9.5 and 3.1 thousand million - accesses the short handlers have no entry for (a device
+  the recompiler's 3000 frames had not seen that instruction reach, a store into a page that holds code).
+- The race with the setting off costs less than before as well (hidden, 21:9, no_lod, twice the clock): 99.6 % of the
+  machine's race frames under 8 ms, the longest 11.9 ms (before 9.2 ms on average, 99 % under 14.4).
+
+Not measured: the fullscreen run on the display with the setting on (the one-refresh-a-picture count of the section
+above was taken at twice the clock). The machine frames of a paced hidden run while the PC was in use had one stretch
+of 0.7 s with everything on the main thread at half speed (16 frames of 17 to 21 ms; not there in the unpaced runs of
+the same frames): the thread on a slower core, not the game.
+
+recomp.log's race lines have one more: "frames from one game picture to the next" (the GPU renderer's fills).
+
+`--perf` works in California Speed's program as in the others' (perf.h, calltrace.h): `perf_spikes.log`
+(`--perf-log`), `--perf-csv`, `perf_calls.log` (`--call-log`, `--call-ms`); "gpu feed" is the time inside the GPU
+renderer's sink (`VoodooGpu::set_timing`), "main cpu" the rest of the machine's frame.
+
+### Where a race frame's time goes with a picture every frame (19 December 2026; the user: "Finde Moeglichkeiten fuer einen spuerbaren performance boost. Tiefes Debugging.")
+
+Looked for: one more change that is felt. Found: none at the user's settings on this PC - the list below is what is
+left, each part small. Measured hidden (Vulkan, 4x, 21:9, no_lod, the setting on), the session of three races.
+
+- **The whole session:** 28700 frames (three races, menus, loading) - one machine frame over 16.6 ms, in the power-up.
+  Race frames: 4 to 8 ms 7250, 8 to 12 ms 9138, 12 to 16.6 ms 187, the longest 16.0 ms.
+- **The main thread, with the callers of every sample** (`--profile`, below; first race, 3900 frames; shares of the
+  time the thread works, the pacing's sleep left out): the machine's frame 79 %, of it the MIPS core 72 % - the
+  module's own code 37 %, device writes 22 % and reads 7 % (all the Voodoo: the register's work in the FIFO 14 %, of it
+  the triangle 9 % with the GPU renderer's part 5.6 %; the chip's clock, FIFO and address decoding about 12 %), run
+  loop and block search 6 % - the sound CPU 4 %, timers 3 %; outside the machine the present and the pacing's clock.
+- **The game's instructions** (`calspeed_headless --interp --profile-from`, 1500 race frames, by function): the
+  object pipeline at 8004E344 19 %, the copy routine at 8007FF40 17 % (4900 calls a frame, a megabyte), the palette
+  load at 800C7E34 9 % (127 palettes a frame: 32500 writes to the Voodoo, nearly half of all device writes), triangle
+  set-up 8004DE48 and 800CD460 13 %, the depth sort (800D9994 with its compare 8004BD7C) about 10 %. The wait for the
+  Voodoo (status reads at 800C62D8, 4900 a frame) is under 2 %: the board stalls the CPU while the chip is behind, so
+  waiting costs nothing.
+- **Slow cores** (i5-13600K, the process held on the E cores by its affinity): the machine 1.78 times as long, 773 of
+  4115 race frames over 16.6 ms. Left to Windows 11 the thread never ended a race frame there: hidden window, twelve
+  busy processes beside it, idle priority (recomp.log's new race line, `platform/cpu_cores.h`). With the busy
+  processes the frames are longer all the same (most 8 to 12 ms instead of 4 to 8). A preference for the fast cores
+  (CPU sets) was built and taken out again: nothing to measure.
+- **Built and measured after that** (the user: "Baue und teste deine Massnahmen"; unpaced hidden runs of 6500
+  frames, the machine's time of all of them: 34.1 and 34.3 s before). The estimates of 19 December morning (four parts
+  of 6 to 25 %, 8 ms to 5 ms) were wrong: one part holds, 4 %.
+  1. **The copy loop, kept** (`Seattle::fast_copy`, `hook_copy_loop`; `calspeed_headless --no-fast-copy` runs every
+     turn as code). The routine at 8007FF40 copies eight bytes per turn of a six-instruction block at 8007FFFC. A hook
+     before that block does the turns the run loop would start one after the other anyway - both sides plain memory
+     (`Mips3::vr` / `vw`), the count not below zero before each - as one host copy, in the loop's order where the
+     ranges overlap, and leaves t0, a0, a1, t1, the cycles (`block_end`'s account: a block of n cycles takes 4n of the
+     count's q4-ths) and the block count as after them; the last turn is the game's code. 32.7, 32.9 and 32.8 s: 4.1 %
+     less. Checked: 6000 frames with `--no-lod --full-rate` against the build before - every frame's picture and RAM
+     the same, 2494136874 blocks in both; 6000 frames as the cabinet with and without the hook - pictures, RAM and
+     1186434 lines of device traffic the same, 1063408754 blocks in both; the game program's seven pictures the same.
+  2. **The Voodoo's write path, nothing to gain.** A race frame writes 88600 registers (the grid; counted) and 2400
+     texture words: the path costs about 15 ns a write with the chip's work in it. The device's and the scheduler's
+     time functions in the header (no call): 33.0 and 33.8 s, no gain, taken out.
+  3. **The recompiler, nothing to gain.** The assembly of the hot chunk (zig -S) shows the guest's registers and
+     the page table in host registers already, 8 to 10 host instructions for a guest one - the premise was wrong. Tried
+     in its place: the run loop starts 222000 blocks a frame (a quarter of them the depth sort's compare, called
+     through a register, and its returns), so a chunk called the next block's function itself at an end that leads out
+     of it (the core's block cache, a tail call; ABI 3, the module 54 MB). Same pictures and block count, 32.2 and
+     32.9 s: under 1 %, taken out - the cost of such a step is the indirect jump, which stays.
+  4. **The GPU renderer's part on a thread of its own, not built.** It is 9 % of the machine's thread (about 0.5 us
+     a triangle). The backend is used by one thread, so the present, the latch and the overlay would have to move to
+     that thread as well, and the pacing by the buffer swap with them: too much risk for the 60 Hz pace for a gain
+     nobody sees.
+
+`--profile <from>,<to>` (the game program; `--profile-out <file>`, profile.txt beside the program): the main thread
+sampled between those frames (`profiler.h`), with the callers of each sample: functions by their own time, source
+lines, functions with what they called, and the callers of the functions with the most samples. The module has no
+symbols: a sample in it is named by its chunk, "chunk 8004E558" (`Mips3::chunk_functions`).
+
 ## Open
 
+- A picture every frame ("Performance", last part): not yet run in fullscreen on the display with the user's
+  settings, and not played. The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
+  will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.
+- The main thread is not kept on the fast cores: on an E core a frame takes 1.78 times as long. Seen once (18 Dec, a
+  stretch of 0.7 s in a hidden run with the PC in use), not again in the tests of 19 Dec ("Performance"); recomp.log
+  counts the race frames that ended on a slower core.
+- Single machine frames of 20 to 73 ms in hidden runs while the PC is in use (three in 36000 frames, none at the same
+  frames in the repeat): from outside the game.
+- Not measured: what the real devices cost the main thread (the tests run with scripted inputs and the force feedback
+  off: no device polling, no effect updates).
 - Speed at 8x: the Voodoo shader (MAME's rasteriser per pixel) is the cost for the pixels that are seen; the game draws much blended over itself
   (about 200 draws a frame). Each draw is still a render pass of its own in Vulkan: draws to one page could share
   one pass (a self-dependency barrier before a blended draw), not measured as worth it yet.
@@ -243,7 +432,8 @@ NETWORK.md, "California Speed". Two linked boards reached a linked race in the t
   longer view of the scenery would need the track's loading, not found.
 - Linked play: tested on one PC only (NETWORK.md). Two PCs and more than two cabinets are not tried; a ping above about
   300 ms does not link (the game's own start messages give up).
-- The launcher's Game page for California Speed was built and not looked at (tests stay headless).
+- The launcher's Game page for California Speed was built and not looked at (tests stay headless), "Frame rate in
+  the race" on it included.
 - Stutter (the user, 18 Dec 2026: "selbst bei einmal in Widescreen hatte ich schon Stottern"; Vulkan 1x 21:9
   fullscreen, vsync): not missing static code (recomp.log: 0 interpreted, 0 missing) and not the machine (8-12 ms a race
   frame, 10 % 12-16 ms, none over the 16.6 ms budget). The pace: the board runs at 60.39 Hz, a 60 Hz display a little

@@ -1713,6 +1713,16 @@ void page_game_calspeed(Launcher &L)
 	std::array<uint8_t, calspeed_options::kRecordBytes> rec{};
 	const bool valid = have && calspeed_options::read_record(cmos.data(), rec);
 	const uint32_t word[2] = {valid ? calspeed_options::get_adj(rec, calspeed_options::kCoinAdj) : 0u, valid ? calspeed_options::get_adj(rec, calspeed_options::kGameAdj) : 0u};
+	{
+		ImGui::SeparatorText("Timing");
+		static const char *const names[] = {"Arcade (a picture every second or third frame)", "Full (a picture every frame)"};
+		int cur = L.s.calspeed_full_rate ? 1 : 0;
+		if (combo(L, "Frame rate in the race", cur, names)) L.s.calspeed_full_rate = cur != 0;
+		help("Arcade: the machine as it was - in a race the board finishes a picture every second frame, in busy scenes every third: "
+		     "about 30 pictures a second. Full: the board is given four times its speed while a race runs, so the game draws a "
+		     "new picture for every frame, 60 a second; the race itself runs by the game's clock and is as fast as before. "
+		     "Takes effect at the next start.");
+	}
 	ImGui::SeparatorText("Game options");
 	ImGui::TextWrapped("The game's GAME OPTIONS and COIN OPTIONS, so you never need the service menu. They are written into the save "
 	                   "at the next start and then stay; a change made later in the service menu is replaced by them at the start after. "

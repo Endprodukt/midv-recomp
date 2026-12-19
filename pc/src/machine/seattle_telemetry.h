@@ -11,11 +11,7 @@ class Seattle;
 class SeattleTelemetry
 {
 public:
-	// RAM 0x806E3EF4: 1 while the player races (from the start lights to the race's end), 0 in the attract mode and its
-	// demo races, the menus and the car and transmission selection (measured 18 Dec 2026; 0x800FA528, used before, stays 0)
-	static constexpr uint32_t kRaceFlag = 0x806E3EF4;
-
-	// once per frame, after run_frame; false (t.valid false) outside a race
+	// once per frame, after run_frame; false (t.valid false) outside a race (Seattle::racing)
 	bool read(Seattle &m, Telemetry &t);
 
 private:

@@ -477,6 +477,16 @@ namespace {
 // the entries of the game's functions the PC version changes (2.1a) and their first words
 constexpr uint32_t kSetProjection = 0x80024A10, kSetProjectionWord = 0x460C6180;   // add.s f6,f12,f12
 constexpr uint32_t kDrawCar = 0x8004F214, kDrawCarWord = 0x3C028049;               // lui v0,$8049
+// the copy routine's loop of eight bytes a turn (Seattle::fast_copy)
+constexpr uint32_t kCopyLoop = 0x8007FFFC;
+constexpr uint32_t kCopyLoopWords[6] = {
+	0x2508FFFF,   // addiu t0,t0,-1
+	0xDCA90000,   // ld t1,0(a1)
+	0x24A50008,   // addiu a1,a1,8
+	0xFC890000,   // sd t1,0(a0)
+	0x1D00FFFB,   // bgtz t0,8007FFFC
+	0x24840008,   // addiu a0,a0,8
+};
 }
 
 bool Seattle::load(const std::string &zip_path, const std::string &chd_path, const std::string &version, std::string &err)
@@ -532,6 +542,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
 	m_cpu->add_pc_hook(kSetProjection, [this](mips::Mips3 &) { hook_set_projection(); });
 	m_cpu->add_pc_hook(kDrawCar, [this](mips::Mips3 &) { hook_draw_car(); });
+	m_cpu->add_pc_hook(kCopyLoop, [this](mips::Mips3 &) { hook_copy_loop(); });
 	return true;
 }
 
@@ -636,8 +647,15 @@ double Seattle::refresh_hz() const { return m_voodoo->screen_timing().refresh_hz
 
 bool Seattle::run_frame()
 {
-	// the overclock while a race runs with a change on (seattle.h auto_overclock; the race flag as SeattleTelemetry reads it)
-	m_cpu->overclock_q4 = auto_overclock && (no_lod || m_wide_columns > 0) && enhancements_supported() && ram32(0x806E3EF4) == 1 ? 8 : 4;   // (SeattleTelemetry::kRaceFlag)
+	// the board's speed while a race runs: four times for a picture every frame, else twice with a change on (seattle.h
+	// full_rate, auto_overclock, racing)
+	const bool race = enhancements_supported() && racing();
+	m_cpu->overclock_q4 = race && full_rate ? 16 : race && auto_overclock && (no_lod || m_wide_columns > 0) ? 8 : 4;
+	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
+	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
+	m_voodoo->set_pixel_time(512, m_cpu->overclock_q4 > 4 ? 512 + 2 * uint32_t(m_wide_columns) : 512);
+	// (a picture every frame, full_rate: the Voodoo as much faster as the CPU)
+	m_voodoo->set_work_time(1, m_cpu->overclock_q4 == 16 ? 4 : 1);
 	m_frame_done = false;
 	const msched::attotime limit = m_sched->time() + msched::attotime::from_msec(250);
 	while (!m_frame_done && m_cpu->stopped_reason.empty())
@@ -714,6 +732,51 @@ void Seattle::hook_set_projection()
 	c.cpr1[12] = (c.cpr1[12] & 0xffffffff00000000ull) | f12;
 	c.r[7] = int64_t(int32_t(w_of(f_of(uint32_t(c.r[7])) - float(m_wide_columns))));
 	set_ram32(sp + 20, w_of(width * a));
+}
+
+// Before a turn of the copy loop (the run loop is about to run the block at kCopyLoop: cycles are left, nothing waits).
+// t0 turns are to come. Each is a block of six cycles that touches memory only; the run loop would start the next one
+// as long as the count has not gone below zero, so that many turns - but the last, which stays the game's - are done
+// here: the bytes in the loop's order, t0, a0, a1 and t1 as after them, their cycles off the count as the blocks' ends
+// take them (Mips3::block_end: at q4 quarters of the clock a block of n cycles costs 4n of the count's q4-ths).
+void Seattle::hook_copy_loop()
+{
+	if (!fast_copy) return;
+	mips::Mips3 &c = *m_cpu;
+	const int64_t turns = int64_t(c.r[8]);
+	if (turns < 2 || turns > 0x1000000 || !c.vr || !c.vw) return;
+	for (int i = 0; i < 6; i++)
+		if (ram32(kCopyLoop + 4 * uint32_t(i)) != kCopyLoopWords[i]) return;
+	const int q = c.overclock_q4 > 4 ? c.overclock_q4 : 4;
+	int64_t count = int64_t(c.icount) * q + (q > 4 ? c.oc_rest : 0);
+	if (count < 0) return;
+	const uint64_t want = uint64_t(std::min<int64_t>(turns - 1, count / 24));
+	uint32_t src = uint32_t(c.r[5]), dst = uint32_t(c.r[4]);
+	if ((src | dst) & 7) return;
+	uint64_t done = 0, last = c.r[9];
+	while (done < want)
+	{
+		const uintptr_t hs = c.vr[src >> 12], hd = c.vw[dst >> 12];
+		if (!hs || !hd) break;
+		const uint64_t n = std::min<uint64_t>({ want - done, (0x1000u - (src & 0xfff)) / 8, (0x1000u - (dst & 0xfff)) / 8 });
+		const uint8_t *s = reinterpret_cast<const uint8_t *>(hs + src);
+		uint8_t *d = reinterpret_cast<uint8_t *>(hd + dst);
+		if (s + 8 * n <= d || d + 8 * n <= s) std::memcpy(d, s, size_t(8 * n));
+		else
+			for (uint64_t i = 0; i < n; i++) { uint64_t v; std::memcpy(&v, s + 8 * i, 8); std::memcpy(d + 8 * i, &v, 8); }
+		std::memcpy(&last, d + 8 * (n - 1), 8);
+		src += uint32_t(8 * n); dst += uint32_t(8 * n);
+		done += n;
+	}
+	if (!done) return;
+	c.r[8] = uint64_t(int64_t(int32_t(uint32_t(c.r[8]) - uint32_t(done))));
+	c.r[5] = uint64_t(int64_t(int32_t(src)));
+	c.r[4] = uint64_t(int64_t(int32_t(dst)));
+	c.r[9] = last;
+	count -= 24 * int64_t(done);
+	c.icount = int(count / q);
+	if (q > 4) c.oc_rest = int(count % q);
+	c.blocks_run += done;
 }
 
 void Seattle::hook_draw_car()

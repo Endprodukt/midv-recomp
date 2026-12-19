@@ -1302,7 +1302,7 @@ void voodoo_1_device::flush_fifos(attotime current_time)
 		}
 
 		// account for those cycles
-		m_operation_end += clocks_to_attotime(cycles);
+		m_operation_end += clocks_to_attotime(u32(u64(cycles) * m_work_num / m_work_den));
 
 		if (LOG_FIFO_VERBOSE)
 			logerror("VOODOO.FIFO:update -- pending=%s cur=%s\n", attotime_string(m_operation_end, 18), attotime_string(current_time, 18));
@@ -1439,7 +1439,7 @@ void voodoo_1_device::map_register_w(offs_t offset, u32 data, u32 mem_mask)
 	u32 cycles = regentry.write(*this, chipmask, regnum, data);
 	if (cycles > 0)
 	{
-		m_operation_end = machine().time() + clocks_to_attotime(cycles);
+		m_operation_end = machine().time() + clocks_to_attotime(u32(u64(cycles) * m_work_num / m_work_den));
 		if (LOG_FIFO_VERBOSE)
 			logerror("VOODOO.FIFO:direct write start at %s end at %s\n", attotime_string(machine().time(), 18), attotime_string(m_operation_end, 18));
 	}
@@ -2305,7 +2305,8 @@ u32 voodoo_1_device::reg_fastfill_w(u32 chipmask, u32 regnum, u32 data)
 		sink_fastfill(poly);
 
 	// 2 pixels per clock
-	return m_renderer->enqueue_fastfill(poly) / 2;
+	// (this project: set_pixel_time, the pixels that count; all of them, as MAME, when not set)
+	return s32(s64(m_renderer->enqueue_fastfill(poly)) * m_pixel_num / m_pixel_den) / 2;
 }
 
 
@@ -3018,7 +3019,8 @@ s32 voodoo_1_device::triangle()
 		logerror("cycles = %d\n", TRIANGLE_SETUP_CLOCKS + pixels);
 
 	// 1 pixel per clock, plus some setup time
-	return TRIANGLE_SETUP_CLOCKS + pixels;
+	// (this project: set_pixel_time, the pixels that count; all of them, as MAME, when not set)
+	return TRIANGLE_SETUP_CLOCKS + s32(s64(pixels) * m_pixel_num / m_pixel_den);
 }
 
 
