@@ -66,6 +66,7 @@ int main(int argc, char **argv)
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
 	std::string frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
 	bool pace = false, ether_unpaced = false, no_lod = false;
+	int service_tour = -1;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
 	int link_log = 0;
@@ -98,7 +99,8 @@ int main(int argc, char **argv)
 		else if (a == "--link-log") link_log = std::atoi(next());   // (every N frames: the frames sent and taken)
 		else if (a == "--options") options_arg = next();   // (key=choice,...: the operator options, machine/calspeed_options.h)
 		else if (a == "--pace") pace = true;
-		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
+		else if (a == "--no-lod") no_lod = true;
+		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--ether-unpaced") ether_unpaced = true;   // (Seattle::ether_paced off)
 		else if (a == "--serial") serial_offset = uint32_t(std::atoi(next()));   // (Seattle::serial_offset)
 		else if (a == "--ether-log") m_ether_log = next();   // (every frame on the cable into that file)               // (in real time, as the game program: for linked tests)   // ("<frame> SYSTEM|IN1 <mask hex> 0|1", "<frame> ANALOG0|1|2 <value>", as the game program's)
@@ -223,6 +225,33 @@ int main(int argc, char **argv)
 			script.emplace(fr, std::make_pair(port, std::make_pair(mask, value)));
 		}
 	}
+	// --service-tour F: from frame F (in the attract) TEST held into the service menu, ADJUST VOLUME (both volumes up and
+	// down, saved), SOUND TESTS: the speaker test and the hardware test, back to the menu. The sound program runs code there
+	// that the game never runs (the test tones, the DCS's own self tests): the module's run (platform/recomp_make.cpp)
+	// takes the tour, so that the game program finds that code in the module (18 Dec 2026: "the sound program's code at
+	// 03C4 has no block in the module" when START was pressed on ADJUST VOLUME). About 5500 frames.
+	if (service_tour >= 0)
+	{
+		int f = service_tour;
+		auto press = [&](const char *port, uint32_t mask, int len = 6) { script.emplace(f, std::make_pair(std::string(port), std::make_pair(mask, 1))); script.emplace(f + len, std::make_pair(std::string(port), std::make_pair(mask, 0))); };
+		const uint32_t start = 0x04, test = 0x10, down = 0x10, up = 0x20, back = 0x02;
+		press("SYSTEM", test, 180); f += 900;   // (the menu is up after about 8 s)
+		press("SYSTEM", start); f += 240;       // ADJUST VOLUME
+		for (int i = 0; i < 4; i++) { press("IN1", down); f += 20; }
+		for (int i = 0; i < 4; i++) { press("IN1", up); f += 20; }
+		press("SYSTEM", start); f += 120;       // the attract's volume
+		for (int i = 0; i < 3; i++) { press("IN1", down); f += 20; }
+		for (int i = 0; i < 3; i++) { press("IN1", up); f += 20; }
+		press("IN1", back); f += 300;           // saved, the menu
+		for (int i = 0; i < 6; i++) { press("IN1", down); f += 30; }
+		press("SYSTEM", start); f += 240;       // SOUND TESTS
+		press("SYSTEM", start); f += 900;       // the speaker test
+		press("IN1", back); f += 240;
+		press("IN1", down); f += 60;
+		press("SYSTEM", start); f += 1500;      // the hardware test ("All tests passed")
+		press("IN1", back); f += 240;
+		press("IN1", back);
+	}
 	uint16_t held_sys = 0, held_in1 = 0;
 	const auto t0 = std::chrono::steady_clock::now();
 	int shown_at = -1;
@@ -255,6 +284,10 @@ int main(int argc, char **argv)
 			m.inputs.in1 = uint16_t(0xffff & ~held_in1);
 		}
 		if (gas_at >= 0) m.inputs.analog[1] = (f >= gas_at) ? 0xff : 0x00;
+		// (the recompiler: the sound program's code is found in its memory before the tour as well - the hardware test
+		// boots the sound board with its own tests, and the end of the run no longer finds the game's sound program in memory;
+		// without this the module lacked code a race runs, 03C1)
+		if (recomp && service_tour >= 0 && f == service_tour) m.dcs()->cpu_debug().recomp_follow();
 		if (f == 0 && trace_t0 >= 0)
 			m.cpu().on_block_start = [&m, trace_t0, trace_t1](uint32_t pc) {
 				const double t = m.sched().time().as_double();

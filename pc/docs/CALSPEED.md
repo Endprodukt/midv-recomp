@@ -197,6 +197,18 @@ colourful pictures are back. Checked in the game program (Vulkan, the user's set
 black for about 4 s, then the SELF TEST menu; a press of 0.1 s - a dark picture for a moment, then the attract again
 (the game wants it held, as the user says the original does). Before: black with any length.
 
+Then START on ADJUST VOLUME stopped the game (the user, 18 Dec 2026: "the sound program's code at 03C4 has no block in
+the module"): the module's run (`platform/recomp_make.cpp`) went only through the boot and the attract, and the service
+menu's tests run code of the sound program the game never runs otherwise (the test tones, the DCS's own self tests:
+about 400 blocks). The run now takes a tour of the menu from frame 2400 (`calspeed_headless --service-tour F`, 8200
+frames): ADJUST VOLUME (both volumes up and down, saved), SOUND TESTS: the speaker test and the hardware test ("All tests
+passed"). The hardware test boots the sound board with its own tests: the search for the sound program's code in memory
+(`adsp21xx_device::recomp_follow`) runs before the tour as well, or the module lacked code a race runs (03C1, seen in
+the first try). Checked strict (STATIC=2) with the new module: a race to 6000 frames, the tour with MAME's save and the
+factory one, START on ADJUST VOLUME, 12000 frames of attract, the STATISTICS pages - nothing translated, nothing
+missing. The other menu items (options, controls, memory, disk, network, clock, monitor tests) were not run strict. In
+the menu IN1 0x10 (ROAD CAM) moves up, 0x40 down, 0x02 (RADIO) goes back.
+
 ## Game options in the launcher (18 December 2026)
 
 The launcher's Game page for California Speed has the GAME OPTIONS and COIN OPTIONS of the service menu (free play,
