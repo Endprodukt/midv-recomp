@@ -8,5 +8,5 @@ target_include_directories(machine_seattle PUBLIC src)
 target_link_libraries(machine_seattle PUBLIC machine cpu_mips3 voodoo1 pci_ide chd miniz)
 
 # headless runner: pictures as PNG, no window
-add_executable(calspeed_headless src/main_seattle_headless.cpp)
+add_executable(calspeed_headless src/main_seattle_headless.cpp src/input/ffb_modern.cpp src/machine/seattle_telemetry.cpp)
 target_link_libraries(calspeed_headless PRIVATE machine_seattle)

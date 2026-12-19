@@ -66,12 +66,11 @@ coins, start, track and car selection and a race with gas, steering and brake (f
 - **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80); the
   record's layout is written at the top of seattle_telemetry.cpp.
 - **Whether the player races** (`Seattle::racing`, for the overclock, the HUD spread, the Modern force feedback and
-  recomp.log's race lines): the state word `0x806E1DF8` is 3 (0 the attract mode's screens, the track selection and
-  "press start to continue"; 1 the attract mode's demo race; 5 the car and transmission selection; 4 the loading after
-  it; 3 from the drive through the tunnel to the race's end) and `0x806E3C70` is set (0 in the tunnel; set eight frames
-  before the start lights). Measured over three races of one session. `0x806E3EF4`, used until the evening of 18 Dec
-  2026, is 1 only in a game started from the attract mode and stays 0 in a race continued after "out of time" (see
-  "Performance"); `0x800FA528`, used before that, stayed 0 in every race. Checked on a drive: speed
+  recomp.log's race lines): the game's phase `0x80701D80` is 11 (the start lights), 12 (the race), 13 (out of time) or 15
+  (over the finish line); the attract mode with its demo race is 0 to 2. Checked on all 14 tracks and in continued races
+  (19 Dec 2026). The words used before fail on some tracks: `0x806E1DF8` == 3 with `0x806E3C70` set is never true on
+  Monterey Bay, Highway 1, Yosemite and Mt Shasta and comes only 25 to 40 s into the race on San Diego and Mojave Desert
+  (no picture every frame, HUD in the middle, no Modern force feedback). Checked on a drive: speed
   against the dashboard (180 mph at frame 3700), steering left raises the heading, right lowers it, sand (kind 0x08)
   and grass (0x02) beside the road, a spin and three knocks.
 
@@ -442,6 +441,27 @@ symbols: a sample in it is named by its chunk, "chunk 8004E558" (`Mips3::chunk_f
 Checked: without `calspeed_full_rate` every frame's hash as before (two races of 6000 frames); strict, no block missing;
 the game program at 21:9 4x: every race frame a new picture, the machine's longest 13.5 ms.
 
+## Force feedback, the fuller set (19 December 2026; the user: "rasenflächen etc werden nicht erkannt ... hätte da gerne mehr effekte und realismus. f&f macht das echt gut")
+
+Why grass was not felt: no race was recognised on six tracks (above); the ground's kind was compared as a whole byte,
+with bits that say other things (0x81 and 0xC1 are road, 0x82 and 0x88 not); and the "off-road" setting of 30 % left
+little of it. Flights were never seen either: the ground polygon stays in the record while the car flies.
+
+- **Read** (seattle_telemetry.cpp, the record at its top): the kind's low six bits (road, grass, rough ground, earth /
+  gravel, water), each with its own strength, pitch, hardness and weight, the front wheels counting most, one wheel
+  beside the road drawing the wheel to it; `+51C` the car on the ground; `+17C` the corners that touch a wall; the
+  revs to the limiter (8800; they ended at 7500 before, so the limiter buzzed and the pitch stood still above that).
+- **Felt** (`Telemetry::feel`, FfbModern; California Speed only), after The Fast and the Furious in the user's loaders and as
+  strong with the settings at their defaults: the engine while driving (revs, throttle, the car's pull; 12 to 50 Hz), each
+  gear change, the asphalt's grain, the loose ground's tugs (the game's ground is a flat plane), hard braking, the
+  scrape along a wall, light knocks, landings, the tug back onto the road, a stronger revving. Several vibrations at
+  once: the strongest whole, the others weaker. A gear counts after a tenth of a second: on loose ground the automatic
+  jumps between two gears (349 changes in 56 s); no limiter buzz in the top gear.
+- **Checked** headless (`TLOG=<every>[,<from>]` in calspeed_headless: the state and the force): all 14 tracks, every kind but
+  0x20; vibration on grass 0.04..0.08 -> 0.13..0.16, gravel 0.06 -> 0.17..0.20, road 0.03..0.07 -> 0.10..0.13 of full force; at
+  the limit in 0.1 to 2.7 % of the pictures. The other games' force is the same bit for bit (60000 random states, old
+  against new). The game program at 21:9 4x on five tracks: a new picture in every race frame.
+
 ## Open
 
 - A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
@@ -487,6 +507,8 @@ the game program at 21:9 4x: every race frame a new picture, the machine's longe
 - The game's own wheel motor (output mode 4) goes to the force feedback inverted (`wheel_force`, MAME's `~byte`): its
   byte grows towards the side the wheel is turned to (measured: wheel right +84, left -86); sent as it was, the menus'
   centring threw the wheel to the stops (the user, 18 Dec 2026). Its scale against the other games is not compared.
+- The fuller force feedback is not felt on a real wheel yet: the strengths are calculated after the user's loaders.
+  A car thrown over (`+520` == 2) is taken from the opponents' records, not seen on the player's.
 - The Modern force feedback's end at the finish line is not tried on a real wheel (19 Dec 2026). In the initials and
   records the game's own small force (-7 / -3 of 126) stays.
 - Opponents on the road keep the game's own place between their moves (carrying it on by their last movement was better

@@ -52,6 +52,10 @@ struct Telemetry
 	float surf_grain = 0;        // ...how hard it is: 0 a soft swell (water, grass) .. 1 a clatter (planks),
 	float surf_drag = 0;         // ...how much it holds the wheel (0..1: loose sand and water make the wheel heavy),
 	float surf_pull = 0;         // ...and the difference between the two front wheels: +1 the right one on the heavier ground
+	// the fuller set of effects (California Speed): the engine felt while driving, each gear change, the road's grain, loose
+	// ground that tugs at the wheel, hard braking - in strength as The Fast and the Furious' in the user's loaders
+	bool feel = false;
+	float scrape = 0;            // feel: the side the car grinds along a wall with (+1 right .. -1 left, 0 none)
 };
 
 double c3x_to_double(uint32_t w);   // TMS320C3x 32-bit short float

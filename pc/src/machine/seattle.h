@@ -151,15 +151,13 @@ public:
 	// both sides, cycles left in the slice - are done as one copy, with the registers, the cycles and the block count as
 	// after those turns; the last turn and everything else is the game's code. false: every turn as code (tests).
 	bool fast_copy = true;
-	// The player races - on the grid, from eight frames before the start lights, to the race's end: the game's state word
-	// 0x806E1DF8 is 3 (0 the attract mode's screens, the track selection and "press start to continue"; 1 the attract
-	// mode's demo race; 5 the car and transmission selection; 4 the loading after it; 3 from the drive through the tunnel
-	// to the end of the race) and the word 0x806E3C70 is set (0 in the tunnel). Measured over three races of one session,
-	// 18 Dec 2026. (0x806E3EF4, used until then, is 1 only in a game started from the attract mode: in a race continued
-	// after "out of time" it stays 0 - no overclock, the HUD in the middle, no Modern force feedback. 0x800FA528,
-	// used before that, stays 0 always.)
-	bool racing() const { return ram32(0x806E1DF8) == 3 && ram32(0x806E3C70) != 0; }
-	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 12 the race, 15 over the finish line and 13 out of time
+	// The player races, from the start lights to the race's end, by the game's phase (below; the attract mode's demo race is
+	// 0 to 2). Measured on all 14 tracks and in continued races, 19 Dec 2026. (Not by the words used until then: 0x806E1DF8 == 3
+	// with 0x806E3C70 set is not true on Monterey Bay, Highway 1, Yosemite and Mt Shasta and only later in the race on San
+	// Diego and Mojave Desert - no picture every frame, the HUD in the middle, no Modern force feedback there. 0x806E3EF4 is 1
+	// only in a game started from the attract mode, 0x800FA528 stays 0 always.)
+	bool racing() const { const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
+	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 11 the start lights, 12 the race, 15 over the finish line and 13 out of time
 	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
 	// selection.
 	uint32_t phase() const { return ram32(0x80701D80); }

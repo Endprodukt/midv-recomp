@@ -55,6 +55,7 @@ public:
 	float boost_level() const { return m_boost; }  // 0..1 the double press's shake
 	float rev_kick() const { return m_rev_kick_s; }   // the revs' jerk to the left now (0..0.25)
 	float rev_shake() const { return m_rev_amp_s + m_limit_s; }   // the revved engine's shake now
+	bool shifting() const { return m_shift_t >= 0 && m_shift_t < 0.1f; }   // a gear change's jolt plays
 	float terrain() const { return m_terrain; }   // (the part that follows the front wheels' suspension)
 	// 0..1 resistance against turning, for the wheel's own damper effect (standing / crawling car)
 	float damper() const { return m_damper; }
@@ -112,6 +113,16 @@ private:
 	float m_rev_model = 0, m_rev_s = 0, m_rev_prev = -1, m_rev_kick = 0, m_rev_amp = 0, m_rev_hz = 12, m_limit = 0;
 	float m_rev_kick_s = 0, m_rev_amp_s = 0, m_limit_s = 0;
 	double m_ph_rev = 0, m_ph_limit = 0;
+	// the fuller set (Telemetry::feel): the accelerator, the engine's share in a gear change (seconds since it, +1 up, -1
+	// down; below 0: none), the loose ground's tugs (their target, seconds to the next, now), the road's grain, the brakes
+	float m_gas = 0;
+	float m_shift_t = -1, m_shift_dir = 0;
+	int m_gear = 0, m_gear_new = 0;           // the gear held, the one now in
+	float m_gear_for = 0;                     // ...for how many seconds
+	float m_tug_target = 0, m_tug_wait = 0, m_tug = 0;
+	float m_grit_amp = 0, m_brake_amp = 0;
+	double m_ph_grit = 0, m_ph_brake = 0;
+	unsigned m_seed = 0x2545F491u;
 	float m_air_time = 0;                      // seconds the car has been in the air (step()); the landing's weight
 	float m_fx = 0, m_vib_level = 0;
 };

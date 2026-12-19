@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed: race recognised on all 14 tracks, fuller force feedback** (19 December; CALSPEED.md "Force feedback, the
+  fuller set"): six tracks had no Modern force feedback and 30 pictures a second for all or much of the race; grass,
+  rough ground, gravel and water told apart; engine, gear changes, road grain, braking, walls, landings. In RELEASE
+  since 19 Dec. Open: not felt on a real wheel; the other games could have the same effects.
 - **California Speed, the user's faults of 19 December** (CALSPEED.md "Faults after the first long drive"): coloured
   shadows of distant cars, lines over trees, the trembling sky, crashed opponents moving in jerks, open sides on
   the initials / records / track selection, the force feedback running on 3.8 s after the finish. In RELEASE

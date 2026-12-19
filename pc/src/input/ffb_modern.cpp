@@ -93,6 +93,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 		if (!t.valid || t.wreck)
 		{
 			m_rev_model = m_rev_s = 0; m_rev_prev = -1; m_rev_kick = m_rev_amp = m_limit = 0;
+			m_gear = m_gear_new = 0; m_gear_for = 0;
 		}
 		else
 		{
@@ -108,6 +109,27 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 			if (rise > 0.4f) m_rev_kick += std::min(0.25f * (rise - 0.4f), 0.035f) * (kVblank / 0.01f) * slow;
 			m_rev_kick = std::clamp(m_rev_kick * std::exp(-kVblank / 0.12f), 0.0f, 0.25f);
 			m_rev_amp = air ? 0.0f : (0.03f + 0.07f * m_rev_s + 0.04f * gas) * slow;
+			// (the fuller set: as strong as The Fast and the Furious' standing)
+			if (t.feel && !air) m_rev_amp = (0.04f + 0.12f * m_rev_s + 0.06f * gas) * slow;
+			m_gas = gas;
+			if (t.feel)
+			{
+				// (in the top gear at full speed the revs stay above the limiter's: no buzz there)
+				if (t.gear >= 4) m_limit *= slow;
+				// A gear change: the drivetrain's jolt (step()), once the new gear has held a tenth of a second: with the wheels
+				// spinning on loose ground California Speed's automatic jumps between two gears from picture to picture
+				if (t.gear != m_gear_new) { m_gear_new = t.gear; m_gear_for = 0; }
+				else m_gear_for += kVblank;
+				if (m_gear_for > 0.1f && m_gear_new != m_gear)
+				{
+					if (m_gear >= 1 && m_gear_new >= 1 && t.speed > 8.0f && (m_shift_t < 0 || m_shift_t > 0.3f))
+					{
+						m_shift_t = 0;
+						m_shift_dir = m_gear_new > m_gear ? 1.0f : -1.0f;
+					}
+					m_gear = m_gear_new;
+				}
+			}
 			m_rev_hz = 12.0f + 38.0f * m_rev_s;
 			m_limit = own && !air && revs > 0.96f && gas > 0.5f ? 0.06f * std::min((revs - 0.96f) / 0.04f, 1.0f) : 0.0f;
 		}
@@ -189,6 +211,12 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 	if (t.wreck) m_spin_target = 0;      // a somersault is felt as the wheel being torn to and fro (step), not as a held throw
 	if (known_surface(t.onroad)) m_off_road = !is_road(t.onroad);
 	if (!t.game_force || !t.contact) m_scrape_target = 0;
+	// along a wall: held towards it, the harder the faster, and the metal's rattle
+	if (t.feel && t.scrape != 0 && !t.wreck)
+	{
+		m_scrape_target = t.scrape * m_c.collision * 0.40f * sv;
+		if (m_grind_cool <= 0) { add_jolt(m_c.collision * 0.30f * sv, 31.0f, 16.0f, t.scrape); m_grind_cool = 0.09f; }
+	}
 	if (!t.valid) m_terrain_target = 0;
 	m_pull_target = t.surf_amp >= 0 ? t.surf_pull : 0.0f;
 
@@ -213,6 +241,16 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 			float side = t.dist_to_center >= 0 ? -1.0f : 1.0f;
 			m_kick = side * m_c.kerb * 0.32f * sv;
 			m_kick_decay = 9.0f / m_c.len_kerb;
+		}
+
+		if (t.feel)
+		{
+			// back onto the road: half the tug, the other way
+			if (known_surface(p.onroad) && known_surface(t.onroad) && !is_road(p.onroad) && is_road(t.onroad))
+			{
+				m_kick = (t.dist_to_center >= 0 ? 1.0f : -1.0f) * m_c.kerb * 0.16f * sv;
+				m_kick_decay = 12.0f / m_c.len_kerb;
+			}
 		}
 
 		// another car touches the car (the game's car collision routine, from any side). The closing speed sets the strength:
@@ -499,13 +537,35 @@ float FfbModern::step(double dt)
 		m_skid_amp = smooth(m_skid_amp, skid * airs, fdt, 0.05f);
 
 		float eng = (0.008f + 0.04f * std::clamp(t.rpm / 50.0f, 0.0f, 1.0f)) * m_c.engine;
+		float grit = 0, brake = 0;
+		if (t.feel)
+		{
+			// The fuller set, in strength as The Fast and the Furious' with the settings at their defaults (engine, off-road 30 %,
+			// skid 10 %). The engine pulls: its revs and the throttle are felt all the time, less at speed, more while the car
+			// gathers way; standing the revving above takes over.
+			const float revs = std::clamp(t.rpm / 47.0f, 0.0f, 1.0f), driving = std::clamp(t.speed / 25.0f, 0.0f, 1.0f);
+			const float pull = m_gas * std::clamp(m_accel / 60.0f, 0.0f, 1.0f);
+			eng = m_c.engine / 0.30f * ((0.04f + 0.06f * revs + 0.06f * m_gas) * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.05f * pull) * driving * airs;
+			// the asphalt's grain, and the tyres at the limit under hard braking
+			const bool road = is_road(t.onroad) && !t.wreck;
+			grit = road ? 0.016f * std::min(v, 1.0f) * m_c.surface / 0.30f * airs : 0.0f;
+			brake = road && t.brake > 0.6f ? 0.05f * (t.brake - 0.6f) / 0.4f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs : 0.0f;
+			m_skid_amp = smooth(m_skid_amp, t.skid * 0.07f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs, fdt, 0.05f);
+			// several at once blur into one another: the strongest whole, the others at two fifths
+			const float most = std::max({eng, m_surface_amp, m_skid_amp, grit, brake, 0.001f});
+			eng *= 0.4f + 0.6f * eng / most; grit *= 0.4f + 0.6f * grit / most; brake *= 0.4f + 0.6f * brake / most;
+		}
+		m_grit_amp = smooth(m_grit_amp, grit, fdt, 0.10f);
+		m_brake_amp = smooth(m_brake_amp, brake, fdt, 0.06f);
 		m_engine_amp = smooth(m_engine_amp, eng, fdt, 0.15f);
 
 		m_ph_surface += TWO_PI * m_surface_hz * dt;
 		m_ph_skid += TWO_PI * 37.0 * dt;
 		// engine: one pulse every engine_ms_idle ms at idle, getting quicker to engine_ms_max at full revs (rpm 0..50)
 		const float rev = std::clamp(t.rpm / 50.0f, 0.0f, 1.0f);
-		const double eng_ms = std::clamp(double(m_c.engine_ms_idle + (m_c.engine_ms_max - m_c.engine_ms_idle) * rev), 2.0, 500.0);
+		double eng_ms = std::clamp(double(m_c.engine_ms_idle + (m_c.engine_ms_max - m_c.engine_ms_idle) * rev), 2.0, 500.0);
+		// (the fuller set: the revving's pitch, 12 to 50 Hz, so that nothing jumps as the car starts; the two settings move it)
+		if (t.feel) eng_ms *= 1000.0 / (12.0 + 38.0 * rev) / (130.0 - 70.0 * rev);
 		m_ph_engine += TWO_PI * (1000.0 / eng_ms) * dt;
 		// (one tone, its strength wandering slowly between 70 and 100 %: uneven ground, no edge in it)
 		float s = m_surface_amp * float(std::sin(m_ph_surface)) * (0.85f + 0.15f * float(std::sin(m_ph_surface * 0.29 + 0.7)));
@@ -519,6 +579,34 @@ float FfbModern::step(double dt)
 		float k = m_skid_amp * float(std::sin(m_ph_skid));
 		float e = m_engine_amp * float(std::sin(m_ph_engine));
 		out += m_c.master * (s + k + e) * (m_rotating ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
+		if (t.feel)
+		{
+			m_ph_grit += TWO_PI * 45.0 * dt;
+			m_ph_brake += TWO_PI * 18.0 * dt;
+			float more = m_grit_amp * float(std::sin(m_ph_grit)) + m_brake_amp * float(std::sin(m_ph_brake));
+			// Loose ground is uneven (the game's is a flat plane): every few metres the wheel is tugged to one side or the other
+			m_tug_wait -= fdt;
+			if (m_tug_wait <= 0)
+			{
+				m_seed = m_seed * 1664525u + 1013904223u;
+				const float r = float(m_seed >> 8) / float(1u << 24) * 2.0f - 1.0f;
+				m_tug_target = (r >= 0 ? 0.4f : -0.4f) + 0.6f * r;
+				m_tug_wait = (0.16f - 0.10f * std::min(v, 1.0f)) * (0.7f + 0.6f * float((m_seed >> 4) & 0xff) / 255.0f);
+			}
+			m_tug = smooth(m_tug, m_tug_target * m_surface_amp * 0.8f, fdt, 0.03f);
+			more += m_tug;
+			// a gear change: one swing there and back in 90 ms, and a knock that fades
+			if (m_shift_t >= 0)
+			{
+				const float ms = m_shift_t * 1000.0f, k_eng = std::min(m_c.engine / 0.30f, 2.0f) * airs;
+				if (ms < 90.0f) more += -m_shift_dir * 0.28f * k_eng * float(std::sin(ms * TWO_PI / 90.0));
+				more += 0.20f * k_eng * std::exp(-ms / 50.0f) * float(std::sin(ms * TWO_PI / 40.0));
+				vib += m_c.master * 0.4f * k_eng * std::exp(-ms / 60.0f);
+				m_shift_t = m_shift_t > 0.5f ? -1.0f : m_shift_t + fdt;
+			}
+			out += m_c.master * more * (m_rotating ? 0.5f : 1.0f);
+			vib += m_c.master * (m_grit_amp + m_brake_amp);
+		}
 
 		// the double press: a quick, even shake while the car speeds up (frame()), on and off within a tenth of a second
 		m_boost = smooth(m_boost, m_boost_target * m_c.boost, fdt, m_boost_target > 0 ? 0.03f : 0.06f);
@@ -562,6 +650,8 @@ float FfbModern::step(double dt)
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		m_boost = m_boost_target = 0;
 		m_rev_kick_s = m_rev_amp_s = m_limit_s = 0;
+		m_shift_t = -1;
+		m_tug = m_grit_amp = m_brake_amp = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
 		out = m_c.menu * m_arcade;
 	}

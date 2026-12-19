@@ -24,6 +24,9 @@
 #include "video/voodoo/voodoo1.h"
 #include "seattle_gpu_headless.h"
 #include "machine/calspeed_options.h"
+#include "input/ffb_modern.h"
+#include "machine/seattle_telemetry.h"
+#include "config/settings.h"
 
 #include <chrono>
 #include <memory>
@@ -299,6 +302,33 @@ int main(int argc, char **argv)
 			};
 		if (f == prof_from) m.cpu().on_block_start = [&prof](uint32_t pc) { prof[pc]++; };
 		const bool shown = m.run_frame();
+		if (const char *tl = std::getenv("TLOG"))
+		{
+			// TLOG=<every>[,<from>]: the car's state the force feedback reads (src/machine/seattle_telemetry.cpp) and the Modern
+			// force it makes of it with the settings' defaults, as exotica_headless' TLOG
+			static SeattleTelemetry st; static FfbModern fx; static float osum = 0, omin = 1, omax = -1, sq = 0; static int on = 0;
+			static const int tl_every = std::atoi(tl), tl_from = std::strchr(tl, ',') ? std::atoi(std::strchr(tl, ',') + 1) : 0;
+			static const bool set = [] {
+				const FfbSettings d; FfbModernConfig c; auto p = [](int v) { return float(v) / 100.0f; };
+				c.aligning = p(d.fx_aligning); c.centering = p(d.fx_centering); c.menu = p(d.fx_menu); c.impact = p(d.fx_impact); c.surface = p(d.fx_offroad);
+				c.object = p(d.fx_object); c.standstill = p(d.fx_standstill); c.kerb = p(d.fx_kerb); c.bump = p(d.fx_bump); c.collision = p(d.fx_collision);
+				c.spin = p(d.fx_spin); c.landing = p(d.fx_landing); c.engine = p(d.fx_engine); c.skid = p(d.fx_skid); c.air = p(d.fx_air);
+				c.understeer = p(d.fx_understeer); c.boost = p(d.fx_boost); c.rev = p(d.fx_rev);
+				fx.configure(c); return true; }();
+			(void)set;
+			Telemetry t; const bool ok = st.read(m, t);
+			fx.frame(ok ? t : Telemetry{}, m.race_over() ? 0.0f : float(int8_t(m.outputs.wheel_force)) / 126.0f, (float(m.inputs.analog[0]) - 128.0f) / 112.0f, float(m.inputs.analog[1]) / 255.0f);
+			for (int k = 0; k < 4; k++) { const float o = fx.step(1.0 / 241.6); osum += o; sq += o * o; omin = std::min(omin, o); omax = std::max(omax, o); on++; }
+			if (tl_every > 0 && f >= tl_from && f % tl_every == 0)
+			{
+				const float mean = osum / float(std::max(1, on));
+				if (ok)
+					std::fprintf(stderr, "T f%d spd=%.1f turn=%+.3f slip=%+.3f drot=%+.4f skid=%.2f rpm=%.1f gear=%d on=%X surf=%.2f/%.0f pull=%+.2f air=%d%d wreck=%d rot=%d scrape=%+.0f hits=%u (%.0f, side %+.0f) rev=%.3f/%.3f shift=%d out=%+.3f sd=%.3f (%+.2f..%+.2f) vib=%.2f damp=%.2f\n",
+					             f, t.speed, t.turn, fx.slip(), t.d_rot, t.skid, t.rpm, t.gear, t.onroad, t.surf_amp, t.surf_hz, t.surf_pull, t.air_front, t.air_rear, t.wreck, int(fx.rotating()),
+					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper());
+				osum = sq = 0; on = 0; omin = 1; omax = -1;
+			}
+		}
 		if (shown && shown_at < 0) shown_at = f;
 		bool shot = shot_every > 0 && shown && (f % shot_every) == 0;
 		for (int s : shots) if (s == f) shot = shown;
