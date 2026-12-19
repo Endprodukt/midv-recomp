@@ -27,7 +27,11 @@
 #include "machine/calspeed_options.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
+#include "calltrace.h"
+#include "perf.h"
+#include "profiler.h"
 #include "platform/audio_wasapi.h"
+#include "platform/cpu_cores.h"
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
@@ -289,6 +293,19 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	const int shot_every = s_arg(a, "--shot-every").empty() ? 0 : std::atoi(s_arg(a, "--shot-every").c_str());
 	const int end_frames = s_arg(a, "--frames").empty() ? 0 : std::atoi(s_arg(a, "--frames").c_str());
 	const bool hidden = a.find("--hidden") != std::string::npos;
+	// --perf, as the other games' programs (perf.h, calltrace.h): every frame with the time of each phase - a slow one with
+	// its neighbours in perf_spikes.log (--perf-log <file>), all of them in --perf-csv <file>; the graphics calls of
+	// --call-ms (default 2) and more in perf_calls.log (--call-log <file>)
+	FrameProf prof;
+	prof.on = a.find("--perf") != std::string::npos;
+	prof.spike_path = s_arg(a, "--perf-log").empty() ? exe_relative("perf_spikes.log") : s_arg(a, "--perf-log");
+	prof.csv_path = s_arg(a, "--perf-csv");
+	// --profile <from>,<to>: the main thread sampled between those frames (profiler.h), the hottest functions and source
+	// lines in --profile-out <file> (profile.txt beside the program)
+	int profile_from = 0, profile_to = 0;
+	std::sscanf(s_arg(a, "--profile").c_str(), "%d,%d", &profile_from, &profile_to);
+	const std::string profile_out = s_arg(a, "--profile-out").empty() ? exe_relative("profile.txt") : s_arg(a, "--profile-out");
+	SampleProfiler sampler;
 	std::string nv_dir = s_arg(a, "--nvram");
 	if (nv_dir.empty())
 	{
@@ -369,6 +386,13 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	}
 	if (!video) vopt.wide_margin = 0;
 	VoodooGpu vgpu;
+	if (prof.on && video)
+	{
+		video->set_profiling(true);
+		vgpu.set_timing(true);
+		const std::string cl = s_arg(a, "--call-log"), cm = s_arg(a, "--call-ms");
+		g_calltrace.open(cl.empty() ? exe_relative("perf_calls.log") : cl, cm.empty() ? 2.0 : std::atof(cm.c_str()), video->name());
+	}
 	auto pump = [&]() {
 		MSG msg;
 		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
@@ -426,6 +450,9 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	// full detail at any distance (Video page, [video] no_lod; Seattle::hook_draw_car; --no-lod 0|1 for tests)
 	m.no_lod = S.video.no_lod;
 	if (std::string v = s_arg(a, "--no-lod"); !v.empty()) m.no_lod = v != "0";
+	// a game picture every frame in the race (Game page, [game] calspeed_full_rate; Seattle::full_rate; --full-rate 0|1 for tests)
+	m.full_rate = S.calspeed_full_rate;
+	if (std::string v = s_arg(a, "--full-rate"); !v.empty()) m.full_rate = v != "0";
 	if (std::string v = s_arg(a, "--no-dither"); !v.empty()) S.video.no_dither = v != "0";   // (tests: the setting no_dither)
 	if (video)
 	{
@@ -683,14 +710,19 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	double next = now_sec();
 	SScript sc;
 	MachineInputs mi;
-	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
+	double t_machine = 0, t_present = 0, t_present_last = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
 	// (recomp.log at the end: the frames in a race by their time in the machine and in the whole loop, in milliseconds -
 	// a frame longer than the board's 16.6 ms is a picture shown twice)
 	std::array<uint32_t, 8> race_machine_ms{}, race_loop_ms{};
 	double race_machine_max = 0, race_loop_max = 0, t_loop = now_sec();
+	uint32_t race_slow_core = 0;   // (race frames that ended on one of the processor's slower cores: cpu_cores.h)
 	// (and the display's refreshes between two presents in the race, from the compositor's count: 1 = every picture shown
 	// for one refresh; 0 = a picture replaced before it was shown, 2 and more = a picture held - a visible hitch)
 	std::array<uint32_t, 5> race_refreshes{};
+	// (and the frames from one game picture to the next: 1 = a new picture every frame)
+	std::array<uint32_t, 4> race_picture_frames{};
+	int race_picture_at = -1;
+	uint64_t race_fills = 0;
 	long long last_refresh = -1;
 	auto refresh_now = []() -> long long {
 		DWM_TIMING_INFO ti{};
@@ -704,9 +736,13 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	const double t_start = now_sec();
 	SeattleTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
 	Telemetry tele;
+	VoodooGpu::Stats prof_stats;   // (--perf: the renderer's counters at the frame before)
 	while (!s_quit)
 	{
+		FrameRec rec;
+		const double pr_top = prof.on ? perf_now_ms() : 0.0;
 		pump();
+		if (prof.on) rec.msg = float(perf_now_ms() - pr_top);
 		if (s_toggle_fs)
 		{
 			s_toggle_fs = false;
@@ -722,7 +758,9 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		}
 		frame++;
 		// (with a script only the script plays: the devices attached do not take part in a test)
+		const double pr_in = prof.on ? perf_now_ms() : 0.0;
 		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
+		if (prof.on) rec.input = float(perf_now_ms() - pr_in);
 		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
 		// in their own window over the game's last picture. Back to the attract mode: the board starts again from its save.
 		{
@@ -839,18 +877,49 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			}
 			test_held = t;
 		}
+		if (profile_to > 0 && frame == profile_from)
+		{
+			// (the module's code has no symbols: a sample there is named by its chunk, the function the address is in)
+			sampler.name_unknown = [chunks = m.cpu().chunk_functions()](DWORD64 at) {
+				auto it = std::upper_bound(chunks.begin(), chunks.end(), std::make_pair(uintptr_t(at), ~0u));
+				if (it != chunks.begin() && at - (it - 1)->first < 0x200000)
+				{
+					char name[32]; std::snprintf(name, sizeof name, "chunk %08X", (it - 1)->second);
+					return std::string(name);
+				}
+				HMODULE h = nullptr; char n[MAX_PATH] = "?";
+				if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)at, &h) && h) GetModuleFileNameA(h, n, MAX_PATH);
+				const std::string s = n; const size_t q = s.find_last_of("\\/"); return "[" + (q == std::string::npos ? s : s.substr(q + 1)) + "]";
+			};
+			sampler.stacks = true;
+			sampler.start();
+		}
+		if (profile_to > 0 && frame == profile_to)
+			if (FILE *f = std::fopen(profile_out.c_str(), "w")) { sampler.stop_and_report(120, f); std::fclose(f); }
 		const double t_run = now_sec();
 		m.run_frame();
-		t_machine += now_sec() - t_run;
-		const bool in_race = m.peek32(SeattleTelemetry::kRaceFlag & 0x1fffffffu) == 1;
+		const double t_run_end = now_sec();
+		// (recomp.log at the end: the frames from one of the game's own pictures to its next in the race; the game clears the
+		//  picture once for each, the GPU renderer's fills)
+		if (!m.racing()) race_picture_at = -1;
+		else if (vgpu.stats().fills != race_fills)
+		{
+			if (race_picture_at >= 0) race_picture_frames[size_t(std::clamp(frame - race_picture_at, 1, 4) - 1)]++;
+			race_picture_at = frame;
+		}
+		race_fills = vgpu.stats().fills;
+		t_machine += t_run_end - t_run;
+		const bool in_race = m.racing();
 		if (in_race)
 		{
 			const double mms = (now_sec() - t_run) * 1000.0;
 			race_machine_ms[size_t(ms_bin(mms))]++;
 			race_machine_max = std::max(race_machine_max, mms);
+			if (cpu_cores::on_slow_core()) race_slow_core++;
 		}
 		if (raster_on && frame > raster_from && frame % 30 == 0) raster_check();
 		// A guest whose host is gone: the game ends and says so, as the other games'
+		const double pr_ffb = prof.on ? perf_now_ms() : 0.0;
 		static bool had_host = false;
 		if (S.network.mode == 2 && m.link.active() && !s_quit)
 		{
@@ -874,13 +943,15 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		controls.ffb_update(uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
 		s_output_values(m.outputs, out_values);
 		outputs.update_values(out_values.data(), out_values.size());
+		if (prof.on) rec.ffb = float(perf_now_ms() - pr_ffb);
 		if (video)
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
-			vgpu.set_hud_shown(m.peek32(SeattleTelemetry::kRaceFlag & 0x1fffffffu) == 1);
+			vgpu.set_hud_shown(m.racing());
 			const double t_pr = now_sec();
 			video->present(m.frame_w(), m.frame_h());
-			t_present += now_sec() - t_pr;
+			t_present_last = now_sec() - t_pr;
+			t_present += t_present_last;
 			if (const double sh = video->last_shown(); sh > 0 && sh != last_shown)
 			{
 				if (in_race && last_shown > 0 && display_hz > 0) race_shown[size_t(std::clamp<long long>(std::llround((sh - last_shown) * display_hz), 0, 4))]++;
@@ -923,6 +994,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			t_loop = tl;
 			if (in_race) { race_loop_ms[size_t(ms_bin(lms))]++; race_loop_max = std::max(race_loop_max, lms); }
 		}
+		const double pr_wait = prof.on ? perf_now_ms() : 0.0;
 		update_sync();
 		if (sync_on && !unpaced)
 		{
@@ -951,13 +1023,37 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (next < t - 0.1) next = t;
 			wait_until(next);
 		}
+		if (prof.on)
+		{
+			// (the frame's record: the machine's time, of it the renderer's part - "gpu feed" - and the rest as "main cpu")
+			const VoodooGpu::Stats &g = vgpu.stats();
+			const double now = perf_now_ms();
+			rec.frame = uint32_t(frame);
+			rec.dt = float(now - pr_top);
+			rec.emu = float((t_run_end - t_run) * 1000.0);
+			rec.feed = float(g.sink_ms - prof_stats.sink_ms);
+			rec.cpu = rec.emu - rec.feed;
+			rec.present = float(t_present_last * 1000.0);
+			rec.wait = float(now - pr_wait);
+			rec.gpu = video ? float(video->last_gpu_ms()) : -1.0f;
+			rec.quads = uint32_t(g.triangles - prof_stats.triangles);
+			rec.draws = uint32_t(g.batches - prof_stats.batches);
+			rec.mode = in_race ? 0x204u : 0u;   // (FrameProf's "in the race")
+			rec.flips = rec.ran = 1;
+			rec.refresh = uint32_t(std::max<long long>(last_refresh, 0));
+			rec.t_top = pr_top;
+			prof_stats = g;
+			prof.add(rec);
+		}
 	}
+	prof.finish(game_name);
+	g_calltrace.close();
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
 	{
 		const mips::Mips3 &c = m.cpu();
 		const auto &d = m.dcs()->cpu_debug();
-		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
-		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted,
+		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted, %llu blocks finished by the interpreter; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
+		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted, (unsigned long long)c.side_exits,
 		             (unsigned long long)d.recomp_used, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted, now_sec() - t_start, t_machine, t_present);
 		{
 			auto line = [&](const char *what, const std::array<uint32_t, 8> &h, double mx) {
@@ -967,6 +1063,11 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (race_machine_ms[0] + race_machine_ms[1] + race_machine_ms[2] + race_machine_ms[3] + race_machine_ms[4] + race_machine_ms[5] + race_machine_ms[6] + race_machine_ms[7])
 			{
 				line("the machine", race_machine_ms, race_machine_max);
+				if (cpu_cores::sets().mixed)
+					std::fprintf(f, "%s race frames, the game's thread on a slower core at the frame's end: %u\n", version.c_str(), race_slow_core);
+				if (race_picture_frames[0] + race_picture_frames[1] + race_picture_frames[2] + race_picture_frames[3])
+					std::fprintf(f, "%s race frames, frames from one game picture to the next: 1: %u, 2: %u, 3: %u, 4+: %u\n", version.c_str(),
+					             race_picture_frames[0], race_picture_frames[1], race_picture_frames[2], race_picture_frames[3]);
 				line("the whole loop (machine, present, wait)", race_loop_ms, race_loop_max);
 				DWM_TIMING_INFO ti{};
 				ti.cbSize = sizeof(ti);

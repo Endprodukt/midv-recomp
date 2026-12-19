@@ -4,6 +4,34 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed's performance gone through** (the user: "echt schlecht"; CALSPEED.md "Performance"). Three faults
+  corrected: the GPU renderer's list of blended triangles was never emptied (frames of 30 to 84 ms, more the longer the
+  game ran); a race continued after "out of time" was not known as a race (no overclock: 19 to 26 pictures a second, HUD
+  in the middle, no Modern force feedback; `Seattle::racing`); the widescreen's margins cost the Voodoo's time (one race
+  picture in seven at 20 a second). Measured with the user's settings, two races: 8253 of 8253 pictures one refresh
+  each, the machine's longest frame 17.4 ms. The game itself draws 30 pictures a second on the board, as in MAME
+  (measured there too); `--perf` for California Speed. In the worktree's build only: not in RELEASE yet.
+- **California Speed: a picture every frame in the race** (the user: 60 frames at 21:9 and 4x; CALSPEED.md
+  "A picture every frame"). `[game] calspeed_full_rate` (launcher: Game page, "Frame rate in the race"; Modern and
+  default on, Original off): while a race runs the board's CPU and Voodoo work four times as fast, the game's clock
+  stays. Made possible by the MIPS recompiler: blocks go on by themselves inside a chunk, a way in only where a block
+  begins, loads and stores without a call (a race frame at four times the clock 13.9 ms -> 7.7 ms). Checked hidden
+  with the user's settings: 16723 of 16727 race pictures a frame apart over 36000 frames, the machine 7.7 ms on
+  average, 99.9 % under 14.6 ms, the card 6.1 ms a picture; module against interpreter identical. A new module
+  (`MIPS3_RC_ABI` 2): the package needs `calspeed-2.1a.dll` made by this build. In the worktree's build only, not in
+  RELEASE. Open: the fullscreen run on the display with the setting on; not played.
+- **California Speed, the search for one more boost that is felt** (19 December 2026): none at the user's settings on this PC. 28700 frames of three races with one machine frame over 16.6 ms (in the power-up); the time of a race frame is spread - the module's code 37 %, the Voodoo's writes and reads 29 %, the rest sound, timers, present - and the four parts estimated at 6 to 25 % each were built or tried the same day: only the copy loop holds (4.1 % less machine time, `Seattle::fast_copy`, identical pictures, RAM and device traffic), the Voodoo's write path and the recompiler gave nothing and are out again, the GPU renderer's thread was not built (docs/CALSPEED.md, "Where a race frame's time goes"). New for the search: `--profile <from>,<to>` in the game program (samples with their callers, profiler.h) and recomp.log's count of race frames on a slower core (platform/cpu_cores.h; E cores: 1.78 times the time, Windows 11 never chose them in the tests). The user's game folder still holds the build of 18 Dec 14:42: none of the corrections of 18 Dec evening or the picture every frame are in it.
+- **Cruis'n Exotica's own picture rate measured** (the user: whether California Speed's way works for the other
+  titles). `exotica_headless` with `FRAMELOG=<file>` (a line per frame: race flag, a number of the picture, the page
+  shown, the player's car), the autopilot's race of 7833 frames: Exotica draws a picture every frame by itself (57.13
+  Hz) - 98.8 % of the race's pictures stay one frame with the cabinet's settings. With the user's (no_lod, draw
+  distance 400 %, 21:9, fade, modern shadows) 92.4 %: 556 pictures stay two frames, 487 of them in one stretch of
+  1500 frames (about every second picture there, 30 a second). The car moves every frame also while a picture is
+  held, and the race is as many frames long at any clock: the game follows the vblanks, not its pictures. Tried with
+  the CPU's clock raised for the whole run (a line in `MidZeus2`, taken out again): twice 99.8 %, four times 100 %;
+  the start-up and the screens before the race are then 600 frames shorter, so a real switch would act in the race
+  only (RAM 78h), as California Speed's. Not built: Exotica has no overclock. The V-Unit games cannot gain this way
+  (their governor shows a picture every second vblank and counts in pictures; "More pictures a second" below).
 - **California Speed even at 60 Hz** (the user: stutter at 1x 21:9 Vulkan; CALSPEED.md "Stutter"): with VSync on a
   ~60 Hz display one game frame per refresh (the game 0.6 % slower, the sound with it); Vulkan waits until the last
   picture is on the display (VK_KHR_present_wait). Measured in fullscreen: 1763 of 1763 race pictures one refresh each

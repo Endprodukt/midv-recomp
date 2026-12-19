@@ -10,6 +10,8 @@
 // the recompiler (RECOMP_NAME, RECOMP_PARTS, RECOMP_DCS_PARTS); RECOMP_DLL=<module> runs the recompiled program, STATIC=1
 // static, STATIC=2 strict as well (a block the module lacks stops the run: STOPPED in the report).
 // ADJ=1C=1,...: adjustments. LINK=host:<port> | join:<address>:<port>: linked cabinets (the cabinet from --dips); PACE=1 real time; FWLOG=1 the packets.
+// FRAMELOG=<file>: a line per frame - the frame, the race flag (RAM 78h), a number made of the picture shown, the page the
+//   monitor reads (Zeus register 38h), the player's car (x, z, mph) and the emulated time: the game's own pictures counted.
 // NOLOD=1: full detail at any distance (the launcher's no_lod, MidZeus2::apply_no_lod).
 // EXPORT=<folder>: every texture drawn into it (zeus2_texrepl.h), as the game program's texture export does.
 // AUTOPILOT=<from frame>[,<wheel sense -1>]: the car follows the opponents, menus are passed with START (exotica_pilot.h).
@@ -317,6 +319,21 @@ int main(int argc, char **argv)
 				             f, m.inputs.wheel, t.speed, t.turn, t.y_rot, t.v_rot, t.d_rot, fx.slip(), t.skid, t.rpm, t.gear, t.onroad, t.dist_to_center, t.air_front, t.air_rear,
 				             t.spin, t.susp_dy[1], t.susp_dy[2], t.susp_yv[1], t.susp_yv[2], int(fx.rotating()), fx.rev_kick(), fx.rev_shake(), t.car_hits, t.car_hit_side, t.hits_hard, t.hits_wall, osum / float(std::max(1, on)), omin, omax, fx.vibration());
 				osum = 0; on = 0; omin = 1; omax = -1;
+			}
+		}
+		if (const char *fl = std::getenv("FRAMELOG"))
+		{
+			static FILE *fp = std::fopen(fl, "w");
+			if (fp)
+			{
+				uint64_t h = 1469598103934665603ull;
+				const int w = m.display_w(), hh = m.display_h();
+				for (int y = 0; y < hh; y++)
+					for (int x = 0; x < w; x++) h = (h ^ (m.display_rgb()[size_t(y) * m.display_stride() + x] & 0xffffff)) * 1099511628211ull;
+				const uint32_t rec = ExoticaPilot::kRec + ExoticaPilot::kPlayer * ExoticaPilot::kRecWords;
+				std::fprintf(fp, "%d %u %016llX %08X %.3f %.3f %.3f %.6f\n", f, m.peek(ExoticaPilot::kRace), (unsigned long long)h, m.zeus().m_zeusbase[0x38],
+				             ExoticaPilot::word(m, rec), ExoticaPilot::word(m, rec + 2), ExoticaPilot::word(m, rec + 0x53), m.emu_seconds());
+				if (f == frames) std::fclose(fp);
 			}
 		}
 		static const int every_from = std::getenv("EVERYFROM") ? std::atoi(std::getenv("EVERYFROM")) : 0;   // (EVERYFROM=<frame>: --every's pictures from then on)

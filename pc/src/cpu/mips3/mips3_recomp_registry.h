@@ -15,7 +15,7 @@
 namespace mips { class Mips3; }
 
 // the interface between the program and a module's MIPS blocks; changed when either side changes
-#define MIPS3_RC_ABI 1u
+#define MIPS3_RC_ABI 2u
 
 // The Mips3 member functions the handlers call that are not inline: the program's, called for a block of a module.
 struct Mips3RcHost
@@ -37,8 +37,9 @@ struct Mips3RcHost
 };
 
 // A block: its first instruction's (virtual) address, its words up to the end of the block (its branch's delay slot, or
-// an ERET / SYSCALL / BREAK) and the function that runs it (laid out as Mips3::Block, which it is registered as).
-struct Mips3RecompBlock { uint32_t pc; uint32_t words; const uint32_t *code; void (*fn)(mips::Mips3 &); };
+// an ERET / SYSCALL / BREAK), the function that runs it (none: a beginning inside a block, left to the interpreter) and
+// its chain flag (laid out as Mips3::Block, which it is registered as).
+struct Mips3RecompBlock { uint32_t pc; uint32_t words; const uint32_t *code; void (*fn)(mips::Mips3 &); uint8_t *chain; };
 // layout: the layout of the program's Mips3 object the set was made for (mips3_recomp_layout); hotspots: a number made of
 // the machine's hotspots (Mips3::add_hotspot), whose cycles the blocks hold as constants; host: where the set's blocks
 // find the program's table (set when the set is attached)

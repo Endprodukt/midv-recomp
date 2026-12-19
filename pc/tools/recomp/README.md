@@ -293,7 +293,19 @@ more of itself; its attract mode with 3D begins after about 2100 frames.
   ADDIU / ORI pairs make; gaps between code that read as instructions throughout, without 8 zero words in a row, are
   code too. Every word of the code is a block's beginning (an ERET returns to any instruction; a branch may lead into
   a delay slot). A run of code is one C++ function entered through a switch, 256 beginnings at most; the instructions
-  fall through as in the interpreter. Blocks the run started whose words memory no longer holds (the game loads parts
+  fall through as in the interpreter. Since 18 December 2026 the function has a way in only where a block is expected
+  to begin (targets of branches, jumps and calls, after a block's end or a COP0 write, addresses memory holds or the
+  code makes, vectors, every block the recompiler's run began); the other words are registered without a function
+  and interpreted if the program begins a block there.
+- **From block to block** (18 December 2026): a block that ends with a branch or jump into its own function goes on
+  there by itself when the run loop would start that block next (cycles left, no interrupt pending, the target's flag
+  set: `Mips3::Block::chain`, set by `find_block` once it has compared the block's words with memory, cleared when
+  its page is written, never set where a hook stands). The bookkeeping is the run loop's (`block_end`).
+- **Loads and stores** (18 December 2026): the short handlers of `mips3_ops.h` (`mips::fast`) look the page up in
+  `Mips3::vr` / `vw` (virtual page to host memory, nothing for devices and write-protected code pages) and have no
+  call in them; with nothing in the table the block returns with `Mips3::resume` set and the interpreter runs its
+  rest, the cycles taken at the block's end as always. An instruction the recompiler's run saw going to a device
+  (`Mips3::on_slow_access`) keeps the full handler. Blocks the run started whose words memory no longer holds (the game loads parts
   of itself over others: about 3900) are blocks of their own, and `Mips3::find_block` takes the one whose words
   memory holds (several blocks per address).
 - **The layout**: the module has no copy of the core; it builds in the inline handlers and works on the program's
@@ -304,7 +316,8 @@ more of itself; its attract mode with 3D begins after about 2100 frames.
 - **A game program**: `recomp_ensure(exe_dir, zip, "calspeed-2.1a", ...)` loads `modules\calspeed-2.1a.dll`;
   `mips::mips3_recomp_attach(cpu, "calspeed-2.1a", log)` registers its blocks into the CPU (0 and the reason in `log`
   when the module is missing or of another build); then `cpu.strict = true`. At the end `cpu.blocks_missing`,
-  `blocks_run` and `insns_interpreted` (0 in a static program) and `cpu.stopped_reason` say how it went.
+  `blocks_run`, `insns_interpreted` and `side_exits` (the blocks whose rest the interpreter ran: a few in a hundred
+  thousand) and `cpu.stopped_reason` say how it went.
 - **The sound CPU** (DCS2, ADSP-2115, its program uploaded by the main CPU) is still translated as it runs: the
   Seattle class has no way yet to reach it from the headless tool.
 - **Test** (`calspeed_headless`): `--interp` against `RECOMP_DLL=<module> STATIC=2`, both with `--trace-io` (stderr),

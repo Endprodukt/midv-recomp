@@ -1,5 +1,7 @@
 # Performance notes
 
+California Speed (the Seattle board) has its own account: CALSPEED.md, "Performance" (18 December 2026).
+
 Measure with `cruisn_usa.exe --perf` (writes `perf.log` next to the exe every 5 s and shows the line in the title bar):
 fps, frame avg/max, 1 % / 0.1 % low, emulation time split (main CPU / sound DSP / feeding the GPU), present time,
 GPU time (Vulkan timestamps), draws and quads per frame, and the slowest frames. `--bench` runs frames back to back (no pacing).

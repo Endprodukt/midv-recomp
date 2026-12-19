@@ -1,8 +1,10 @@
 // The static recompilation of the MIPS core (mips3.h) for the Seattle board's game, California Speed. As for the other
 // games (tools/recomp/README.md): the headless tool runs the machine from the ROMs until the game's program is in memory,
 // the code is found there (Mips3Recompiler) and written as C++ files, Zig compiles them into modules/<version>.dll, and the
-// game program registers the module's blocks into its CPU (mips3_recomp_attach) and runs static and strict: no block is
-// interpreted, an address the module has nothing for stops the machine (Mips3::strict, stopped_reason).
+// game program registers the module's blocks into its CPU (mips3_recomp_attach) and runs static and strict: an address
+// the module has nothing for stops the machine (Mips3::strict, stopped_reason). The interpreter runs only what the module
+// names for it (mips3_recomp.cpp's head: a block begun where the code has no way in, the rest of a block after an access
+// that is not plain memory).
 #pragma once
 
 #include <cstddef>

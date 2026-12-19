@@ -3,6 +3,7 @@
 #include "mips3.h"
 #include "mips3_ops.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace mips {
@@ -25,12 +26,55 @@ Mips3::Mips3()
 	m_wfast_saved.assign(1u << 20, nullptr);
 	m_fast.reset(new FastSlot[kFastSlots]);
 	clear_fast_slots();
+	m_vr.reset(new uintptr_t[1u << 20]());
+	m_vw.reset(new uintptr_t[1u << 20]());
 	vtlb = m_vtlb.get();
 	rfast = m_rfast.get();
 	wfast = m_wfast.get();
+	vr = m_vr.get();
+	vw = m_vw.get();
 }
 
-Mips3::~Mips3() = default;
+void Mips3::fast_vpage(uint32_t vp)
+{
+	const uint32_t e = vtlb[vp];
+	uint8_t *const r = (e & VT_READ) ? rfast[e >> 12] : nullptr, *const w = (e & VT_WRITE) ? wfast[e >> 12] : nullptr;
+	m_vr[vp] = r ? uintptr_t(r) - (uintptr_t(vp) << 12) : 0;
+	m_vw[vp] = w ? uintptr_t(w) - (uintptr_t(vp) << 12) : 0;
+}
+
+void Mips3::fast_ppage(uint32_t pp)
+{
+	for (const VtlbSlot &s : m_slots)
+	{
+		if (!s.count) continue;
+		const uint32_t first = vtlb[s.vpage & 0xfffff] >> 12;
+		if (pp - first < s.count) fast_vpage((s.vpage + (pp - first)) & 0xfffff);
+	}
+}
+
+// (the blocks' chain flags lie in the module, one set for the process: the first CPU that registers blocks uses them)
+static Mips3 *s_chain_owner = nullptr;
+
+Mips3::~Mips3()
+{
+	if (s_chain_owner == this) { unchain_all(); s_chain_owner = nullptr; }
+}
+
+void Mips3::unchain(uint32_t bpc)
+{
+	auto b = m_blocks.find(bpc);
+	if (b == m_blocks.end()) return;
+	for (BlockRef *ref = &b->second; ref; ref = ref->alt >= 0 ? &m_alt[size_t(ref->alt)] : nullptr)
+		if (ref->b->chain) *ref->b->chain = 0;
+}
+
+void Mips3::unchain_all()
+{
+	if (s_chain_owner != this) return;
+	for (auto &b : m_blocks) if (b.second.b->chain) *b.second.b->chain = 0;
+	for (BlockRef &b : m_alt) if (b.b->chain) *b.b->chain = 0;
+}
 
 void Mips3::map_ram(uint32_t base, uint32_t size, uint8_t *mem, bool writable)
 {
@@ -38,6 +82,7 @@ void Mips3::map_ram(uint32_t base, uint32_t size, uint8_t *mem, bool writable)
 	{
 		rfast[(base + off) >> 12] = mem + off;
 		wfast[(base + off) >> 12] = writable ? mem + off : nullptr;
+		fast_ppage((base + off) >> 12);
 	}
 }
 
@@ -46,7 +91,7 @@ void Mips3::attach(msched::scheduler &s, msched::exec_device &e)
 	sched = &s;
 	exec = &e;
 	e.icountptr = &icount;
-	e.breakptr = &m_slice_break;
+	e.breakptr = &slice_break;
 	e.run = [this](int cycles) { (void)cycles; run(cycles); };
 	e.set_input = [this](int line, int state) { set_irq_line(line, state); };
 	e.device_reset = [this]() { reset(); };
@@ -83,12 +128,18 @@ void Mips3::vtlb_load(int entry, uint32_t count, uint32_t vaddr, uint32_t value)
 {
 	VtlbSlot &s = m_slots[entry];
 	for (uint32_t i = 0; i < s.count; i++)
+	{
 		vtlb[(s.vpage + i) & 0xfffff] = 0;
+		fast_vpage((s.vpage + i) & 0xfffff);
+	}
 	s.count = count;
 	s.vpage = vaddr >> 12;
 	value |= VT_FIXED;
 	for (uint32_t i = 0; i < count; i++)
+	{
 		vtlb[(s.vpage + i) & 0xfffff] = value + (i << 12);
+		fast_vpage((s.vpage + i) & 0xfffff);
+	}
 }
 
 void Mips3::reset()
@@ -129,6 +180,10 @@ void Mips3::update_sr()
 {
 	const uint32_t sr = uint32_t(cpr0[COP0_Status]);
 	user_check = (sr & SR_KSU_MASK) && !(sr & (SR_EXL | SR_ERL));
+	// (the short way of the recompiled blocks knows no user mode: off while the check is on)
+	if (user_check && !m_vnone) m_vnone.reset(new uintptr_t[1u << 20]());
+	vr = user_check ? m_vnone.get() : m_vr.get();
+	vw = user_check ? m_vnone.get() : m_vw.get();
 }
 
 void Mips3::add_hotspot(uint32_t hpc, uint32_t opcode, uint32_t cycles) { m_hotspots[hpc] = Hotspot{ opcode, cycles }; }
@@ -415,11 +470,13 @@ void Mips3::tlbp()
 // ------------------------------------------------------------------ memory, slow path
 uint32_t Mips3::read32_slow(uint32_t pa, uint32_t mask)
 {
+	if (on_slow_access) on_slow_access(pc - 4);
 	return bus.read32 ? bus.read32(pa, mask) : 0xffffffff;
 }
 
 void Mips3::write32_slow(uint32_t pa, uint32_t data, uint32_t mask)
 {
+	if (on_slow_access) on_slow_access(pc - 4);
 	if (uint8_t *p = m_wfast_saved[pa >> 12])
 	{
 		// a page with recompiled code: written as memory, and its blocks are checked again
@@ -457,11 +514,11 @@ int Mips3::exec_one(uint32_t op, uint32_t ipc)
 	}
 }
 
-void Mips3::interpret_block()
+void Mips3::interpret_block(int cycles_before)
 {
 	// the cycles of the block go to icount at its end, as MAME's DRC subtracts them at the branch (generate_update_cycles):
 	// a device read inside the block sees the time of the block's start (plus what devices ate), as on MAME
-	int cycles = 0;
+	int cycles = cycles_before;
 	struct Flush { Mips3 &c; int &n; ~Flush() { c.icount -= n; } } flush{ *this, cycles };
 	for (;;)
 	{
@@ -513,6 +570,30 @@ void Mips3::interpret_block()
 	}
 }
 
+void Mips3::interpret_delay_slot(int cycles_before)
+{
+	const uint32_t dpc = pc;
+	uint32_t dop;
+	int cycles = cycles_before + 1;
+	if (!fetch(dpc, dop))
+	{
+		if (dpc & 3) address_error(EXC_ADDRLOAD, dpc, dpc);
+		else generate_tlb_exception((vtlb[dpc >> 12] & VT_FIXED) ? EXC_TLBLOAD : EXC_TLBLOAD_FILL, dpc, dpc);
+		icount -= cycles;
+		return;
+	}
+	pc = dpc + 4;
+	const int r = exec_one(dop, dpc);
+	insns_interpreted++;
+	if (!m_hotspots.empty())
+	{
+		auto h = m_hotspots.find(dpc);
+		if (h != m_hotspots.end() && h->second.opcode == dop) cycles += int(h->second.cycles);
+	}
+	if (r != R_EXC && nextpc != ~0u) { pc = nextpc; nextpc = ~0u; }
+	icount -= cycles;
+}
+
 void Mips3::run(int)
 {
 	check_irqs();
@@ -520,27 +601,39 @@ void Mips3::run(int)
 	while (icount >= 0)
 	{
 		if (!stopped_reason.empty()) { icount = -1; break; }
-		if (m_has_pc_hooks)
+		// (the hooks' addresses as 64 bits: most blocks need no look into the table)
+		if ((m_hook_bits >> ((pc >> 2) & 63)) & 1)
 		{
 			auto h = m_pc_hooks.find(pc);
 			if (h != m_pc_hooks.end()) h->second(*this);
 		}
-		const int before = icount;
-		m_slice_break = 0;
+		block_before = icount;
+		slice_break = 0;
 		block_fn f = use_blocks ? find_block(pc) : nullptr;
-		if (f) { f(*this); blocks_run++; }
+		if (f)
+		{
+			f(*this);
+			blocks_run++;
+			if (resume)
+			{
+				// (the block's rest the full way: the same instructions, no block's end in between, and the cycles of
+				// the whole block taken at its end - a device sees the time of the block's start, as in a block that
+				// runs through)
+				const uint32_t how = resume & 3;
+				const int done = int(resume >> 2);
+				resume = 0;
+				side_exits++;
+				if (how == 2) interpret_delay_slot(done); else interpret_block(done);
+			}
+		}
 		else
 		{
 			if (on_block_start) on_block_start(pc);
 			interpret_block();
 		}
-		if (overclock_q4 > 4 && !m_slice_break && before > icount)
-		{
-			// (the block cost 4 / q4 of its cycles: the rest back to the slice)
-			const int64_t back = int64_t(before - icount) * (overclock_q4 - 4) + m_oc_rest;
-			icount += int(back / overclock_q4);
-			m_oc_rest = int(back % overclock_q4);
-		}
+		// (the block cost 4 / q4 of its cycles: the rest back to the slice; a chunk that ran several blocks has done it for
+		// all but its last)
+		block_end(*this);
 		if (checkints) { checkints = false; check_irqs(); }
 	}
 }
@@ -560,6 +653,24 @@ void Mips3::register_blocks(const Block *blocks, size_t n)
 		}
 	}
 	clear_fast_slots();
+	if (!s_chain_owner) s_chain_owner = this;
+	chain = s_chain_owner == this;
+	unchain_all();
+}
+
+std::vector<std::pair<uintptr_t, uint32_t>> Mips3::chunk_functions() const
+{
+	std::unordered_map<uintptr_t, uint32_t> low;
+	auto add = [&](const Block &b) {
+		if (!b.fn) return;
+		auto [it, fresh] = low.emplace(reinterpret_cast<uintptr_t>(b.fn), b.pc);
+		if (!fresh && b.pc < it->second) it->second = b.pc;
+	};
+	for (const auto &b : m_blocks) add(*b.second.b);
+	for (const BlockRef &b : m_alt) add(*b.b);
+	std::vector<std::pair<uintptr_t, uint32_t>> v(low.begin(), low.end());
+	std::sort(v.begin(), v.end());
+	return v;
 }
 
 bool Mips3::translate_fetch(uint32_t va, uint32_t &pa)
@@ -592,7 +703,7 @@ bool Mips3::check_block(BlockRef &ref)
 				const uint32_t page = pa >> 12;
 				auto &list = m_page_blocks[page];
 				if (list.empty() || list.back() != b.pc) list.push_back(b.pc);
-				if (wfast[page]) { m_wfast_saved[page] = wfast[page]; wfast[page] = nullptr; }
+				if (wfast[page]) { m_wfast_saved[page] = wfast[page]; wfast[page] = nullptr; fast_ppage(page); }
 			}
 	}
 	return ref.state > 0;
@@ -630,15 +741,18 @@ block_fn Mips3::find_block(uint32_t bpc)
 		return nullptr;
 	}
 	slot = FastSlot{ bpc, found->fn };
+	// (from now on a branch to it inside its chunk needs no run loop; not with a hook there: the run loop calls it)
+	if (found->chain && s_chain_owner == this && !m_pc_hooks.count(bpc)) *found->chain = 1;
 	return found->fn;
 }
 
 void Mips3::clear_fast_maps()
 {
-	for (uint32_t p = 0; p < (1u << 20); p++) { rfast[p] = nullptr; wfast[p] = nullptr; m_wfast_saved[p] = nullptr; }
+	for (uint32_t p = 0; p < (1u << 20); p++) { rfast[p] = nullptr; wfast[p] = nullptr; m_wfast_saved[p] = nullptr; m_vr[p] = 0; m_vw[p] = 0; }
 	m_page_blocks.clear();
 	for (auto &b : m_blocks) b.second.state = 0;
 	for (BlockRef &b : m_alt) b.state = 0;
+	unchain_all();
 	clear_fast_slots();
 }
 
@@ -650,12 +764,16 @@ void Mips3::code_page_written(uint32_t ppage)
 	{
 		auto b = m_blocks.find(bpc);
 		if (b != m_blocks.end())
-			for (BlockRef *ref = &b->second; ref; ref = ref->alt >= 0 ? &m_alt[size_t(ref->alt)] : nullptr) ref->state = 0;
+			for (BlockRef *ref = &b->second; ref; ref = ref->alt >= 0 ? &m_alt[size_t(ref->alt)] : nullptr)
+			{
+				ref->state = 0;
+				if (ref->b->chain && s_chain_owner == this) *ref->b->chain = 0;
+			}
 		FastSlot &slot = m_fast[(bpc >> 2) & (kFastSlots - 1)];
 		if (slot.pc == bpc) slot = FastSlot{ ~0u, nullptr };
 	}
 	m_page_blocks.erase(it);
-	if (m_wfast_saved[ppage]) { wfast[ppage] = m_wfast_saved[ppage]; m_wfast_saved[ppage] = nullptr; }
+	if (m_wfast_saved[ppage]) { wfast[ppage] = m_wfast_saved[ppage]; m_wfast_saved[ppage] = nullptr; fast_ppage(ppage); }
 }
 
 } // namespace mips

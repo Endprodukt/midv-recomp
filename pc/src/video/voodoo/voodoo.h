@@ -405,6 +405,8 @@ public:
 	void set_tmumem(int value1, int value2) { m_tmumem0_in_mb = value1; m_tmumem1_in_mb = value2; }
 	void set_status_cycles(u32 value) { m_status_cycles = value; }
 	void set_vretrace_cycles(u32 value) { m_vretrace_cycles = value; }   // (this project; MAME eats 2)
+	void set_pixel_time(u32 num, u32 den) { m_pixel_num = num; m_pixel_den = den ? den : 1; }   // (this project; MAME: 1 / 1)
+	void set_work_time(u32 num, u32 den) { m_work_num = num; m_work_den = den ? den : 1; }      // (this project; MAME: 1 / 1)
 	template <typename T> void set_cpu(T &&tag) { m_cpu.set_tag(std::forward<T>(tag)); }
 	auto vblank_callback() { return m_vblank_cb.bind(); }
 	auto stall_callback() { return m_stall_cb.bind(); }
@@ -439,6 +441,8 @@ protected:
 	u8 m_tmumem1_in_mb;                      // TMU1 memory, in MB
 	u32 m_status_cycles;                     // number of cycles to eat on status reads (optimization)
 	u32 m_vretrace_cycles;                   // cycles a vRetrace read takes (this project)
+	u32 m_pixel_num = 1, m_pixel_den = 1;    // the chip's time for a triangle's or a fill's pixels, as a fraction (this project)
+	u32 m_work_num = 1, m_work_den = 1;      // the chip's time for every operation, as a fraction (this project)
 	required_device<cpu_device> m_cpu;       // the CPU we interact with
 	devcb_write_line m_vblank_cb;            // VBLANK callback
 	devcb_write_line m_stall_cb;             // stalling callback

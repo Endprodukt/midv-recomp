@@ -54,8 +54,10 @@ public:
 	void texture_written(int tmu, uint32_t byte_offset, uint32_t bytes) override;
 
 	// what was drawn (tests): triangles, fastfills, batches handed to the backend, LFB pixels written
-	struct Stats { uint64_t triangles = 0, fills = 0, batches = 0, lfb_pixels = 0; };
+	// (--perf, set_timing: sink_ms the time spent in this class and the backend's calls it makes, inside the machine's frame)
+	struct Stats { uint64_t triangles = 0, fills = 0, batches = 0, lfb_pixels = 0; double sink_ms = 0; };
 	const Stats &stats() const { return m_stats; }
+	void set_timing(bool on) { m_timing = on; }
 
 private:
 	void flush();
@@ -73,6 +75,7 @@ private:
 	bool m_smooth = false;
 	int m_screen_w = 512;                                  // the picture's width (from latch)
 	Stats m_stats;
+	bool m_timing = false;
 
 	// the batch being collected: its page and state, its triangles, the textures they read
 	std::vector<uint32_t> m_tris, m_tex;

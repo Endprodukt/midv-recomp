@@ -9,6 +9,12 @@
 // at an exception with the cycles of the instructions run so far, at a branch-likely not taken - as constants, the
 // machine's hotspots included.
 //
+// A block that ends with a branch or jump to an address in its own chunk goes on there itself (a goto) when the run loop
+// would start that block next anyway: cycles left in the slice, no interrupt to look at, and the target's flag set - which
+// the core sets once it has found that block's words in memory, and never for an address with a hook (Mips3::Block). The
+// block's bookkeeping is the run loop's own (block_end, mips3_ops.h), so the result is the same; what is saved is the
+// way out to the run loop and back in through the chunk's switch, for most blocks of a loop.
+//
 // Where the code is: the game's program is loaded by the boot ROM from the hard disk into RAM, so it is found in memory
 // after the recompiler's run (the boot ROM itself, too). Seeds are the exception vectors, every block the run started and
 // the targets of the branches, jumps and calls of the code found; then addresses into the code that lie in memory (jump
@@ -16,8 +22,20 @@
 // instructions throughout are code as well. EVERY word of the code found is a block's beginning: an ERET may return to
 // any instruction (an interrupt taken at a write of Cause or Status resumes at the next one), and a branch may lead into
 // another branch's delay slot. A run of code is one C++ function, entered through a switch: an instruction falls through
-// to the next one as in the interpreter, so each word is written once (a delay slot twice: as the end of its branch's
-// block, and as the beginning of its own).
+// to the next one as in the interpreter, so each word is written once (a delay slot twice where it is a beginning: as the
+// end of its branch's block, and as the beginning of its own).
+//
+// Not every beginning is compiled as one. The function has a way in only where a block is expected to begin: at the
+// targets of the branches, jumps and calls of the code found, after every block's end, after a write of a COP0 register,
+// at the addresses memory holds or the code makes, at the vectors, at the first word of a run of code, and wherever the
+// recompiler's run began a block. Between two such places the code is one straight piece, which the compiler works
+// through as a whole. Every other word is registered as a block without a function (Mips3::Block::fn): if the program
+// does begin a block there - after an exception inside a block, say - the interpreter runs it, with the same result.
+//
+// For the same reason a load or store uses the short handlers (mips3_ops.h `fast`) unless the recompiler's run saw that
+// instruction go to a device: they have no call in them, and an access that is not plain memory leaves the function,
+// and the interpreter runs the rest of the block (Mips3::resume) - the block's cycles still taken at its end, so the
+// device sees the time it would see in a block that runs through.
 //
 // Code that the run saw at an address and that was overwritten later (the boot ROM's loader, the program loaded over it)
 // is kept as blocks of their own: Mips3::find_block uses the block whose words memory holds.
@@ -31,13 +49,15 @@
 #include <cstring>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace mips {
 
 // (the registry's block is registered as the core's)
 static_assert(sizeof(Mips3RecompBlock) == sizeof(Mips3::Block) && offsetof(Mips3RecompBlock, pc) == offsetof(Mips3::Block, pc) &&
               offsetof(Mips3RecompBlock, words) == offsetof(Mips3::Block, words) && offsetof(Mips3RecompBlock, code) == offsetof(Mips3::Block, code) &&
-              offsetof(Mips3RecompBlock, fn) == offsetof(Mips3::Block, fn), "Mips3RecompBlock is Mips3::Block");
+              offsetof(Mips3RecompBlock, fn) == offsetof(Mips3::Block, fn) && offsetof(Mips3RecompBlock, chain) == offsetof(Mips3::Block, chain),
+              "Mips3RecompBlock is Mips3::Block");
 
 namespace {
 
@@ -69,6 +89,20 @@ bool branchy(Flow f) { return f == Flow::branch || f == Flow::branch_likely || f
 bool ends_here(Flow f) { return f == Flow::eret || f == Flow::exception; }
 
 // a word that is no instruction of this program: reserved encodings (MAME's handle_extra_*), invalid ones, COP2
+// the loads and stores that have a short handler (mips3_ops.h `fast`)
+bool has_fast(Op o)
+{
+	switch (o)
+	{
+	case Op::lb: case Op::lbu: case Op::lh: case Op::lhu: case Op::lw: case Op::lwu: case Op::ld:
+	case Op::sb: case Op::sh: case Op::sw: case Op::sd:
+	case Op::lwc1: case Op::ldc1: case Op::swc1: case Op::sdc1:
+		return true;
+	default:
+		return false;
+	}
+}
+
 bool bad_op(uint32_t op)
 {
 	const Op o = decode(op);
@@ -91,7 +125,8 @@ std::string mips3_recomp_layout_text()
 #define RC_AT(m) std::snprintf(buf, sizeof(buf), "static_assert(offsetof(mips::Mips3, " #m ") == %zu, \"the core's layout: " #m "\");\n", offsetof(Mips3, m)); t += buf;
 	RC_AT(r) RC_AT(cpr0) RC_AT(cpr1) RC_AT(ccr1) RC_AT(cf1) RC_AT(pc) RC_AT(nextpc) RC_AT(icount) RC_AT(llbit) RC_AT(lladdr)
 	RC_AT(count_zero_time) RC_AT(random_zero_time) RC_AT(compare_armed) RC_AT(checkints) RC_AT(badcop_value) RC_AT(user_check)
-	RC_AT(tlb) RC_AT(vtlb) RC_AT(rfast) RC_AT(wfast)
+	RC_AT(overclock_q4) RC_AT(slice_break) RC_AT(oc_rest) RC_AT(block_before) RC_AT(blocks_run) RC_AT(chain) RC_AT(resume)
+	RC_AT(tlb) RC_AT(vtlb) RC_AT(rfast) RC_AT(wfast) RC_AT(vr) RC_AT(vw)
 #undef RC_AT
 	return t;
 }
@@ -139,12 +174,21 @@ struct Mips3Recompiler::Impl
 {
 	explicit Impl(Mips3 &c) : cpu(c) {}
 	Mips3 &cpu;
-	struct Space { uint32_t va, size; std::vector<uint8_t> code; uint32_t lo = ~0u, hi = 0; };   // lo / hi: the code's hull, in words
+	// code: per word, an instruction of the program; way_in: a block is expected to begin there (find_code); lo / hi:
+	// the code's hull, in words
+	struct Space { uint32_t va, size; std::vector<uint8_t> code, way_in; uint32_t lo = ~0u, hi = 0; };
 	std::vector<Space> spaces;
 	// every block the interpreter started: its address -> the versions of its words seen there
 	std::unordered_map<uint32_t, std::vector<std::vector<uint32_t>>> seen;
 	uint64_t starts = 0;
 	std::vector<uint32_t> scratch;
+	// the instructions whose memory access went to a device in the run (Mips3::on_slow_access)
+	std::unordered_set<uint32_t> slow;
+	void way_in(uint32_t va)
+	{
+		const int s = space_of(va);
+		if (s >= 0 && !(va & 3)) spaces[size_t(s)].way_in[(va - spaces[size_t(s)].va) >> 2] = 1;
+	}
 
 	int space_of(uint32_t va) const
 	{
@@ -194,7 +238,7 @@ struct Mips3Recompiler::Impl
 	{
 		uint32_t base;
 		std::vector<uint32_t> words;
-		std::vector<uint8_t> entry;   // per word: a block begins there
+		std::vector<uint8_t> entry;   // per word: a block begins there - 1: with a way into the function, 2: left to the interpreter
 	};
 	std::vector<Chunk> chunks_of_memory();
 };
@@ -208,6 +252,7 @@ void Mips3Recompiler::add_space(uint32_t va, uint32_t size)
 	s.va = va & ~3u;
 	s.size = size & ~3u;
 	s.code.assign(s.size / 4, 0);
+	s.way_in.assign(s.size / 4, 0);
 	m->spaces.push_back(std::move(s));
 }
 
@@ -222,6 +267,7 @@ void Mips3Recompiler::collect()
 			if (have == p->scratch) return;
 		v.push_back(p->scratch);
 	};
+	m->cpu.on_slow_access = [p](uint32_t ipc) { p->slow.insert(ipc); };
 }
 
 // Follows the code from an address: straight on, into every branch's, jump's and call's target, past calls and
@@ -282,7 +328,7 @@ size_t Mips3Recompiler::Impl::follow(uint32_t seed)
 
 void Mips3Recompiler::Impl::find_code()
 {
-	for (Space &s : spaces) std::fill(s.code.begin(), s.code.end(), 0);
+	for (Space &s : spaces) { std::fill(s.code.begin(), s.code.end(), 0); std::fill(s.way_in.begin(), s.way_in.end(), 0); }
 	// 1. the exception vectors, and every block the run started whose words memory still holds (with BEV the vectors are
 	//    in the boot ROM; the RAM's are the game's)
 	size_t strong = 0;
@@ -368,8 +414,43 @@ void Mips3Recompiler::Impl::find_code()
 		}
 		if (!got) break;
 	}
-	size_t total = 0;
+	// 4. where a block is expected to begin (see the top of this file)
+	for (uint32_t v : { 0xbfc00000u, 0xbfc00200u, 0xbfc00380u, 0x80000000u, 0x80000180u }) way_in(v);
+	for (const auto &e : seen) way_in(e.first);
+	for (const Space &s : spaces)
+		for (uint32_t w = 0; w < s.size / 4; w++)
+		{
+			uint32_t op;
+			if (!word(s.va + 4 * w, op)) continue;
+			if (in_hull(op)) way_in(op);   // (an address in memory)
+			if (!s.code[w]) continue;
+			const uint32_t pc = s.va + 4 * w;
+			if (w == 0 || !s.code[w - 1]) way_in(pc);
+			const Flow f = flow_of(op);
+			const Op o = decode(op);
+			if (ends_here(f) || o == Op::mtc0 || o == Op::dmtc0) way_in(pc + 4);
+			if (branchy(f)) way_in(pc + 8);
+			if (f == Flow::branch || f == Flow::branch_likely) way_in(pc + 4 + (uint32_t(int32_t(int16_t(op))) << 2));
+			if (f == Flow::jump) way_in(((pc + 4) & 0xf0000000) | (M_LIMM << 2));
+			if (o == Op::lui)
+			{
+				// (an address the code makes, as in step 2)
+				const uint32_t reg = M_RT, hi = M_UIMM << 16;
+				for (uint32_t k = 1; k <= 16 && w + k < s.hi; k++)
+				{
+					uint32_t o2;
+					if (!word(s.va + 4 * (w + k), o2)) break;
+					const Op d = decode(o2);
+					if ((d == Op::addiu || d == Op::ori) && ((o2 >> 21) & 31) == reg)
+						way_in(d == Op::addiu ? hi + uint32_t(int32_t(int16_t(o2))) : hi | (o2 & 0xffff));
+					if (((o2 >> 16) & 31) == reg && d != Op::sw && d != Op::sh && d != Op::sb && d != Op::sd) break;
+				}
+			}
+		}
+	size_t total = 0, ways = 0;
 	for (const Space &s : spaces) for (uint8_t c : s.code) total += c;
+	for (const Space &s : spaces) for (size_t w = 0; w < s.code.size(); w++) ways += s.code[w] && s.way_in[w];
+	std::fprintf(stderr, "recompiler: %zu of the code's words are ways into it; %zu instructions went to a device in the run\n", ways, slow.size());
 	std::fprintf(stderr, "recompiler: %llu blocks started in the run at %zu addresses (%zu of them hold the same words now); code found: "
 	                     "%zu words (%zu from the vectors and what ran, %zu from addresses in memory, %zu made by the code, %zu in gaps)\n",
 	             (unsigned long long)starts, seen.size(), ran_here, total, strong, pointed, made, filled);
@@ -445,7 +526,7 @@ std::vector<Mips3Recompiler::Impl::Chunk> Mips3Recompiler::Impl::chunks_of_memor
 				const size_t len = last < 0 ? to - from : std::max(to, size_t(last) + 1) - from;
 				c.words.assign(words.begin() + from, words.begin() + from + len);
 				c.entry.assign(len, 0);
-				for (size_t k = from; k < to; k++) if (end[k] >= 0) c.entry[k - from] = 1;
+				for (size_t k = from; k < to; k++) if (end[k] >= 0) c.entry[k - from] = s.way_in[w + k] ? 1 : 2;
 				out.push_back(std::move(c));
 				from = to;
 			}
@@ -458,9 +539,11 @@ std::vector<Mips3Recompiler::Impl::Chunk> Mips3Recompiler::Impl::chunks_of_memor
 namespace {
 
 // One chunk as a C++ function: a switch to the beginning the run loop asked for (c.pc), the beginning's cycles in `n`;
-// then the instructions in order, each under its label. Writes the block table's lines into `table`.
+// then the instructions in order, a label at each way in. Writes the block table's lines into `table`. slow: the
+// instructions that keep the full handlers.
 void emit_chunk(std::string &o, std::string &table, size_t words_at, const Mips3 &cpu,
-                uint32_t base, const std::vector<uint32_t> &w, const std::vector<uint8_t> &entry, const char *fname)
+                uint32_t base, const std::vector<uint32_t> &w, const std::vector<uint8_t> &entry, const char *fname,
+                const std::unordered_set<uint32_t> &slow)
 {
 	const size_t len = w.size();
 	auto hot = [&](size_t k) -> int {
@@ -481,23 +564,53 @@ void emit_chunk(std::string &o, std::string &table, size_t words_at, const Mips3
 	std::snprintf(line, sizeof(line), "static void %s(Mips3 &c)\n{\n\tint n;\n\tswitch ((c.pc - 0x%08Xu) >> 2)\n\t{\n", fname, base);
 	o += line;
 	for (size_t k = 0; k < len; k++)
-		if (entry[k] && end[k] >= 0)
+		if (entry[k] == 1 && end[k] >= 0)
 		{
 			std::snprintf(line, sizeof(line), "\tcase %zu: n = %d; goto L%zu;\n", k, cyc[k] + rem[k], k);
 			o += line;
 		}
 	o += "\tdefault: return;\n\t}\n";
+	// an instruction: pc at the next one, its handler, and the ways out - `taken` the cycles to take when it took an
+	// exception; a load or store with the short handler leaves at R_SLOW with pc at itself, for the run loop to go on:
+	// how (1, 2 in a delay slot) and the block's cycles so far (`before`: the cycles from this instruction on) in
+	// Mips3::resume, taken from icount at the block's end as all of a block's cycles are
+	auto run_op = [&](uint32_t a, uint32_t op, const std::string &taken, int before, int how) {
+		const Op d = decode(op);
+		char b[512];
+		if (has_fast(d) && !slow.count(a))
+			std::snprintf(b, sizeof(b), "\tc.pc = 0x%08Xu; if (const int r = fast::%s(c, 0x%08Xu, 0x%08Xu)) { if (r == R_SLOW) { c.pc = 0x%08Xu; c.resume = %du | uint32_t(n - %d) << 2; return; } %s }\n",
+			              a + 4, handler_name(d), op, a, a, how, before, taken.c_str());
+		else
+			std::snprintf(b, sizeof(b), "\tc.pc = 0x%08Xu; if (%s(c, 0x%08Xu, 0x%08Xu) == R_EXC) { %s }\n", a + 4, handler_name(d), op, a, taken.c_str());
+		return std::string(b);
+	};
 	auto exit_with = [](int r) {
 		char b[64];
 		if (r) std::snprintf(b, sizeof(b), "c.icount -= n - %d; return;", r);
 		else std::snprintf(b, sizeof(b), "c.icount -= n; return;");
 		return std::string(b);
 	};
+	// a block's end with the addresses it can go on at (0, 1 or 2 of this chunk's beginnings): the next block begun here
+	auto chain_to = [&](std::initializer_list<uint32_t> targets) {
+		std::string go;
+		for (uint32_t t : targets)
+		{
+			if (t < base || ((t - base) & 3)) continue;
+			const size_t i = (t - base) >> 2;
+			if (i >= len || entry[i] != 1 || end[i] < 0) continue;
+			char b[192];
+			std::snprintf(b, sizeof(b), "\t\tif (c.pc == 0x%08Xu && kChain[%zu]) { c.slice_break = 0; c.blocks_run++; n = %d; goto L%zu; }\n",
+			              t, words_at + i, cyc[i] + rem[i], i);
+			go += b;
+		}
+		if (go.empty()) return std::string("\tc.icount -= n; return;\n");
+		return "\tc.icount -= n;\n\tif (block_chain(c))\n\t{\n" + go + "\t}\n\treturn;\n";
+	};
 	bool reachable = false;
 	for (size_t k = 0; k < len; k++)
 	{
 		const uint32_t a = base + 4 * uint32_t(k);
-		if (entry[k] && end[k] >= 0)
+		if (entry[k] == 1 && end[k] >= 0)
 		{
 			std::snprintf(line, sizeof(line), "L%zu:\n", k);
 			o += line;
@@ -518,34 +631,43 @@ void emit_chunk(std::string &o, std::string &table, size_t words_at, const Mips3
 		}
 		if (!branchy(f))
 		{
-			std::snprintf(line, sizeof(line), "\tc.pc = 0x%08Xu; if (%s(c, 0x%08Xu, 0x%08Xu) == R_EXC) { %s }\n", a + 4, h, op, a, exit_with(rem[k]).c_str());
-			o += line;
+			o += run_op(a, op, exit_with(rem[k]), cyc[k] + rem[k], 1);
 			continue;
 		}
 		// a branch or jump, and its delay slot: the block's end
 		const uint32_t dop = w[k + 1];
+		// where the block can go on: a branch's target and the instruction after its delay slot, a jump's target
+		const uint32_t fall = a + 8, target = f == Flow::jump ? (((a + 4) & 0xf0000000u) | (M_LIMM << 2)) : a + 4 + (uint32_t(int32_t(int16_t(op))) << 2);
 		if (f == Flow::branch_likely)
 		{
+			// (not taken: the delay slot is left out, the block ends here with the cycles so far)
 			std::snprintf(line, sizeof(line), "\tc.pc = 0x%08Xu;\n\t{\n\t\tconst int r = %s(c, 0x%08Xu, 0x%08Xu);\n\t\tif (r == R_EXC) { %s }\n"
-			                                  "\t\tif (r == R_NULLIFY) { c.pc = 0x%08Xu; %s }\n\t}\n",
-			              a + 4, h, op, a, exit_with(rem[k]).c_str(), a + 8, exit_with(rem[k]).c_str());
+			                                  "\t\tif (r == R_NULLIFY)\n\t\t{\n\t\t\tc.pc = 0x%08Xu; n -= %d;\n",
+			              a + 4, h, op, a, exit_with(rem[k]).c_str(), a + 8, rem[k]);
+			o += line;
+			o += chain_to({ fall });
+			std::snprintf(line, sizeof(line), "\t\t}\n\t}\n");
 		}
 		else
 			std::snprintf(line, sizeof(line), "\tc.pc = 0x%08Xu; if (%s(c, 0x%08Xu, 0x%08Xu) == R_EXC) { %s }\n", a + 4, h, op, a, exit_with(rem[k]).c_str());
 		o += line;
 		std::snprintf(line, sizeof(line), "\t// %08X: %08X  %s  (delay slot)\n", a + 4, dop, disasm(a + 4, dop).c_str());
 		o += line;
-		std::snprintf(line, sizeof(line), "\tc.pc = 0x%08Xu; if (%s(c, 0x%08Xu, 0x%08Xu) == R_EXC) { %s }\n"
-		                                  "\tif (c.nextpc != ~0u) { c.pc = c.nextpc; c.nextpc = ~0u; }\n\t%s\n",
-		              a + 8, handler_name(decode(dop)), dop, a + 4, exit_with(0).c_str(), exit_with(0).c_str());
-		o += line;
+		o += run_op(a + 4, dop, exit_with(0), cyc[k + 1], 2);
+		o += "\tif (c.nextpc != ~0u) { c.pc = c.nextpc; c.nextpc = ~0u; }\n";
+		if (f == Flow::jump) o += chain_to({ target });
+		else if (f == Flow::jump_reg) o += chain_to({});
+		else o += chain_to({ target, fall });
 		reachable = false;
 	}
 	o += "}\n";
 	for (size_t k = 0; k < len; k++)
 		if (entry[k] && end[k] >= 0)
 		{
-			std::snprintf(line, sizeof(line), "\t{0x%08Xu, %d, kWords + %zu, &%s},\n", base + 4 * uint32_t(k), end[k] - int(k) + 1, words_at + k, fname);
+			if (entry[k] == 1)
+				std::snprintf(line, sizeof(line), "\t{0x%08Xu, %d, kWords + %zu, &%s, kChain + %zu},\n", base + 4 * uint32_t(k), end[k] - int(k) + 1, words_at + k, fname, words_at + k);
+			else
+				std::snprintf(line, sizeof(line), "\t{0x%08Xu, %d, kWords + %zu, nullptr, nullptr},\n", base + 4 * uint32_t(k), end[k] - int(k) + 1, words_at + k);
 			table += line;
 		}
 }
@@ -623,13 +745,20 @@ bool Mips3Recompiler::write(const char *path, const char *name, int parts)
 		o += line;
 		if (part == 0) o += "#include \"cpu/mips3/mips3_rc_bridge.h\"   // (the core's calls back into the program: once in a module)\n";
 		o += "\nusing namespace mips;\nextern const Mips3RcHost *mips3_rc_host;\n" + layout + "\nnamespace {\n\n";
+		{
+			// (the blocks' chain flags, one per word as kWords)
+			size_t part_words = 0;
+			for (size_t i = lo; i < hi; i++) part_words += chunks[i].words.size();
+			std::snprintf(line, sizeof(line), "uint8_t kChain[%zu];\n\n", part_words);
+			o += line;
+		}
 		size_t at = 0;
 		for (size_t i = lo; i < hi; i++)
 		{
 			const Impl::Chunk &c = chunks[i];
 			char fname[48];
 			std::snprintf(fname, sizeof(fname), "c%08X_%zu", c.base, i);
-			emit_chunk(o, table, at, I.cpu, c.base, c.words, c.entry, fname);
+			emit_chunk(o, table, at, I.cpu, c.base, c.words, c.entry, fname, I.slow);
 			words += "\t";
 			for (uint32_t x : c.words) { std::snprintf(line, sizeof(line), "0x%08Xu,", x); words += line; }
 			words += "\n";

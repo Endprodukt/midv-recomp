@@ -34,6 +34,29 @@ namespace mips {
 #define SRREG    c.cpr0[COP0_Status]
 #define CAUSEREG c.cpr0[COP0_Cause]
 
+// ------------------------------------------------------------------ the end of a block
+// The overclock's part of the block's cycles back to the slice (mips3.h overclock_q4), and the count the next block's are
+// taken from. The run loop after every block; a recompiled chunk before it goes on with its next block.
+MIPS_INLINE void block_end(Mips3 &c)
+{
+	if (c.overclock_q4 > 4 && !c.slice_break && c.block_before > c.icount)
+	{
+		const int64_t back = int64_t(c.block_before - c.icount) * (c.overclock_q4 - 4) + c.oc_rest;
+		// (twice and four times the clock, the ones in use, without the division)
+		if (c.overclock_q4 == 8) { c.icount += int(back >> 3); c.oc_rest = int(back & 7); }
+		else if (c.overclock_q4 == 16) { c.icount += int(back >> 4); c.oc_rest = int(back & 15); }
+		else { c.icount += int(back / c.overclock_q4); c.oc_rest = int(back % c.overclock_q4); }
+	}
+	c.block_before = c.icount;
+}
+// A recompiled chunk at the end of a block: true when the slice goes on as the run loop would go on with it (cycles left,
+// no interrupt to look at). The chunk then begins the block at c.pc itself if that block's flag is set (Mips3::Block).
+MIPS_INLINE bool block_chain(Mips3 &c)
+{
+	block_end(c);
+	return c.icount >= 0 && !c.checkints && c.chain;
+}
+
 // ------------------------------------------------------------------ memory
 MIPS_INLINE bool m_addr_ok(Mips3 &c, uint32_t a, uint32_t size, bool w, uint32_t ipc)
 {
@@ -632,6 +655,45 @@ MIPS_INLINE int i_lwc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable
 MIPS_INLINE int i_ldc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; uint64_t t; if (!RDOUBLE(c, M_SIMM + RS32, t, ipc)) return R_EXC; fsl(c, M_RT, t); return R_OK; }
 MIPS_INLINE int i_swc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; return WWORD(c, M_SIMM + RS32, fgw(c, M_RT), ipc) ? R_OK : R_EXC; }
 MIPS_INLINE int i_sdc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; return WDOUBLE(c, M_SIMM + RS32, fgl(c, M_RT), ipc) ? R_OK : R_EXC; }
+// ------------------------------------------------------------------ memory, the recompiled blocks' short way
+// The loads and stores of a recompiled block where nothing but plain memory is expected (mips3_recomp.cpp): one table
+// (Mips3::vr / vw) instead of the address check, vtlb and rfast / wfast, and no way round inside the block - an access
+// that is not plain memory (a device, a page with recompiled code, no mapping, a misaligned address, user mode) does
+// nothing and returns R_SLOW; the block leaves there and the run loop runs the instruction with the handlers above
+// (Mips3::resume). So the block's code has no call in it that could change the registers behind the compiler's back, and
+// the compiler keeps them in the host's.
+// (a 32-bit store's own type: a store through it is known not to touch the core's 64-bit registers, where a memcpy's
+//  could. Every other access of guest memory is a memcpy or a byte, which such a store is ordered against.)
+#pragma pack(push, 1)
+struct GuestWord { uint32_t v; };
+#pragma pack(pop)
+namespace fast {
+MIPS_INLINE bool rd8(Mips3 &c, uint32_t a, uint32_t &v) { const uintptr_t b = c.vr[a >> 12]; if (!b) return false; v = *reinterpret_cast<const uint8_t *>(b + a); return true; }
+MIPS_INLINE bool rd16(Mips3 &c, uint32_t a, uint32_t &v) { const uintptr_t b = c.vr[a >> 12]; if (!b || (a & 1)) return false; uint16_t t; memcpy(&t, reinterpret_cast<const void *>(b + a), 2); v = t; return true; }
+MIPS_INLINE bool rd32(Mips3 &c, uint32_t a, uint32_t &v) { const uintptr_t b = c.vr[a >> 12]; if (!b || (a & 3)) return false; memcpy(&v, reinterpret_cast<const void *>(b + a), 4); return true; }
+MIPS_INLINE bool rd64(Mips3 &c, uint32_t a, uint64_t &v) { const uintptr_t b = c.vr[a >> 12]; if (!b || (a & 7)) return false; memcpy(&v, reinterpret_cast<const void *>(b + a), 8); return true; }
+MIPS_INLINE bool wr8(Mips3 &c, uint32_t a, uint32_t d) { const uintptr_t b = c.vw[a >> 12]; if (!b) return false; *reinterpret_cast<uint8_t *>(b + a) = uint8_t(d); return true; }
+MIPS_INLINE bool wr16(Mips3 &c, uint32_t a, uint32_t d) { const uintptr_t b = c.vw[a >> 12]; if (!b || (a & 1)) return false; const uint16_t t = uint16_t(d); memcpy(reinterpret_cast<void *>(b + a), &t, 2); return true; }
+MIPS_INLINE bool wr32(Mips3 &c, uint32_t a, uint32_t d) { const uintptr_t b = c.vw[a >> 12]; if (!b || (a & 3)) return false; reinterpret_cast<GuestWord *>(b + a)->v = d; return true; }
+MIPS_INLINE bool wr64(Mips3 &c, uint32_t a, uint64_t d) { const uintptr_t b = c.vw[a >> 12]; if (!b || (a & 7)) return false; memcpy(reinterpret_cast<void *>(b + a), &d, 8); return true; }
+
+MIPS_INLINE int i_lb(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd8(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = int64_t(int8_t(t)); return R_OK; }
+MIPS_INLINE int i_lh(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd16(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = int64_t(int16_t(t)); return R_OK; }
+MIPS_INLINE int i_lw(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd32(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = int64_t(int32_t(t)); return R_OK; }
+MIPS_INLINE int i_lbu(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd8(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = uint8_t(t); return R_OK; }
+MIPS_INLINE int i_lhu(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd16(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = uint16_t(t); return R_OK; }
+MIPS_INLINE int i_lwu(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; if (!rd32(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = t; return R_OK; }
+MIPS_INLINE int i_ld(Mips3 &c, uint32_t op, uint32_t ipc) { uint64_t t; if (!rd64(c, M_SIMM + RS32, t)) return R_SLOW; if (M_RT) c.r[M_RT] = t; return R_OK; }
+MIPS_INLINE int i_sb(Mips3 &c, uint32_t op, uint32_t ipc) { return wr8(c, M_SIMM + RS32, RT32) ? R_OK : R_SLOW; }
+MIPS_INLINE int i_sh(Mips3 &c, uint32_t op, uint32_t ipc) { return wr16(c, M_SIMM + RS32, RT32) ? R_OK : R_SLOW; }
+MIPS_INLINE int i_sw(Mips3 &c, uint32_t op, uint32_t ipc) { return wr32(c, M_SIMM + RS32, RT32) ? R_OK : R_SLOW; }
+MIPS_INLINE int i_sd(Mips3 &c, uint32_t op, uint32_t ipc) { return wr64(c, M_SIMM + RS32, RT64) ? R_OK : R_SLOW; }
+MIPS_INLINE int i_lwc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; uint32_t t; if (!rd32(c, M_SIMM + RS32, t)) return R_SLOW; fsw(c, M_RT, t); return R_OK; }
+MIPS_INLINE int i_ldc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; uint64_t t; if (!rd64(c, M_SIMM + RS32, t)) return R_SLOW; fsl(c, M_RT, t); return R_OK; }
+MIPS_INLINE int i_swc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; return wr32(c, M_SIMM + RS32, fgw(c, M_RT)) ? R_OK : R_SLOW; }
+MIPS_INLINE int i_sdc1(Mips3 &c, uint32_t op, uint32_t ipc) { if (!m_cop1_usable(c, ipc)) return R_EXC; return wr64(c, M_SIMM + RS32, fgl(c, M_RT)) ? R_OK : R_SLOW; }
+} // namespace fast
+
 // COP2 is absent: MAME's mips3 COP2 accesses read and write a register file nobody uses; the loads still access memory
 MIPS_INLINE int i_lwc2(Mips3 &c, uint32_t op, uint32_t ipc) { uint32_t t; return RWORD(c, M_SIMM + RS32, t, ipc) ? R_OK : R_EXC; }
 MIPS_INLINE int i_swc2(Mips3 &c, uint32_t op, uint32_t ipc) { return WWORD(c, M_SIMM + RS32, 0, ipc) ? R_OK : R_EXC; }
