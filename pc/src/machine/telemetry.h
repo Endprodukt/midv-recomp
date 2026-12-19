@@ -55,6 +55,7 @@ struct Telemetry
 	// the fuller set of effects (California Speed): the engine felt while driving, each gear change, the road's grain, loose
 	// ground that tugs at the wheel, hard braking - in strength as The Fast and the Furious' in the user's loaders
 	bool feel = false;
+	float slide = 0;             // feel: the car slides, its travel to the left (+) or right (-) of its nose: 0 grip .. 1 far out
 	float scrape = 0;            // feel: the side the car grinds along a wall with (+1 right .. -1 left, 0 none)
 };
 

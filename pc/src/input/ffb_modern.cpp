@@ -109,11 +109,16 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 			if (rise > 0.4f) m_rev_kick += std::min(0.25f * (rise - 0.4f), 0.035f) * (kVblank / 0.01f) * slow;
 			m_rev_kick = std::clamp(m_rev_kick * std::exp(-kVblank / 0.12f), 0.0f, 0.25f);
 			m_rev_amp = air ? 0.0f : (0.03f + 0.07f * m_rev_s + 0.04f * gas) * slow;
-			// (the fuller set: as strong as The Fast and the Furious' standing)
-			if (t.feel && !air) m_rev_amp = (0.04f + 0.12f * m_rev_s + 0.06f * gas) * slow;
+			// (the fuller set: the kick carries the revving, the shaking stays under it)
+			if (t.feel && !air) m_rev_amp = (0.015f + 0.065f * m_rev_s + 0.02f * gas) * slow;
 			m_gas = gas;
 			if (t.feel)
 			{
+				// off the line with the foot down the driven tyres spin: until some 45 mph, less and less (the game has no such
+				// thing, only its revs' climb; a gentle start has none)
+				if (t.speed < 2.0f) m_stood = true;
+				else if (gas < 0.6f || t.speed > 65.0f || air) m_stood = false;
+				m_burn = m_stood && t.speed >= 2.0f ? (gas - 0.6f) / 0.4f * (1.0f - t.speed / 65.0f) : 0.0f;
 				// (in the top gear at full speed the revs stay above the limiter's: no buzz there)
 				if (t.gear >= 4) m_limit *= slow;
 				// A gear change: the drivetrain's jolt (step()), once the new gear has held a tenth of a second: with the wheels
@@ -207,6 +212,22 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 	if (m_rotating && std::fabs(rot_right) > 0.004f) m_spin_dir = rot_right > 0 ? -1.0f : 1.0f;
 	if (!m_rotating) m_spin_dir = 0;
 	m_spin_target = m_spin_dir * std::min(0.85f, 0.35f + std::fabs(rot_right) * 4.5f) * m_c.spin;
+	if (t.feel && !t.wreck && !t.air_front)
+	{
+		// The fuller set: the car slides. The tyres let go and the wheel turns by itself to where the car goes (the
+		// countersteer), the stronger the further it is out; as they bite again it snaps back.
+		const float far_out = std::fabs(t.slide), way = t.slide >= 0 ? -1.0f : 1.0f, share = std::min(m_c.skid / 0.10f, 2.0f);
+		m_sat_target = m_sat_target * (1.0f - 0.35f * far_out) + way * 0.34f * far_out * share * speed_scale;
+		if (far_out > m_slid) m_slid = far_out;
+		else m_slid = std::max(far_out, m_slid - 0.06f);
+		if (m_slid > 0.45f && far_out < 0.12f)
+		{
+			m_kick = -way * 0.22f * m_slid * share * speed_scale;
+			m_kick_decay = 14.0f;
+			m_slid = far_out;
+		}
+	}
+	else m_slid = 0;
 	if (m_rotating || t.wreck) m_sat_target = 0;
 	if (t.wreck) m_spin_target = 0;      // a somersault is felt as the wheel being torn to and fro (step), not as a held throw
 	if (known_surface(t.onroad)) m_off_road = !is_road(t.onroad);
@@ -534,23 +555,24 @@ float FfbModern::step(double dt)
 
 		float skid = t.skid > 0.25f ? (0.10f + 0.12f * t.skid) * t.skid * m_c.skid : 0.0f;
 		if (v < 0.05f) skid = 0;
-		m_skid_amp = smooth(m_skid_amp, skid * airs, fdt, 0.05f);
+		if (!t.feel) m_skid_amp = smooth(m_skid_amp, skid * airs, fdt, 0.05f);
 
 		float eng = (0.008f + 0.04f * std::clamp(t.rpm / 50.0f, 0.0f, 1.0f)) * m_c.engine;
 		float grit = 0, brake = 0;
 		if (t.feel)
 		{
 			// The fuller set, in strength as The Fast and the Furious' with the settings at their defaults (engine, off-road 30 %,
-			// skid 10 %). The engine pulls: its revs and the throttle are felt all the time, less at speed, more while the car
-			// gathers way; standing the revving above takes over.
+			// skid 10 %). The engine: a trace of its revs, more only while the car gathers way (as strong as theirs all the time it
+			// "feels like a vibrator", the user, 19 Dec 2026); standing the revving above takes over.
 			const float revs = std::clamp(t.rpm / 47.0f, 0.0f, 1.0f), driving = std::clamp(t.speed / 25.0f, 0.0f, 1.0f);
 			const float pull = m_gas * std::clamp(m_accel / 60.0f, 0.0f, 1.0f);
-			eng = m_c.engine / 0.30f * ((0.04f + 0.06f * revs + 0.06f * m_gas) * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.05f * pull) * driving * airs;
+			eng = m_c.engine / 0.30f * ((0.006f + 0.010f * revs) * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.030f * pull) * driving * airs;
 			// the asphalt's grain, and the tyres at the limit under hard braking
 			const bool road = is_road(t.onroad) && !t.wreck;
-			grit = road ? 0.016f * std::min(v, 1.0f) * m_c.surface / 0.30f * airs : 0.0f;
-			brake = road && t.brake > 0.6f ? 0.05f * (t.brake - 0.6f) / 0.4f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs : 0.0f;
-			m_skid_amp = smooth(m_skid_amp, t.skid * 0.07f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs, fdt, 0.05f);
+			grit = road ? 0.008f * std::min(v, 1.0f) * m_c.surface / 0.30f * airs : 0.0f;
+			brake = road && t.brake > 0.6f ? 0.08f * (t.brake - 0.6f) / 0.4f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs : 0.0f;
+			m_skid_amp = smooth(m_skid_amp, (t.skid > 0.0f ? 0.06f + 0.22f * t.skid : 0.0f) * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs, fdt, 0.04f);
+			m_burn_amp = smooth(m_burn_amp, 0.22f * m_burn * m_c.skid / 0.10f, fdt, 0.04f);
 			// several at once blur into one another: the strongest whole, the others at two fifths
 			const float most = std::max({eng, m_surface_amp, m_skid_amp, grit, brake, 0.001f});
 			eng *= 0.4f + 0.6f * eng / most; grit *= 0.4f + 0.6f * grit / most; brake *= 0.4f + 0.6f * brake / most;
@@ -576,13 +598,19 @@ float FfbModern::step(double dt)
 			const float knock = (w > 0 ? 1.0f : -1.0f) * std::pow(std::fabs(w), 0.25f);
 			s = s * (1.0f - m_grain) + m_surface_amp * knock * m_grain;
 		}
-		float k = m_skid_amp * float(std::sin(m_ph_skid));
+		float k = t.feel ? 0.0f : m_skid_amp * float(std::sin(m_ph_skid));   // (the fuller set: below)
 		float e = m_engine_amp * float(std::sin(m_ph_engine));
 		out += m_c.master * (s + k + e) * (m_rotating ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
 		if (t.feel)
 		{
 			m_ph_grit += TWO_PI * 45.0 * dt;
 			m_ph_brake += TWO_PI * 18.0 * dt;
+			// the tyres' scrub: they catch and slip by turns (the judder), lower the further the car is out
+			m_ph_scrub += TWO_PI * (m_burn_amp > m_skid_amp ? 30.0 : 34.0 - 12.0 * std::min(1.0f, m_skid_amp / 0.28f)) * dt;
+			m_ph_judder += TWO_PI * 7.0 * dt;
+			const float scrub = std::max(m_skid_amp, m_burn_amp) * (0.65f + 0.35f * float(std::sin(m_ph_judder))) * float(std::sin(m_ph_scrub));
+			out += m_c.master * scrub * (m_rotating ? 0.8f : 1.0f);
+			vib += m_c.master * m_burn_amp;
 			float more = m_grit_amp * float(std::sin(m_ph_grit)) + m_brake_amp * float(std::sin(m_ph_brake));
 			// Loose ground is uneven (the game's is a flat plane): every few metres the wheel is tugged to one side or the other
 			m_tug_wait -= fdt;
@@ -651,6 +679,7 @@ float FfbModern::step(double dt)
 		m_boost = m_boost_target = 0;
 		m_rev_kick_s = m_rev_amp_s = m_limit_s = 0;
 		m_shift_t = -1;
+		m_slid = m_burn = m_burn_amp = 0;
 		m_tug = m_grit_amp = m_brake_amp = 0;
 		for (Jolt &j : m_jolts) j.amp = 0;
 		out = m_c.menu * m_arcade;

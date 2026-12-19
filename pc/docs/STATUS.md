@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed: distant cars whole, the flag woman at the wide picture's edge, engine softer, grip lost felt** (19
+  December, evening; CALSPEED.md "Shadows without cars, ..."). In RELEASE. Open: the new
+  strengths are not felt on a real wheel yet.
 - **California Speed: race recognised on all 14 tracks, fuller force feedback** (19 December; CALSPEED.md "Force feedback, the
   fuller set"): six tracks had no Modern force feedback and 30 pictures a second for all or much of the race; grass,
   rough ground, gravel and water told apart; engine, gear changes, road grain, braking, walls, landings. In RELEASE

@@ -121,6 +121,10 @@ private:
 	float m_gear_for = 0;                     // ...for how many seconds
 	float m_tug_target = 0, m_tug_wait = 0, m_tug = 0;
 	float m_grit_amp = 0, m_brake_amp = 0;
+	// ...and the grip lost: the tyres' scrub (its phase, the judder's), how far the car slid, the tyres spinning at the start
+	double m_ph_scrub = 0, m_ph_judder = 0;
+	float m_slid = 0, m_burn = 0, m_burn_amp = 0;
+	bool m_stood = false;
 	double m_ph_grit = 0, m_ph_brake = 0;
 	unsigned m_seed = 0x2545F491u;
 	float m_air_time = 0;                      // seconds the car has been in the air (step()); the landing's weight

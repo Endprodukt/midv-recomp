@@ -39,6 +39,8 @@ public:
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
 	void set_hud_shown(bool on) { m_hud_shown = on; }
+	// California Speed with a picture every frame (Seattle::full_rate): the flag woman at the start leaves without jerks
+	void set_smooth_slide(bool on) { m_smooth_slide = on; }
 	// a 2D screen whose picture reaches some way into the margins all the same (California Speed's initials: the tyre): it
 	// takes more than that for the margins to count as drawn (latch)
 	void set_flat_screen(bool on) { m_flat_screen = on; }
@@ -79,6 +81,9 @@ private:
 	int m_margin = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
+	// the flag woman (triangle): where she is drawn, drawn in this picture, in the one before
+	bool m_smooth_slide = false, m_slide_now = false, m_slide_before = false;
+	float m_slide_shown = 0.0f;
 	bool m_flat_screen = false;
 	double margin_limit() const { return (m_flat_screen ? 0.5 : 0.1) * 2 * m_margin * 384; }   // (pixels of the margins: see m_margin_area)
 	bool m_margin_drawn[4] = {};   // (the page's picture fills the margins: latch)

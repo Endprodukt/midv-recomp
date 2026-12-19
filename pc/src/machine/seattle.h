@@ -6,6 +6,7 @@
 // Giles, Ted Green); a standalone re-implementation for the PC port.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -167,6 +168,7 @@ public:
 	// the CPU calls these at the entries (mips3 PC hooks, installed by load)
 	void hook_set_projection();
 	void hook_draw_car();
+	void hook_small_triangle(float sign);
 	void hook_copy_loop();
 	void hook_car_pose();
 	void hook_fine_corners(int reg);
@@ -308,7 +310,8 @@ private:
 	int m_force_fifo_full = 0;
 	uint32_t m_fifo_force_empty_pc = 0;
 	int m_wide_columns = 0;
-	std::unordered_map<uint32_t, uint32_t> m_lod_dist;   // car record -> its first level's own distance (float bits)
+	std::unordered_map<uint32_t, std::array<uint32_t, 4>> m_lod_dist;   // car record -> its levels' own distances (float bits)
+	bool m_car_drawn = false;                            // the game draws a car (hook_small_triangle)
 	struct CarMoves { uint32_t time = 0, step = 0; float now[9] = {}, before[9] = {}, at[3] = {}, was[3] = {}; };
 	std::unordered_map<uint32_t, CarMoves> m_car_moves;  // car record -> its orientation and place after its last two moves
 	uint32_t ram32(uint32_t va) const;

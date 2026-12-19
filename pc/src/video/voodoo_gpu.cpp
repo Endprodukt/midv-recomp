@@ -358,6 +358,26 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 			dx = cx < float(sw) / 3 ? -shift : cx > 2.0f * float(sw) / 3 ? shift : 0;
 		}
 	}
+	// The woman with the flag at the start: one picture of 160 x 160 on the lines 113 to 273, without the depth test. The
+	// game puts her down just outside the 4:3 screen (x 525), slides her in to 313 and out again - with margins she popped
+	// up and vanished in the middle of them. Moved out by a margin she comes from the wide picture's edge and stands in it as
+	// in the 4:3 one. In she comes by 4 pixels a frame, out by 16 every fourth frame: with a picture every frame that is
+	// spread over the four.
+	if (m_hud_shown && !(fbz & 16) && snapped)
+	{
+		const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
+		if (hi - lo == 160.0f && std::min({svy[0], svy[1], svy[2]}) == 113.0f && std::max({svy[0], svy[1], svy[2]}) == 273.0f)
+		{
+			if (!m_slide_now)
+			{
+				const float behind = lo - m_slide_shown;
+				if (m_smooth_slide && m_slide_before && behind > 0.0f && behind < 64.0f) m_slide_shown += std::min(behind, std::max(4.0f, std::round(behind / 4.0f)));
+				else m_slide_shown = lo;
+				m_slide_now = true;
+			}
+			dx = m + int(std::lround(m_slide_shown - lo));
+		}
+	}
 	float vy[3];
 	for (int i = 0; i < 3; i++) vy[i] = flip ? float(st.yorigin + 1) - svy[i] : svy[i];
 	// (what of this picture lies in the margins, where the game drew it - the HUD moved out says nothing: see latch. Not any
@@ -638,6 +658,8 @@ void VoodooGpu::swap(const voodoo_draw_state &st)
 	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
 	if (page >= 0 && page < 4 && m_margin_area < margin_limit() && m_screen_area >= 0.9 * 512 * 384) m_margin_drawn[page] = false;
 	m_screen_area = m_margin_area = 0;
+	m_slide_before = m_slide_now;
+	m_slide_now = false;
 }
 
 void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)

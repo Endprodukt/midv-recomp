@@ -478,6 +478,7 @@ namespace {
 // the entries of the game's functions the PC version changes (2.1a) and their first words
 constexpr uint32_t kSetProjection = 0x80024A10, kSetProjectionWord = 0x460C6180;   // add.s f6,f12,f12
 constexpr uint32_t kDrawCar = 0x8004F214, kDrawCarWord = 0x3C028049;               // lui v0,$8049
+constexpr uint32_t kDrawCarEnd = 0x80050EC8;                                         // its way out
 // the end of the routine that takes a car's pose for the picture (Seattle::full_rate)
 constexpr uint32_t kCarPose = 0x80016508, kCarPoseWord = 0x0C00443A;               // jal $800110e8
 // the 3D view's corners (Seattle::full_rate): the two object loops, a block before each rounds (the register that holds
@@ -486,6 +487,10 @@ constexpr uint32_t kCorners1 = 0x8004E6E4, kCorners1Word = 0x4608A9C3;          
 constexpr uint32_t kCorners2 = 0x8004E94C, kCorners2Word = 0x8E920000;             // lw s2,(s4)
 constexpr uint32_t kClipped[5] = { 0x80051D30, 0x80051F20, 0x80052108, 0x800522D8, 0x800524A8 };
 constexpr uint32_t kClippedWord = 0x8E030014;                                      // lw v1,$14(s0)
+// the triangle routine (800CD460), before it compares twice the area (f5) with 1.0: the corners in the order it wants
+// them, and the other way round (there f5 is still to be negated)
+constexpr uint32_t kTriArea = 0x800CD560, kTriAreaWord = 0x3C013F80;               // lui at,$3f80
+constexpr uint32_t kTriAreaNeg = 0x800CD55C, kTriAreaNegWord = 0x46002947;         // neg.s f5,f5
 // the copy routine's loop of eight bytes a turn (Seattle::fast_copy)
 constexpr uint32_t kCopyLoop = 0x8007FFFC;
 constexpr uint32_t kCopyLoopWords[6] = {
@@ -551,7 +556,10 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
 	m_cpu->add_pc_hook(kSetProjection, [this](mips::Mips3 &) { hook_set_projection(); });
 	m_cpu->add_pc_hook(kDrawCar, [this](mips::Mips3 &) { hook_draw_car(); });
+	m_cpu->add_pc_hook(kDrawCarEnd, [this](mips::Mips3 &) { m_car_drawn = false; });
 	m_cpu->add_pc_hook(kCopyLoop, [this](mips::Mips3 &) { hook_copy_loop(); });
+	m_cpu->add_pc_hook(kTriArea, [this](mips::Mips3 &) { if (no_lod && ram32(kTriArea) == kTriAreaWord) hook_small_triangle(1.0f); });
+	m_cpu->add_pc_hook(kTriAreaNeg, [this](mips::Mips3 &) { if (no_lod && ram32(kTriAreaNeg) == kTriAreaNegWord) hook_small_triangle(-1.0f); });
 	m_cpu->add_pc_hook(kCarPose, [this](mips::Mips3 &) { hook_car_pose(); });
 	m_cpu->add_pc_hook(kCorners1, [this](mips::Mips3 &) { if (ram32(kCorners1) == kCorners1Word) hook_fine_corners(12); });
 	m_cpu->add_pc_hook(kCorners2, [this](mips::Mips3 &) { if (ram32(kCorners2) == kCorners2Word) hook_fine_corners(22); });
@@ -797,21 +805,44 @@ void Seattle::hook_copy_loop()
 void Seattle::hook_draw_car()
 {
 	if (ram32(kDrawCar) != kDrawCarWord) return;
+	m_car_drawn = true;
 	const uint32_t car = uint32_t(m_cpu->r[4]);
 	if ((car & 0xff800000u) != 0x80000000u) return;
-	const uint32_t at = car + 0x7c;   // the first level's distance
-	const uint32_t endless = w_of(1.0e30f);
+	// The four levels' distances. The near models up to 1000 (the game's own: some 300 to 550), the third to 2000, the last
+	// without an end: at 1000 a car is some nine arcade pixels wide. The near model at any distance cost up to 3 ms a frame.
+	const uint32_t at = car + 0x7c;
+	const uint32_t far_[4] = { w_of(1000.0f), w_of(1000.0f), w_of(2000.0f), w_of(1.0e30f) };
 	auto it = m_lod_dist.find(car);
+	const bool ours = ram32(at + 0xc0) == far_[3];
 	if (no_lod)
 	{
-		const uint32_t cur = ram32(at);
-		if (cur != endless) { m_lod_dist[car] = cur; set_ram32(at, endless); }
+		if (ours) return;
+		// (a car that lacks the last levels keeps its first one throughout)
+		const bool all = ram32(car + 0x80) && ram32(car + 0xc0) && ram32(car + 0x100);
+		std::array<uint32_t, 4> &own = m_lod_dist[car];
+		for (uint32_t i = 0; i < 4; i++)
+		{
+			own[i] = ram32(at + 0x40 * i);
+			set_ram32(at + 0x40 * i, all ? far_[i] : far_[3]);
+		}
 	}
 	else if (it != m_lod_dist.end())
 	{
-		if (ram32(at) == endless) set_ram32(at, it->second);
+		if (ours)
+			for (uint32_t i = 0; i < 4; i++) set_ram32(at + 0x40 * i, it->second[i]);
 		m_lod_dist.erase(it);
 	}
+}
+
+// The game leaves out every triangle of half a pixel and less (and those seen from behind, whose area is negative). Its own
+// distant models are made for that; with no_lod a car keeps a near model of some 150 triangles, which fell away one by
+// one with the distance until only its shadow was left. Here the small ones pass (f5 is not used after the comparison).
+void Seattle::hook_small_triangle(float sign)
+{
+	if (!m_car_drawn) return;
+	uint64_t &f = m_cpu->cpr1[5];
+	const float area2 = f_of(uint32_t(f)) * sign;
+	if (area2 > 1.0f / 16.0f && area2 <= 1.0f) f = (f & 0xffffffff00000000ull) | w_of(2.0f * sign);
 }
 
 // The end of 80016228, which takes a car's pose for the next picture (s0 the car, s5 the copy at car + 66C: the matrix at

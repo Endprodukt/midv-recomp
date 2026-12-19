@@ -72,10 +72,13 @@ bool SeattleTelemetry::read(Seattle &m, Telemetry &t)
 	t.y_rot = std::atan2(mx[2], mx[8]);
 	t.v_rot = std::hypot(vel[0], vel[2]) > 0.5f ? std::atan2(vel[0], vel[2]) : t.y_rot;
 	t.d_rot = m_have ? float(std::remainder(double(t.y_rot) - double(m_yrot), 6.283185307179586)) : 0.0f;
-	// the tyres slide: the car travels more than 0.15 rad away from where it points
+	// The tyres slide: the car travels away from where it points. (Half of a race stays below 0.04 rad, a tenth is above
+	// 0.15. The revs say nothing of it: they follow the speed and the gear - 128, 96, 64, 48 a mph - wheels that spin are
+	// not in this game's car.)
 	{
-		const float slip = std::fabs(float(std::remainder(double(t.v_rot) - double(t.y_rot), 6.283185307179586)));
-		t.skid = t.speed > 30.0f ? std::clamp((slip - 0.15f) / 0.35f, 0.0f, 1.0f) : 0.0f;
+		const float slip = float(std::remainder(double(t.v_rot) - double(t.y_rot), 6.283185307179586));
+		t.skid = t.speed > 30.0f ? std::clamp((std::fabs(slip) - 0.07f) / 0.25f, 0.0f, 1.0f) : 0.0f;
+		t.slide = slip >= 0 ? t.skid : -t.skid;
 	}
 	// The wheels in USA's order (1 right front, 2 left front, 3 left rear, 4 right rear) by where they lie on the car.
 	const float c[3] = {f(0x1e4), f(0x1e8), f(0x1ec)};

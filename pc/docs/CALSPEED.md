@@ -61,8 +61,9 @@ coins, start, track and car selection and a race with gas, steering and brake (f
 - **The cars' level of detail**: `draw_car` `0x8004F214` (a0 the car's record): up to four levels at +0x40 + 0x40 i
   (+0 the body, +4 / +8 two more models), the level's distance at +0x7C + 0x40 i (the player's car 165, 246, 301, 3000;
   the others about 196..554 and 4300). It takes the first level whose distance lies beyond the car's depth (+0x1A0);
-  read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` makes the
-  first level's distance endless while `no_lod` is on and gives the game's own back when it is off.
+  read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` sets
+  them while `no_lod` is on - the near model to 1000 (the game's: 300 to 550), the third to 2000, the last without an
+  end - and gives the game's own back when it is off.
 - **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80); the
   record's layout is written at the top of seattle_telemetry.cpp.
 - **Whether the player races** (`Seattle::racing`, for the overclock, the HUD spread, the Modern force feedback and
@@ -461,6 +462,23 @@ little of it. Flights were never seen either: the ground polygon stays in the re
   0x20; vibration on grass 0.04..0.08 -> 0.13..0.16, gravel 0.06 -> 0.17..0.20, road 0.03..0.07 -> 0.10..0.13 of full force; at
   the limit in 0.1 to 2.7 % of the pictures. The other games' force is the same bit for bit (60000 random states, old
   against new). The game program at 21:9 4x on five tracks: a new picture in every race frame.
+
+## Shadows without cars, the flag woman, grip lost (19 December 2026, evening; the user's second drive)
+
+- **Shadows without cars**: the game's triangle routine (`0x800CD460`) leaves out every triangle of half a pixel and less.
+  With `no_lod` a distant car was its near model of some 150 triangles: they fell away one by one, its shadow stayed.
+  `Seattle::hook_small_triangle` lets a car's through down to 1/32 of a pixel (half a pixel at 4x), and the far cars take
+  the coarser models again (above). Letting the whole scene's through cost 3 ms a frame (4.7 of 11 million triangles),
+  the near model at every distance nearly as much; now the machine is faster than before (Highway 1: 2048 race frames
+  under 8 ms instead of 1211). With `no_lod` off nothing changes (5000 frame hashes the same).
+- **The flag woman** pops up and vanishes inside a wide picture's margin: the game puts her down at x 525, just outside
+  the 4:3 screen. VoodooGpu::triangle knows her (one picture of 160 x 160 on the lines 113 to 273, no depth test) and moves
+  her out by a margin; leaving, the game moves her 16 pixels every fourth frame, which is spread over the four with a
+  picture every frame (measured: 4 pixels a frame both ways).
+- **Force feedback**: the engine while driving "feels like a vibrator": about a third of before on the road, half at
+  the start lights. Grip lost: the slide counts from 0.07 rad (was 0.15) to 0.32; the tyres' scrub with a judder, the
+  countersteer, the snap as they bite again, stronger braking at the limit. The game has no spinning wheels (its revs
+  follow the speed and the gear): the spin off the line with the foot down is the force feedback's own.
 
 ## Open
 
