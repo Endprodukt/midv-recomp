@@ -207,7 +207,7 @@ black for about 4 s, then the SELF TEST menu; a press of 0.1 s - a dark picture 
 Then START on ADJUST VOLUME stopped the game (the user, 18 Dec 2026: "the sound program's code at 03C4 has no block in
 the module"): the module's run (`platform/recomp_make.cpp`) went only through the boot and the attract, and the service
 menu's tests run code of the sound program the game never runs otherwise (the test tones, the DCS's own self tests:
-about 400 blocks). The run now takes a tour of the menu from frame 2400 (`calspeed_headless --service-tour F`, 8200
+about 400 blocks). The run now takes a tour of the menu from frame 3000 (`calspeed_headless --service-tour F`, 8800
 frames): ADJUST VOLUME (both volumes up and down, saved), SOUND TESTS: the speaker test and the hardware test ("All tests
 passed"). The hardware test boots the sound board with its own tests: the search for the sound program's code in memory
 (`adsp21xx_device::recomp_follow`) runs before the tour as well, or the module lacked code a race runs (03C1, seen in
