@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed: no_lod keeps the cars' full model at any distance again** (20 December, the user's wish; off = the
+  game's own levels; CALSPEED.md "Shadows without cars, ..."). In RELEASE, with the user's icon. Seen once: a
+  hidden test run ended at once without a line in recomp.log, right after the build; seven more runs were normal.
 - **California Speed: distant cars whole, the flag woman at the wide picture's edge, engine softer, grip lost felt** (19
   December, evening; CALSPEED.md "Shadows without cars, ..."). In RELEASE. Open: the new
   strengths are not felt on a real wheel yet.

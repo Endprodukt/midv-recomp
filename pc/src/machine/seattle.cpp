@@ -808,28 +808,17 @@ void Seattle::hook_draw_car()
 	m_car_drawn = true;
 	const uint32_t car = uint32_t(m_cpu->r[4]);
 	if ((car & 0xff800000u) != 0x80000000u) return;
-	// The four levels' distances. The near models up to 1000 (the game's own: some 300 to 550), the third to 2000, the last
-	// without an end: at 1000 a car is some nine arcade pixels wide. The near model at any distance cost up to 3 ms a frame.
-	const uint32_t at = car + 0x7c;
-	const uint32_t far_[4] = { w_of(1000.0f), w_of(1000.0f), w_of(2000.0f), w_of(1.0e30f) };
+	const uint32_t at = car + 0x7c;   // the first level's distance
+	const uint32_t endless = w_of(1.0e30f);
 	auto it = m_lod_dist.find(car);
-	const bool ours = ram32(at + 0xc0) == far_[3];
 	if (no_lod)
 	{
-		if (ours) return;
-		// (a car that lacks the last levels keeps its first one throughout)
-		const bool all = ram32(car + 0x80) && ram32(car + 0xc0) && ram32(car + 0x100);
-		std::array<uint32_t, 4> &own = m_lod_dist[car];
-		for (uint32_t i = 0; i < 4; i++)
-		{
-			own[i] = ram32(at + 0x40 * i);
-			set_ram32(at + 0x40 * i, all ? far_[i] : far_[3]);
-		}
+		const uint32_t cur = ram32(at);
+		if (cur != endless) { m_lod_dist[car] = cur; set_ram32(at, endless); }
 	}
 	else if (it != m_lod_dist.end())
 	{
-		if (ours)
-			for (uint32_t i = 0; i < 4; i++) set_ram32(at + 0x40 * i, it->second[i]);
+		if (ram32(at) == endless) set_ram32(at, it->second);
 		m_lod_dist.erase(it);
 	}
 }
@@ -842,7 +831,7 @@ void Seattle::hook_small_triangle(float sign)
 	if (!m_car_drawn) return;
 	uint64_t &f = m_cpu->cpr1[5];
 	const float area2 = f_of(uint32_t(f)) * sign;
-	if (area2 > 1.0f / 16.0f && area2 <= 1.0f) f = (f & 0xffffffff00000000ull) | w_of(2.0f * sign);
+	if (area2 > 1.0f / 256.0f && area2 <= 1.0f) f = (f & 0xffffffff00000000ull) | w_of(2.0f * sign);
 }
 
 // The end of 80016228, which takes a car's pose for the next picture (s0 the car, s5 the copy at car + 66C: the matrix at

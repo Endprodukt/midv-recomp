@@ -11,10 +11,11 @@ them (`calspeed_chd_path`, settings.h).
 
 ## Programs and integration (17 December 2026)
 
-- `California Speed.exe`: a starter like the other games' (`--app calspeed`), icon `assets/calspeed.ico`.
+- `California Speed.exe`: a starter like the other games' (`--app calspeed`), icon `assets/calspeed.ico`, made by
+  `tools/make_calspeed_art.py` from the user's picture `assets/calspeed-icon.png` (20 December).
 - The launcher: "Play California Speed", the game selector, ROM rows with the CHD, DIP switches (boot ROM test 0x0040,
   Obsidian manufacturing test 0x0010), bezel, texture replacement switch, force feedback strength. The launcher's
-  pictures (`calspeed-logo.png`, `calspeed-splash.png`, the icon) are made from the game's own attract title by
+  pictures (`calspeed-logo.png`, `calspeed-splash.png`) were first made from the game's own attract title by
   `tools/make_calspeed_art.py` (placeholders until there is a marquee).
 - The game program: `calspeed_run` (src/main_seattle_win.cpp). Window and window modes, the pace by the Voodoo's
   refresh (60.39 Hz), sound, controls, outputs (lamp0..7, WHEEL MOTOR; game name `calspeed`), the pause menu, F12
@@ -61,9 +62,8 @@ coins, start, track and car selection and a race with gas, steering and brake (f
 - **The cars' level of detail**: `draw_car` `0x8004F214` (a0 the car's record): up to four levels at +0x40 + 0x40 i
   (+0 the body, +4 / +8 two more models), the level's distance at +0x7C + 0x40 i (the player's car 165, 246, 301, 3000;
   the others about 196..554 and 4300). It takes the first level whose distance lies beyond the car's depth (+0x1A0);
-  read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` sets
-  them while `no_lod` is on - the near model to 1000 (the game's: 300 to 550), the third to 2000, the last without an
-  end - and gives the game's own back when it is off.
+  read from each car's file at loading (`0x80023D9C`, "Too Many LOD Levels In Car"). `Seattle::hook_draw_car` makes the
+  first level's distance endless while `no_lod` is on and gives the game's own back when it is off.
 - **The car** (force feedback, src/machine/seattle_telemetry.cpp): the pointer at `0x80491740` (0x804B0A80); the
   record's layout is written at the top of seattle_telemetry.cpp.
 - **Whether the player races** (`Seattle::racing`, for the overclock, the HUD spread, the Modern force feedback and
@@ -467,10 +467,12 @@ little of it. Flights were never seen either: the ground polygon stays in the re
 
 - **Shadows without cars**: the game's triangle routine (`0x800CD460`) leaves out every triangle of half a pixel and less.
   With `no_lod` a distant car was its near model of some 150 triangles: they fell away one by one, its shadow stayed.
-  `Seattle::hook_small_triangle` lets a car's through down to 1/32 of a pixel (half a pixel at 4x), and the far cars take
-  the coarser models again (above). Letting the whole scene's through cost 3 ms a frame (4.7 of 11 million triangles),
-  the near model at every distance nearly as much; now the machine is faster than before (Highway 1: 2048 race frames
-  under 8 ms instead of 1211). With `no_lod` off nothing changes (5000 frame hashes the same).
+  `Seattle::hook_small_triangle` lets a car's through down to 1/512 of a pixel (at 1/32 the farthest cars were still
+  thin at 4x). The switch decides alone (the user, 20 December): on, the near model at any distance; off, the game's own
+  levels (5000 frame hashes the same as before). For a day the far cars took the coarser models from 1000 on, which was
+  faster. Cost at 21:9 4x, race frames whose machine takes over 12 ms: San Francisco 32 % (was 11 with the coarser
+  models), Highway 1 18 % (was 3); over 16.6 ms at most 19 of some 3270 (Monterey). Still a new picture in every race
+  frame on the five tracks measured. Letting the whole scene's small triangles through cost more (4.7 of 11 million).
 - **The flag woman** pops up and vanishes inside a wide picture's margin: the game puts her down at x 525, just outside
   the 4:3 screen. VoodooGpu::triangle knows her (one picture of 160 x 160 on the lines 113 to 273, no depth test) and moves
   her out by a margin; leaving, the game moves her 16 pixels every fourth frame, which is spread over the four with a
