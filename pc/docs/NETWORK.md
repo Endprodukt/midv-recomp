@@ -30,13 +30,17 @@ the order the games connect, so a player's number in the race can differ from th
 
 Tested in the test tool (`WAITROOM=host:<port>:<game>:<guests>` and `WAITROOM=join:<address>:<port>:<name>`): a host and
 three guests see the same list with cabinets 1 to 4, and at the start each guest is told the game, its cabinet and the
-host's address; a player who comes after the start finds no room. **Not tried in the launcher's window**: the page was
-built and not clicked through, and no game was started from it.
+host's address; a player who comes after the start finds no room. In the launcher's window (20 December 2026, two hidden
+launchers on one PC): a California Speed room opened, joined with an invite code and started; both games linked as
+cabinets 1 and 2. The other games were not started from a room.
+
+**Open for testing** since 20 December 2026 (greyed out before, from 11 December): the page's notice says that it is
+unfinished and hardly tested, and "Write feedback on GitHub" opens a prepared issue (`online_feedback_url`).
 
 ## Settings
 
 Only in `cruisn.ini`, `[network]`: `framesync` (each game waits for the others' data: a local network only, not Off Road
-Challenge) and `upnp` (false: no room asks the router). A local network's master never does: it is not opened to the internet.
+Challenge) and `upnp` (false: no room asks the router, the launcher's included). A local network's master never does: it is not opened to the internet.
 
 **Three ways to find a room, none of which costs anything:**
 

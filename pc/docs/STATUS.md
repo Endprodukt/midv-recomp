@@ -3,9 +3,19 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
-## State (18 December 2026)
+## State (20 December 2026)
+- **Online play is open for testing** (20 December, the user's decision; NETWORK.md "The page"): the launcher's Network /
+  Link page says so in its notice and has "Write feedback on GitHub" (a prepared issue, opened in the browser; nothing
+  of the PC goes into the address but the build's date). Checked with two hidden launchers on one PC: room opened for
+  California Speed, joined by invite code, started by the host, both games linked. Open: the other four games started
+  from a room, several real PCs, real internet lines. `[network] upnp = false` now also holds for the launcher's room
+  (it asked the router all the same). `CRUISN_SHOT=<png>` (testing aid, with `CRUISN_PAGE`): the launcher's page as a
+  picture, its window never shown.
+- **README for five games**, with pictures of Cruis'n Exotica and California Speed; badge and links go to the project's
+  page at RecompLauncher (recomplauncher.com/game/midv-recomp). Seen while making them, not looked into: at the start
+  of a Cruis'n Exotica race the flag woman stands in a faint dark box (Vulkan, modern shadows, 16:9).
 - **California Speed linked with four cabinets** (20 December, NETWORK.md "Four cabinets"): tested on one PC; corrected:
-  from three cabinets on, games started together mixed up their senders. In the worktree's build only: not in RELEASE.
+  from three cabinets on, games started together mixed up their senders. In RELEASE since 20 December.
   The start of a race holds over a bad line now (simulated; 21 of 23 starts, NETWORK.md "The start of a race over the
   internet"): START goes through the host, the game waits longer for answers. Open: several PCs, the finish of a linked
   race, who joins late over a very bad line (2 to 5 % lost) can still be left out or stop; the host needs 6.5 Mbit/s up
@@ -308,14 +318,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   game program still work for development. Why each failed: the pictures in between were never clean for the user
   (GRAPHICS.md); the native rate changed the handling in about 30 places (PERFORMANCE.md; corrected below). Display sync and
   "Game timing" are not 60 Hz options and stay.
-- **Linked play is marked work in progress** on the launcher's Network page, and its "Online" part is greyed out
-  (`page_network`, `BeginDisabled`; the user: until they have tested it themselves). The local network part works as before.
 - **Linked play, what a game reads from the link** (11 December 2026, NETWORK.md "What a game reads"): Cruis'n USA
   and Cruis'n World read everything that arrived since their last read as one packet, instead of the newest only.
   With MAME's way a linked race did not start in 4 of 6 runs with 20 to 170 ms between two games on this PC; now in
   11 of 11. Four cabinets of Cruis'n World hold together up to 200 / 400 ms with bursts of 150 ms; Off Road
-  Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people; "Online" stays
-  greyed out until the user has tried it.
+  Challenge's four take half a minute longer to find each other there. Open: above about 200 ms one way the game's own 30 frames run out; not played by people.
 - **World and Off Road at a frame per vblank, measured** (12 December 2026, PERFORMANCE.md, "Cruis'n World and Off
   Road Challenge at a frame per vblank"): both have a frame time step like USA's NFRAMES (World D4C1, 52 readers; Off
   Road 1C849, 136). Forced to a picture per vblank (a try, taken out again), World's car keeps its pace (5 to 13 %

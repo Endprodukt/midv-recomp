@@ -1,5 +1,5 @@
-MidV Recomp: Cruis'n USA, Cruis'n World, Off Road Challenge and Cruis'n Exotica for Windows
-===========================================================================================
+MidV Recomp: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed for Windows
+=============================================================================================================
 
 Windows version by Endprodukt, 2026. The original arcade programs are recompiled: the code of both processors of the
 board, written as C++ from the ROMs and compiled, is in the modules folder (one file per version) and is loaded when a
@@ -9,6 +9,7 @@ games' source.  https://github.com/Endprodukt/midv-recomp
 What you need
   * crusnusa.zip for USA, crusnwld.zip for World and offroadc.zip for Off Road Challenge. ROM sets are NOT included (MAME sets: merged, non-merged or split).
   * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
+  * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them.
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
     launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
@@ -17,10 +18,11 @@ What you need
     each start.
 
 Start
-  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe and Cruis'n Exotica.exe start
-  their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
-  Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
-  Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them).
+  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe and
+  California Speed.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
+  Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
+  Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them);
+  California Speed too, nvram\calspeed_2_1a.
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 
@@ -46,6 +48,12 @@ Keys in the game (defaults)
   Frame by frame (to show a picture fault): Pause holds the game and lets it go on, F10 shows the next frame and
   holds, F12 saves the frame on display as screenshots\frame_0001.png ... beside the programs.
   Wheels, pedals, shifters and pads are bound in the launcher under Controls.
+
+Online play: OPEN FOR TESTING (launcher > Network / Link)
+  Not finished and hardly tested: expect games that do not find each other, lose the connection or run out of step.
+  One player opens a room and passes on the invite code, the others join with it, the host starts the game for all.
+  Everyone needs the same version of MidV Recomp. Please tell us how it went, also when it worked: the page's button
+  "Write feedback on GitHub" opens a prepared report in your browser.
 
 The picture (launcher > Video; all on by default, each can be turned off)
   Presets                         two buttons at the top of the Video page. "Original": the cabinet's picture and pace -

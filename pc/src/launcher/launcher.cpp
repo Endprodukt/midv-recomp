@@ -2114,15 +2114,46 @@ void room_tick(Launcher &L, HWND hwnd)
 	if (!L.play) { n.room_mode = 0; L.page = P_HOME; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
+// GitHub's form for a new issue with the questions in it (nothing of this PC's goes into the address but the build's date)
+std::string online_feedback_url()
+{
+	const auto enc = [](const std::string &s) {
+		std::string out;
+		for (const unsigned char c : s)
+		{
+			char h[4];
+			if (std::isalnum(c) || c == '-' || c == '_' || c == '.') out += char(c);
+			else { std::snprintf(h, sizeof h, "%%%02X", c); out += h; }
+		}
+		return out;
+	};
+	return "https://github.com/Endprodukt/midv-recomp/issues/new?title=" + enc("Online test: ") + "&body=" +
+	       enc("**Game:** \n"
+	           "**Online or local network:** \n"
+	           "**Number of players:** \n"
+	           "**Build:** " __DATE__ "\n\n"
+	           "**What worked:** \n\n"
+	           "**What did not work** (opening the room, joining, the start of the race, during the race, the finish): \n\n"
+	           "**Connections** (cable / Wi-Fi, country or distance, ping if known): \n\n"
+	           "**Network log** (optional; launcher > Network / Link > Copy the network log. It can contain IP addresses: remove them before you post it, this page is public):\n");
+}
+
 void page_network(Launcher &L)
 {
 	Settings::Network &n = L.s.network;
 	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World, "
 	                   "Off Road Challenge, Cruis'n Exotica and California Speed.");
 	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
-	ImGui::TextWrapped("Work in progress: online play is switched off in this version. Linked play in the local network is unfinished too: "
-	                   "expect games that do not find each other, lose the connection or run out of step.");
+	ImGui::TextWrapped("OPEN FOR TESTING - not finished. Online play and play in the local network have hardly been tested, so far only with "
+	                   "several games on one PC and simulated internet lines. Expect games that do not find each other, lose the connection "
+	                   "or run out of step. Everyone needs the same version of MidV Recomp.");
 	ImGui::PopStyleColor();
+	if (ImGui::Button("Write feedback on GitHub", ImVec2(260, 0)))
+		ShellExecuteA(nullptr, "open", online_feedback_url().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+	help("Opens your browser with a prepared report: what you played, with how many, what worked and what did not. Nothing is sent by itself; "
+	     "you fill it in and send it there (a free GitHub account is needed). Good news helps as well.");
+	ImGui::SameLine();
+	ImGui::TextDisabled("Tell us how it went, also when it worked.");
 	ImGui::Spacing();
 	static char name[32]; static bool name_init = false;
 	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
@@ -2131,10 +2162,8 @@ void page_network(Launcher &L)
 	static std::string room_error;
 
 	// ---- Online: players elsewhere meet in a room; the host starts the game for everyone
-	ImGui::SeparatorText("Online");
-	// (Greyed out, 11 December 2026 - the user: not to be clicked until they have tested it themselves. A room that
-	// is somehow open keeps running: room_tick does not depend on this page.)
-	ImGui::BeginDisabled(true);
+	ImGui::SeparatorText("Online (open for testing)");
+	// (Greyed out from 11 to 20 December 2026; since then open for testing, the user's decision.)
 	if (!g_room.active())
 	{
 		ImGui::TextDisabled("Players elsewhere. One opens a room and passes on its invite code; the others join; the host starts the game for all.");
@@ -2145,7 +2174,7 @@ void page_network(Launcher &L)
 		if (ImGui::Button("Open a room", ImVec2(220, 0)))
 		{
 			room_error.clear();
-			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, true, room_error)) room_error = "The room could not be opened: " + room_error + ".";
+			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, n.upnp, room_error)) room_error = "The room could not be opened: " + room_error + ".";
 		}
 		help("You are the host. Your launcher asks the router to let the others in and shows the invite code to pass on.");
 		ImGui::Spacing();
@@ -2190,7 +2219,6 @@ void page_network(Launcher &L)
 	// ---- Local network: cabinets that stand together. A lasting setting, off by default: with it on, this cabinet's
 	// games link by themselves whenever they are started (also directly, without the launcher).
 	ImGui::Spacing();
-	ImGui::EndDisabled();
 	ImGui::SeparatorText("Local network");
 	bool on = n.mode != 0;
 	if (edited(L, ImGui::Checkbox("Local network", &on))) n.mode = on ? (n.mode ? n.mode : 1) : 0;
@@ -2229,7 +2257,7 @@ void page_network(Launcher &L)
 	static double copied = -10;
 	if (ImGui::Button("Copy the network log", ImVec2(220, 0))) { ImGui::SetClipboardText(room::log_tail().c_str()); copied = ImGui::GetTime(); }
 	help("network.log beside the programs: every step of opening, finding and joining a room and of the link in the game, with the time and "
-	     "Windows' error. Paste it into a message when a connection does not work.");
+	     "Windows' error. Paste it into your report when a connection does not work; it can contain IP addresses, remove them before you post it in public.");
 	if (ImGui::GetTime() - copied < 3.0) { ImGui::SameLine(); ImGui::TextDisabled("Copied."); }
 }
 
@@ -2242,7 +2270,7 @@ void page_about(Launcher &)
 		ImGui::TextWrapped("%s", text);
 		ImGui::Unindent();
 	};
-	ImGui::TextWrapped("Cruis'n USA and Cruis'n World for Windows");
+	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed for Windows");
 	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
 	ImGui::Spacing();
 	ImGui::TextWrapped("The original game programs are recompiled: the code of both processors of the arcade board (Midway V-Unit: "
@@ -2724,9 +2752,11 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		x = top_left.x; y = top_left.y;
 	}
 	else AdjustWindowRect(&r, style, FALSE);
-	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "MidV Recomp - Paused" : "MidV Recomp Launcher", style | WS_VISIBLE, x, y,
+	// (CRUISN_SHOT, a testing aid: the window stays hidden, the page's picture goes to that file and the launcher ends)
+	const char *page_shot = in_game ? nullptr : std::getenv("CRUISN_SHOT");
+	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "MidV Recomp - Paused" : "MidV Recomp Launcher", style | (page_shot ? 0 : WS_VISIBLE), x, y,
 	                          r.right - r.left, r.bottom - r.top, owner, nullptr, hi, nullptr);
-	SetForegroundWindow(hwnd);
+	if (!page_shot) SetForegroundWindow(hwnd);
 	HDC dc = GetDC(hwnd);
 	PIXELFORMATDESCRIPTOR pfd{};
 	pfd.nSize = sizeof(pfd); pfd.nVersion = 1;
@@ -2835,14 +2865,18 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		glClearColor(0.09f, 0.10f, 0.12f, 1);
 		glClear(GL_COLOR_BUFFER_BIT);
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-		if (in_game && test_frames == 20 && !test_shot.empty())
+		if (page_shot) test_frames++;
+		const std::string shot = page_shot ? page_shot : in_game ? test_shot : std::string();
+		if (test_frames == 20 && !shot.empty())
 		{
 			std::vector<uint8_t> pixels(size_t(cr.right) * cr.bottom * 4), flipped(pixels.size());
 			glReadPixels(0, 0, cr.right, cr.bottom, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 			for (int row = 0; row < cr.bottom; row++)
 				std::memcpy(flipped.data() + size_t(row) * cr.right * 4,
 					pixels.data() + size_t(cr.bottom - 1 - row) * cr.right * 4, size_t(cr.right) * 4);
-			png_write_rgba(test_shot, cr.right, cr.bottom, flipped.data());
+			for (size_t i = 3; i < flipped.size(); i += 4) flipped[i] = 255;
+			png_write_rgba(shot, cr.right, cr.bottom, flipped.data());
+			if (page_shot) L.quit = true;
 		}
 		SwapBuffers(dc);
 		Sleep(8);

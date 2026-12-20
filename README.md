@@ -2,57 +2,77 @@
 
 # MidV Recomp
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/midv-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Cruis'n USA, Cruis'n World and Off Road Challenge** - Midway's V-Unit arcade racers of 1994, 1996 and 1997 - as
-standalone Windows programs, statically recompiled from the original ROMs.
+**Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed** - five arcade racers by Midway
+and Atari Games, 1994 to 1999 - as standalone Windows programs, statically recompiled from the original ROMs.
 
-No emulator runs underneath: the programs of both of the board's processors (the TMS320C31 that runs the game and the
-ADSP-2105 of the DCS sound board) are translated to C++ and compiled when the package is built. A game runs that code
+No emulator runs underneath: the programs of each board's processors (the one that runs the game and the one of the
+DCS sound board) are translated to C++ and compiled when the package is built. A game runs that code
 and nothing else - no interpreter, no translation at run time. The game logic is still the original, instruction for
 instruction; around it are a GPU renderer, widescreen, force feedback and a launcher.
 
-> **Work in progress.** All three games are playable from coin to credits, but expect rough edges.
+> **Work in progress.** All five games are playable, but expect rough edges. Cruis'n Exotica and California Speed are new
+> (December 2026). **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
 > You need your own ROM sets - none are included.
 
 | | |
 | --- | --- |
 | ![Cruis'n USA](pc/docs/images/cruisn-usa.jpg) | ![Cruis'n World](pc/docs/images/cruisn-world.jpg) |
+| ![Cruis'n Exotica](pc/docs/images/cruisn-exotica.jpg) | ![California Speed](pc/docs/images/california-speed.jpg) |
 | ![Off Road Challenge](pc/docs/images/off-road-challenge.jpg) | ![The launcher](pc/docs/images/launcher.png) |
 
-*Cruis'n USA, Cruis'n World and Off Road Challenge in the "Modern" preset at 16:9, and the launcher.*
+*Cruis'n USA, Cruis'n World, Cruis'n Exotica, California Speed and Off Road Challenge with the enhancements on at 16:9, and the launcher.*
 
 ## Games
 
-| Game | Version | State |
-| --- | --- | --- |
-| Cruis'n USA | 4.5 | all 14 tracks and the full "Cruise the USA" tour |
-| Cruis'n World | 2.4, 2.5 | all tracks and the world tour to the ending |
-| Off Road Challenge | 1.63 | playable, the newest and least tested ([status](pc/docs/OFFROAD_STATUS.md)) |
-| Cruis'n Exotica | 2.4 | the Zeus 2 board (December 2026): attract mode and races, as MAME runs it |
+| Game | Version | Board | State |
+| --- | --- | --- | --- |
+| Cruis'n USA | 4.5 | Midway V-Unit | all 14 tracks and the full "Cruise the USA" tour |
+| Cruis'n World | 1.3, 2.4, 2.5 | Midway V-Unit | all tracks and the world tour to the ending (2.4, 2.5); 1.3 is new and little tested |
+| Off Road Challenge | 1.63 | Midway V-Unit | playable, all tracks driven to the finish ([status](pc/docs/OFFROAD_STATUS.md)) |
+| Cruis'n Exotica | 2.4 | Zeus 2 | **new** - playable, with the enhancements of the other games |
+| California Speed | 2.1a | Seattle (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race, the newest and least tested ([details](pc/docs/CALSPEED.md)) |
 
 ## Quick start
 
 1. Download the package from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
-2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip` and / or `crusnexo.zip` (MAME ROM sets) into the `roms`
-   folder.
+2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip` and / or `calspeed.zip` (MAME ROM sets)
+   into the `roms` folder. California Speed also needs its hard disk, as MAME keeps it: `roms/calspeed/calspeed.chd`.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
-**With [RecompLauncher](https://recomplauncher.com):** the package carries a `recomplauncher.json`. The launcher shows
-the four games as four tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
-(`MidV Recomp Launcher.exe --prepare`, no window) checks every copy against MAME's set by the ROMs' CRC and names a
-wrong one. The games start with `MidV Recomp Launcher.exe --play usa|world|offroad|exotica --rom <zip>`, straight into
+**With [RecompLauncher](https://recomplauncher.com/game/midv-recomp):** the package carries a `recomplauncher.json`. The launcher shows
+the five games as five tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
+(`MidV Recomp Launcher.exe --prepare`, no window) checks the copies of Cruis'n USA, Cruis'n World and Off Road
+Challenge against MAME's sets by the ROMs' CRC and names a wrong one. The games start with `MidV Recomp Launcher.exe --play usa|world|offroad|exotica|calspeed --rom <zip>`, straight into
 the game. Video settings are on each game's page; saves stay in `nvram` beside the programs, and the launcher's save
 backups copy them.
+
+## Online play: open for testing
+
+**Unfinished and hardly tested.** Linked races - two players in Cruis'n USA, up to four in the other games - over the
+internet or in the local network. So far they were tested only with several games on one PC, with simulated internet
+lines in between. Expect games that do not find each other, lose the connection or run out of step.
+
+1. Everyone needs the same version of MidV Recomp and the game's ROM set.
+2. In the launcher, **Network / Link**: one player opens a room and passes on the invite code, the others join with it.
+3. The host starts the game for everyone; in the game each player puts in a coin and presses start.
+
+The host's router must let the others in (the launcher asks it by UPnP); a connection without a public address of its
+own (DS-Lite, carrier NAT) can join but not host.
+
+**Please tell us how it went, also when it worked:** the launcher's button **Write feedback on GitHub** opens a prepared
+report, or [write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Online%20test%3A%20). More:
+[pc/docs/NETWORK.md](pc/docs/NETWORK.md).
 
 ## Main features
 
 **Picture**
-- OpenGL and Vulkan at up to 8x the arcade's 512x400, with supersampling
+- OpenGL and Vulkan at up to 8x the arcade's resolution, with supersampling
 - Real widescreen (16:9, 21:9): the 3D view is widened, not stretched
-- Draw distance from 25 % to 600 %, full-detail models at any distance
+- Draw distance from 25 % to 600 % (not in California Speed), full-detail models at any distance
 - Soft shadows, exact polygon corners, cars hidden correctly behind ground and scenery
 - Texture packs (upscaled replacements of the games' pictures; [how to build one](pc/docs/TEXTURES.md))
 - Analog controls with a live response graph each (Controls > Analog): deadzone, full point and linearity for the
@@ -76,13 +96,16 @@ backups copy them.
 - Options menu inside the game; cabinet lamps as outputs for MameHooker and Hook Of The Reaper
 
 **Not finished**
-- Linked play (cabinet to cabinet) is work in progress; the online part is switched off in this version
-- More than the games' own ~29 pictures a second: see below
+- Linked play, online and in the local network: [open for testing](#online-play-open-for-testing)
+- More than the games' own ~29 pictures a second in Cruis'n USA, World and Off Road Challenge: see below
 
 ## How accurate is it?
 
 Measured, not estimated - the tests are in the repository ([`pc/tools/mamecmp`](pc/tools/mamecmp),
 [`pc/tools/ident`](pc/tools/ident)).
+
+These measurements are of the three V-Unit games; Cruis'n Exotica and California Speed came later and are not in the
+tables.
 
 **The picture against MAME.** MAME 0.289 runs a game, every access of its program to the video hardware is recorded,
 and the recording is fed to this project's video hardware. With the software renderer (the "Original" preset):
@@ -111,7 +134,7 @@ MAME and are not part of the comparison; races were compared for their first 80 
 
 ## For developers: the 60 Hz problem
 
-The games compute a new picture every second refresh in a race (about 29 a second). We tried two ways to show more;
+The V-Unit games compute a new picture every second refresh in a race (about 29 a second). We tried two ways to show more;
 neither is good enough, and both are **out of the launcher** for now. The code of both is still in the tree.
 
 **1. Pictures in between** (`pc/src/machine/vunit_interp.cpp`, `--interpolate 1`)
@@ -163,11 +186,12 @@ include your graphics card, the renderer and your `midvunit.ini`.
 ## Credits
 
 - **Cruis'n USA** and **Cruis'n World** were created by **Eugene Jarvis** and his teams at **TV Games, Inc.** and
-  **Midway Games** under licence from **Nintendo**; **Off Road Challenge** is by **Midway Games**.
+  **Midway Games** under licence from **Nintendo**; **Off Road Challenge** and **Cruis'n Exotica** are by **Midway
+  Games**, **California Speed** by **Atari Games**.
 - **[historicalsource](https://github.com/historicalsource/cruisin-usa)** preserved and published Cruis'n USA's
   TMS320C31 assembly source. This repository is a fork of it.
-- **[MAME](https://www.mamedev.org)** - **Aaron Giles** and the MAME contributors. Their V-Unit driver, CPU cores and
-  DCS audio emulation are the foundation of the hardware side and the reference the recompiled code is tested against.
+- **[MAME](https://www.mamedev.org)** - **Aaron Giles** and the MAME contributors. Their V-Unit, Zeus and Seattle drivers, CPU cores,
+  Voodoo and DCS audio emulation are the foundation of the hardware side and the reference the recompiled code is tested against.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[miniz](https://github.com/richgel999/miniz)**,
   **[volk](https://github.com/zeux/volk)** and the Khronos **Vulkan headers**.
 - Windows version by **Endprodukt**, 2026, written with [Claude Code](https://claude.com/claude-code).
