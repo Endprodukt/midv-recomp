@@ -9,7 +9,8 @@ and Atari Games, 1994 to 1999 - as standalone Windows programs, statically recom
 
 No emulator runs underneath: the programs of each board's processors (the one that runs the game and the one of the
 DCS sound board) are translated to C++ and compiled when the package is built. A game runs that code
-and nothing else - no interpreter, no translation at run time. The game logic is still the original, instruction for
+and nothing else - no interpreter, no translation at run time. (California Speed still hands single
+instructions to an interpreter: 1,326 beside 362 million recompiled blocks in a test run.) The game logic is still the original, instruction for
 instruction; around it are a GPU renderer, widescreen, force feedback and a launcher.
 
 > **Work in progress.** All five games are playable, but expect rough edges. Cruis'n Exotica and California Speed are new
