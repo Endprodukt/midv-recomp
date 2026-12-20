@@ -4,6 +4,8 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (20 December 2026)
+- **v0.5.0 released** (20 December, commit c39d086) as `MidV-Recomp-0.5-Windows-x64.zip`, 105 MB, five games. The archive is
+  made of the programs, modules, texts and recomplauncher.json only, with an empty `roms` folder.
 - **Online play is open for testing** (20 December, the user's decision; NETWORK.md "The page"): the launcher's Network /
   Link page says so in its notice and has "Write feedback on GitHub" (a prepared issue, opened in the browser; nothing
   of the PC goes into the address but the build's date). Checked with two hidden launchers on one PC: room opened for
