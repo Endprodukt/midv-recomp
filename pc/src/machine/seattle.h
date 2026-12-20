@@ -168,6 +168,7 @@ public:
 	void hook_set_projection();
 	void hook_draw_car();
 	void hook_small_triangle(float sign);
+	void hook_net_retry();
 	void hook_copy_loop();
 	void hook_car_pose();
 	void hook_fine_corners(int reg);
@@ -253,7 +254,7 @@ private:
 	msched::timer *m_link_timer = nullptr;
 	void ether_send(const uint8_t *frame, int length);
 	void ether_poll();
-	uint8_t m_link_sender = 0;   // (this game's mark on its packets, random: the frames are put together again by it)
+	uint8_t m_link_sender = 0;   // (this game's mark on its packets, the cabinet's number: the frames are put together again by it)
 	uint16_t m_link_seq = 0;
 	struct Partial { uint16_t seq = 0, length = 0; uint8_t have = 0, count = 0; uint32_t frame = 0; std::vector<uint8_t> data; };
 	std::unordered_map<uint8_t, Partial> m_link_partial;
@@ -261,6 +262,19 @@ private:
 	std::unordered_map<uint8_t, std::deque<Arrived>> m_link_rx;
 	uint32_t m_vblanks = 0;
 	void ether_deliver();
+	uint8_t m_link_own[6] = {};   // (this game's Ethernet address, from its own frames)
+	std::unordered_map<uint8_t, std::vector<uint8_t>> m_link_answer;   // (the last answer of each car to a message)
+	void ether_answer_late();
+	// START with linked cabinets: one at a time opens a race, the host decides (link_start_button)
+	enum class StartButton : uint8_t { Free, Waiting, Given, Passed } m_start_button = StartButton::Free;
+	uint32_t m_start_at = 0, m_start_joined = 0, m_start_given_at = 0;
+	uint8_t m_start_given = 0;   // (host: the cabinet that may open a race, 0 nobody)
+	bool m_start_mine = false;
+	void link_start_message(uint8_t what, uint8_t cabinet);
+	void link_start_button();
+	bool link_start_waits() const;
+	bool link_start_held() const;
+	uint32_t link_start_input(uint32_t system) const;
 
 	std::vector<uint8_t> m_ram;             // SIMM 0: 8 MB
 	std::vector<uint8_t> m_rom;             // boot ROM, 512 KB at 0x1fc00000

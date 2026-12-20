@@ -479,6 +479,8 @@ namespace {
 constexpr uint32_t kSetProjection = 0x80024A10, kSetProjectionWord = 0x460C6180;   // add.s f6,f12,f12
 constexpr uint32_t kDrawCar = 0x8004F214, kDrawCarWord = 0x3C028049;               // lui v0,$8049
 constexpr uint32_t kDrawCarEnd = 0x80050EC8;                                         // its way out
+// the network's messages not yet answered (0x800750A0, the time now in v0, the message's entry at 0x807463F8 + s3)
+constexpr uint32_t kNetRetry = 0x800750A0, kNetRetryWord = 0x3C048074;
 // the end of the routine that takes a car's pose for the picture (Seattle::full_rate)
 constexpr uint32_t kCarPose = 0x80016508, kCarPoseWord = 0x0C00443A;               // jal $800110e8
 // the 3D view's corners (Seattle::full_rate): the two object loops, a block before each rounds (the register that holds
@@ -556,6 +558,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
 	m_cpu->add_pc_hook(kSetProjection, [this](mips::Mips3 &) { hook_set_projection(); });
 	m_cpu->add_pc_hook(kDrawCar, [this](mips::Mips3 &) { hook_draw_car(); });
+	m_cpu->add_pc_hook(kNetRetry, [this](mips::Mips3 &) { if (link.active() && ram32(kNetRetry) == kNetRetryWord) hook_net_retry(); });
 	m_cpu->add_pc_hook(kDrawCarEnd, [this](mips::Mips3 &) { m_car_drawn = false; });
 	m_cpu->add_pc_hook(kCopyLoop, [this](mips::Mips3 &) { hook_copy_loop(); });
 	m_cpu->add_pc_hook(kTriArea, [this](mips::Mips3 &) { if (no_lod && ram32(kTriArea) == kTriAreaWord) hook_small_triangle(1.0f); });
@@ -617,7 +620,8 @@ void Seattle::reset()
 	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false;
 	if (m_dcs) { m_dcs->reset_w(0); m_dcs->reset_w(1); }
 	m_widget_ethernet_addr = 0; m_widget_irq_mask = 0;   // widget_reset (the IRQ number stays)
-	m_link_rx.clear(); m_link_partial.clear();
+	m_link_rx.clear(); m_link_partial.clear(); m_link_answer.clear();
+	m_start_button = StartButton::Free; m_start_given = 0;
 	m_smc->chip.reset();
 	m_frame_done = false;
 }
@@ -832,6 +836,17 @@ void Seattle::hook_small_triangle(float sign)
 	uint64_t &f = m_cpu->cpr1[5];
 	const float area2 = f_of(uint32_t(f)) * sign;
 	if (area2 > 1.0f / 256.0f && area2 <= 1.0f) f = (f & 0xffffffff00000000ull) | w_of(2.0f * sign);
+}
+
+// The game sends a message again when its answer is 20 ms late and after eleven times takes the cabinet that did not
+// answer out of the race: a third of a second, enough for its cable. Over the internet an answer may take longer (and the
+// transport loses none): from the fourth time on the game waits a quarter of a second each, about two seconds in all.
+// The entry: +0 the cabinets still to answer, +4 the time of the last sending (75 MHz), +C how often it was sent.
+void Seattle::hook_net_retry()
+{
+	const uint32_t entry = 0x807463f8u + uint32_t(m_cpu->r[19]);
+	const uint32_t sent = ram32(entry + 4), since = uint32_t(m_cpu->r[2]) - sent;
+	if (ram32(entry + 0xc) >= 3 && since < 75000000u / 4) m_cpu->r[2] = uint64_t(int64_t(int32_t(sent)));
 }
 
 // The end of 80016228, which takes a car's pose for the next picture (s0 the car, s5 the copy at car + 66C: the matrix at
@@ -1665,7 +1680,7 @@ void Seattle::update_vblank_irq()
 void Seattle::vblank_assert(int state)
 {
 	m_vblank_state = uint8_t(state);
-	if (state) { m_vblanks++; ether_deliver(); }
+	if (state) { m_vblanks++; ether_deliver(); link_start_button(); }
 	if ((state && !(m_interrupt_enable & 0x100)) || (!state && (m_interrupt_enable & 0x100)))
 	{
 		m_vblank_latch = 1;
@@ -1702,7 +1717,11 @@ void Seattle::ether_send(const uint8_t *frame, int length)
 {
 	if (ether_log) log_frame(ether_log, "out", m_sched->time().as_double(), frame, length);
 	if (!link.active() || length <= 0 || length > 2 * kPiece) return;
-	if (!m_link_sender) m_link_sender = uint8_t(1 + (uint32_t(std::rand()) ^ uint32_t(std::time(nullptr))) % 250);
+	if (length >= 12) std::memcpy(m_link_own, frame + 6, sizeof m_link_own);
+	// (the cabinet's number, which no other one has. It was a number from the clock's second: with three and more cabinets
+	// started together two had the same one, and their frames were taken for one sender's)
+	if (!m_link_sender) m_link_sender = uint8_t(serial_offset >= 1 && serial_offset <= 8 ? serial_offset
+	                                                    : 9 + (uint32_t(std::rand()) ^ uint32_t(std::time(nullptr))) % 240);
 	const int count = (length + kPiece - 1) / kPiece;
 	const uint16_t seq = m_link_seq++;
 	for (int i = 0; i < count; i++)
@@ -1723,6 +1742,7 @@ void Seattle::ether_poll()
 	std::array<uint8_t, 0x300> p;
 	while (link.raw_recv(p))
 	{
+		if (p[0] == 0x46) { link_start_message(p[1], p[2]); continue; }
 		if (p[0] != 0x45 || p[3] == 0 || p[2] >= p[3]) continue;
 		Partial &q = m_link_partial[p[1]];
 		const uint16_t seq = uint16_t(p[6] | p[7] << 8), length = uint16_t(p[4] | p[5] << 8);
@@ -1752,8 +1772,122 @@ void Seattle::ether_poll()
 	}
 }
 
+// START with linked cabinets. The first who presses it opens the race and the others join it; games in which it is pressed
+// before the first one's announcement has arrived each open their own, and do not always come together again (a cable is
+// quick enough, the internet is not). So while a cabinet's game shows its attract pictures its START waits for the host
+// (car 1), who lets one cabinet at a time open a race: that one's game gets the press, the others' once the race has
+// reached them, which makes them join. They get it 36 pictures after that: the game that opened a race leaves who joins
+// within its first 31 pictures without an answer (0x80070C28), and he goes on alone.
+// The accelerator is as good as START for the game, so it is here. Messages of their own between the cabinets: 46h, what,
+// the cabinet.
+namespace {
+constexpr uint32_t kGameState = 0x80701d80;   // (0 between two, 1 the attract pictures, 3 "press START to join", 4 and more a race)
+constexpr uint32_t kStartBit = 0x0004;        // (active low)
+constexpr uint32_t kJoinAfter = 36;           // (pictures)
+enum : uint8_t { kAskStart = 1, kGiveStart = 2, kReturnStart = 3 };
+}
+
+void Seattle::link_start_message(uint8_t what, uint8_t cabinet)
+{
+	const uint32_t state = ram32(kGameState);
+	if (serial_offset == 1)
+	{
+		if (what == kReturnStart && cabinet == m_start_given) m_start_given = 0;
+		if (what != kAskStart || (state >= 3 && state <= 9)) return;   // (a race is being opened: the asking game hears of it)
+		if (m_start_given && cabinet != m_start_given && m_vblanks - m_start_given_at < 3 * 57) return;
+		m_start_given = cabinet; m_start_given_at = m_vblanks;
+		if (cabinet != 1) { const uint8_t p[3] = {0x46, kGiveStart, cabinet}; link.raw_send(p, sizeof p); }
+	}
+	if (cabinet == serial_offset && (what == kGiveStart || serial_offset == 1)) m_start_mine = true;
+}
+
+// (once a picture)
+void Seattle::link_start_button()
+{
+	const bool pressed = !(inputs.system & kStartBit) || inputs.analog[1] >= 0x80;
+	const uint32_t state = ram32(kGameState), since = m_vblanks - m_start_at;
+	const auto send = [this](uint8_t what) {
+		if (serial_offset == 1) { link_start_message(what, 1); return; }
+		const uint8_t p[3] = {0x46, what, uint8_t(serial_offset)};
+		link.raw_send(p, sizeof p);
+	};
+	const auto enter = [this](StartButton b) { m_start_button = b; m_start_at = m_vblanks; };
+	m_start_joined = state == 3 ? m_start_joined + 1 : 0;
+	switch (m_start_button)
+	{
+	case StartButton::Free:
+		if (!pressed || !link_start_waits()) break;
+		m_start_mine = false;
+		enter(StartButton::Waiting);
+		if (state <= 1) send(kAskStart);
+		break;
+	case StartButton::Waiting:
+		// (nobody's word within four seconds: as without)
+		if ((m_start_mine && state == 1) || m_start_joined >= kJoinAfter || (state > 1 && state != 3) || since > 4 * 57 || !link.active()) { enter(StartButton::Given); break; }
+		if (state <= 1 && since % 15 == 0) send(kAskStart);
+		break;
+	case StartButton::Given:
+		if (since < 30) break;
+		if (m_start_mine && state == 1) send(kReturnStart);   // (no credit: somebody else may)
+		m_start_mine = false;
+		enter(StartButton::Passed);
+		break;
+	case StartButton::Passed:
+		if (!pressed) m_start_button = StartButton::Free;
+		break;
+	}
+}
+
+bool Seattle::link_start_waits() const
+{
+	if (!link.active() || serial_offset < 1 || serial_offset > 8 || ram32(kNetRetry) != kNetRetryWord) return false;
+	const uint32_t state = ram32(kGameState);
+	return state <= 1 || (state == 3 && m_start_joined < kJoinAfter);
+}
+
+bool Seattle::link_start_held() const
+{
+	return m_start_button == StartButton::Waiting || (m_start_button == StartButton::Free && link_start_waits());
+}
+
+uint32_t Seattle::link_start_input(uint32_t system) const
+{
+	if (link_start_held()) return system | kStartBit;
+	if (m_start_button == StartButton::Given && m_vblanks - m_start_at < 8) return system & ~kStartBit;
+	return system;
+}
+
+// The game remembers at most ten messages whose answer is still missing and stops ("Insured Message Received Before Prior
+// Messages Cleared") when it has an eleventh: as the race begins the leading cabinet sends them in bursts of seven, too
+// many when an answer takes a quarter of a second. From the fifth on the one sent most often (four times and more) is
+// answered here in the others' place, with the last answer each of them gave: the transport has not lost the message.
+void Seattle::ether_answer_late()
+{
+	if (!link.active() || m_link_answer.empty() || ram32(kNetRetry) != kNetRetryWord) return;
+	constexpr uint32_t kMessages = 0x807463f8;   // (ten of 28 bytes: see hook_net_retry; +8 the message's type)
+	int waiting = 0;
+	for (uint32_t i = 0; i < 10; i++) if (ram32(kMessages + i * 28)) waiting++;
+	for (uint32_t tries = 11; tries >= 4 && waiting > 4; tries--)
+		for (uint32_t i = 0; i < 10 && waiting > 4; i++)
+		{
+			const uint32_t entry = kMessages + i * 28, cars = ram32(entry);
+			if (!cars || ram32(entry + 0xc) != tries) continue;
+			for (uint8_t car = 0; car < 8; car++)
+			{
+				const auto a = m_link_answer.find(car);
+				if (!(cars >> car & 1) || a == m_link_answer.end()) continue;
+				std::vector<uint8_t> d = a->second;
+				d[24] = uint8_t(ram32(entry + 8));
+				if (ether_log) log_frame(ether_log, "own", m_sched->time().as_double(), d.data(), int(d.size()));
+				m_smc->chip.from_cable(d.data(), int(d.size()));
+			}
+			waiting--;
+		}
+}
+
 void Seattle::ether_deliver()
 {
+	ether_answer_late();
 	if (m_link_rx.empty()) return;
 	const double now = m_sched->time().as_double();
 	for (auto &[sender, q] : m_link_rx)
@@ -1770,6 +1904,9 @@ void Seattle::ether_deliver()
 			while (!q.empty() && q.front().frame == f)
 			{
 				if (ether_log) log_frame(ether_log, "in ", now, q.front().data.data(), int(q.front().data.size()));
+				// (an answer to a message of this cabinet's, kept for ether_answer_late)
+				if (const std::vector<uint8_t> &d = q.front().data; d.size() == 64 && d[16] == 0x24 && d[20] < 8 && d[5] == m_link_own[5] && d[4] == m_link_own[4])
+					m_link_answer[d[20]] = d;
 				m_smc->chip.from_cable(q.front().data.data(), int(q.front().data.size()));
 				q.pop_front();
 			}
@@ -1787,7 +1924,7 @@ void Seattle::update_widget_irq()
 void Seattle::analog_port_w(uint32_t data)
 {
 	const int index = data & 7;
-	const uint8_t cur = inputs.analog[index];
+	const uint8_t cur = index == 1 && link_start_held() ? 0 : inputs.analog[index];   // (the accelerator starts a race too)
 	if (!m_wheel_calibrated && (m_wheel_force > 20 || m_wheel_force < -20))
 	{
 		if (m_wheel_force > 0 && m_wheel_offset < 128) m_wheel_offset++;
@@ -1901,7 +2038,7 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 	switch (off)
 	{
 	case IOASIC_PORT0: result = m_io_shuffle_active ? inputs.dips : 0x2001; break;
-	case IOASIC_PORT1: result = inputs.system; break;
+	case IOASIC_PORT1: result = link_start_input(inputs.system); break;
 	case IOASIC_PORT2:
 	{
 		// IN1: bits 12-15 the shifter (hshift_helper_device::gears_r, active high), the rest active low

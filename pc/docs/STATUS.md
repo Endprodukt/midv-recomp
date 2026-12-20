@@ -4,6 +4,12 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (18 December 2026)
+- **California Speed linked with four cabinets** (20 December, NETWORK.md "Four cabinets"): tested on one PC; corrected:
+  from three cabinets on, games started together mixed up their senders. In the worktree's build only: not in RELEASE.
+  The start of a race holds over a bad line now (simulated; 21 of 23 starts, NETWORK.md "The start of a race over the
+  internet"): START goes through the host, the game waits longer for answers. Open: several PCs, the finish of a linked
+  race, who joins late over a very bad line (2 to 5 % lost) can still be left out or stop; the host needs 6.5 Mbit/s up
+  for four, two thirds of it padding.
 - **California Speed: no_lod keeps the cars' full model at any distance again** (20 December, the user's wish; off = the
   game's own levels; CALSPEED.md "Shadows without cars, ..."). In RELEASE, with the user's icon. Seen once: a
   hidden test run ended at once without a line in recomp.log, right after the build; seven more runs were normal.

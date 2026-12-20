@@ -240,6 +240,69 @@ two game programs (`--play calspeed ... --link host|join --link-address 127.0.0.
 in the race, linked race on both, the guest ended with "Host disconnected" when the host's run ended; free play from
 `[adjustments_calspeed]` showed in the attract.
 
+**Four cabinets** (20 December 2026, the user's question): four game programs on one PC (hidden, 21:9 1x Vulkan, no_lod, a
+picture every frame; `--link host|join --link-cabinets 4`), joined over 127.0.0.1.
+
+- A fault found and corrected: the mark a program puts on its packets (`Seattle::m_link_sender`) was a number from the
+  clock's second. Three cabinets started together had the same one (207): their frames were taken for one sender's,
+  37 to 83 % of the cars' updates came one picture apart, gaps up to 265 ms, and the race fell apart. A room starts all
+  its games at once, so this was the usual case from three cabinets on (two hear only one sender). Now the mark is the
+  cabinet's number. All cabinets need the new version.
+- With it: all four in one race, P1 to P4 marked, places 1/4 to 4/4, each once (pictures of the same race time). 87 to
+  92 % of the updates one picture apart with a few pictures saved, 96 to 98 % in a run with fewer (started 0.4 s apart).
+- 40 ms each way and bursts of 15 ms (`VUNITCOMM_LAG=40 VUNITCOMM_BURST=15`): still linked, 76 to 90 % one picture apart.
+- The race until the time ran out (two cabinets GAME OVER, the others drove on). Not seen: the finish and the results
+  of a linked race, a second race after it. Not tried: several PCs, more than four.
+
+**Four cabinets over a bad line** (20 December 2026). A relay between the host and each guest delayed the TCP stream (one
+way; guest to guest goes through the host, so twice), with jitter, lost segments (everything behind one waits a round
+trip + 200 ms) and a bandwidth limit. The players pressed START one to three seconds apart.
+
+| Line, host to guest | Start of the race | In the race |
+|---|---|---|
+| 50 ms, even | all four | 94 to 96 % of the updates one picture apart |
+| 20 ms +-10, 0.1 % lost (4 runs); 30 ms +-20, 0.5 % (3 runs) | all four, every time | not measured |
+| 50 ms +-30, 1 % lost | one of four raced alone | 54 to 81 %, gaps to 0.5 s |
+| 60 to 100 ms +-40 to 60, 2 to 3 % lost | two of four linked, one game stopped | - |
+| 100 to 150 ms +-100, 4 to 5 % lost, from the race on | (good line) | stays linked, 48 to 54 %, gaps to 0.7 s |
+| one guest's line dead for 5 s in the race | (good line) | goes on by itself afterwards |
+| one guest's connection cut | (good line) | that game ends ("Host disconnected"), the others race on |
+| 1 Mbit/s a guest, from the race on | (good line) | stays linked, 21 to 70 %, places differ between the cabinets |
+
+- **The start was the weak point** (the two middle rows are from before the change below). The game's own start messages
+  were made for a cable: a cabinet was left out, or the game stopped for good with a red text on grey ("Received
+  SYNC_TIME from non-leader", "Drone-to-Net Car Assignments Failed!", "System Appears to be locked").
+
+**The start of a race over the internet** (20 December 2026, machine/seattle.cpp; 2.1a only, the others' code is
+elsewhere). Four changes, all only while linked:
+
+1. `hook_net_retry` (0x800750A0): the game sent a message again after 20 ms and after eleven times took the cabinet that
+   had not answered out of the race, a third of a second in all. From the fourth time on it now waits 250 ms each, about
+   two seconds in all.
+2. `ether_answer_late`: the game's list of unanswered messages has ten places, the leader sends bursts of seven as the
+   race begins; an eleventh stopped it ("Insured Message Received Before Prior Messages Cleared"). From the fifth place
+   on the oldest are answered here with the others' last answer.
+3. `link_start_button`: while the attract pictures run, START waits for the host, who lets one cabinet at a time open a
+   race (messages of our own, first byte 46h); the others' START is given once the race has reached them, so they join.
+   Without credit the permission goes back after half a second; without any word from the host START goes through after
+   four seconds. START answers later by the line's round trip.
+4. A join within 31 pictures of the opening gets no answer from the opening game (0x80070C28), and that cabinet races
+   alone: joining is held for 36 pictures. The accelerator starts and joins as START does, and is held like it.
+
+| Line, host to guests (START at once, staggered, a guest first, one without a coin) | All four in one race |
+|---|---|
+| 5 ms | 3 of 3 |
+| 50 ms +-30, 1 % lost | 3 of 3 |
+| 60 / 80 / 100 ms +-40 to 60, 2 to 3 % lost | 13 of 14 |
+| 150 / 150 / 200 ms +-80 to 100, 4 to 5 % lost | 2 of 3 |
+
+In both failures the third car pressed START 1.7 s after a guest had opened the race: once it raced alone, once its game
+stopped. Open. Single play is unchanged: 5000 frame hashes and the RAM identical to the build before. Every cabinet
+needs this version (with an older host START takes four seconds).
+- **Bandwidth** with four: 2.1 Mbit/s to and 0.75 (to 1.5) Mbit/s from each guest, so the host needs about 6.5 Mbit/s
+  up. Two thirds of it are padding: each frame of 64 to 256 bytes takes a packet of 768. Open: several in one packet.
+- A guest whose connection is lost tries once to come back; if that fails its game ends.
+
 ## Tested
 
 **The game programs, two of each on this PC** (windows, one hosting and one joining 127.0.0.1, both driven by the

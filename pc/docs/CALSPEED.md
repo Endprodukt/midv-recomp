@@ -501,7 +501,8 @@ little of it. Flights were never seen either: the ground polygon stays in the re
 - Draw distance for the world: the game has no distance limit for objects (far plane 524288, the object test uses only
   the projection's slopes); what is drawn is what the track has loaded. Cars: no_lod draws them at any distance. A
   longer view of the scenery would need the track's loading, not found.
-- Linked play: tested on one PC only (NETWORK.md). Two PCs and more than two cabinets are not tried; a ping above about
+- Linked play: tested on one PC only (NETWORK.md). Four cabinets raced together
+  (20 December); two PCs and a linked race's finish are not tried; a ping above about
   300 ms does not link (the game's own start messages give up).
 - The launcher's Game page for California Speed was built and not looked at (tests stay headless), "Frame rate in
   the race" on it included.
