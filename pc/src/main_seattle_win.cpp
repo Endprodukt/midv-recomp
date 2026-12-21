@@ -951,7 +951,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		if (video)
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
-			vgpu.set_hud_shown(m.racing());
+			vgpu.set_hud_shown(m.hud_up());
 			vgpu.set_smooth_slide(m.full_rate);
 			vgpu.set_flat_screen(m.phase() == 16);
 			const double t_pr = now_sec();

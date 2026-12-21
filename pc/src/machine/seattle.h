@@ -161,6 +161,10 @@ public:
 	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
 	// selection.
 	uint32_t phase() const { return ram32(0x80701D80); }
+	// The race's HUD is drawn: racing() and phase 10, which a linked race has before the start lights (it waits for the other
+	// cabinets there, the HUD already up - its first pictures had the HUD at the 4:3 places, the user, 20 Dec 2026). Alone the
+	// game goes from 9 to 11.
+	bool hud_up() const { return racing() || phase() == 10; }
 	bool race_over() const { return racing() && (phase() == 15 || phase() == 13); }
 	// the game's code where the changes go in is the 2.1a program (checked by its words); false: another program
 	bool enhancements_supported();

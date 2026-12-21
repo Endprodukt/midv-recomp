@@ -463,6 +463,17 @@ little of it. Flights were never seen either: the ground polygon stays in the re
   the limit in 0.1 to 2.7 % of the pictures. The other games' force is the same bit for bit (60000 random states, old
   against new). The game program at 21:9 4x on five tracks: a new picture in every race frame.
 
+## The HUD at the start of a linked race (21 December 2026)
+
+The user (20 December, HUD at the edges, 21:9): at the start the HUD sometimes stood at the 4:3 places first and then
+jumped outwards. Reproduced only in a linked race: one picture at the host, four at the guest (two cabinets on one PC).
+Alone none in 28 starts looked through frame by frame (16 wheel positions at the track selection, a race after running
+out of time). The cause: a linked race has phase 10 between 9 and the start lights (11), the cabinets wait for each
+other there with the HUD already drawn; alone the game goes from 9 to 11 some 50 frames before its HUD. The HUD's
+shift now follows `Seattle::hud_up` (racing() or phase 10) instead of racing(); racing() itself, and with it the force
+feedback and the frame-rate count, is unchanged. Checked: four linked starts and two alone, every frame, the HUD at the
+edges from its first picture.
+
 ## Shadows without cars, the flag woman, grip lost (19 December 2026, evening; the user's second drive)
 
 - **Shadows without cars**: the game's triangle routine (`0x800CD460`) leaves out every triangle of half a pixel and less.
