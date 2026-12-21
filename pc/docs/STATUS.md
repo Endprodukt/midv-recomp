@@ -3,7 +3,13 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
-## State (20 December 2026)
+## State (21 December 2026)
+- **Cruis'n Exotica twice as fast in the machine** (21 December; PERFORMANCE.md "Exotica without the board's
+  rasteriser"): with OpenGL or Vulkan the board's rasteriser draws nothing once the power-up's tests are over; 6000
+  frames at the user's settings 50.7 -> 24.5 s unpaced, the machine 47.1 -> 20.8 s. 260 pictures identical, the game's
+  RAM identical. Not in RELEASE yet.
+- **California Speed: HUD at the edges from the first picture of a linked race** (21 December; CALSPEED.md "The HUD at
+  the start of a linked race"). Not in RELEASE yet.
 - **v0.5.0 released** (20 December, commit c39d086) as `MidV-Recomp-0.5-Windows-x64.zip`, 105 MB, five games. The archive is
   made of the programs, modules, texts and recomplauncher.json only, with an empty `roms` folder.
 - **Online play is open for testing** (20 December, the user's decision; NETWORK.md "The page"): the launcher's Network /

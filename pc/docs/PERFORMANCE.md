@@ -1650,3 +1650,39 @@ access the loading pass needs.
 
 **Open**: hard shadows in Cruis'n World (160 frames a second, as before); the 24 frames a second still between soft
 shadows and none.
+
+## Exotica without the board's rasteriser - 21 December 2026
+
+The user: "gucke bitte noch mal wie du die performance von exotica verbessern kannst". The section above had Exotica
+limited by the emulated machine (1x and 8x the same time). Sampled (`exotica_headless` PROFILE=, the game program's new
+`--profile <from>,<to>`, as California Speed's): in a race 77 % of the host's time was MAME's rasteriser -
+`render_poly_8bit` 36 %, the texel reads 13 %, `zeus2_write_pixel` 13 %, `scale_factor` 8 %, `render_triangle` 6 %. With
+the GPU renderer that picture is never shown: the GPU draws every polygon again at the internal resolution
+(zeus2_gpu.cpp).
+
+**What the game reads back.** Register 2 (`frame_read`) is the only way the CPU reads the frame buffer. Counted over a
+boot, the attract mode and a race (9000 frames): reads only in frames 7 to 1148, the power-up's tests; none after.
+`RASTER_OFF=1300` (new in the headless tool): the game's RAM at frames 3000, 6000 and 9000 of an autopilot race on Las
+Vegas identical to a run that draws.
+
+**What was built** (`zeus2_device::m_draw_pixels`, the same idea as California Speed's `set_software_raster`): with a GPU
+sink attached the polygons are not rasterised while it is off; clears and the host's writes still go to the frame
+buffer (the latch puts host-drawn rows over the GPU's page, the power-up's screens). The game program
+(main_zeus2_win.cpp) keeps it on until 600 frames have passed without a read, while TEST is held, without the GPU
+renderer, after a restart, and with `--software-raster 1`; a read switches it on at once.
+
+| 6000 frames from the power-up, unpaced, the user's settings (OpenGL 4x, 21:9, no_lod, draw distance 400 %) | whole | machine |
+|---|---|---|
+| before (`--software-raster 1`) | 50.7 s | 47.1 s |
+| now | 24.5 s | 20.8 s |
+
+8000 frames with a picture every 40 (OpenGL): 165 -> 129 s; 6000 with Vulkan, a picture every 100: 88 -> 62 s (the
+pictures' saving is in those). **Checked**: 200 OpenGL and 60 Vulkan pictures identical to the build that draws (the
+power-up, the menus, the attract mode's races). The board's own picture (`--shot`'s `.cpu.png`) now has only the clears
+and the host's writes after the power-up. At the game's pace a frame of the machine is some 3.5 ms instead of 7.8 ms:
+the game already reached 60 frames a second on this PC (RTX 3060, the section above); what it gives is room on a slower
+CPU and against frame-time spikes, not a higher rate here.
+
+**What is left** (the same profile after the change): the game's own code in the module 36 %, the GPU feed
+(`Zeus2Gpu::poly`) 6 %, the Zeus 2's model and quad code 8 %, the scheduler 8 %, the sound CPU 3 %. The `--shot` pictures'
+PNG compression (12 % of that run) is the test's own. Nothing more of that size.
