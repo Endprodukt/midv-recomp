@@ -10,6 +10,7 @@
 #include "../input/devices.h"
 
 enum class LauncherResult { Play, Quit };
+class IVideoBackend;
 
 // Which program is running: 0 the launcher's, 1 Cruis'n USA's, 2 Cruis'n World's, 3 Off Road Challenge's (--app, given by
 // the game's starter, src/platform/game_starter.cpp). Its window icon and the logo on Home follow it.
@@ -23,22 +24,24 @@ bool browse_folder(void *owner_hwnd, std::string &path, const char *title);   //
 // The same pages inside the running game (the pause menu): drawn over the game's picture with the game's OpenGL context,
 // the settings object is the one the game uses, so what the game reads every frame (bindings, force feedback strengths)
 // changes at once and the frame loop applies the rest. Home, the game settings (they live in the save file the machine has
-// loaded) and Network are left out.
+// loaded) and Network are left out. With a backend given to init (Vulkan: IVideoBackend::menu_supported) the menu needs
+// no OpenGL: its pictures are the backend's and every frame's triangles are handed to it (set_menu), which draws them
+// into its own window picture - no second window, nothing between the game's picture and the menu's.
 class GameMenu
 {
 public:
 	enum class Action { None, Continue, Attract, Exit };
 	~GameMenu() { shutdown(); }
-	bool init(void *hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);   // the game's OpenGL context is current
+	bool init(void *hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, IVideoBackend *draw_by = nullptr);   // without draw_by: the game's OpenGL context is current
 	void shutdown();
 	bool available() const { return m_impl != nullptr; }
 	bool is_open() const { return m_open; }
 	void open();
-	void close();                 // saves the settings when something was changed
+	bool close();                 // saves the settings when something was changed; true: something was, since open()
 	bool capturing() const;       // a key or button is being learnt: the keyboard belongs to that
 	bool message(void *hwnd, unsigned msg, unsigned long long wp, long long lp);   // window messages while open; true = taken
 	Action frame();               // builds this frame's menu; what was chosen
-	void render();                // draws it (called by the video backend right before the buffer swap)
+	void render();                // draws it (OpenGL: called by the video backend right before the buffer swap)
 
 private:
 	struct Impl;
@@ -48,7 +51,8 @@ private:
 
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);
-// Same settings pages in a separate window when the active renderer cannot draw an ImGui overlay.
+// Same settings pages in a separate window when the active renderer cannot draw the menu itself (the CPU's picture).
+// changed: whether the settings were changed in it.
 struct PauseBackdrop { std::vector<uint8_t> rgba; int width = 0, height = 0; };
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const PauseBackdrop &backdrop, const std::string &test_action = {}, const std::string &test_shot = {});
+	const PauseBackdrop &backdrop, const std::string &test_action = {}, const std::string &test_shot = {}, bool *changed = nullptr);

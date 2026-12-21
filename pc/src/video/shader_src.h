@@ -508,6 +508,35 @@ void main()
 }
 )GLSL";
 
+// ---- the application's own triangles over the finished picture (the options menu; Vulkan) ------------------------
+// Params.pa = window pixels to NDC: scale (x, y), offset (x, y). The corners as ImGui hands them over: place, texture
+// place, colour.
+static const char *const kMenuVert = R"GLSL(
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_uv;
+layout(location = 2) in vec4 a_col;
+layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
+layout(location = 0) out vec2 v_uv;
+layout(location = 1) out vec4 v_col;
+void main()
+{
+	v_uv = a_uv;
+	v_col = a_col;
+	gl_Position = vec4(a_pos * u_par.pa.xy + u_par.pa.zw, 0.0, 1.0);
+}
+)GLSL";
+
+static const char *const kMenuFrag = R"GLSL(
+layout(location = 0) in vec2 v_uv;
+layout(location = 1) in vec4 v_col;
+layout(BIND(0)) uniform sampler2D u_tex;
+layout(location = 0) out vec4 o_color;
+void main()
+{
+	o_color = v_col * texture(u_tex, v_uv);
+}
+)GLSL";
+
 // ---- shadow mask: hard coverage of the game's shadow quads (union of the triangles), no dither -----------
 static const char *const kShadowMaskFrag = R"GLSL(
 layout(location = 0) in vec2 v_pos;

@@ -26,8 +26,10 @@
 #include "machine/calspeed_options.h"
 #include "input/ffb_modern.h"
 #include "machine/seattle_telemetry.h"
+#include "machine/calspeed_pilot.h"
 #include "config/settings.h"
 
+#include <array>
 #include <chrono>
 #include <memory>
 #include <cstdio>
@@ -69,7 +71,7 @@ int main(int argc, char **argv)
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
 	std::string frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
 	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true;
-	int service_tour = -1;
+	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
 	int link_log = 0;
@@ -104,6 +106,9 @@ int main(int argc, char **argv)
 		else if (a == "--pace") pace = true;
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
+		else if (a == "--autopilot") autopilot = 1;          // (machine/calspeed_pilot.h: the car follows the opponents; START outside a race)
+		else if (a == "--menu-wheel") menu_wheel = std::atoi(next());   // (the autopilot's wheel outside a race: the track)
+		else if (a == "--pilot-log") pilot_log = std::atoi(next());   // (every N frames: the autopilot's state)
 		else if (a == "--no-fast-copy") fast_copy = false;   // (Seattle::fast_copy off: the copy loop as the game's code)
 		else if (a == "--full-rate") full_rate = true;   // (Seattle::full_rate: a picture every frame, the race at four times the board's speed)
 		else if (a == "--ether-unpaced") ether_unpaced = true;   // (Seattle::ether_paced off)
@@ -259,6 +264,26 @@ int main(int argc, char **argv)
 		press("IN1", back); f += 240;
 		press("IN1", back);
 	}
+	// OBJLOG=<from frame>: every object the game draws (draw_object, 8004EF44: a0 the object, a1 its place) whose place is
+	// not the one of its last drawing - the scenery that moves
+	int obj_frame = 0;
+	if (const char *ol = std::getenv("OBJLOG"))
+	{
+		static const int obj_from = std::atoi(ol);
+		m.cpu().add_pc_hook(0x8004EF44, [&m, &obj_frame](mips::Mips3 &c) {
+			static std::unordered_map<uint64_t, std::array<uint32_t, 3>> last;
+			if (obj_frame < obj_from) return;
+			const uint32_t a0 = uint32_t(c.r[4]), a1 = uint32_t(c.r[5]);
+			std::array<uint32_t, 3> p;
+			for (uint32_t i = 0; i < 3; i++) p[i] = m.peek32((a1 + 4 * i) & 0x1fffffff);
+			auto it = last.find((uint64_t(a0) << 32) | a1);
+			if (it != last.end() && it->second == p) return;
+			const bool first = it == last.end();
+			last[(uint64_t(a0) << 32) | a1] = p;
+			float f[3]; std::memcpy(f, p.data(), 12);
+			std::fprintf(stderr, "O f%d %s obj=%08X at=%08X ra=%08X pos %.2f %.2f %.2f\n", obj_frame, first ? "new" : "moved", a0, a1, uint32_t(c.r[31]), f[0], f[1], f[2]);
+		});
+	}
 	uint16_t held_sys = 0, held_in1 = 0;
 	const auto t0 = std::chrono::steady_clock::now();
 	int shown_at = -1;
@@ -300,7 +325,35 @@ int main(int argc, char **argv)
 				const double t = m.sched().time().as_double();
 				if (t >= trace_t0 && t < trace_t1) std::fprintf(stderr, "PC %08X t=%.7f\n", pc, t);
 			};
+		// MEMWATCH=<hex address>[,<from frame>]: who writes that word of RAM - checked at every block's start, so the block
+		// named is the one that ran before the change was seen (with --interp: every block is seen)
+		if (const char *mw = std::getenv("MEMWATCH"))
+		{
+			static const uint32_t mw_at = uint32_t(std::strtoul(mw, nullptr, 16)) & 0x1fffffffu;
+			static const int mw_from = std::strchr(mw, ',') ? std::atoi(std::strchr(mw, ',') + 1) : 0;
+			if (f == mw_from)
+				m.cpu().on_block_start = [&m, &obj_frame](uint32_t pc) {
+					static uint32_t last = m.peek32(mw_at), before = 0, before2 = 0;
+					const uint32_t now = m.peek32(mw_at);
+					if (now != last)
+					{
+						float a, b; std::memcpy(&a, &last, 4); std::memcpy(&b, &now, 4);
+						std::fprintf(stderr, "MW f%d %08X -> %08X (%g -> %g) by the block at %08X (before it %08X), ra %08X\n", obj_frame, last, now, a, b, before, before2, uint32_t(m.cpu().r[31]));
+						last = now;
+					}
+					before2 = before; before = pc;
+				};
+		}
 		if (f == prof_from) m.cpu().on_block_start = [&prof](uint32_t pc) { prof[pc]++; };
+		if (autopilot)
+		{
+			static CalspeedPilot pilot;
+			pilot.menu_wheel = uint8_t(menu_wheel);
+			if (f > 1700) pilot.step(m, -1);   // (after the power-up; the wheel's low values steer to the left)
+			if (pilot_log > 0 && f % pilot_log == 0)
+				std::fprintf(stderr, "P f%d phase=%u speed=%.0f err=%+.2f ahead=%.0f trail=%zu wheel=%02X gas=%02X\n", f, m.phase(), pilot.speed, pilot.err, pilot.ahead, pilot.trail.size(), m.inputs.analog[0], m.inputs.analog[1]);
+		}
+		obj_frame = f;
 		const bool shown = m.run_frame();
 		if (const char *tl = std::getenv("TLOG"))
 		{
@@ -328,6 +381,15 @@ int main(int argc, char **argv)
 					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper());
 				osum = sq = 0; on = 0; omin = 1; omax = -1;
 			}
+		}
+		// WLOG=<every>[,<from>]: the wheel - the game's phase, its motor's force, the calibration's stand-in (Seattle::analog_port_w)
+		// and what the game read of wheel, gas and brake against what the inputs are
+		if (const char *wl = std::getenv("WLOG"))
+		{
+			static const int wl_every = std::max(1, std::atoi(wl)), wl_from = std::strchr(wl, ',') ? std::atoi(std::strchr(wl, ',') + 1) : 0;
+			if (f >= wl_from && f % wl_every == 0)
+				std::fprintf(stderr, "W f%d phase=%u force=%+d offset=%+d calibrated=%d wheel in=%02X read=%02X gas in=%02X read=%02X brake in=%02X read=%02X\n", f, m.phase(), int(m.outputs.wheel_force),
+				             m.wheel_offset(), int(m.wheel_calibrated()), m.inputs.analog[0], m.analog_seen(0), m.inputs.analog[1], m.analog_seen(1), m.inputs.analog[2], m.analog_seen(2));
 		}
 		if (shown && shown_at < 0) shown_at = f;
 		bool shot = shot_every > 0 && shown && (f % shot_every) == 0;

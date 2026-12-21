@@ -493,8 +493,52 @@ edges from its first picture.
   countersteer, the snap as they bite again, stronger braking at the limit. The game has no spinning wheels (its revs
   follow the speed and the gear): the spin off the line with the foot down is the force feedback's own.
 
+## The pause without a break, moving scenery, starting with the gas (21 December 2026, the user's list)
+
+**The pause menu** ("wird das bild immer einmal kurz schwarz. wenn man es verlaesst hakt das spiel kurz"). Two causes:
+
+- With Vulkan the menu was a second window with OpenGL over the game's: black until its first picture, and the game's
+  window lost and regained the front. The Vulkan backend draws the menu itself now, in the pass that puts the picture into
+  the window (`IVideoBackend::set_menu`, `menu_texture`; shaders `kMenuVert` / `kMenuFrag`; `GameMenu::init` with a
+  backend). The first picture after the key is the game's last one with the complete menu over it.
+- Force feedback and outputs were stopped and opened again after every pause. Now only when a setting was changed in it
+  (`GameMenu::close` and `pause_window_run` say so).
+
+The CPU's picture keeps the window of its own (`pause_window_run`); it is cloaked until its second picture is drawn.
+All of it holds for the V-Unit games and Exotica too. Checked hidden, Vulkan 4x 21:9, 1280x720: the frames after the pause
+15.5 to 17.5 ms, as before it; USA, World and Off Road from opening to a little after leaving no frame over 21.3 ms
+(Exotica: runs through and shows the menu, frame times not measured); the validation layer with its synchronization check
+has nothing to say. Not checked: the
+real window at 3440x1440 in fullscreen, a real wheel, the cloaked window by eye.
+
+**Moving scenery** ("extrem hakelig ... die surfer in monterey bay"). The game moves such objects by keyframes and holds each
+for 2 to 5 pictures (a period drawn by lot per object when the track is set up), without anything in between: a windsurfer
+stood, then jumped 65 to 68 units. With a picture every frame `Seattle::hook_scene_key / _wrap / _pose` put place and angles on
+the way between the last two keyframes, over the period's time; the object is one keyframe later than the game's. Not where
+an animation jumps back to its start. Off with `calspeed_full_rate`. Measured: windsurfers 34.0 / 22.7 / 17 / 13.6 units in
+every frame (periods 2 to 5), 99.9 % of their steps after one frame. All 14 tracks were looked through with `OBJLOG`, as
+far as the autopilot came in 2000 frames: 98 to 100 % on the seven tracks where moving scenery was met; none met on Silicon
+Valley, San Diego, Yosemite, Mt Shasta and San Francisco; Willow Springs and Sears Point gave no usable run.
+
+**Starting with the gas** ("ruckelt das ffb und die lenkung ist kaputt", in MAME too). At the power-up the game turns the wheel
+with its motor and wants to see it move. MAME stands in for that wheel: while the motor pulls it adds a growing offset to
+every analog input, until the first SYSTEM button. START is one, the gas is not: a race started with the gas was driven
+with the offset (-87 to +127 on wheel, gas and brake). The stand-in now ends when the game leaves its power-up
+(`Seattle::analog_port_w`). Measured from then on: the inputs reach the game unchanged, the forces are those of a race
+started with START. It cannot go altogether: without it a first start (no save) stops at "STEERING WHEEL NOT RESPONDING",
+with the offset on the wheel alone it waits for the pedals' calibration. With the full rate off, a scripted session of
+6000 frames started with START (a race in it) has the same pictures and the same RAM as v0.5.1 in every frame. With an existing save the game applies no force
+at the power-up. MAME itself still has the fault.
+
+**Test switches** of calspeed_headless: `--autopilot` (machine/calspeed_pilot.h: follows the opponents), `--menu-wheel <0..255>`
+(its wheel outside a race: the track; 60 Monterey), `--pilot-log N`, `WLOG=<every>[,<from>]` (wheel, force, stand-in),
+`OBJLOG=<from>` (objects drawn at another place than last time), `MEMWATCH=<hex>[,<from>]` with `--interp` (who writes a word).
+`--hidden` of the game programs showed the window all the same until today (the window's style had WS_VISIBLE); it holds now, in
+the V-Unit program too.
+
 ## Open
 
+- Moving scenery on the stretches the autopilot did not reach, and on Willow Springs and Sears Point: not looked at.
 - A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
   The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
   will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.

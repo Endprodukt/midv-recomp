@@ -289,6 +289,26 @@ public:
 	// something of the application's own drawn over the finished picture, right before the buffer swap (the options menu;
 	// OpenGL only: false = not supported)
 	virtual bool set_overlay(std::function<void()> draw) { (void)draw; return false; }
+	// The same for a backend without OpenGL (Vulkan): the application hands over its triangles - ImGui's draw lists as they
+	// are - and the backend draws them over the finished picture with every present, in the window's own pass, until they
+	// are taken back (set_menu(nullptr)). A corner is 20 bytes: x, y (window pixels), u, v (float), r, g, b, a (bytes).
+	// A command draws index_count indices from first_index on, their corners counted from vertex_base, with the picture
+	// `texture` (menu_texture) inside the rectangle `clip` (x0, y0, x1, y1, window pixels). width, height: the window as
+	// the corners see it.
+	struct MenuCmd { uintptr_t texture = 0; float clip[4] = {}; uint32_t first_index = 0, index_count = 0, vertex_base = 0; };
+	struct MenuDraw
+	{
+		const void *vertices = nullptr; int vertex_count = 0;
+		const uint16_t *indices = nullptr; int index_count = 0;
+		const MenuCmd *cmds = nullptr; int cmd_count = 0;
+		float width = 0, height = 0;
+	};
+	virtual bool menu_supported() const { return false; }
+	virtual uintptr_t menu_texture(const uint8_t *rgba, int w, int h) { (void)rgba; (void)w; (void)h; return 0; }   // an RGBA picture for the menu; 0 = failed
+	virtual void menu_texture_free(uintptr_t texture) { (void)texture; }
+	virtual void set_menu(const MenuDraw *d) { (void)d; }
+	// the window's picture as presented - with the bezel and the menu - RGBA8, top-down (tests; false = not supported)
+	virtual bool read_window(std::vector<uint32_t> &out, int &w, int &h) { (void)out; (void)w; (void)h; return false; }
 	virtual void flush() {}                                // hand everything issued so far to the GPU now (no present follows)
 	virtual void set_profiling(bool on) { (void)on; }      // measure GPU and swap time (--perf)
 	virtual void set_debug(int flags) { (void)flags; }     // experiments for the profiler. OpenGL: 1 = glFinish before the swap, 2 = glFlush, 64 = extra GPU load (flags >> 8 full-window passes). Vulkan: 16 = two frames in flight

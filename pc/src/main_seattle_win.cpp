@@ -82,25 +82,30 @@ LRESULT CALLBACK s_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 	return DefWindowProcA(h, m, w, l);
 }
 
+// --hidden (tests): the window is never shown - neither here
+static bool s_hidden = false;
+
 // the window mode on the monitor chosen in the launcher (as main_win.cpp's apply_window_mode)
 void s_window_mode(HWND hwnd, const VideoSettings &v, WindowMode mode)
 {
+	const DWORD vis = s_hidden ? 0 : WS_VISIBLE;
+	const UINT show = SWP_FRAMECHANGED | (s_hidden ? SWP_NOACTIVATE : SWP_SHOWWINDOW);
 	const std::vector<MonitorDesc> mons = list_monitors();
 	const RECT mon = mons.empty() ? RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}
 	                              : mons[size_t(find_monitor(mons, v.monitor_device, v.monitor))].rc;
 	const int mw = mon.right - mon.left, mh = mon.bottom - mon.top;
 	if (mode == WindowMode::Fullscreen)
 	{
-		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | vis);
+		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, show);
 		return;
 	}
-	const DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+	const DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | vis) : (WS_OVERLAPPEDWINDOW | vis);
 	RECT r{0, 0, std::min<int>(v.window_w, mw), std::min<int>(v.window_h, mh)};
 	AdjustWindowRect(&r, style, FALSE);
 	const int w = r.right - r.left, h = r.bottom - r.top;
 	SetWindowLong(hwnd, GWL_STYLE, style);
-	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, show);
 }
 
 // the machine's picture through GDI in the middle of the window at `aspect` (0: the whole window)
@@ -293,6 +298,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	const int shot_every = s_arg(a, "--shot-every").empty() ? 0 : std::atoi(s_arg(a, "--shot-every").c_str());
 	const int end_frames = s_arg(a, "--frames").empty() ? 0 : std::atoi(s_arg(a, "--frames").c_str());
 	const bool hidden = a.find("--hidden") != std::string::npos;
+	s_hidden = hidden;
 	// --perf, as the other games' programs (perf.h, calltrace.h): every frame with the time of each phase - a slow one with
 	// its neighbours in perf_spikes.log (--perf-log <file>), all of them in --perf-csv <file>; the graphics calls of
 	// --call-ms (default 2) and more in perf_calls.log (--call-log <file>)
@@ -594,13 +600,16 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	splash.hide();
 	if (s_quit) return 0;
 
-	// the options menu over the game (OpenGL, as the other games); otherwise the pause shows it in a window of its own
+	// The options menu over the game, as the other games: OpenGL draws it with each present, Vulkan gets its triangles and
+	// draws them into its own window picture (IVideoBackend::set_menu). Otherwise (the CPU's picture) the pause shows it in
+	// a window of its own.
 	GameMenu menu;
 	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
 	{
 		if (menu.init(hwnd, S, ini, hub, controls)) s_menu = &menu;
 		else video->set_overlay(nullptr);
 	}
+	else if (video && shot.empty() && video->menu_supported() && menu.init(hwnd, S, ini, hub, controls, video.get())) s_menu = &menu;
 	// The bezel (video/bezel.h, VideoSettings::bezel_calspeed), as the other games show it: drawn by the OpenGL or Vulkan
 	// backend where the window is wider than the picture, when its screen has the picture's shape.
 	std::string bezel_shown = "-";
@@ -776,9 +785,10 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 				audio.clear();
 				controls.ffb_update(0, nullptr);
 				GameMenu::Action act = GameMenu::Action::Continue;
+				bool changed = false;   // (the settings)
 				if (menu.available())
 				{
-					// OpenGL: the menu over the game's last picture, drawn by the backend with each present
+					// OpenGL and Vulkan: the menu over the game's last picture, drawn by the backend with each present
 					menu.open();
 					SetCursor(LoadCursor(nullptr, IDC_ARROW));
 					static const std::string pause_do = s_arg(a, "--pause-do");
@@ -794,17 +804,25 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 						if (!pause_do.empty() && n == 120) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 						held = p2;
 						apply_live();
-						if (n == 60 && !s_arg(a, "--pause-shot").empty()) { video->present(m.frame_w(), m.frame_h()); s_save_png(m, s_arg(a, "--pause-shot"), video.get(), vopt.scale, vopt.wide_margin); }
+						if (n == 60 && !s_arg(a, "--pause-shot").empty())
+						{
+							// (the window as presented, with the menu, where the backend can read it: Vulkan)
+							std::vector<uint32_t> wpx;
+							int ww = 0, wh = 0;
+							video->present(m.frame_w(), m.frame_h());
+							if (video->read_window(wpx, ww, wh)) png_write_rgba(s_arg(a, "--pause-shot"), ww, wh, reinterpret_cast<const uint8_t *>(wpx.data()));
+							else s_save_png(m, s_arg(a, "--pause-shot"), video.get(), vopt.scale, vopt.wide_margin);
+						}
 						if (act != GameMenu::Action::None) break;
 						video->present(m.frame_w(), m.frame_h());
 						if (!S.video.vsync) Sleep(10);
 					}
-					menu.close();
+					changed = menu.close();
 					if (s_quit) act = GameMenu::Action::Exit;
 				}
 				else
 				{
-					// Vulkan and CPU: the same pages in a window of their own, over the picture as shown
+					// the CPU's picture: the same pages in a window of their own, over the picture as shown
 					PauseBackdrop bg;
 					std::vector<uint32_t> px;
 					int bw = 0, bh = 0;
@@ -832,17 +850,21 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 								o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
 							}
 					}
-					act = pause_window_run(hwnd, S, ini, hub, controls, bg, s_arg(a, "--pause-do"), s_arg(a, "--pause-shot"));
-					SetForegroundWindow(hwnd);
+					act = pause_window_run(hwnd, S, ini, hub, controls, bg, s_arg(a, "--pause-do"), s_arg(a, "--pause-shot"), &changed);
+					if (!hidden) SetForegroundWindow(hwnd);
 					apply_live();
 				}
 				audio.set_volume(float(S.audio.volume) / 100.0f);
 				audio.set_latency_ms(S.audio.latency_ms);
-				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs)
-				controls.ffb_stop();
-				controls.ffb_start(hwnd);
-				outputs.stop();
-				outputs_start();
+				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Not
+				// after a pause that changed nothing: the game goes on at once)
+				if (changed)
+				{
+					controls.ffb_stop();
+					controls.ffb_start(hwnd);
+					outputs.stop();
+					outputs_start();
+				}
 				if (act == GameMenu::Action::Exit) break;
 				if (act == GameMenu::Action::Attract)
 				{

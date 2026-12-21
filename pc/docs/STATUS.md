@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (21 December 2026)
+- **After v0.5.1, not in a release**: the pause menu opens and closes without a break in all games (Vulkan draws it itself, the
+  force feedback is opened again only after a change); California Speed's moving scenery (the windsurfers of Monterey Bay) moves in
+  every picture; a race started with the gas steers as one started with START. CALSPEED.md "The pause without a break".
+  To be tried by the user: fullscreen at 3440x1440, the real wheel. `--hidden` really hides the window now.
 - **v0.5.1 released** (21 December, commit 5384dd3) as `MidV-Recomp-0.5.1-Windows-x64.zip`, 105 MB: the two entries
   below. Tested from the unpacked archive: all five games start, the V-Unit modules strict without misses.
 - **Cruis'n Exotica twice as fast in the machine** (21 December; PERFORMANCE.md "Exotica without the board's
@@ -654,8 +658,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     while the board powers up (fast boot: up to 4000 frames run unpaced until the first colourful picture after frame 300).
     Measured: start to the first game picture 4.7 s, the power-up 3.7 s of it (about 1440 frames). Shorter would need
     the self-test cut out of the program - not done (MAME-exact).
-  - In-game menu (14 Dec): with OpenGL the options menu over the game (GameMenu as overlay, as the V-Unit games); with
-    Vulkan and the CPU renderer the launcher's pause window (`pause_window_run`) over the frozen picture: Continue, Save,
+  - In-game menu (14 Dec): with OpenGL and (since 21 Dec) Vulkan the options menu over the game (GameMenu, as the V-Unit games); with
+    the CPU renderer the launcher's pause window (`pause_window_run`) over the frozen picture: Continue, Save,
     Return to attract (save, reload, reset, power-up), Exit. Test switches `--pause-at N`,
     `--pause-do continue|attract|exit|controls` (controls: that page, then exit), `--pause-shot PNG`; all checked. The
     keypad and View 4 are bindable on the Controls page (keyboard and controller; hidden in the V-Unit games' pause menu). Volume, latency, aspect and HUD placement

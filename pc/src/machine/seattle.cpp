@@ -489,6 +489,12 @@ constexpr uint32_t kCorners1 = 0x8004E6E4, kCorners1Word = 0x4608A9C3;          
 constexpr uint32_t kCorners2 = 0x8004E94C, kCorners2Word = 0x8E920000;             // lw s2,(s4)
 constexpr uint32_t kClipped[5] = { 0x80051D30, 0x80051F20, 0x80052108, 0x800522D8, 0x800524A8 };
 constexpr uint32_t kClippedWord = 0x8E030014;                                      // lw v1,$14(s0)
+// the scenery's keyframes (Seattle::full_rate): before a model's update sets a node to its keyframe (in 80061AE8), where
+// the keyframe player (80061890) has run out of keyframes, and in the walk over all models (800620E4) after a model's
+// update, before its nodes are drawn
+constexpr uint32_t kSceneKey = 0x80061B28, kSceneKeyWord = 0x0040302D;             // daddu a2,v0,zero
+constexpr uint32_t kSceneWrap = 0x80061948, kSceneWrapWord = 0x8E0200C8;           // lw v0,$c8(s0)
+constexpr uint32_t kScenePose = 0x80062118, kScenePoseWord = 0x8E0200E4;           // lw v0,$e4(s0)
 // the triangle routine (800CD460), before it compares twice the area (f5) with 1.0: the corners in the order it wants
 // them, and the other way round (there f5 is still to be negated)
 constexpr uint32_t kTriArea = 0x800CD560, kTriAreaWord = 0x3C013F80;               // lui at,$3f80
@@ -568,6 +574,9 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_cpu->add_pc_hook(kCorners2, [this](mips::Mips3 &) { if (ram32(kCorners2) == kCorners2Word) hook_fine_corners(22); });
 	for (uint32_t at : kClipped)
 		m_cpu->add_pc_hook(at, [this, at](mips::Mips3 &) { if (ram32(at) == kClippedWord) hook_fine_clipped(); });
+	m_cpu->add_pc_hook(kSceneKey, [this](mips::Mips3 &) { if (ram32(kSceneKey) == kSceneKeyWord) hook_scene_key(); });
+	m_cpu->add_pc_hook(kSceneWrap, [this](mips::Mips3 &) { if (ram32(kSceneWrap) == kSceneWrapWord) hook_scene_wrap(); });
+	m_cpu->add_pc_hook(kScenePose, [this](mips::Mips3 &) { if (ram32(kScenePose) == kScenePoseWord) hook_scene_pose(); });
 	return true;
 }
 
@@ -577,6 +586,7 @@ void Seattle::reset()
 {
 	m_lod_dist.clear();
 	m_car_moves.clear();
+	m_scene_moves.clear();
 	// the devices in MAME's order: CPU, GT64010, IDE, Voodoo, DCS, I/O ASIC; then the driver's machine_reset
 	m_exec->reset();
 
@@ -617,7 +627,7 @@ void Seattle::reset()
 
 	// seattle_state::machine_reset
 	m_vblank_state = 0; m_vblank_irq_num = 0; m_interrupt_config = 0; m_interrupt_enable = 0;
-	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false;
+	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false; m_wheel_power_up = false;
 	if (m_dcs) { m_dcs->reset_w(0); m_dcs->reset_w(1); }
 	m_widget_ethernet_addr = 0; m_widget_irq_mask = 0;   // widget_reset (the IRQ number stays)
 	m_link_rx.clear(); m_link_partial.clear(); m_link_answer.clear();
@@ -942,6 +952,85 @@ void Seattle::hook_fine_clipped()
 	const float over_z = f_of(ram32(v + 0x14));
 	set_ram32(v, w_of(f_of(ram32(v + 0x20)) * over_z * f_of(ram32(0x806DD550)) + f_of(ram32(0x806DD558))));
 	set_ram32(v + 4, w_of(f_of(ram32(v + 0x24)) * over_z * f_of(ram32(0x806DD554)) + f_of(ram32(0x806DD55C))));
+}
+
+// A model's update (80061C78) runs the keyframe player (80061890: a keyframe further when its time is up; model + C0 is
+// the keyframe the model shows) and then sets every node to that keyframe (80061AE8). Here, in 80061AE8 (s2 the model),
+// a node (v0) is about to be set to its entry (s0 at the entry's angles, the place 12 before them): place to node + 34,
+// angles to node + 28, and on a mirrored track (0x806DD4C0 bit 7, not for a model with flag 0x20) x and the second and
+// third angle negated. An entry other than the last: the keyframe the node had becomes the one before.
+void Seattle::hook_scene_key()
+{
+	if (m_cpu->overclock_q4 != 16) return;
+	const uint32_t model = uint32_t(m_cpu->r[18]), node = uint32_t(m_cpu->r[2]), entry = uint32_t(m_cpu->r[16]);
+	if (!node) return;
+	uint32_t set[6];
+	for (uint32_t i = 0; i < 3; i++) { set[i] = ram32(entry - 12 + 4 * i); set[3 + i] = ram32(entry + 4 * i); }
+	if ((ram32(0x806DD4C0) & 0x80) && !(ram32(model + 0xe4) & 0x20)) { set[0] ^= 0x80000000u; set[4] ^= 0x80000000u; set[5] ^= 0x80000000u; }
+	SceneModel &m = m_scene_moves[model];
+	SceneNode *n = nullptr;
+	for (SceneNode &o : m.nodes) if (o.node == node) n = &o;
+	bool carry = n != nullptr;
+	if (!n) { m.nodes.push_back(SceneNode{}); n = &m.nodes.back(); n->node = node; }
+	n->seen = true;
+	if (carry && !std::memcmp(set, n->set, sizeof(set))) return;
+	float to[6], step[6];
+	for (int i = 0; i < 6; i++) { to[i] = f_of(set[i]); step[i] = to[i] - n->now[i]; }
+	if (carry && m.wrapped)
+	{
+		// The keyframes start again. An animation that turns round and round goes on (its angles a full turn back), one
+		// that runs along a way starts at the way's beginning again: no way in between then, when the step is more than
+		// three of the last.
+		float far2 = 0, last2 = 0;
+		for (int i = 0; i < 3; i++) { far2 += step[i] * step[i]; last2 += (n->now[i] - n->before[i]) * (n->now[i] - n->before[i]); }
+		if (far2 > 9.0f * last2 + 1.0f) carry = false;
+		for (int i = 3; carry && i < 6; i++)
+		{
+			step[i] = std::remainder(step[i], 6.2831853f);
+			if (std::fabs(step[i]) > 3.0f * std::fabs(n->now[i] - n->before[i]) + 0.3f) carry = false;
+		}
+	}
+	for (int i = 0; i < 6; i++) { n->before[i] = carry ? to[i] - step[i] : to[i]; n->now[i] = to[i]; n->set[i] = set[i]; }
+	m.stepped = true;
+}
+
+// the keyframes have run out (the player, s0 the model): they start again, turn round, or another animation follows
+void Seattle::hook_scene_wrap()
+{
+	if (m_cpu->overclock_q4 != 16) return;
+	auto m = m_scene_moves.find(uint32_t(m_cpu->r[16]));
+	if (m != m_scene_moves.end()) m->second.wrapped = true;
+}
+
+// A model (s0) has been updated and its nodes are drawn next, their matrices made from place and angles (80061EDC). The
+// time to the next keyframe is at model + D8, a keyframe's time at + DC, the time the update was for at + B8, in frames:
+// the part of the keyframe's time gone since it was set is the node's way from the keyframe before to it. (The time to
+// the next can be longer than a keyframe's: an animation that waits before it starts again.)
+void Seattle::hook_scene_pose()
+{
+	if (m_cpu->overclock_q4 != 16) { m_scene_moves.clear(); return; }
+	const uint32_t model = uint32_t(m_cpu->r[16]);
+	auto found = m_scene_moves.find(model);
+	if (found == m_scene_moves.end()) return;
+	SceneModel &m = found->second;
+	const float left = f_of(ram32(model + 0xd8)), whole = f_of(ram32(model + 0xdc));
+	if (m.stepped)
+	{
+		m.span = whole > 0 ? whole : 1.0f;
+		m.since = std::clamp(m.span - left, 0.0f, m.span);
+	}
+	else m.since += float(int32_t(ram32(model + 0xb8)));
+	m.wrapped = m.stepped = false;
+	const float part = std::clamp(m.since / m.span, 0.0f, 1.0f);
+	// (a node the update has not set is no longer the model's)
+	m.nodes.erase(std::remove_if(m.nodes.begin(), m.nodes.end(), [](const SceneNode &n) { return !n.seen; }), m.nodes.end());
+	for (SceneNode &n : m.nodes)
+	{
+		n.seen = false;
+		if (part >= 1.0f) continue;
+		for (uint32_t i = 0; i < 6; i++)
+			set_ram32(n.node + 0x28 + 4 * ((i + 3) % 6), w_of(n.before[i] + (n.now[i] - n.before[i]) * part));
+	}
 }
 
 bool Seattle::load_nvram(const std::string &dir)
@@ -1935,7 +2024,19 @@ void Seattle::analog_port_w(uint32_t data)
 	}
 	else
 		m_pending_analog_read = cur;
+	m_analog_seen[index] = m_pending_analog_read;
 	if (!m_wheel_calibrated && (uint16_t(~inputs.system) & 0xffff)) m_wheel_calibrated = true;
+	// MAME ends its stand-in for the power-up's wheel test (above: the wheel follows the motor) at the first SYSTEM button.
+	// With free play a game is started with the accelerator alone and none is ever pressed: the stand-in ran on in the race,
+	// where every force beyond 20 moved what the game read of the wheel, the accelerator and the brake by up to 127, and
+	// the force answered that (the user, 21 Dec 2026: "ruckelt das ffb und die lenkung ist kaputt", in MAME as well).
+	// The wheel test belongs to the power-up, where the game's phase is 0: over when the phase has left 0 for the first time
+	// (the attract mode, 1). The 2.1a program only (phase()); seen at 0 first, for a start with the RAM of the game before.
+	if (!m_wheel_calibrated && enhancements_supported())
+	{
+		if (phase() == 0) m_wheel_power_up = true;
+		else if (m_wheel_power_up) m_wheel_calibrated = true;
+	}
 }
 
 void Seattle::output_w(uint32_t data)

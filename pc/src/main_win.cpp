@@ -98,6 +98,7 @@ namespace {
 bool g_toggle_fs = false;
 bool g_hide_mouse = true;      // no pointer over the game's picture
 bool g_menu_esc = false;       // Esc while the options menu is open: closes it
+bool g_hidden = false;         // --hidden (tests): the window is never shown
 GameMenu *g_menu = nullptr;    // the options menu of the running game, while it exists
 const ControlSettings *g_bindings = nullptr;   // the bindings: Esc quits only while no action has it
 int  g_size_w = 0, g_size_h = 0;
@@ -152,18 +153,20 @@ void apply_window_mode(HWND hwnd, const VideoSettings &v, WindowMode mode)
 {
 	RECT mon = monitor_rect(v);
 	int mw = mon.right - mon.left, mh = mon.bottom - mon.top;
+	const DWORD vis = g_hidden ? 0 : WS_VISIBLE;
+	const UINT show = SWP_FRAMECHANGED | (g_hidden ? SWP_NOACTIVATE : SWP_SHOWWINDOW);
 	if (mode == WindowMode::Fullscreen)
 	{
-		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+		SetWindowLong(hwnd, GWL_STYLE, WS_POPUP | vis);
+		SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mw, mh, show);
 		return;
 	}
-	DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+	DWORD style = mode == WindowMode::Borderless ? (WS_POPUP | vis) : (WS_OVERLAPPEDWINDOW | vis);
 	RECT r{0, 0, std::min<int>(v.window_w, mw), std::min<int>(v.window_h, mh)};
 	AdjustWindowRect(&r, style, FALSE);
 	int w = r.right - r.left, h = r.bottom - r.top;
 	SetWindowLong(hwnd, GWL_STYLE, style);
-	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+	SetWindowPos(hwnd, HWND_TOP, mon.left + (mw - w) / 2, mon.top + (mh - h) / 2, w, h, show);
 }
 
 // ---- CPU presenter: the reference rasterizer's frame through GDI ------------------------------------------------
@@ -455,6 +458,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
 	// command line overrides (testing and scripting)
+	g_hidden = a.find("--hidden") != std::string::npos;   // (as the other games' programs)
 	std::string shot = arg_value(a, "--shot");
 	int shot_frames = 600, shot_seq = 1, shot_step = 1;
 	if (std::string v = arg_value(a, "--shot-frames"); !v.empty()) shot_frames = std::atoi(v.c_str());
@@ -821,7 +825,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	const char *game_title = offroad ? "Off Road Challenge (PC)" : world ? "Cruis'n World (PC)" : "Cruis'n USA (PC)";
 	HWND hwnd = CreateWindowA("CruisnPC", game_title, WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	apply_window_mode(hwnd, S.video, S.video.window_mode);
-	ShowWindow(hwnd, SW_SHOW);
+	if (!g_hidden) ShowWindow(hwnd, SW_SHOW);
 
 	// --perf: slow graphics calls (--call-ms <limit>, default 2) and the stack of the frame loop when a frame stalls
 	// (--stall-ms <limit>, default 28, 0 = off) go to perf_calls.log / --call-log <file>. The watcher thread is started before
@@ -1084,7 +1088,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (video) video->set_pillarbox(!m.world_shown());
 		present();          // the game's first picture is in the window before the loading picture goes
 		splash.hide();
-		SetForegroundWindow(hwnd);
+		if (!g_hidden) SetForegroundWindow(hwnd);
 	};
 	// The game's recompiled program (tools/recomp, recomp_build.cpp): the module that comes with the program is loaded.
 	// Where there is none and the compiler is beside the program, one is made from the ROMs behind the loading picture
@@ -1188,6 +1192,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (menu.init(hwnd, S, ini, hub, controls)) g_menu = &menu;
 		else video->set_overlay(nullptr);
 	}
+	// (Vulkan: the backend gets the menu's triangles and draws them into its own window picture, IVideoBackend::set_menu)
+	else if (video && shot.empty() && video->menu_supported() && menu.init(hwnd, S, ini, hub, controls, video.get())) g_menu = &menu;
 	g_hide_mouse = S.video.hide_mouse;
 	m.clean_sky = S.video.clean_sky;
 	// settings the menu changed, applied while it is open - the aspect and the margin too (the user, 14 December 2026: "Breitbild
@@ -1271,8 +1277,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (g_size_w > 0) { if (video) video->resize(g_size_w, g_size_h); g_size_w = 0; sync_clock = false; sync_fast = 0; }   // (another display, perhaps: look again whether the swap waits)
 
 		// ---- pause (the "pause" action, P by default): the machine stands still, no sound, no force.
-		// OpenGL draws the settings over the game; Vulkan and CPU show the same pages in a separate window.
+		// OpenGL and Vulkan draw the settings over the game; the CPU's picture shows the same pages in a separate window.
 		int external_choice = 0;
+		bool external_changed = false;   // (the settings, in the window of its own)
 		if (!menu.is_open())
 		{
 			// (testing: --pause-at <frame> opens the menu by itself)
@@ -1289,9 +1296,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				{
 					const PauseBackdrop bg = pause_backdrop();
 					const GameMenu::Action act = pause_window_run(hwnd, S, ini, hub, controls,
-						bg, arg_value(a, "--pause-do"), arg_value(a, "--pause-shot"));
+						bg, arg_value(a, "--pause-do"), arg_value(a, "--pause-shot"), &external_changed);
 					external_choice = act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 1;
-					SetForegroundWindow(hwnd);
+					if (!g_hidden) SetForegroundWindow(hwnd);
 					apply_live();
 				}
 				g_menu_esc = false;
@@ -1312,10 +1319,18 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (!menu.capturing() && ph && !pause_held) choice = 1;
 				apply_live();
 			}
-			{   // (testing: --pause-do continue|attract|exit chooses by itself two seconds after --pause-at opened the menu)
-				static const std::string pause_do = arg_value(a, "--pause-do");
+			{   // (testing: --pause-do continue|attract|exit chooses by itself two seconds after --pause-at opened the menu;
+				// --pause-shot <png> saves the window with the menu a second after, where the backend can read it: Vulkan)
+				static const std::string pause_do = arg_value(a, "--pause-do"), pause_shot = arg_value(a, "--pause-shot");
 				static int pause_open_frames = 0;
-				if (!pause_do.empty() && ++pause_open_frames == 120) choice = pause_do == "attract" ? 2 : pause_do == "exit" ? 3 : 1;
+				if (!pause_do.empty() || !pause_shot.empty()) pause_open_frames++;
+				if (!pause_do.empty() && pause_open_frames == 120) choice = pause_do == "attract" ? 2 : pause_do == "exit" ? 3 : 1;
+				if (!pause_shot.empty() && pause_open_frames == 60 && menu.is_open() && video)
+				{
+					std::vector<uint32_t> wpx;
+					int ww = 0, wh = 0;
+					if (video->read_window(wpx, ww, wh)) png_write_rgba(pause_shot, ww, wh, reinterpret_cast<const uint8_t *>(wpx.data()));
+				}
 			}
 			pause_held = ph;
 			std::fill(std::begin(g_pressed), std::end(g_pressed), false);
@@ -1325,12 +1340,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (!video || !S.video.vsync) Sleep(10);
 				continue;
 			}
-			const bool was_menu = menu.is_open();
-			menu.close();
+			const bool changed = menu.close() || external_changed;   // (the settings)
 			if (choice == 3) { g_quit = true; continue; }
-			if (was_menu || external_choice)
+			if (changed)
 			{
-				// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs
+				// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs.
+				// (Not after a pause that changed nothing: the game goes on at once.)
 				controls.ffb_stop();
 				controls.ffb_start(hwnd);
 				outputs.stop();

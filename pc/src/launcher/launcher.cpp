@@ -9,6 +9,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <GL/gl.h>
 
 #include <algorithm>
@@ -32,18 +33,50 @@
 #include "../platform/monitors.h"
 #include "../video/png_io.h"
 #include "../video/bezel.h"
+#include "../video/video_backend.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_win32.h"
 
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 int g_app_kind = 0;
 
 namespace {
+
+// The pause menu of a game whose renderer is not OpenGL (GameMenu::init with a backend): the pictures the pages show are
+// made by that backend, not as OpenGL textures. nullptr: OpenGL (the launcher, the menu of an OpenGL game).
+IVideoBackend *g_menu_backend = nullptr;
+
+// a picture for ImGui::Image from RGBA pixels, and its end
+GLuint make_picture(const uint8_t *rgba, int w, int h, bool clamp)
+{
+	if (g_menu_backend) return GLuint(g_menu_backend->menu_texture(rgba, w, h));
+	GLuint tex = 0;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	if (clamp)
+	{
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);   // GL_CLAMP_TO_EDGE
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+	}
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	return tex;
+}
+
+void free_picture(GLuint tex)
+{
+	if (!tex) return;
+	if (g_menu_backend) g_menu_backend->menu_texture_free(tex);
+	else glDeleteTextures(1, &tex);
+}
 
 enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_NETWORK, P_ABOUT, P_COUNT };
 const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Network / Link", "About"};
@@ -63,6 +96,7 @@ struct Launcher
 	bool nav_focused = false, page_focused = false, tab = false, busy = false, back_held = false;
 	int focus_req = 1;
 	bool dirty = false;
+	bool saved = false;           // (the pause menu) the settings were saved since the menu was opened: something was changed
 	// (the pause menu) "Save for this game": the settings go to the game's own file (Settings::game_ini_path), which the
 	// game program lays over the common one; ticked when the game already has one. Unticked, a save writes the common file
 	// and removes the game's own.
@@ -128,6 +162,7 @@ void set_in_game(Launcher &L)
 // ("Save for this game") or into the common file, the game's own then removed (the game takes the common settings again)
 bool save_settings(Launcher &L)
 {
+	L.saved = true;
 	if (!L.in_game || L.game_ini.empty()) return L.s.save(L.ini_path);
 	if (L.save_for_game) return L.s.save_game(L.game_ini);
 	if (!L.s.save(L.ini_path)) return false;
@@ -327,20 +362,13 @@ const Launcher::BezelThumb &bezel_thumb(Launcher &L, const std::string &file)
 					for (int i = 0; i < k; i++) sum += b.rgba[(size_t(y * k + j) * b.w + size_t(x * k + i)) * 4 + c];
 				px[(size_t(y) * t.w + x) * 4 + c] = uint8_t(sum / unsigned(k * k));
 			}
-	GLuint tex = 0;
-	glGenTextures(1, &tex);
-	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.w, t.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-	t.tex = tex;
+	t.tex = make_picture(px.data(), t.w, t.h, false);
 	return t;
 }
 
 void bezel_free(Launcher &L)
 {
-	for (auto &kv : L.bezel_thumbs) if (kv.second.tex) { GLuint t = kv.second.tex; glDeleteTextures(1, &t); }
+	for (auto &kv : L.bezel_thumbs) free_picture(kv.second.tex);
 	L.bezel_thumbs.clear();
 }
 
@@ -358,7 +386,7 @@ void bezel_section(Launcher &L)
 		for (auto it = L.bezel_thumbs.begin(); it != L.bezel_thumbs.end();)
 		{
 			if (file_stamp(bezel_path(it->first)) == it->second.stamp) { ++it; continue; }
-			if (it->second.tex) { GLuint t = it->second.tex; glDeleteTextures(1, &t); }
+			free_picture(it->second.tex);
 			it = L.bezel_thumbs.erase(it);
 		}
 	}
@@ -2329,16 +2357,7 @@ GLuint load_picture(const char *name, int &w, int &h)
 	const uint8_t *data = mem ? static_cast<const uint8_t *>(LockResource(mem)) : nullptr;
 	std::vector<uint8_t> rgba;
 	if (!data || !png_decode_rgba(data, SizeofResource(nullptr, res), w, h, rgba)) return 0;
-	GLuint tex = 0;
-	glGenTextures(1, &tex);
-	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);   // GL_CLAMP_TO_EDGE
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-	return tex;
+	return make_picture(rgba.data(), w, h, true);
 }
 
 // ---- window ----------------------------------------------------------------------------------------------------------
@@ -2564,10 +2583,16 @@ struct GameMenu::Impl
 	float scale = 1.0f;
 	GLuint logo = 0;
 	int logo_w = 0, logo_h = 0;
+	// the menu drawn by the game's video backend instead of OpenGL: the backend, the font's picture, a frame's lists
+	IVideoBackend *draw_by = nullptr;
+	GLuint font = 0;
+	std::vector<ImDrawVert> vtx;
+	std::vector<ImDrawIdx> idx;
+	std::vector<IVideoBackend::MenuCmd> cmds;
 	Impl(Settings &s, const std::string &ini, InputHub &hub, Controls &ctl) : L(s, ini, hub, ctl) {}
 };
 
-bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls)
+bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, IVideoBackend *draw_by)
 {
 	if (m_impl) return true;
 	HWND hwnd = static_cast<HWND>(hwnd_);
@@ -2585,7 +2610,28 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	load_font(m_impl->scale);
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(m_impl->scale);
-	if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplOpenGL3_Init("#version 330 core"))
+	bool ok = ImGui_ImplWin32_Init(hwnd);
+	if (ok && draw_by)
+	{
+		// the font's picture from the backend; ImGui's corners and indices go to it as they are (set_menu)
+		static_assert(sizeof(ImDrawVert) == 20 && sizeof(ImDrawIdx) == 2, "IVideoBackend::MenuDraw takes ImGui's corners and indices as they are");
+		ImGuiIO &io = ImGui::GetIO();
+		unsigned char *px = nullptr;
+		int fw = 0, fh = 0;
+		io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+		m_impl->font = GLuint(draw_by->menu_texture(px, fw, fh));
+		ok = m_impl->font != 0;
+		if (ok)
+		{
+			io.Fonts->SetTexID(ImTextureID(intptr_t(m_impl->font)));
+			io.BackendRendererName = "video backend";
+			io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+			m_impl->draw_by = g_menu_backend = draw_by;
+		}
+		else ImGui_ImplWin32_Shutdown();
+	}
+	else if (ok && !ImGui_ImplOpenGL3_Init("#version 330 core")) { ImGui_ImplWin32_Shutdown(); ok = false; }
+	if (!ok)
 	{
 		ImGui::DestroyContext();
 		delete m_impl; m_impl = nullptr;
@@ -2601,9 +2647,16 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 void GameMenu::shutdown()
 {
 	if (!m_impl) return;
-	if (m_impl->logo) glDeleteTextures(1, &m_impl->logo);
+	free_picture(m_impl->logo);
 	bezel_free(m_impl->L);
-	ImGui_ImplOpenGL3_Shutdown();
+	if (m_impl->draw_by)
+	{
+		m_impl->draw_by->set_menu(nullptr);
+		free_picture(m_impl->font);
+		ImGui::GetIO().Fonts->SetTexID(0);
+		g_menu_backend = nullptr;
+	}
+	else ImGui_ImplOpenGL3_Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
 	delete m_impl; m_impl = nullptr;
@@ -2616,17 +2669,20 @@ void GameMenu::open()
 	m_open = true;
 	m_impl->L.game_action = 0;
 	m_impl->L.status.clear();
+	m_impl->L.saved = false;
 	m_impl->L.focus_req = 1;          // the list of pages has the focus: the menu can be worked without the mouse
 	m_impl->L.back_held = true;       // (a back button that is down while the menu opens has to come up first)
 }
 
-void GameMenu::close()
+bool GameMenu::close()
 {
-	if (!m_impl || !m_open) return;
+	if (!m_impl || !m_open) return false;
 	m_open = false;
+	if (m_impl->draw_by) m_impl->draw_by->set_menu(nullptr);
 	end_capture(m_impl->L);
 	m_impl->L.s.video.renderer = m_impl->L.pending_renderer;
 	if (m_impl->L.dirty) { save_settings(m_impl->L); m_impl->L.dirty = false; }
+	return m_impl->L.saved;
 }
 
 bool GameMenu::capturing() const { return m_impl && m_impl->L.cap != Launcher::Cap::None; }
@@ -2645,7 +2701,7 @@ GameMenu::Action GameMenu::frame()
 	Launcher &L = m_impl->L;
 	L.hub.tick();
 	if (feed_nav(L)) L.game_action = 1;        // back, with the focus on the list of pages: continue the game
-	ImGui_ImplOpenGL3_NewFrame();
+	if (!m_impl->draw_by) ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 	ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -2658,6 +2714,35 @@ GameMenu::Action GameMenu::frame()
 	draw_ui(L, m_impl->scale, m_impl->logo, m_impl->logo_w, m_impl->logo_h, m_impl->hwnd);
 	ImGui::End();
 	ImGui::Render();
+	if (m_impl->draw_by)
+	{
+		// this frame's lists to the backend, in one run of corners and one of indices
+		const ImDrawData *dd = ImGui::GetDrawData();
+		m_impl->vtx.clear(); m_impl->idx.clear(); m_impl->cmds.clear();
+		for (int n = 0; dd && n < dd->CmdListsCount; n++)
+		{
+			const ImDrawList *list = dd->CmdLists[n];
+			const uint32_t v0 = uint32_t(m_impl->vtx.size()), i0 = uint32_t(m_impl->idx.size());
+			m_impl->vtx.insert(m_impl->vtx.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
+			m_impl->idx.insert(m_impl->idx.end(), list->IdxBuffer.Data, list->IdxBuffer.Data + list->IdxBuffer.Size);
+			for (const ImDrawCmd &c : list->CmdBuffer)
+			{
+				if (c.UserCallback || c.ElemCount == 0) continue;
+				IVideoBackend::MenuCmd m;
+				m.texture = uintptr_t(c.GetTexID());
+				m.clip[0] = c.ClipRect.x - dd->DisplayPos.x; m.clip[1] = c.ClipRect.y - dd->DisplayPos.y;
+				m.clip[2] = c.ClipRect.z - dd->DisplayPos.x; m.clip[3] = c.ClipRect.w - dd->DisplayPos.y;
+				m.first_index = i0 + c.IdxOffset; m.index_count = c.ElemCount; m.vertex_base = v0 + c.VtxOffset;
+				m_impl->cmds.push_back(m);
+			}
+		}
+		IVideoBackend::MenuDraw d;
+		d.vertices = m_impl->vtx.data(); d.vertex_count = int(m_impl->vtx.size());
+		d.indices = m_impl->idx.data(); d.index_count = int(m_impl->idx.size());
+		d.cmds = m_impl->cmds.data(); d.cmd_count = int(m_impl->cmds.size());
+		d.width = dd ? dd->DisplaySize.x : 0.0f; d.height = dd ? dd->DisplaySize.y : 0.0f;
+		m_impl->draw_by->set_menu(&d);
+	}
 	const int a = L.game_action;
 	L.game_action = 0;
 	return a == 1 ? Action::Continue : a == 2 ? Action::Attract : a == 3 ? Action::Exit : Action::None;
@@ -2665,7 +2750,7 @@ GameMenu::Action GameMenu::frame()
 
 void GameMenu::render()
 {
-	if (!m_impl || !m_open) return;
+	if (!m_impl || !m_open || m_impl->draw_by) return;
 	if (ImDrawData *dd = ImGui::GetDrawData()) ImGui_ImplOpenGL3_RenderDrawData(dd);
 }
 
@@ -2716,6 +2801,8 @@ bool browse_folder(void *owner_hwnd, std::string &path, const char *title)
 	return true;
 }
 
+static bool g_window_saved = false;   // (the last window saved the settings: something was changed in it)
+
 static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
 	const std::string &test_action = {}, HWND owner = nullptr, const std::string &test_shot = {},
 	const PauseBackdrop *game_backdrop = nullptr)
@@ -2754,9 +2841,21 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	else AdjustWindowRect(&r, style, FALSE);
 	// (CRUISN_SHOT, a testing aid: the window stays hidden, the page's picture goes to that file and the launcher ends)
 	const char *page_shot = in_game ? nullptr : std::getenv("CRUISN_SHOT");
-	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "MidV Recomp - Paused" : "MidV Recomp Launcher", style | (page_shot ? 0 : WS_VISIBLE), x, y,
+	// The pause's window lies over the game's. Shown at once it stood black there until OpenGL, the font and the pages were
+	// set up (the user, 21 Dec 2026: "wird das bild immer einmal kurz schwarz"): it is made hidden, cloaked (the desktop
+	// does not show a cloaked window), shown, and uncloaked below once its second picture is drawn. Over a game window
+	// that is hidden (tests) it stays hidden.
+	const bool show = !page_shot && (!in_game || !owner || IsWindowVisible(owner));
+	HWND hwnd = CreateWindowA("CruisnLauncher", in_game ? "MidV Recomp - Paused" : "MidV Recomp Launcher", style | (show && !in_game ? WS_VISIBLE : 0), x, y,
 	                          r.right - r.left, r.bottom - r.top, owner, nullptr, hi, nullptr);
-	if (!page_shot) SetForegroundWindow(hwnd);
+	int cloaked = 0;   // (pictures still to draw before the window is uncloaked)
+	if (show && in_game)
+	{
+		BOOL on = TRUE;
+		if (SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &on, sizeof(on)))) cloaked = 2;
+		ShowWindow(hwnd, SW_SHOW);
+	}
+	if (show) SetForegroundWindow(hwnd);
 	HDC dc = GetDC(hwnd);
 	PIXELFORMATDESCRIPTOR pfd{};
 	pfd.nSize = sizeof(pfd); pfd.nVersion = 1;
@@ -2879,6 +2978,12 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			if (page_shot) L.quit = true;
 		}
 		SwapBuffers(dc);
+		if (cloaked > 0 && --cloaked == 0)
+		{
+			BOOL off = FALSE;
+			DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &off, sizeof(off));
+			SetForegroundWindow(hwnd);
+		}
 		Sleep(8);
 	}
 
@@ -2887,6 +2992,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game) nv_save(L);
 	else settings.video.renderer = L.pending_renderer;
 	if (L.dirty || L.play) save_settings(L);
+	g_window_saved = L.saved;
 	if (logo) glDeleteTextures(1, &logo);
 	bezel_free(L);
 	if (backdrop) glDeleteTextures(1, &backdrop);
@@ -2908,8 +3014,9 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 }
 
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const PauseBackdrop &backdrop, const std::string &test_action, const std::string &test_shot)
+	const PauseBackdrop &backdrop, const std::string &test_action, const std::string &test_shot, bool *changed)
 {
 	const int action = run_window(settings, ini_path, hub, controls, true, test_action, static_cast<HWND>(owner_hwnd), test_shot, &backdrop);
+	if (changed) *changed = g_window_saved;
 	return action == 2 ? GameMenu::Action::Attract : action == 3 ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 }

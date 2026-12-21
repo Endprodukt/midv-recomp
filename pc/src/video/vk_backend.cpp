@@ -268,7 +268,13 @@ public:
 		for (VkPipeline &zp : m_pipe_zeus) vkDestroyPipeline(m_dev, zp, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_zblit, nullptr);
 		voodoo_destroy();
-		for (Buf *b : {&m_instbuf, &m_stage, &m_ubo}) destroy_buf(*b);
+		for (MenuTex &t : m_menu_tex) destroy_img(t.img);
+		m_menu_tex.clear(); m_menu_cmds.clear();
+		if (m_menu_dpool) vkDestroyDescriptorPool(m_dev, m_menu_dpool, nullptr);
+		m_menu_dpool = VK_NULL_HANDLE;
+		vkDestroyPipeline(m_dev, m_pipe_menu, nullptr);
+		m_pipe_menu = VK_NULL_HANDLE;
+		for (Buf *b : {&m_instbuf, &m_stage, &m_ubo, &m_menu_vb[0], &m_menu_vb[1], &m_menu_ib[0], &m_menu_ib[1]}) destroy_buf(*b);
 		vkDestroySampler(m_dev, m_samp_nearest, nullptr);
 		vkDestroySampler(m_dev, m_samp_rep, nullptr);
 		vkDestroySampler(m_dev, m_samp_linear, nullptr);
@@ -460,6 +466,101 @@ public:
 	}
 	Img m_bezel_img;
 	Bezel m_bezel;   // (the screen's place and the size; the pixels are in m_bezel_img)
+
+	// ---- the application's own drawing over the finished picture (the options menu, IVideoBackend::MenuDraw) --------
+	// The draw lists are kept and drawn at the end of every present, in the swapchain's pass, until they are taken back.
+	// The menu's pictures (the font, the logo, the bezels' thumbnails) are images with a descriptor set each, from a pool
+	// of their own.
+	bool menu_supported() const override { return m_pipe_menu != VK_NULL_HANDLE; }
+	uintptr_t menu_texture(const uint8_t *rgba, int w, int h) override
+	{
+		if (!m_dev || !rgba || w <= 0 || h <= 0) return 0;
+		if (m_menu_dpool == VK_NULL_HANDLE)
+		{
+			VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * kMenuTextures}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kMenuTextures}};
+			VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+			pi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+			pi.maxSets = kMenuTextures; pi.poolSizeCount = 2; pi.pPoolSizes = ps;
+			if (vkCreateDescriptorPool(m_dev, &pi, nullptr, &m_menu_dpool) != VK_SUCCESS) { m_menu_dpool = VK_NULL_HANDLE; return 0; }
+		}
+		size_t slot = 0;
+		while (slot < m_menu_tex.size() && m_menu_tex[slot].img.img) slot++;
+		if (slot >= kMenuTextures) return 0;
+		if (slot == m_menu_tex.size()) m_menu_tex.push_back(MenuTex{});
+		MenuTex &t = m_menu_tex[slot];
+		std::string err;
+		if (!make_image(t.img, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, err)) { destroy_img(t.img); return 0; }
+		VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+		ai.descriptorPool = m_menu_dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &m_dsl;
+		if (vkAllocateDescriptorSets(m_dev, &ai, &t.set) != VK_SUCCESS) { destroy_img(t.img); t = MenuTex{}; return 0; }
+		begin_cb();
+		barrier(t.img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+		        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
+		upload_layer(t.img, w, h, size_t(w) * 4, 0, rgba);
+		write_set(t.set, t.img.view, m_samp_linear, m_tex_pal.view, m_samp_nearest);
+		return uintptr_t(slot + 1);
+	}
+	void menu_texture_free(uintptr_t texture) override
+	{
+		if (!m_dev || texture == 0 || texture > m_menu_tex.size() || !m_menu_tex[texture - 1].img.img) return;
+		MenuTex &t = m_menu_tex[texture - 1];
+		// (nothing recorded or on its way may still use it)
+		for (MenuCmd &c : m_menu_cmds) if (c.texture == texture) c.index_count = 0;
+		submit_wait();
+		vkDeviceWaitIdle(m_dev);
+		vkFreeDescriptorSets(m_dev, m_menu_dpool, 1, &t.set);
+		destroy_img(t.img);
+		t = MenuTex{};
+	}
+	void set_menu(const MenuDraw *d) override
+	{
+		m_menu_cmds.clear();
+		if (!d || d->cmd_count <= 0 || d->vertex_count <= 0 || d->index_count <= 0 || !(d->width > 0) || !(d->height > 0)) return;
+		const uint8_t *v = static_cast<const uint8_t *>(d->vertices);
+		m_menu_vtx.assign(v, v + size_t(d->vertex_count) * kMenuCorner);
+		m_menu_idx.assign(d->indices, d->indices + d->index_count);
+		m_menu_cmds.assign(d->cmds, d->cmds + d->cmd_count);
+		m_menu_w = d->width; m_menu_h = d->height;
+	}
+	// the window's picture: one more present, its swapchain image copied before it is handed over
+	bool read_window(std::vector<uint32_t> &out, int &w, int &h) override
+	{
+		if (!m_sc || !m_sc_readable || m_last_vis_w <= 0) return false;
+		m_grab = true;
+		m_grab_px.clear();
+		present(m_last_vis_w, m_last_vis_h);
+		m_grab = false;
+		if (m_grab_px.empty()) return false;
+		out.swap(m_grab_px);
+		w = m_grab_w; h = m_grab_h;
+		return true;
+	}
+	static constexpr size_t kMenuTextures = 256, kMenuCorner = 20;
+	struct MenuTex { Img img; VkDescriptorSet set = VK_NULL_HANDLE; };
+	std::vector<MenuTex> m_menu_tex;
+	VkDescriptorPool m_menu_dpool = VK_NULL_HANDLE;
+	VkPipeline m_pipe_menu = VK_NULL_HANDLE;
+	std::vector<uint8_t> m_menu_vtx;
+	std::vector<uint16_t> m_menu_idx;
+	std::vector<MenuCmd> m_menu_cmds;
+	float m_menu_w = 0, m_menu_h = 0;
+	Buf m_menu_vb[2], m_menu_ib[2];   // (a pair for each of the two frames that can be on their way)
+	bool m_sc_readable = false, m_grab = false;
+	std::vector<uint32_t> m_grab_px;
+	int m_grab_w = 0, m_grab_h = 0, m_last_vis_w = 0, m_last_vis_h = 0;
+	// the menu's corners and indices into this frame's buffers (host memory: no command); false: nothing to draw
+	bool menu_buffers()
+	{
+		if (m_menu_cmds.empty() || m_pipe_menu == VK_NULL_HANDLE) return false;
+		Buf &vb = m_menu_vb[m_slot], &ib = m_menu_ib[m_slot];
+		std::string err;
+		const size_t vbytes = m_menu_vtx.size(), ibytes = m_menu_idx.size() * sizeof(uint16_t);
+		if (vb.size < vbytes) { destroy_buf(vb); if (!make_buffer(vb, vbytes + vbytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true, err)) { destroy_buf(vb); return false; } }
+		if (ib.size < ibytes) { destroy_buf(ib); if (!make_buffer(ib, ibytes + ibytes / 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true, err)) { destroy_buf(ib); return false; } }
+		std::memcpy(vb.map, m_menu_vtx.data(), vbytes);
+		std::memcpy(ib.map, m_menu_idx.data(), ibytes);
+		return true;
+	}
 	VkDescriptorSet m_set_bezel = VK_NULL_HANDLE;
 
 	void upload_overlay(int page, const uint16_t *layer, int first, int last) override
@@ -965,6 +1066,7 @@ public:
 	{
 		CallPhase ph("present");
 		const int page = 0;
+		m_last_vis_w = vis_w; m_last_vis_h = vis_h;
 		if (m_sc_dirty) { std::string e; vkDeviceWaitIdle(m_dev); create_swapchain(e); }
 		if (!m_sc) { submit_wait(); return; }
 		begin_cb();
@@ -1013,6 +1115,11 @@ public:
 			bezel_place(m_bezel, (dw - bw) * 0.5f, (dh - bh) * 0.5f, bw, bh, r);
 			dyn_bezel = write_params(Params{{r[0] / dw * 2 - 1, r[1] / dh * 2 - 1, r[2] / dw * 2 - 1, r[3] / dh * 2 - 1}, {0, 0, 1, 1}, {0, 0, 0, 0}});
 		}
+		// the options menu over it all (its parameters too before the render pass)
+		uint32_t dyn_menu = 0;
+		const bool menu = !m_menu_cmds.empty() && m_pipe_menu != VK_NULL_HANDLE;
+		if (menu) dyn_menu = write_params(Params{{2.0f / m_menu_w, 2.0f / m_menu_h, -1.0f, -1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}});
+		const bool menu_drawn = menu && menu_buffers();
 
 		VkClearValue clear{};
 		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1033,7 +1140,44 @@ public:
 		}
 		vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_set_present[page], 1, &dyn);
 		vkCmdDraw(m_cb, 4, 1, 0, 0);
+		if (menu_drawn)
+		{
+			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipe_menu);
+			VkDeviceSize zero = 0;
+			vkCmdBindVertexBuffers(m_cb, 0, 1, &m_menu_vb[m_slot].buf, &zero);
+			vkCmdBindIndexBuffer(m_cb, m_menu_ib[m_slot].buf, 0, VK_INDEX_TYPE_UINT16);
+			const float kx = dw / m_menu_w, ky = dh / m_menu_h;
+			for (const MenuCmd &c : m_menu_cmds)
+			{
+				if (c.index_count == 0 || c.texture == 0 || c.texture > m_menu_tex.size() || !m_menu_tex[c.texture - 1].img.img) continue;
+				const float cx0 = std::clamp(c.clip[0] * kx, 0.0f, dw), cy0 = std::clamp(c.clip[1] * ky, 0.0f, dh);
+				const float cx1 = std::clamp(c.clip[2] * kx, 0.0f, dw), cy1 = std::clamp(c.clip[3] * ky, 0.0f, dh);
+				if (cx1 <= cx0 || cy1 <= cy0) continue;
+				VkRect2D cut{{int32_t(cx0), int32_t(cy0)}, {uint32_t(cx1 - cx0), uint32_t(cy1 - cy0)}};
+				vkCmdSetScissor(m_cb, 0, 1, &cut);
+				vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pl, 0, 1, &m_menu_tex[c.texture - 1].set, 1, &dyn_menu);
+				vkCmdDrawIndexed(m_cb, c.index_count, 1, c.first_index, int32_t(c.vertex_base), 0);
+			}
+		}
 		vkCmdEndRenderPass(m_cb);
+		// (read_window: this picture into host memory)
+		Buf grab;
+		if (m_grab && m_sc_readable)
+		{
+			std::string err;
+			if (make_buffer(grab, size_t(m_sc_ext.width) * m_sc_ext.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, err))
+			{
+				barrier(m_sc_img[idx], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+				VkBufferImageCopy c{};
+				c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+				c.imageExtent = {m_sc_ext.width, m_sc_ext.height, 1};
+				vkCmdCopyImageToBuffer(m_cb, m_sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, grab.buf, 1, &c);
+				barrier(m_sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT,
+				        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_ACCESS_TRANSFER_READ_BIT, 0);
+			}
+			else destroy_buf(grab);
+		}
 		if (m_qpool) { vkCmdWriteTimestamp(m_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_qpool, uint32_t(m_slot) * 2 + 1); m_ts_valid[m_slot] = true; }
 		vkEndCommandBuffer(m_cb);
 
@@ -1043,6 +1187,17 @@ public:
 		sub.commandBufferCount = 1; sub.pCommandBuffers = &m_cb;
 		sub.signalSemaphoreCount = 1; sub.pSignalSemaphores = &m_sem_rel_img[idx];
 		vkQueueSubmit(m_q, 1, &sub, m_fence);
+		if (grab.buf)
+		{
+			// (the fence stays set: wait_slot takes it as the frame's end, as always)
+			vkWaitForFences(m_dev, 1, &m_fence, VK_TRUE, UINT64_MAX);
+			m_grab_w = int(m_sc_ext.width); m_grab_h = int(m_sc_ext.height);
+			m_grab_px.resize(size_t(m_grab_w) * m_grab_h);
+			std::memcpy(m_grab_px.data(), grab.map, m_grab_px.size() * 4);
+			const bool bgr = m_sc_fmt.format == VK_FORMAT_B8G8R8A8_UNORM || m_sc_fmt.format == VK_FORMAT_B8G8R8A8_SRGB;
+			for (uint32_t &c : m_grab_px) c = 0xff000000u | (bgr ? (c & 0xff00u) | ((c & 0xffu) << 16) | ((c >> 16) & 0xffu) : c & 0xffffffu);
+			destroy_buf(grab);
+		}
 
 		VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
 		pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &m_sem_rel_img[idx];
@@ -1562,7 +1717,9 @@ private:
 	// depth: 0 = none, 1 = the quads (pass where the stored place is not later: GEQUAL, nothing written), 2 = the occluders
 	// (write the place where it is later than the stored one, no colour), 4 = the quads of draw_where (pass where the
 	// stored place is not earlier, nothing written), 5 = its cover (the occluders, written whatever is stored)
-	bool make_pipeline(VkPipeline &out, VkRenderPass rp, VkShaderModule vs, VkShaderModule fs, bool instanced, std::string &err, bool blend = false, int depth = 0)
+	// corners: the options menu's triangles (lists of corners of kMenuCorner bytes: place, texture place, colour)
+	bool make_pipeline(VkPipeline &out, VkRenderPass rp, VkShaderModule vs, VkShaderModule fs, bool instanced, std::string &err, bool blend = false, int depth = 0,
+	                   bool corners = false)
 	{
 		VkPipelineShaderStageCreateInfo st[2]{};
 		st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
@@ -1575,9 +1732,17 @@ private:
 		at[5] = {5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 80};
 		VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
 		if (instanced) { vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 6; vi.pVertexAttributeDescriptions = at; }
+		if (corners)
+		{
+			bind = {0, uint32_t(kMenuCorner), VK_VERTEX_INPUT_RATE_VERTEX};
+			at[0] = {0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
+			at[1] = {1, 0, VK_FORMAT_R32G32_SFLOAT, 8};
+			at[2] = {2, 0, VK_FORMAT_R8G8B8A8_UNORM, 16};
+			vi.vertexBindingDescriptionCount = 1; vi.pVertexBindingDescriptions = &bind; vi.vertexAttributeDescriptionCount = 3; vi.pVertexAttributeDescriptions = at;
+		}
 
 		VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-		ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+		ia.topology = corners ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
 		VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
 		vp.viewportCount = 1; vp.scissorCount = 1;
 		VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -1627,6 +1792,8 @@ private:
 		VkShaderModule sb = make_module(spv_shadow_blur_frag, sizeof(spv_shadow_blur_frag));
 		VkShaderModule oc = make_module(spv_occluder_frag, sizeof(spv_occluder_frag));
 		VkShaderModule ql = make_module(spv_quad_frag_late, sizeof(spv_quad_frag_late));
+		VkShaderModule mv = make_module(spv_menu_vert, sizeof(spv_menu_vert));
+		VkShaderModule mf = make_module(spv_menu_frag, sizeof(spv_menu_frag));
 		bool ok = make_pipeline(m_pipe_quad, m_rp_page, qv, qf, true, err, false, 1) &&
 		          make_pipeline(m_pipe_quad_blend, m_rp_page, qv, qf, true, err, true, 1) &&
 		          make_pipeline(m_pipe_quad_late, m_rp_page, qv, ql, true, err, false, 3) &&
@@ -1639,8 +1806,9 @@ private:
 		          make_pipeline(m_pipe_scomp, m_rp_page, rv, sc, false, err, true) &&
 		          make_pipeline(m_pipe_sblur, m_rp_mask, rv, sb, false, err) &&
 		          make_pipeline(m_pipe_ovl, m_rp_page, rv, of, false, err) &&
-		          make_pipeline(m_pipe_present, m_rp_swap, rv, pf, false, err);
-		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb, oc, ql}) vkDestroyShaderModule(m_dev, m, nullptr);
+		          make_pipeline(m_pipe_present, m_rp_swap, rv, pf, false, err) &&
+		          make_pipeline(m_pipe_menu, m_rp_swap, mv, mf, false, err, true, 0, true);
+		for (VkShaderModule m : {qv, qf, rv, pf, of, sm, sc, sb, oc, ql, mv, mf}) vkDestroyShaderModule(m_dev, m, nullptr);
 		return ok;
 	}
 
@@ -1771,6 +1939,9 @@ private:
 		VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
 		sci.surface = m_surf; sci.minImageCount = count; sci.imageFormat = m_sc_fmt.format; sci.imageColorSpace = m_sc_fmt.colorSpace;
 		sci.imageExtent = ext; sci.imageArrayLayers = 1; sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+		// (read_window copies from the images, where the surface allows that)
+		m_sc_readable = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+		if (m_sc_readable) sci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; sci.preTransform = caps.currentTransform;
 		sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; sci.presentMode = mode; sci.clipped = VK_TRUE;
 		m_sc_fifo = mode == VK_PRESENT_MODE_FIFO_KHR;

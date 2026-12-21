@@ -151,6 +151,7 @@ void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	wc.lpszClassName = "CruisnSplash";
 	RegisterClassA(&wc);   // fails harmlessly when registered before
+	if (!IsWindowVisible(game)) return;   // (a game window that is hidden for a test: no loading picture over it)
 	RECT cr;
 	GetClientRect(game, &cr);
 	POINT tl{0, 0};

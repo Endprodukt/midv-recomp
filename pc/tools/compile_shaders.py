@@ -34,6 +34,8 @@ jobs = [
     ("rect_vert", "vert", grab("kRectVert")),
     ("present_frag", "frag", grab("kPresentFrag")),
     ("overlay_frag", "frag", grab("kOverlayFrag")),
+    ("menu_vert", "vert", grab("kMenuVert")),
+    ("menu_frag", "frag", grab("kMenuFrag")),
     ("shadow_mask_frag", "frag", grab("kShadowMaskFrag")),
     ("shadow_blur_frag", "frag", grab("kShadowBlurFrag")),
     ("shadow_comp_frag", "frag", grab("kShadowCompFrag")),

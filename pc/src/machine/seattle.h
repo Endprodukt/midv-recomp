@@ -145,6 +145,10 @@ public:
 	// - The corners of the 3D view are rounded to an eighth of a pixel before the textures' slopes are worked out. On the
 	//   sky, whose far edge is almost infinitely far away, that moved the clouds by up to a third of a pixel to and fro
 	//   from one picture to the next. hook_fine_corners makes the step 1/1024.
+	// - The scenery that moves (Monterey Bay's windsurfers) is played from keyframes, one every 2 to 5 frames (each object
+	//   draws its number when the track is set up, 80021110), with nothing in between: a windsurfer stood for up to five
+	//   pictures and then jumped 65 units. hook_scene_key and hook_scene_pose draw it on its way from the keyframe before
+	//   to the one the game has set, by the part of the keyframe's time that has gone (the user, 21 Dec 2026).
 	bool full_rate = false;
 	// The game's copy routine (8007FF40, a megabyte a frame in a race: a sixth of the CPU's instructions) copies eight
 	// bytes per turn of a six-instruction loop. The turns the CPU would run one after the other anyway - plain memory on
@@ -166,6 +170,10 @@ public:
 	// game goes from 9 to 11.
 	bool hud_up() const { return racing() || phase() == 10; }
 	bool race_over() const { return racing() && (phase() == 15 || phase() == 13); }
+	// (tests: the wheel calibration's stand-in, analog_port_w - its offset, whether it is over, what the game last read of each input)
+	int wheel_offset() const { return m_wheel_offset; }
+	bool wheel_calibrated() const { return m_wheel_calibrated; }
+	uint8_t analog_seen(int index) const { return m_analog_seen[index & 7]; }
 	// the game's code where the changes go in is the 2.1a program (checked by its words); false: another program
 	bool enhancements_supported();
 	// the CPU calls these at the entries (mips3 PC hooks, installed by load)
@@ -177,6 +185,9 @@ public:
 	void hook_car_pose();
 	void hook_fine_corners(int reg);
 	void hook_fine_clipped();
+	void hook_scene_key();
+	void hook_scene_wrap();
+	void hook_scene_pose();
 
 private:
 	// ---- the physical bus (CPU side) ----
@@ -312,7 +323,8 @@ private:
 	uint8_t m_output_mode = 0;
 	int8_t m_wheel_force = 0;
 	int m_wheel_offset = 0;
-	bool m_wheel_calibrated = false;
+	bool m_wheel_calibrated = false, m_wheel_power_up = false;   // (the power-up's wheel test: over / the game's phase seen at 0)
+	uint8_t m_analog_seen[8] = {};
 	uint8_t m_widget_ethernet_addr = 0, m_widget_irq_num = 0, m_widget_irq_mask = 0;
 	int m_line_state[6] = {};
 
@@ -331,6 +343,13 @@ private:
 	bool m_car_drawn = false;                            // the game draws a car (hook_small_triangle)
 	struct CarMoves { uint32_t time = 0, step = 0; float now[9] = {}, before[9] = {}, at[3] = {}, was[3] = {}; };
 	std::unordered_map<uint32_t, CarMoves> m_car_moves;  // car record -> its orientation and place after its last two moves
+	// a node of a model played from keyframes: its place and angles (node + 34, + 28) of the keyframe before and of the one
+	// the game sets it to (set: that one's words), and whether the model's update of this turn has set it
+	struct SceneNode { uint32_t node = 0; float before[6] = {}, now[6] = {}; uint32_t set[6] = {}; bool seen = false; };
+	// (wrapped: the keyframes started again in this update; stepped: a keyframe was set in it; since: the frames since
+	// then, of the span a keyframe takes)
+	struct SceneModel { std::vector<SceneNode> nodes; bool wrapped = false, stepped = false; float since = 0, span = 1; };
+	std::unordered_map<uint32_t, SceneModel> m_scene_moves;   // model -> its nodes
 	uint32_t ram32(uint32_t va) const;
 	void set_ram32(uint32_t va, uint32_t v);
 	uint8_t m_pic_data[16] = {}, m_pic_buffer[16] = {}, m_pic_nvram[256] = {}, m_pic_time_buf[8] = {};
