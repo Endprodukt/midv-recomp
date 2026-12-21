@@ -1972,7 +1972,8 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		extra.dstAlpha = 0x100 - s;
 	}
 	extra.hd = false;
-	render_triangle_fan<5>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
+	if (m_state->m_draw_pixels || !m_state->m_gpu)
+		render_triangle_fan<5>(m_state->zeus_cliprect, render_delegate(&zeus2_renderer::render_poly_8bit, this), numverts, clipvert);
 	draw_wide(clipvert, numverts, extra);
 
 	// The sky band repeated into the widescreen margins (zeus2_device::sky_period_update): a copy one repeat to either side

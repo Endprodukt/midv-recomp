@@ -334,6 +334,13 @@ public:
 	float m_sky_period = 0.0f, m_sky_tile_w = 0.0f;
 	void sky_period_update();
 	bool m_hud_shown = false;    // the machine says a race is on (so the 2D polygons are the HUD)
+	// The board's rasteriser (a switch of the PC version): off, the polygons go to the GPU renderer only (m_gpu), and the
+	// frame buffer keeps the clears and the host's writes - three quarters of the machine's time in a race was MAME's
+	// rasteriser drawing a picture nobody saw. The game reads its pictures back only in the power-up's tests (frame_read,
+	// counted in m_frame_reads; none in the attract mode or a race, 21 Dec 2026): a read switches it on again at once. The
+	// game program's rule: main_zeus2_win.cpp.
+	bool m_draw_pixels = true;
+	uint64_t m_frame_reads = 0;
 	static constexpr int HD_COLS = 512;   // frame-buffer columns shown (crusnexo's rows are 512 long)
 	struct HdRow { std::unique_ptr<uint32_t[]> c; std::unique_ptr<int32_t[]> z; };
 	std::vector<HdRow> m_hd;     // one per frame-buffer row, made when first touched
@@ -381,6 +388,8 @@ public:
 	// Read from frame buffer
 	void frame_read()
 	{
+		m_frame_reads++;
+		m_draw_pixels = true;   // (m_draw_pixels: the pixels read are the rasteriser's)
 		uint32_t addr = frame_addr_from_phys_addr(m_zeusbase[0x51]);
 		m_zeusbase[0x58] = m_frameColor[addr];
 		m_zeusbase[0x59] = m_frameColor[addr + 1];

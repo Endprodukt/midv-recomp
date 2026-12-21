@@ -24,6 +24,7 @@
 #include "machine/midzeus2.h"
 #include "net/room.h"
 #include "machine/zeus2_telemetry.h"
+#include "profiler.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
 #include "platform/monitors.h"
@@ -590,6 +591,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	power_up();
 	gpu_on(true);
 	splash.hide();
+	// With the GPU renderer the board's rasteriser draws nothing while the game does not read its pictures back
+	// (zeus2_device::m_draw_pixels): the picture comes from the GPU, the CPU's time goes to the game. The game reads them
+	// only in the power-up's tests (frame_read, which switches the rasteriser on at once); it stays on until 600 frames
+	// have gone without a read, and while TEST is held (the service menu's tests). (--software-raster 1: always, tests)
+	const bool keep_raster = !video || z_arg(a, "--software-raster") == "1";
+	uint64_t raster_reads = ~0ull;
+	int raster_quiet = 0;
 	if (z_quit) return 0;
 
 	// the options menu over the game (OpenGL, as the V-Unit games); otherwise the pause shows it in a window of its own
@@ -684,6 +692,12 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	ZeusTelemetry telemetry;   // the car's state for the force feedback's own effects (Modern)
 	Telemetry tele;
 	int frame = 0;
+	// (testing, as California Speed's: --profile <from>,<to> samples the main thread between those frames, with the callers,
+	//  into --profile-out, by default profile.txt beside the program)
+	SampleProfiler sampler;
+	int profile_from = 0, profile_to = 0;
+	std::sscanf(z_arg(a, "--profile").c_str(), "%d,%d", &profile_from, &profile_to);
+	const std::string profile_out = z_arg(a, "--profile-out").empty() ? exe_relative("profile.txt") : z_arg(a, "--profile-out");
 	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
 	const double t_start = now_sec();
 	while (!z_quit)
@@ -813,6 +827,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 					m.load_nvram(nv_dir);
 					selection = false;
 					m.reset();
+					raster_quiet = 0;   // (the power-up's tests again: the rasteriser on)
 					say("Starting Cruis'n Exotica...");
 					power_up();
 					splash.hide();
@@ -826,6 +841,16 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		// START is active low. Keep the attract drive wide and follow the
 		// game's race flag through track, car and transmission selection.
 		if (!(m.inputs.system & 4) && m.peek(0x78) != 1) selection = true;
+		if (profile_to > 0 && frame == profile_from) { sampler.stacks = true; sampler.start(); }
+		if (profile_to > 0 && frame == profile_to)
+			if (FILE *f = std::fopen(profile_out.c_str(), "w")) { sampler.stop_and_report(120, f); std::fclose(f); }
+		{
+			zeus2_device &zd = m.zeus();
+			const bool test = !(m.inputs.system & 0x0010);
+			if (zd.m_frame_reads != raster_reads || test || !zd.m_gpu) { raster_reads = zd.m_frame_reads; raster_quiet = 0; }
+			else if (raster_quiet < 600) raster_quiet++;
+			zd.m_draw_pixels = keep_raster || raster_quiet < 600;
+		}
 		const double t_run = now_sec();
 		m.run_frame();
 		t_machine += now_sec() - t_run;

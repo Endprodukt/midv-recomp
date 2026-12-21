@@ -18,6 +18,9 @@
 //   MENUWHEEL=<0..255>: the wheel outside a race (128): at the track selection it picks the track (docs/TEXTURES.md).
 // POKE=<hex addr>=<hex value>[@<first frame>[-<last frame>]][<<hex limit>][?<hex addr>=<hex value>],...: RAM words written
 //   before every frame of that span; with <limit only while the word is below it, with ?addr=value only while that word holds it.
+// RASTER_OFF=<frame>: the board's rasteriser off from that frame (below).
+// PROFILE=<from>,<to>[,<file>]: the host's time between those frames sampled with the callers (src/profiler.h), into the
+//   file (profile.txt), as the game programs' --profile.
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -39,6 +42,9 @@
 #include "machine/zeus2_telemetry.h"
 #include "input/ffb_modern.h"
 #include "video/png_io.h"
+#ifdef _WIN32
+#include "profiler.h"
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
@@ -196,6 +202,11 @@ int main(int argc, char **argv)
 		zgpu.attach(nullptr);
 		m.set_gpu(&zgpu);
 	}
+	// RASTER_OFF=<frame>: from that frame the board's rasteriser draws nothing (zeus2_device::m_draw_pixels; the polygons to
+	// the GPU sink without a backend), as in the game program with the GPU renderer - for comparing the machine's state
+	// with a run that draws. The pictures saved are then the clears and the host's writes only.
+	const int raster_off = std::getenv("RASTER_OFF") ? std::atoi(std::getenv("RASTER_OFF")) : 0;
+	if (raster_off > 0 && !std::getenv("EXPORT")) { zgpu.attach(nullptr); m.set_gpu(&zgpu); }
 	struct Poke { uint32_t addr, value; int from, to; uint32_t below = 0, if_addr = 0, if_value = 0; bool has_if = false; };
 	std::vector<Poke> pokes;
 	if (const char *pk = std::getenv("POKE"))
@@ -247,6 +258,17 @@ int main(int argc, char **argv)
 			int a = 0, b = 0, h = 30;
 			if (std::sscanf(pu, "%d,%d,%d", &a, &b, &h) >= 2 && f >= a && f < b) m.inputs.gas = ((f - a) / std::max(h, 1)) % 2 ? 0 : 255;
 		}
+#ifdef _WIN32
+		{
+			static SampleProfiler sampler;
+			static int pf = 0, pt = 0; static char pfile[260] = "profile.txt";
+			static const bool pset = std::getenv("PROFILE") && std::sscanf(std::getenv("PROFILE"), "%d,%d,%259s", &pf, &pt, pfile) >= 2;
+			if (pset && f == pf) { sampler.stacks = true; sampler.start(); }
+			if (pset && f == pt)
+				if (FILE *pfp = std::fopen(pfile, "w")) { sampler.stop_and_report(120, pfp); std::fclose(pfp); }
+		}
+#endif
+		if (raster_off > 0 && f >= raster_off) m.zeus().m_draw_pixels = false;
 		m.run_frame();
 		if (pace) { const double due = double(f) / 57.13; while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < due) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
 		zgpu.texrepl.frame_end();
