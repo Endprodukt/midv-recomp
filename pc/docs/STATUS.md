@@ -3,11 +3,12 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
-## State (21 December 2026)
+## State (22 December 2026)
 - **Cruis'n Exotica: tyre marks thrown to the screen edges, the flag woman behind her box** (21 December, evening; the
   user: at 21:9 two more skid marks left and right of the car on a wheelie start, black bars coming into the picture
   in Korea; then: the dark box around the flag woman is the cabinet's, but she belongs in front of it, with a photo of
-  a cabinet). On main and in RELEASE since 22 December; after v0.5.1, not in a release.
+  a cabinet). On main (0ab7c90) and in RELEASE since 22 December 07:15; after v0.5.1, not in a release. The main
+  build with RELEASE's module gives the worktree's pictures (Alaska, 21:9, 33 of 33); the drive is the user's to do.
   - Tyre marks: the game draws them without the depth test (microcode 0x136, texture ED400, blended, reg 0x15 = 7FF),
     and "HUD at the edges" took every polygon without the depth test for the HUD: a mark's pieces in the outer thirds
     of the 4:3 picture moved out by the margin - beside the car on a wheelie, as dark bars at the edge whenever a car
