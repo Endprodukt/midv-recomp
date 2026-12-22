@@ -285,7 +285,7 @@ VideoOptions make_video_options(const VideoSettings &v)
 	o.filter_textures = v.texture_filter;
 	o.smooth_output = v.smooth_output;
 	o.frame_ahead_limit = v.frame_ahead_limit;
-	o.interpolate = v.interpolate;
+	o.interpolate = v.interpolate || v.half_step;   // (both are drawn on the third page)
 	o.wide_margin = wide_margin_for(v);
 	o.integer_scale = v.integer_scale;
 	o.keep_aspect = v.aspect != AspectMode::Stretch;
@@ -633,8 +633,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (arg_value(a, "--nvram").empty()) S.nvram = default_nvram_for_version(S.version);
 	const char *const game_name = offroad ? "Off Road Challenge" : world ? "Cruis'n World" : "Cruis'n USA";
 	const bool game_steady_cadence = !world && !offroad && S.steady_cadence; // USA timing hooks use USA-specific RAM addresses.
+	bool half_step_on = false;   // ([video] half_step as this start can have it, see below)
 	auto runtime_video = [&]() {
 		VideoSettings v = S.video;
+		v.half_step = half_step_on;
 		return v;
 	};
 
@@ -767,6 +769,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.perspective = S.video.perspective && arg_value(a, "--perspective") != "0";
 	// pictures in between (vunit_interp.cpp); --interpolate 0 | 1, and for tests --interp-t <0..1>: where between the two pictures
 	if (std::string v = arg_value(a, "--interpolate"); !v.empty()) S.video.interpolate = v != "0";
+	// ...and those of a copy of the machine half a step ahead (vunit_halfstep.cpp); --half-step 0 | 1
+	half_step_on = arg_value(a, "--half-step").empty() ? S.video.half_step : arg_value(a, "--half-step") != "0";
+	half_step_on = half_step_on && S.video.renderer != Renderer::Cpu && !S.video.interpolate && !m.native_rate && S.network.mode == 0;
+	m.half_step = half_step_on;
 	if (std::string v = arg_value(a, "--interp-t"); !v.empty()) m.interp_test_t = float(std::atof(v.c_str()));
 	if (std::string v = arg_value(a, "--interp-log"); !v.empty()) m.interp_log_from = std::strtoull(v.c_str(), nullptr, 10);
 	if (arg_value(a, "--interp-new") == "1") m.interp_log_new = true;
@@ -891,11 +897,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (!tlog.empty()) OutputDebugStringA(("textures: " + tlog).c_str());
 		}
 		m.attach_video_backend(video.get());
-		m.interpolate = vopt.interpolate;
+		m.interpolate = S.video.interpolate;
 		m.set_shadow_mode(int(S.video.shadows));
 	}
 	else
 	{
+		m.half_step = half_step_on = false;
 		cpu.hwnd = hwnd;
 		cpu.opt = vopt;
 	}
@@ -1776,6 +1783,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			             (unsigned long long)pace_frames, secs, double(pace_frames - 1) / secs, m.refresh_hz(), (unsigned long long)pace_presents,
 			             (unsigned long long)pace_samples, pace_rate, pace_rate > 0 ? double(pace_samples) / pace_rate : 0.0,
 			             display_hz, sync_k ? "on" : "off", sync_k, sync_speed, sync_k ? (sync_clock ? "paced by the clock" : "paced by the buffer swap") : (S.video.vsync ? "vsync" : "no vsync"));
+			if (m.half_step)
+				std::fprintf(f, "%s pictures in between (half a step ahead): %llu drawn by the copy, %llu shown, %llu the copy did not finish, %llu frames of another length; the copy's time %.2f ms a picture (longest %.1f), this thread's: snapshots %.2f ms, drawing %.2f ms (longest %.1f), waited %llu times, %.1f ms at most; %llu with textures of its own\n",
+				             S.version.c_str(), (unsigned long long)m.half_pictures, (unsigned long long)m.half_shown, (unsigned long long)m.half_failed, (unsigned long long)m.half_other,
+				             m.half_ms / double(std::max<uint64_t>(1, m.half_pictures)), m.half_ms_max, m.half_main_ms / double(std::max<uint64_t>(1, m.half_pictures)), m.half_draw_ms / double(std::max<uint64_t>(1, m.half_shown)), m.half_draw_max,
+				             (unsigned long long)m.half_waited, m.half_wait_max, (unsigned long long)m.half_textured);
 			if (m.interpolate)
 				std::fprintf(f, "%s pictures in between: %llu drawn, %llu of the game's pictures shown without (2D screens, cuts, pauses); in %llu the game drew the 3D world itself (its drawing routine run a second time; %llu such runs failed); of the polygons looked for in the picture before - what that routine does not draw - %.1f %% found\n",
 				             S.version.c_str(), (unsigned long long)m.interp_pictures, (unsigned long long)m.interp_plain, (unsigned long long)m.tween_pictures, (unsigned long long)m.tween_failed, m.interp_quads ? 100.0 * double(m.interp_found) / double(m.interp_quads) : 0.0);

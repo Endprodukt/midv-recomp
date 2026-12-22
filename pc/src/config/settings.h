@@ -58,6 +58,10 @@ struct VideoSettings
 	// presets; the code stays, and a game program's "--interpolate 1" / "--native-rate 1" still work for development.
 	static constexpr bool kInterpolateAvailable = false;
 	bool interpolate = false;                 // pictures in between the game's own, drawn from its polygons (MidVUnit::interpolate, vunit_interp.cpp)
+	// Pictures in between the way of 22 December 2026 (the user's go-ahead the same day): a copy of the machine runs half a
+	// time step ahead and draws (MidVUnit::half_step, vunit_halfstep.cpp). Off, and in neither preset, until the user has
+	// driven with it.
+	bool half_step = false;
 	bool subpixel = true;                     // polygon corners where the game computed them, not on the arcade's pixel grid (MidVUnit::subpixel)
 	bool scene_depth = true;                  // cars are hidden by the ground and the scenery in front of them (MidVUnit::scene_depth)
 

@@ -194,6 +194,13 @@ void draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::strin
 	}
 }
 
+// Where Cruis'n World's projection takes its 1/z table: the instructions before the load of its address, unpatched
+bool world_z_table_at(const std::vector<uint32_t> &ram, size_t i)
+{
+	return ram[i] == 0x09E3FFFCu && ram[i + 1] == 0x04E31387u && ram[i + 2] == 0x54E31387u && ram[i + 3] == 0x080B0003u &&
+	       (ram[i + 4] & 0xffff0000u) == 0x022B0000u;
+}
+
 // World has its own object/projector layout. Keep this separate from USA's
 // draw_distance(): the thresholds, object pool and 1/z table pointer differ.
 void world_draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std::string &log)
@@ -271,9 +278,7 @@ void world_draw_distance(std::vector<uint32_t> &ram, int pct, int &applied, std:
 	// 4999. Beyond 100%, place an extended copy in unused graphics-ROM space.
 	if (pct > 100)
 		for (size_t i = 0; i + 4 < scan; ++i)
-			if (ram[i] == 0x09E3FFFCu && ram[i + 1] == 0x04E31387u &&
-			    ram[i + 2] == 0x54E31387u && ram[i + 3] == 0x080B0003u &&
-			    (ram[i + 4] & 0xffff0000u) == 0x022B0000u)
+			if (world_z_table_at(ram, i))
 			{
 				const uint32_t ptr_addr = ram[i + 4] & 0xffffu;
 				const uint32_t old = ptr_addr < scan ? ram[ptr_addr] : 0;
@@ -596,6 +601,13 @@ void world_garage_timeout(std::vector<uint32_t> &ram, int &applied, std::string 
 //     entry for anything farther. The ROM has no room for a longer one, so MidVUnit maps one on a page of its own
 //     (kOffroadZTable) and the pointer and the last index are set to it here.
 // All of them are scaled by the setting; below 100 % only the limits are (the table is long enough).
+uint32_t world_z_table_ptr(const std::vector<uint32_t> &rom)
+{
+	for (size_t i = 0; i + 4 < std::min<size_t>(0x20000, rom.size()); ++i)
+		if (world_z_table_at(rom, i)) return rom[i + 4] & 0xffffu;
+	return 0;
+}
+
 uint32_t offroad_z_entries(int draw_distance_pct)
 {
 	return draw_distance_pct > 100 ? uint32_t(double(kOffroadZEntries) * draw_distance_pct / 100.0) : kOffroadZEntries;

@@ -4,6 +4,21 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (22 December 2026)
+- **Pictures in between, the half step ahead: in the game programs** (22 December; the user: clean, and the same in USA,
+  World and Off Road; then "Ja bitte" to building it in). A second machine goes on from the game's picture with half the
+  time step on a thread of its own and draws the picture that lies between; no pairing of polygons, the HUD is the
+  game's. Launcher: Frame pacing, "Pictures in between (new, being tried)"; ini `[video] half_step`; off, in neither
+  preset, `--half-step 0|1`. The game's own pictures are the same pixel for pixel with it. At 57.9 frames a second no
+  waiting; USA's track 1 at the user's settings: 1 to 3 of 1,000 vblanks longer than a refresh (0 without). Not
+  committed, **not driven by the user yet**. Not with the software renderer or linked cabinets; USA's menus and scenes
+  before a race have none. GRAPHICS.md, "The half step ahead".
+- **Cruis'n World 1.3: the longer 1/z table is found again at a restart** (22 December). `reset()` looked for its address in
+  RAM word 0x4D, which is version 2.4's: in 1.3 the old table was never cleared, and each return to the title took another
+  22,000 words of free ROM space (at 21:9, 400 %). The word is read from the program now (`world_z_table_ptr`): the same
+  place after every restart in 1.3 and 2.4.
+- Not a fault: a picture saved with `--shot` has the demo's last picture beside the 4:3 screens. The window does not: menus
+  are shown cut to 4:3 (`set_pillarbox`). Looked at in the window, 849 pictures of 4:3 screens after a demo in the three
+  games: black at the sides in every one.
 - **Cruis'n Exotica: black bars flashing up, see-through flags, the shadow in the car selection, frame by frame**
   (22 December; the user's drive in Korea: "kurz einblitzende schwarze streifen und formen", "viele scheinen zu anderen
   autos hinzuziehen", flags see-through, the shadow in the selection "ploppt auf", no way to go frame by frame). On

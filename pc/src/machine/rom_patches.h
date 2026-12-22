@@ -42,6 +42,8 @@ int apply_offroad_rom_patches(std::vector<uint32_t> &ram, const RomPatchOptions 
 // Off Road Challenge's 1/z table for a longer draw distance (MidVUnit maps it at kOffroadZTable): the words before index 0
 // and the original entries from the ROM, then 504 / (z + 1), the original's own formula, up to `entries`.
 constexpr uint32_t kOffroadZTable = 0x500000, kOffroadZBefore = 4096, kOffroadZEntries = 63680;
+// Cruis'n World: the RAM word with the address of the 1/z table, from the unpatched ROM (0: not found)
+uint32_t world_z_table_ptr(const std::vector<uint32_t> &rom);
 uint32_t offroad_z_entries(int draw_distance_pct);
 void offroad_z_table(const std::vector<uint32_t> &rom, int draw_distance_pct, std::vector<uint32_t> &table);
 

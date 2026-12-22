@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <thread>
 #include <string>
+#include <deque>
 #include <vector>
 
 #include "../audio/dcs.h"
@@ -207,6 +208,19 @@ public:
 	// ...on a thread of its own, by a second machine of the same game (the twin: tween_twin_make). --tween-thread 0:
 	// in this machine, on the thread that asks for the picture.
 	bool tween_thread = true;
+	// The half step ahead (development; vunit_halfstep.cpp): a second machine goes on from the end of the game's drawing with
+	// a time step of one vblank, draws, and is thrown away. half_log: where its things lie between the game's two pictures.
+	// With a renderer the copy works on a thread of its own and its picture is shown between the game's two (page 2).
+	bool half_step = false, half_mix = true;
+	uint64_t half_shown = 0, half_waited = 0;                               // pictures of the copy's shown; those this thread had to wait for
+	double half_main_ms = 0, half_draw_ms = 0, half_draw_max = 0, half_wait_ms = 0, half_wait_max = 0;   // this thread's time: the snapshots, handing the pictures to the renderer, waiting
+	uint64_t half_textured = 0;                                             // pictures of the copy's with textures of its own
+	int half_shot_from = 0, half_shot_to = -1; std::string half_shot_dir;   // (pictures of the game's and the copy's, drawn by the software renderer)
+	std::FILE *half_log = nullptr;
+	uint64_t half_pictures = 0, half_failed = 0, half_other = 0, half_new = 0, half_runs = 0, half_only = 0;
+	std::map<uint32_t, uint32_t> m_hs_only;
+	std::vector<float> half_times;
+	double half_ms = 0, half_ms_max = 0, half_copy_ms = 0;
 	uint64_t interp_pictures = 0;          // pictures in between drawn
 	uint64_t tween_pictures = 0, tween_failed = 0;   // ...those whose 3D world the game drew itself (tween), and second runs that failed
 	double interp_match_ms = 0, interp_match_max = 0, interp_draw_ms = 0, interp_draw_max = 0;   // this thread's time for finding the polygons (per picture of the game) and for handing a picture in between to the renderer: sum and longest
@@ -674,6 +688,71 @@ private:
 		int cmd0 = 0, cmd1 = 0, q0 = 0, q1 = 0;
 		IpMap<uint32_t, uint32_t> rank;   // object -> where its first polygon came in the order the routine's polygons were painted in
 	};
+	// (half_step) the runs of the projection loops of one picture, with their points in the camera's space (f: the factor to the screen)
+	struct HalfPoint { double x, y, z, f; };
+	struct HalfGroup { uint32_t obj = 0, src = 0, ord = 0, n = 0, first = 0; uint8_t kind = 0; };
+	using HalfRam = std::shared_ptr<std::vector<uint32_t>>;   // (all of the machine's RAM: bank 0, the processor's, bank 1)
+	struct HalfPic { uint64_t frame = 0; uint32_t ret = 0; std::vector<HalfGroup> g; std::vector<HalfPoint> p; HalfRam ram; };
+	HalfPic m_hs_cap, m_hs_prev;
+	bool m_hs_open = false, m_hs_prev_ok = false, m_hs_run = false, m_hs_done = false, m_hs_failed = false;
+	bool m_hs_first = false, m_hs_pending = false;   // (copy) up to the first wait only; (game) the copy waits there for the game's next picture
+	uint32_t m_hs_cam = 0;                           // Cruis'n USA, Cruis'n World: the address of the camera's pointers: position, angles, matrix
+	std::vector<uint32_t> m_hs_heads;                // the addresses of the object lists' heads the drawing routine goes through
+	uint64_t m_hs_blended = 0, m_hs_kept = 0;
+	void half_find();
+	void half_finish();
+	bool half_run();
+	void half_fail();
+	bool m_hs_draw = false, m_hs_shot_due = false;
+	void half_shot(char kind, uint64_t frame) const;
+	HalfRam m_hs_a, m_hs_b;
+	std::vector<HalfRam> m_hs_rams;     // (used again when nobody holds one any more)
+	HalfRam half_ram();
+	bool m_hs_watch = false;            // the points are kept, for half_measure
+	bool m_hs_rec = false;              // (copy) its polygons go into its record (m_tw_rec)
+	// What the copy is given: the machine at the end of its drawing routine, and what its polygons depend on besides.
+	struct HalfState
+	{
+		uint64_t serial = 0, cycles = 0, frame = 0, bd_frame = 0;
+		HalfRam ram;
+		tms320c3x_device::State cpu;
+		uint32_t ctrl[0x80] = {};
+		MachineInputs inputs;
+		uint16_t page_control = 0, control_data = 0;
+		int vpos = 0, shadow = 0, wide = 0, tex_lo = 0, tex_hi = -1;
+		float hud = 0;
+		bool clean_sky = false, tower = false, finish = false, zsort = false, gnd_valid = false;
+		Ground gnd;
+		std::vector<uint32_t> pal_ram, pal_rgb;
+		std::vector<uint8_t> tex;       // (the rows tex_lo .. tex_hi, written since the copy was given some)
+	};
+	void half_take(HalfState &s);
+	void half_give(const HalfState &s);
+	bool half_make();
+	void half_stop();
+	void half_worker();
+	void half_begin(int page);
+	bool half_show();
+	bool half_draw(uint64_t serial, bool wait);
+	void half_note(int lo, int hi);
+	bool half_keep() const { return m_hs_rec || (half_step && m_gpu && !interpolate && (!m_hs_open || m_offroad)); }   // polygons are recorded, with their tags
+	double m_hs_logic_ms = 0;
+	void half_blend(const std::vector<uint32_t> &a, const std::vector<uint32_t> &b, bool drawing);
+	int m_hs_holds = 0;
+	std::vector<uint32_t> m_hs_clear;   // the words the vblank interrupt clears for the waits (the page swap)
+	std::unique_ptr<MidVUnit> m_hs_copy;
+	int half_hook(uint32_t pc);
+	void half_offroad(const TwGroup &t);
+	void half_answer();
+	void half_picture();
+	void half_measure();
+	void half_words();
+	struct HalfWord { uint32_t moved = 0, half = 0, whole = 0, none = 0; double d = 0; };
+	std::vector<HalfWord> m_hs_words;   // (half_log: what the copy did to each RAM word)
+public:
+	void half_watch(std::FILE *f) { half_log = f; m_hs_watch = f != nullptr; }
+	void half_words_write(std::FILE *f) const;
+private:
 	static constexpr int kTwSlots = 4;
 	TwSlot m_tw_slot[kTwSlots];
 	uint64_t m_tw_serial = 0, m_tw_gen[2] = {0, 0};
@@ -727,6 +806,7 @@ private:
 	void tween_worker();
 	struct RecPage;
 	void tween_replay(const RecPage &r, int q0, int q1);
+	void tween_textures(GpuQuad *q, size_t n);
 	double proj_factor(uint32_t table, int64_t last, double z) const;
 	std::vector<float> m_ip_pgv_was;                       // the old points of the paired kind-16 groups (m_ip_pg_was[g].first)
 	std::vector<float> m_ip_pgs_prev, m_ip_pgs_was;        // ...and where the game had them on the screen
@@ -770,6 +850,37 @@ private:
 	RecPage m_rec[2];
 	RecPage m_tw_rec;                                      // tween: what the drawing routine's second run sent
 	struct TwResult { uint64_t serial = 0; float t = 0; bool ok = false; RecPage rec; uint64_t groups = 0, paired = 0, off = 0; double ms = 0, ms_cpu = 0, ms_quad = 0, ms_pts = 0; };
+	// (half_step) The copy's thread: first a state (go on from it to the first wait), then the game's two pictures around
+	// it (draw). The results wait for the vblank they are shown at.
+	struct HalfJob { std::unique_ptr<HalfState> state; uint64_t serial = 0; HalfRam a, b; };
+	struct HalfTex { uint64_t serial; int lo, hi; std::vector<uint8_t> rows; };
+	struct HalfResult { uint64_t serial = 0; bool ok = false; RecPage rec; std::vector<uint32_t> pal; std::vector<HalfTex> tex; float ms = 0; };
+	std::vector<std::pair<uint32_t, uint16_t>> m_hs_tex_undo;   // (copy) the texture words it wrote: where, and what was there
+	void half_texture(size_t o, uint32_t data);
+	void half_textures(std::vector<HalfTex> &t) const;
+	std::thread m_hs_thread;
+	std::mutex m_hs_mutex;
+	std::condition_variable m_hs_cv, m_hs_cv_done;
+	std::deque<HalfJob> m_hs_jobs;
+	std::vector<std::unique_ptr<HalfState>> m_hs_states;   // (used again)
+	HalfResult m_hs_results[4], m_hs_now;                  // ...and the one that is shown now
+	int m_hs_result_next = 0;
+	bool m_hs_quit = false, m_hs_fresh = false;
+	uint64_t m_hs_serial = 0, m_hs_cur = 0;                // pictures of the game's counted; the one being drawn (0: not one for this)
+	uint64_t m_hs_page[2] = {0, 0};                        // which one is on each page
+	bool m_hs_begun[2] = {false, false};
+	struct HalfPart { int cmd0 = 0, cmd1 = 0, q0 = 0; } m_hs_part[2];   // what of the page's record the drawing routine sent
+	int m_hs_split = -1;                                   // the batch not sent yet: the segment at which the drawing routine's end (-1: none of them in it)
+	void half_part(int page);
+	void half_record();
+	uint64_t m_hs_forked = 0, m_hs_asked = 0, m_hs_latched = 0, m_hs_drawn = 0, m_hs_on = 0;   // given to the copy; its picture asked for; the game's picture shown; the copy's drawn; the copy's shown
+	size_t m_hs_drawn_cmds = 0, m_hs_nq = 0;
+	std::vector<RecCmd> m_hs_cmd;                          // (the copy's own commands of m_hs_now)
+	std::vector<HalfTex> m_hs_tex;                         // texture rows as the renderer had them before they were sent anew, and since which picture
+	size_t m_hs_tex_bytes = 0;
+	uint64_t m_hs_tex_from = 0;                            // (more than can be kept: no pictures before this one)
+	int m_hs_tex_lo = 0, m_hs_tex_hi = 0x3fff;             // rows the copy does not have yet
+	void half_tail(const RecPage &r, int cmd0, int cmd1, int &cmd, int &skip, int &batch, int &plain) const;
 	static constexpr int kTwResults = 6;
 	TwResult m_tw_results[kTwResults];
 	IpMap<uint64_t, uint32_t> m_ip_prev;                  // the picture before: key -> quad in m_ip_prev_q
@@ -796,7 +907,8 @@ private:
 	int m_ip_steps = 0, m_ip_i = 0, m_ip_page = 0;         // vblanks from the picture before to the new one (0: none in between), the next step, the new picture's page
 	uint64_t m_ip_flip_frame = 0;
 	QuadTag quad_tag(const VQuad &q, bool is2d);
-	void interp_record_batch(RecPage &r);
+	void interp_record_batch(RecPage &r, size_t s0 = 0, size_t s1 = ~size_t(0));
+	void interp_overlay(const RecPage &r, const RecCmd &c);
 	void interp_record_overlay(int pg, const uint16_t *layer, int first, int last, int l, int c, int r3);
 	void interp_record_margins(int pg);
 	void interp_flip(int shown);
