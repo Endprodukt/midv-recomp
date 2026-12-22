@@ -915,11 +915,11 @@ void controls_devices(Launcher &L)
 	ImGui::SetNextItemWidth(260);
 	if (edited(L, ImGui::InputText("Ignore (names, comma separated)", L.ignore_buf, sizeof(L.ignore_buf)))) L.s.controls.ignore_devices = L.ignore_buf;
 	ImGui::SameLine();
-	if (ImGui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads); }
+	if (ImGui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads); }
 	if (edited(L, ImGui::Checkbox("Read Switch, PlayStation and other pads through SDL3", &L.s.controls.sdl_gamepads)))
 	{
 		L.hub.shutdown();
-		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads);
+		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads);
 	}
 	help("SDL3 reads the Switch Pro Controller, Joy-Cons, DualShock 4, DualSense, 8BitDo and other pads that Windows reads badly "
 	     "or without rumble, as Xbox pads with rumble. Xbox pads stay with XInput and wheels with DirectInput. Off: those pads "
@@ -930,6 +930,15 @@ void controls_devices(Launcher &L)
 		if (L.s.controls.sdl_gamepads && s.rfind("SDL3 ", 0) != 0) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "(%s)", s.c_str());
 		else ImGui::TextDisabled("(%s)", s.c_str());
 	}
+	if (edited(L, ImGui::Checkbox("Lay out known pads as Xbox pads", &L.s.controls.known_pads)))
+	{
+		L.hub.shutdown();
+		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads);
+	}
+	help("A pad Windows reads as a plain joystick (Logitech, Thrustmaster, 8BitDo and others in their DirectInput mode) is "
+	     "looked up in SDL's list of known pads - about 300 in SDL3.dll, more with the community's gamecontrollerdb.txt put "
+	     "beside the program - and laid out as an Xbox pad: its stick steers and its buttons are the right ones with nothing "
+	     "bound. Needs SDL3. Off: such a pad under its own axis and button numbers, as before (bindings made then need that).");
 
 	if (ImGui::BeginTable("devs", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 	{
@@ -1264,18 +1273,34 @@ void analog_steering(Launcher &L)
 	edited(L, ImGui::SliderInt("Linearity", &c.stick_linearity, 0, 100, "%d%%"));
 	help("100 %: the response grows straight with the push. Lower: small pushes do much less (finer steering on the straight), "
 	     "the full push still does the full amount.");
+	if (c.stick_mode == 0)
+	{
+		ImGui::SetNextItemWidth(260);
+		edited(L, ImGui::SliderInt("Smoothing", &c.stick_smoothing, 0, 300, "%d ms"));
+		help("The wheel follows the stick at a limited speed: the time from straight to full lock at a full push. Back towards "
+		     "the centre it is twice as fast. 0: the wheel jumps with the stick, every twitch of the thumb is the wheel's.");
+	}
 	if (c.stick_mode == 1)
 	{
 		ImGui::SetNextItemWidth(260);
 		edited(L, ImGui::SliderInt("Return to centre", &c.stick_return, 0, 300, "%d%%"));
 		help("With the stick let go: 0 % - the wheel stays where it is; 100 % - it goes back as fast as a full push turns it.");
 	}
-	if (ImGui::Button("Defaults##steer"))
+	if (ImGui::Button("Defaults: Gamepad##steer"))
 	{
 		c.steer_deadzone = 3; c.steer_range = 100;
-		c.stick_mode = 0; c.stick_sensitivity = 100; c.stick_linearity = 100; c.stick_return = 0;
+		c.stick_mode = 0; c.stick_sensitivity = 100; c.stick_return = 0;
+		c.stick_linearity = ControlSettings::kStickLinearity; c.stick_smoothing = ControlSettings::kStickSmoothing;
 		L.dirty = true;
 	}
+	help("The stick preset for gamepads: finer near the centre, the wheel follows the stick in 70 ms. A wheel is not touched.");
+	ImGui::SameLine();
+	if (ImGui::Button("Linear##steer"))
+	{
+		c.stick_mode = 0; c.stick_sensitivity = 100; c.stick_return = 0; c.stick_linearity = 100; c.stick_smoothing = 0;
+		L.dirty = true;
+	}
+	help("The stick as before 22 December 2026: its position is the wheel's, straight and at once.");
 	ImGui::EndGroup();
 
 	ImGui::SameLine(ImGui::GetFontSize() * kGraphColumn);
@@ -1289,10 +1314,10 @@ void analog_steering(Launcher &L)
 	// turning while the stick is held and staying (or going back) when let go - in the game's menu as well, where the
 	// game's wheel holds still.
 	static float wheel = 0.0f;
-	if (!rel) wheel = steer_response(raw, shown, c);
+	const float frames = std::min(ImGui::GetIO().DeltaTime, 0.1f) * 57.9f;   // the game turns the wheel once a frame
+	if (!rel) wheel = stick ? stick_follow(wheel, steer_response(raw, shown, c), c.stick_smoothing, frames) : steer_response(raw, shown, c);
 	else
 	{
-		const float frames = std::min(ImGui::GetIO().DeltaTime, 0.1f) * 57.9f;   // the game turns the wheel once a frame
 		const float speed = steer_response(raw, shown, c);
 		if (speed != 0) wheel += speed * kStickTurnRate * frames;
 		else
@@ -2873,7 +2898,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplOpenGL3_Init("#version 130");
 
-	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices, settings.controls.sdl_gamepads); }
+	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices, settings.controls.sdl_gamepads, settings.controls.known_pads); }
 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)

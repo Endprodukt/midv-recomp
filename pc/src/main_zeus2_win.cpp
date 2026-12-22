@@ -666,7 +666,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 
 	// controls, force feedback, sound
 	hub.shutdown();
-	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads);
+	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads, S.controls.known_pads);
 	controls.ffb_start(hwnd);
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;

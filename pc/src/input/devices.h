@@ -41,6 +41,16 @@ struct DeviceState
 	int pov = -1;                     // hundredths of a degree, -1 centred
 };
 
+// where a known pad has one of the Xbox pad's controls (SDL's list of pads, sdl_pads::mapping_for)
+struct PadSrc
+{
+	char kind = 0;       // 'a' axis, 'b' button, 'h' hat direction, 0 the pad has none
+	int index = 0;       // the axis as SDL counts them (the present ones of x y z rx ry rz slider0 slider1), the button, the hat
+	int mask = 0;        // hat: 1 up, 2 right, 4 down, 8 left
+	int half = 0;        // axis: +1 / -1 only that half of it
+	bool invert = false;
+};
+
 class InputHub
 {
 public:
@@ -49,7 +59,8 @@ public:
 
 	// owner: window used for DirectInput cooperative levels. ignore: comma separated name fragments.
 	// sdl: read the pads SDL3 knows through it (ControlSettings::sdl_gamepads); without SDL3.dll as if false.
-	bool init(HWND owner, const std::string &ignore, bool unused_allow_duplicates = false, bool sdl = true);
+	// known_pads: a DirectInput pad that SDL's list of pads knows is laid out as an Xbox pad (ControlSettings::known_pads).
+	bool init(HWND owner, const std::string &ignore, bool unused_allow_duplicates = false, bool sdl = true, bool known_pads = true);
 	void shutdown();
 	void refresh();                   // re-enumerate (hot-plug)
 	// "SDL3 3.4.10", or why the pads are not read through it ("off", "SDL3.dll not beside the program", ...)
@@ -98,6 +109,8 @@ private:
 		int slot_of_axis[12] = {};          // index into DeviceInfo::axes per slot
 		DWORD ff_axis_type = 0;             // object id of the axis the motor acts on (the device's force-feedback actuator), 0 = none reported
 		bool playstation = false;           // read as an Xbox pad (DeviceInfo::xbox_layout)
+		bool mapped = false;                // a known pad, read as an Xbox pad by the list's layout:
+		PadSrc map_axis[6], map_button[11], map_dpad[4];   // lx ly rx ry lt rt, A B X Y LB RB Back Start LS RS Home, up down left right
 		uint32_t vidpid = 0;                // DirectInput: USB vendor (low word) and product (high word), 0 unknown
 		uint32_t sdl_id = 0;                // Backend::SDL: SDL's instance id
 	};

@@ -4,6 +4,30 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (22 December 2026)
+- **Stick steering preset "Gamepad", for all five games** (22 December; the user: "ein besseres analog stick preset fuer
+  controller user", with a picture of another project's stick-to-wheel curve: nothing for 120 ms, then a straight ramp to
+  full lock at 270 ms). Ours had no time behaviour at all: the stick's position was the wheel's in the same frame, straight
+  (linearity 100). New defaults for a stick, a wheel stays 1:1: linearity 60 (exponent 1.8: finer near the centre) and
+  `stick_smoothing = 70` - the wheel follows the stick at a limited speed, 70 ms from the centre to full lock at a full
+  push, back towards the centre twice as fast, no dead time (`stick_follow`, controls.cpp). Launcher, Controls > Analog:
+  "Smoothing" slider, the buttons "Defaults: Gamepad" and "Linear" (the stick as before). An ini from before whose stick was
+  untouched (linearity 100, sensitivity 100, no stick_smoothing line) gets the preset's linearity. One `Controls` for all
+  five game programs. Not done on purpose: steering that gets weaker with speed (common in simulations) - these games are
+  made for the full lock at any speed. **Not driven: no gamepad on the test PC** - the curve and the 70 ms are from
+  reading what other racing games do, the user has to judge them.
+- **Known pads laid out by SDL's list** (22 December; the user: "uebernehme die Liste mit den ganzen controllern um die
+  Belegung zu automatisieren"). A pad Windows reads as a plain joystick (DirectInput) is looked up by its USB ids in SDL's
+  list of pads - 309 entries inside SDL3.dll 3.4.10, more from a `gamecontrollerdb.txt` (the community's file, SDL's
+  format) put beside the program - and read as an Xbox pad (`Dev::mapped`, `pad_map` in devices.cpp, `sdl_pads::mapping_for`):
+  base "XInput", so the Xbox pad's default bindings are its, the left stick steers unbound. `[controls] known_pads`
+  (launcher, Controllers: "Lay out known pads as Xbox pads"; default on; off: the pad under its own axis and button numbers
+  as before - bindings made to such a pad before need that or binding again). Wheels, PlayStation pads and what SDL3 reads
+  itself are not touched. Checked with test entries for two attached devices: listed as Xbox layouts by the entry's name,
+  not without the entry, not with the switch off; the user's wheel, pedals and shifter are listed as before. **The reading
+  of buttons, axes and hat through such a layout was not tried: no such pad here.**
+- **Linked play: short numbered packets, datagrams beside TCP** (22 December; the user: "moeglichst fluessig mit moeglichst
+  schlechten Umstaenden", all five games). NETWORK.md, "The second way". Loss on the line no longer holds the link up for
+  300 ms and more; the upload is a fraction. Works with a 0.5.1 game on the other side (then as before).
 - **Pictures in between by a copy half a step ahead: tried and taken out again** (22 December; the user after driving USA and
   World: "das bringt überhaupt nichts. wieder raus"). The code and its account (GRAPHICS.md, "The half step ahead") are
   in commit c29858b. What the drive's recomp.log showed and no hidden test had: on the screen, at 21:9, OpenGL, VSync, only
@@ -508,7 +532,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   wheel's, as before) or Relative (the stick turns the wheel, the further the faster; let go, it stays, or returns at
   "Return to centre"); sensitivity and linearity (exponent 1 + (100 - x) / 50) with a graph of the response and the
   stick's push on it live. ini [analog] stick_mode/stick_sensitivity/stick_linearity/stick_return; the defaults are the old
-  behaviour. Applies to an Xbox pad's left stick and a bound axis of a device that is not a DirectInput driving device
+  behaviour (until 22 December 2026: the "Gamepad" preset, see State). Applies to an Xbox pad's left stick and a bound axis of a device that is not a DirectInput driving device
   (DeviceInfo::wheel); wheels stay 1:1. Under the options menu the relative wheel holds (the stick moves the cursor).
   The graph spans the stick left to right with the push live on it, and a bar under it shows the wheel (relative: worked
   out in the launcher from the stick, so it shows in the game's menu too). Shown: both modes, with a faked push. **Not tried with a controller in hand** (none here): the feel of the defaults for the

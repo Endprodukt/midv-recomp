@@ -431,7 +431,12 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		controls.stick_mode = m == "relative" ? 1 : 0;
 	}
 	r.integer("analog", "stick_sensitivity", controls.stick_sensitivity, 10, 300);
-	r.integer("analog", "stick_linearity", controls.stick_linearity, 0, 100);
+	{   // (a file from before the "Gamepad" preset with the stick as it was: the preset's curve)
+		const bool before = !r.get("analog", "stick_smoothing") && r.get("analog", "stick_linearity");
+		r.integer("analog", "stick_linearity", controls.stick_linearity, 0, 100);
+		if (before && controls.stick_linearity == 100 && controls.stick_sensitivity == 100) controls.stick_linearity = ControlSettings::kStickLinearity;
+	}
+	r.integer("analog", "stick_smoothing", controls.stick_smoothing, 0, 300);
 	r.integer("analog", "stick_return", controls.stick_return, 0, 300);
 	{   // (pedal_deadzone: one deadzone for both pedals, before 12 December 2026)
 		int old = -1;
@@ -456,6 +461,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.boolean("controls", "allow_duplicate_devices", controls.allow_duplicate_devices);
 	r.str("controls", "ignore_devices", controls.ignore_devices);
 	r.boolean("controls", "sdl_gamepads", controls.sdl_gamepads);
+	r.boolean("controls", "known_pads", controls.known_pads);
 
 	r.boolean("ffb", "enabled", ffb.enabled);
 	r.str("ffb", "device", ffb.device);
@@ -650,7 +656,8 @@ std::string Settings::ini_text() const
 
 	o << "[controls]\n; shifter: sticky | toggling | sequential | h-pattern (MAME's shifter types)\nshifter = " << to_string(controls.shifter) << "\nbackground_input = " << b(controls.background_input) << "\nallow_duplicate_devices = "
 	  << b(controls.allow_duplicate_devices) << "\nignore_devices = " << controls.ignore_devices
-	  << "\n; Switch, PlayStation and other HID pads through SDL3 (SDL3.dll), as Xbox pads with rumble\nsdl_gamepads = " << b(controls.sdl_gamepads) << "\n\n";
+	  << "\n; Switch, PlayStation and other HID pads through SDL3 (SDL3.dll), as Xbox pads with rumble\nsdl_gamepads = " << b(controls.sdl_gamepads)
+	  << "\n; a pad from SDL's list of known pads (and gamecontrollerdb.txt beside the program) laid out as an Xbox pad\nknown_pads = " << b(controls.known_pads) << "\n\n";
 
 	o << "[digital]\n; MAME key names (LEFT, LCONTROL, SPACE, F2, ...); NONE = unbound\n";
 	for (const ActionInfo &a : action_table())
@@ -674,8 +681,10 @@ std::string Settings::ini_text() const
 	  << "\nbrake_deadzone = " << controls.brake_deadzone << "\nbrake_full = " << controls.brake_full << "\nbrake_linearity = " << controls.brake_linearity
 	  << "\n; steering with a controller's stick (wheels stay 1:1): direct = the stick's position is the wheel's,"
 	     "\n; relative = the stick turns the wheel, which stays put when let go (or returns at stick_return percent)"
+	     "\n; stick_linearity: 100 straight, lower finer near the centre; stick_smoothing: direct - milliseconds from the"
+	     "\n; centre to full lock at a full push (back to the centre twice as fast), 0 = at once"
 	  << "\nstick_mode = " << (controls.stick_mode ? "relative" : "direct") << "\nstick_sensitivity = " << controls.stick_sensitivity
-	  << "\nstick_linearity = " << controls.stick_linearity << "\nstick_return = " << controls.stick_return << "\n\n";
+	  << "\nstick_linearity = " << controls.stick_linearity << "\nstick_smoothing = " << controls.stick_smoothing << "\nstick_return = " << controls.stick_return << "\n\n";
 
 	o << "[keyboard_analog]\n; MAME analog-input semantics for keyboard steering and pedals\n";
 	struct { const char *p; const AnalogKeys *k; } ak[] = {{"steer", &controls.steer_keys}, {"accel", &controls.accel_keys}, {"brake", &controls.brake_keys}};

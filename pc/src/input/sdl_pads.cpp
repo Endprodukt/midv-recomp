@@ -19,7 +19,8 @@
 	X(SDL_SetGamepadEventsEnabled) X(SDL_SetJoystickEventsEnabled) X(SDL_UpdateGamepads) X(SDL_GetGamepads)            \
 	X(SDL_GetJoystickTypeForID) X(SDL_OpenGamepad) X(SDL_CloseGamepad) X(SDL_GamepadConnected) X(SDL_GetGamepadName)   \
 	X(SDL_GetGamepadType) X(SDL_GetGamepadVendor) X(SDL_GetGamepadProduct) X(SDL_GetGamepadProperties)                 \
-	X(SDL_GetBooleanProperty) X(SDL_GetGamepadAxis) X(SDL_GetGamepadButton) X(SDL_RumbleGamepad)
+	X(SDL_GetBooleanProperty) X(SDL_GetGamepadAxis) X(SDL_GetGamepadButton) X(SDL_RumbleGamepad)                       \
+	X(SDL_StringToGUID) X(SDL_GetGamepadMappingForGUID) X(SDL_AddGamepadMappingsFromFile)
 
 namespace sdl_pads {
 namespace {
@@ -143,6 +144,16 @@ bool start(std::string &why)
 	// no event queue: nothing here reads it, and it would only fill up. The pads are read by SDL_UpdateGamepads.
 	A.SDL_SetGamepadEventsEnabled(false);
 	A.SDL_SetJoystickEventsEnabled(false);
+	// more known pads: the community's list beside the program, if the user put one there (mapping_for)
+	{
+		wchar_t path[MAX_PATH];
+		const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+		std::wstring p(path, n < MAX_PATH ? n : 0);
+		p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"gamecontrollerdb.txt";
+		char utf8[MAX_PATH * 3];
+		if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES && WideCharToMultiByte(CP_UTF8, 0, p.c_str(), -1, utf8, sizeof(utf8), nullptr, nullptr))
+			A.SDL_AddGamepadMappingsFromFile(utf8);
+	}
 	g_last_update.QuadPart = 0;
 	g_users = 1;
 	return true;
@@ -250,6 +261,23 @@ bool read(uint32_t id, float axis[6], uint8_t button[11], int &pov)
 	static const int hat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};   // [dy + 1][dx + 1]
 	pov = hat[dy + 1][dx + 1];
 	return true;
+}
+
+std::string mapping_for(uint16_t vendor, uint16_t product, std::string &name)
+{
+	std::lock_guard<std::mutex> lk(g_mtx);
+	if (!g_users || !vendor) return {};
+	// SDL's id of a USB device as its DirectInput part names it: bus 3, vendor, product, no version
+	char id[40];
+	std::snprintf(id, sizeof(id), "03000000%02x%02x0000%02x%02x000000000000", vendor & 0xff, vendor >> 8, product & 0xff, product >> 8);
+	char *m = g_api.SDL_GetGamepadMappingForGUID(g_api.SDL_StringToGUID(id));
+	if (!m) return {};
+	const std::string s = m;   // "<id>,<name>,<fields>"
+	g_api.SDL_free(m);
+	const size_t a = s.find(','), b = a == std::string::npos ? a : s.find(',', a + 1);
+	if (b == std::string::npos) return {};
+	name = s.substr(a + 1, b - a - 1);
+	return s.substr(b + 1);
 }
 
 void rumble(uint32_t id, float low, float high)

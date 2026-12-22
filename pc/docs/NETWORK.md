@@ -369,6 +369,65 @@ to another guest goes through the host), then the bursts.
 - Tried and taken out again: Off Road Challenge reading every packet once and in order and waiting for the next -
   18 to 47 packets per cabinet stayed waiting, the guests did not finish in time.
 
+## The second way: short numbered packets, datagrams beside TCP (22 December 2026)
+
+The user: "Bitte baue das Netzwerk fuer alle Spiele so gut wie es geht aus. Es soll moeglichst fluessig mit moeglichst
+schlechten Umstaenden laufen." All five games use one transport (`VunitComm`, the part after "the transport" in
+vunit_comm.cpp; Exotica and California Speed through `raw_send` / `raw_recv`), so one change serves them all.
+
+**What was wrong with it on a bad line.** It was TCP alone, every packet filled up to 0x300 bytes. TCP hands nothing on
+that comes after a lost segment until that segment has gone again, and Windows waits at least 300 ms before it sends
+again (not to be changed per connection). The cabinets' states, which a game wants now or not at all, waited behind
+it. And the filling made the upload three to ten times what the games say (Cruis'n USA about 600 kbit/s, California
+Speed 2.1 Mbit/s to each guest).
+
+**Now.** Two games that both know it send each packet as long as its content, with a number, on two ways at once:
+
+- over TCP as before: in order, everything arrives. This is the way that always works;
+- in datagrams (UDP, the room's port number): each datagram carries the packets not yet known to have arrived (each
+  again after 30 ms, at most 1200 bytes a datagram) and the number of the next packet this side waits for.
+
+The receiver hands the packets to the game in the order of their numbers, each once, from whichever way brings it
+first. A lost datagram costs the time to the next one. Where datagrams do not get through (a router that passes TCP
+only), TCP alone carries the game as before, and network.log says so. The games see the same packets in the same order
+as before: nothing in their protocols changed.
+
+- Start: the host's FE packet carries 2 and a key after the cabinet number; a guest that knows the second way answers
+  FD and changes, the host changes after its own FD. A 0.5.1 game reads the first three bytes of FE only and never
+  sends FD: with it the connection is the old one (tried both ways round: linked race, the same packet counts).
+- The host asks the router for the UDP port as well (UPnP, `room.cpp`); a port passed on by hand has to be passed on
+  for TCP **and UDP** to get the benefit.
+- network.log, every ten seconds: how many packets came first in a datagram and how many over TCP, datagrams in and
+  out, kbit/s sent.
+- Tests: `VUNITCOMM_OLD=1` the connection as before, `VUNITCOMM_UDP=0` short packets over TCP only,
+  `VUNITCOMM_NET=<delay ms>,<jitter ms>,<loss percent>` a bad line at the receiving side (a datagram is lost with that
+  chance, else late by the delay and a random share of the jitter; what TCP brings is late the same way, in order, and
+  with that chance it and everything behind it waits 300 ms more). That is a model of TCP's behaviour, not a real line.
+
+**Measured** (two Cruis'n USA test tools on this PC in real time, `LINK=`, `PACE=1 REALCLOCK=1`, 4200 frames with a
+race; the longest pause between two arriving packets in each ten seconds, and how often the game found no packet):
+
+| line (each way) | before: longest pause, reads without a packet | now |
+|---|---|---|
+| good | 77 ms | 78 ms, upload 26 to 146 kbit/s instead of about 600 |
+| 50 ms, 30 ms jitter, 2 % loss | 346 to 388 ms, 40 to 43 % | 78 to 93 ms, 24 to 25 % |
+| 80 ms, 60 ms jitter, 5 % loss | 355 to 421 ms, 49 to 62 % | 94 to 140 ms, 30 to 31 % |
+| 30 ms, 10 ms jitter, 10 % loss | 323 to 328 ms, 90 to 94 %; the cabinets did not race together | 125 to 155 ms, 25 to 30 %; linked race |
+
+**Not done / not known.**
+
+- Nothing of it went over a real line or between two PCs, and nobody played it.
+- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's); Cruis'n Exotica and California
+  Speed: see "Tested" below for what was run.
+- Still on the game's thread: sockets are read when the game talks to the link, and the host passes guests' packets on
+  only then. A host that loads a track holds the guests' packets for that long. A thread of its own is the next step.
+- No waiting line that adapts to the jitter (California Speed has its fixed one, the V-Unit games none).
+- The games' own limits stay: Cruis'n USA's 30 frames for the answer at the line (about 200 ms one way), California
+  Speed's start at 200 ms and more.
+- Still a star through the host's PC, no server in between: a host behind a shared address (DS-Lite) cannot be reached.
+  The projects of "wanszai" on GitHub (Daytona USA 2, Scud Race, Sega Rally, Virtua Racing with online play) use their
+  own servers in several regions for that; how their transport works is not published there.
+
 ## Not done, plainly
 
 - **11 December 2026: the change above was not played by people**, and no linked race was driven to its end. It is

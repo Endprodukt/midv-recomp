@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -110,7 +111,21 @@ private:
 	void send_frame(unsigned data_size);
 
 	// the transport
-	struct Peer { uintptr_t sock; std::vector<uint8_t> in, out; size_t sent; int cabinet; };   // (out: packets waiting to go, `sent` bytes of the first already gone)
+	struct Peer
+	{
+		uintptr_t sock; std::vector<uint8_t> in, out; size_t sent; int cabinet;   // (out: packets waiting to go, `sent` bytes of the first already gone)
+		std::deque<size_t> out_len;      // the length of each packet in `out`
+		// the second way (vunit_comm.cpp, "the second way"): packets as long as their content and numbered, over UDP as well
+		bool new_tx = false, new_rx = false;   // this side sends / the other side sends that way from here on
+		uint32_t key = 0;                // names the connection in a datagram (the host makes it)
+		uint32_t tx_seq = 0, rx_next = 0;
+		struct Unacked { uint32_t seq; std::vector<uint8_t> bytes; double sent; };
+		std::deque<Unacked> unacked;     // sent, not yet known to have arrived: go again with later datagrams
+		std::map<uint32_t, std::array<uint8_t, 0x300>> held;   // arrived by UDP before the ones in front of them
+		uint32_t udp_ip = 0; uint16_t udp_port = 0;   // where the other side's datagrams come from (network order), 0 not known yet
+		double udp_heard = 0, udp_sent = 0;
+		bool ack_due = false;
+	};
 	int m_mode = 0;              // 0 off, 1 host, 2 guest
 	std::string m_address;
 	int m_port = 0;
@@ -136,5 +151,24 @@ private:
 	std::deque<std::pair<double, std::array<uint8_t, 0x300>>> m_lagq;
 	int m_assigned = 0, m_assigned_cabinets = 0;
 	bool send_to(Peer &p, const uint8_t *data, size_t n);
+	// the second way
+	bool m_new = true, m_udp_on = true;      // (tests: VUNITCOMM_OLD=1 the connection as before 22 December 2026, VUNITCOMM_UDP=0 without the datagrams)
+	bool udp_up(const Peer &p) const;
+	void udp_flush(Peer &p);
+	void udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port);
+	void take(size_t i, const std::array<uint8_t, 0x300> &f);
+	void accept_seq(size_t i, uint32_t seq, const std::array<uint8_t, 0x300> &f, bool tcp);
+	uint64_t m_stat_udp_first = 0, m_stat_tcp_first = 0, m_stat_dgram_in = 0, m_stat_dgram_out = 0, m_stat_bytes = 0;
+	// A test's stand-in for a bad line (VUNITCOMM_NET=<delay ms>,<jitter ms>,<loss percent>), at the receiving side: a
+	// datagram is lost with that chance, else late by the delay and a random share of the jitter (so they change places);
+	// what TCP brings is late the same way but stays in order, and with that chance it and all behind it wait 300 ms more
+	// (the least Windows waits before it sends a lost segment again).
+	double m_net_delay = 0, m_net_jitter = 0, m_net_loss = 0;
+	uint32_t m_rng = 0x2545F491u;
+	double net_rand();
+	struct Late { double due; uintptr_t sock; uint32_t ip; uint16_t port; std::vector<uint8_t> bytes; };
+	std::deque<Late> m_late_tcp;
+	std::vector<Late> m_late_udp;
+	std::map<uintptr_t, double> m_tcp_due;
 	void drop(size_t i);
 };

@@ -297,6 +297,13 @@ bool upnp_open_do(int port, std::string &external, std::string &error)
 		soap(g, "DeletePortMapping", "<NewRemoteHost></NewRemoteHost><NewExternalPort>" + p + "</NewExternalPort><NewProtocol>TCP</NewProtocol>", answer, e);
 		return false;
 	}
+	// The same port for datagrams (the link's second way, vunit_comm.cpp). Without it the room works over TCP alone.
+	{
+		std::string udp = map;
+		udp.replace(udp.find("<NewProtocol>TCP"), 16, "<NewProtocol>UDP");
+		if (soap(g, "AddPortMapping", udp, answer, e)) log("router (UPnP): UDP port %d is open as well", port);
+		else log("router (UPnP): UDP port %d NOT opened (%s): linked games use TCP alone", port, e.c_str());
+	}
 	return true;
 }
 
@@ -308,7 +315,8 @@ void upnp_close(int port)
 	Gateway g;
 	std::string answer, e;
 	if (find_gateway(g, e))
-		soap(g, "DeletePortMapping", "<NewRemoteHost></NewRemoteHost><NewExternalPort>" + std::to_string(port) + "</NewExternalPort><NewProtocol>TCP</NewProtocol>", answer, e);
+		for (const char *proto : {"TCP", "UDP"})
+			soap(g, "DeletePortMapping", "<NewRemoteHost></NewRemoteHost><NewExternalPort>" + std::to_string(port) + "</NewExternalPort><NewProtocol>" + proto + "</NewProtocol>", answer, e);
 }
 
 // ---- the invite code: four bytes of address, two of port, one of check = 56 bits = 12 characters of 32 (no I, L, O, U)
