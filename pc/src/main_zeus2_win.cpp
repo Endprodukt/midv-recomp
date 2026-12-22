@@ -42,7 +42,7 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 
 namespace {
 
-bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false, z_shadow_key = false;
+bool z_quit = false, z_toggle_fs = false, z_shot = false, z_resized = false, z_shadow_key = false, z_hold_key = false, z_step_key = false;
 int z_w = 0, z_h = 0;
 GameMenu *z_menu = nullptr;   // the options menu over the game (OpenGL), while it exists
 const ControlSettings *z_bindings = nullptr;   // the bindings: Esc quits only while no action has it
@@ -61,6 +61,8 @@ LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) z_toggle_fs = true;
 		if (w == VK_F12) z_shot = true;
 		if (w == VK_F4) z_shadow_key = true;   // (the shadow style, as in the V-Unit games)
+		if (w == VK_PAUSE && !(l & 0x40000000)) z_hold_key = true;   // (frame by frame, as in the V-Unit games)
+		if (w == VK_F10) z_step_key = true;
 		if (w == VK_ESCAPE && !menu_open && !(z_bindings && key_bound_anywhere(*z_bindings, "ESC"))) z_quit = true;   // (in the options menu Esc is "back")
 		return 0;
 	case WM_SYSCOMMAND:
@@ -709,6 +711,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	const std::string profile_out = z_arg(a, "--profile-out").empty() ? exe_relative("profile.txt") : z_arg(a, "--profile-out");
 	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
 	const double t_start = now_sec();
+	auto save_shot = [&] {
+		CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
+		SYSTEMTIME t; GetLocalTime(&t);
+		char name[96];
+		std::snprintf(name, sizeof name, "screenshots/exotica_%04d%02d%02d_%02d%02d%02d_%03d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+		z_save_png(m, video.get(), exe_relative(name), selection || m.zeus_device().m_full2d_shown);
+	};
 	while (!z_quit)
 	{
 		pump();
@@ -724,6 +733,26 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			z_resized = false;
 			video->resize(z_w, z_h);
 			if (z_h != g_view_h) { g_view_h = z_h; apply_live(); }
+		}
+		// Frame by frame, as in the V-Unit games (main_win.cpp): the Pause key holds the game and lets it go on, F10 shows the
+		// next frame and holds, F12 writes the frame on display.
+		{
+			static bool hold = false;
+			const bool step = z_step_key;
+			if (z_hold_key || (step && !hold))
+			{
+				hold = step || !hold;
+				if (hold) { audio.clear(); controls.ffb_update(0, nullptr); }
+			}
+			z_hold_key = z_step_key = false;
+			if (hold && !step)
+			{
+				if (z_shot) { z_shot = false; save_shot(); }
+				if (video) video->present(m.screen_w(), m.screen_h());
+				if (!video || !S.video.vsync) Sleep(10);
+				next = now_sec();
+				continue;
+			}
 		}
 		frame++;
 		// (testing: --aspect-at <frame>=<4:3|16:9|21:9>,... changes the aspect at those frames as the pause menu does)
@@ -939,11 +968,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (z_shot)
 		{
 			z_shot = false;
-			CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
-			SYSTEMTIME t; GetLocalTime(&t);
-			char name[96];
-			std::snprintf(name, sizeof name, "screenshots/exotica_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-			z_save_png(m, video.get(), exe_relative(name), selection || m.zeus_device().m_full2d_shown);
+			save_shot();
 		}
 		if (!shot.empty() && shot_every > 0 && frame > 0 && frame < shot_frames && frame % shot_every == 0)
 			z_save_png(m, video.get(), shot + "." + std::to_string(frame) + ".png", selection || m.zeus_device().m_full2d_shown);

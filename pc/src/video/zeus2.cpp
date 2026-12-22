@@ -1626,11 +1626,19 @@ void zeus2_renderer::zeus2_transform_vertex(vertex_t &vert, float fScale, uint32
 void zeus2_renderer::zeus2_draw_direct_quad(const uint32_t *data, int logit)
 {
 	if (m_state->m_shadow_mode == 2) return;   // (shadows off)
+	if (m_state->m_shadow_mode == 1 && m_state->m_car_chosen) return;   // (zeus2_device::m_car_chosen)
 	vertex_t vert[4]{};
 	const uint32_t texdata = data[8];
 	const float scale = std::ldexp(1.0f, int(m_state->m_zeusbase[0x66]) - 0x8e);
 	const float uvScale = std::ldexp(256.0f, int(m_state->m_zeusbase[0x68]) - 0x9d);
 	constexpr int uvWord[] = {2, 4, 6, 7};
+	// The corners are 16-bit integers from the camera. A car at their end (32,768 away) had some of its shadow's corners on
+	// this side and the rest wrapped round to the other: a dark bar across the picture towards the car, for a moment.
+	for (int w : {1, 3, 5})
+	{
+		const int c[4] = {int16_t(data[w]), int16_t(data[w] >> 16), int16_t(data[w == 1 ? 9 : w == 3 ? 10 : 11]), int16_t(data[w == 1 ? 9 : w == 3 ? 10 : 11] >> 16)};
+		if (*std::max_element(c, c + 4) - *std::min_element(c, c + 4) > 0x8000) return;
+	}
 	for (int i = 0; i < 4; ++i)
 	{
 		const int shift = (i & 1) * 16;

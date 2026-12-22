@@ -299,16 +299,24 @@ private:
 	static constexpr int kRingHook = kFxHook + 2 + kFxStores;   // hook slot 41
 	void find_ring();
 	bool ring_hook();
+	// The cars' shadows with full detail (no_lod): a shadow's corners go to the Zeus as 16-bit integers from the camera.
+	// The game's own check (2.4: 6BD9, the hook) knows only the distance ahead; a car more than 32,000 to the side had
+	// its shadow wrapped round to a wrong place. The hook works out the car's place as the camera has it, as the routine
+	// does after it (the difference of the two places through the camera's matrix), and calls such a car too far ahead.
+	uint32_t m_shadow_at = ~0u, m_shadow_cam = 0, m_shadow_matrix = 0;   // the check, the pointers to the camera's place and matrix
+	static constexpr int kShadowHook = kRingHook + 1;   // hook slot 42
+	void find_shadow();
+	bool shadow_hook();
 	uint32_t m_dd_ahead_game = 0, m_dd_ahead_written = ~0u, m_dd_far_game = 0, m_dd_far_written = ~0u, m_dd_near_game = 0, m_dd_near_written = ~0u;
 	// the fade at the draw distance (distance_fade): the hook after an object is brought in, the four lists the game draws
-	// (their heads), the objects in them, and those being faded in (their model, the upper half of their word 10h before,
+	// (their heads), the objects in them, and those being faded in (the upper half of their word 10h before,
 	// how far they are faded in: the game's source weight, 8..F7h)
 	void apply_distance_fade();
 	uint32_t ram_word(uint32_t a) const;
 	void ram_store(uint32_t a, uint32_t v);
 	uint32_t m_df_lists[4] = {};
 	std::unordered_set<uint32_t> m_df_now;
-	struct DfObj { uint32_t model, upper, alpha; };
+	struct DfObj { uint32_t upper, alpha; };
 	std::unordered_map<uint32_t, DfObj> m_df;
 
 	// the picture

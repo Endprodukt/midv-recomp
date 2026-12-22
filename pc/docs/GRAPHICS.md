@@ -362,7 +362,7 @@ pavement across a car in one pair of 60 (Cruis'n USA; the rule for the order did
 picture's edge that is very near (Off Road Challenge), a waving flag (its picture changes), and on the bridge the
 railing next to the car, bent for one picture in between - what is that near goes 300 pixels a picture.
 
-**Frame by frame** (`main_win.cpp`; the user asked for it to photograph faults): Pause holds the game and lets it go
+**Frame by frame** (`main_win.cpp`, Exotica `main_zeus2_win.cpp`; the user asked for it to photograph faults): Pause holds the game and lets it go
 on, F10 shows the next frame - the game's or one in between - and holds, F12 writes the frame on display to
 `screenshots\frame_0001.png` ... beside the program. Tried in Cruis'n World with the keys sent as window messages.
 

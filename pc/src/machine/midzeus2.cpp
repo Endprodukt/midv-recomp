@@ -262,9 +262,11 @@ void MidZeus2::reset()
 	find_link_places();
 	find_draw_distance();
 	find_ring();
+	find_shadow();
 	m_cpu->on_hook = [this]() {
 		const uint32_t pc = m_cpu->pc();
 		if (pc == m_ring_at) return ring_hook();
+		if (pc == m_shadow_at) return shadow_hook();
 		if (pc == m_dd_kz_at) return dd_kz_hook();
 		if (pc == m_dd_pool_at) return dd_pool_hook();
 		if (pc == m_df_at) return df_hook();
@@ -339,8 +341,9 @@ void MidZeus2::reset()
 //    LDILT *+AR7(11h),AR1 / CMPI 12000,R0 / LDIGE *-AR0(4),AR1. Always the own model: NOP / LDI / NOP.
 //  * the car's parts (6A7C, 6AE0): wheels, driver and the rest are left out beyond 9,000:  LDI *+AR7(14h),R0 /
 //    CMPI 9000,R0 / BGE <after them>. The branch becomes a NOP (twice).
-//  * the car's shadow (6BD8, 6BF8): none beyond 12,000 (RETSGT, a NOP now) and a flag 4 for the cruder one beyond 9,000
-//    (LDIGT 4,R1 becomes LDI 0,R1).
+//  * the car's shadow (6BD8, 6BF8): none beyond 12,000, 32,000 now, and a flag 4 for the cruder one beyond 9,000
+//    (LDIGT 4,R1 becomes LDI 0,R1). Not without a limit: the shadow's corners go to the Zeus as 16-bit integers from the
+//    camera, so that of a car beyond 32,767 came out near - a dark patch on the road or the grass without a car.
 //  * where the parts are placed (1BB0, the cars' process): only up to 9,000 are the wheels turned, steered and sprung
 //    and the body set on them; beyond, the parts keep the place they had (a far car drawn with its full model then
 //    showed its body beside its shadow). LDI *+AR4(14h),R0 / CMPI 9000,R0 / BGT: the branch becomes a NOP.
@@ -359,7 +362,7 @@ int MidZeus2::apply_no_lod(uint32_t *ram, size_t n, std::string *log)
 		else if (w[0] == 0x08400714u && w[1] == 0x04E02328u && (w[2] & 0xffff0000u) == 0x6A0A0000u)
 		{ w[2] = NOP; parts++; }
 		else if (w[0] == 0x08400714u && w[1] == 0x04E02EE0u && w[2] == 0x78890000u)
-		{ w[2] = NOP; shadow++; }
+		{ w[1] = 0x04E07D00u; shadow++; }
 		else if (w[0] == 0x08410714u && w[1] == 0x04E12328u && w[2] == 0x54E10004u && w[3] == 0x54610000u)
 		{ w[2] = 0x08610000u; shadow++; }
 		else if (w[0] == 0x08400414u && w[1] == 0x04E02328u && (w[2] & 0xffff0000u) == 0x6A090000u)
@@ -654,6 +657,42 @@ bool MidZeus2::ring_hook()
 	return false;
 }
 
+// The shadow's check of the distance (m_shadow_at): LDI *+AR7(14h),R0 / CMPI n,R0 (the hook) / RETSGT, and after it the
+// car's place from the camera, LDI (cam),AR1 / LDI (v),AR2 / ADDI 1,AR0 ... LDI (matrix),AR1.
+void MidZeus2::find_shadow()
+{
+	m_shadow_at = ~0u; m_shadow_cam = m_shadow_matrix = 0;
+	m_cpu->hook_pc[kShadowHook] = ~0u;
+	int n = 0;
+	uint32_t at = 0, cam = 0, matrix = 0;
+	for (uint32_t a = 0; a + 24 <= 0x20000; a++)
+	{
+		const uint32_t *x = &m_ram0[a];
+		if (x[0] == 0x08400714u && (x[1] & 0xffff0000u) == 0x04E00000u && x[2] == 0x78890000u &&
+		    (x[11] & 0xffff0000u) == 0x08290000u && (x[12] & 0xffff0000u) == 0x082A0000u && x[13] == 0x02680001u &&
+		    (x[20] & 0xffff0000u) == 0x08290000u)
+		{ n++; at = a + 1; cam = x[11] & 0xffff; matrix = x[20] & 0xffff; }
+	}
+	if (n != 1) return;
+	m_shadow_at = at; m_shadow_cam = cam; m_shadow_matrix = matrix;
+	m_cpu->hook_pc[kShadowHook] = at;
+}
+
+bool MidZeus2::shadow_hook()
+{
+	if (!no_lod) return false;
+	const uint32_t car = m_cpu->reg(15), cam = m_ram0[m_shadow_cam], matrix = m_ram0[m_shadow_matrix];
+	float d[3];
+	for (int i = 0; i < 3; i++) d[i] = c3x_float(peek(car + 1 + i)) - c3x_float(peek(cam + i));
+	for (int row = 0; row < 3; row++)
+	{
+		float v = 0.0f;
+		for (int i = 0; i < 3; i++) v += c3x_float(peek(matrix + row * 3 + i)) * d[i];
+		if (std::fabs(v) > 32000.0f) { m_cpu->set_reg(0, 0x7fffffff); break; }   // (beyond any limit: the game leaves the shadow out)
+	}
+	return false;
+}
+
 bool MidZeus2::fx_hook()
 {
 	const uint32_t pc = m_cpu->pc();
@@ -723,8 +762,9 @@ void MidZeus2::ram_store(uint32_t a, uint32_t v)
 // 100h, the source / destination weights in the upper half of word 10h), from 8 a picture 8 more up to F7h - the game's
 // own fade of new sections (B899, B735), half a second. Then the object is given back its flag and its word as they were.
 // (Not one brought in nearer than half the limit: at a race's start everything near is brought in at once.)
-// Each picture the four lists the game draws are walked; an object no longer in them (or whose place another model took)
-// is forgotten.
+// Each picture the four lists the game draws are walked; an object no longer in them (or whose place another took) is
+// forgotten. An object that moves (Korea's flags) gets a new model every few pictures: as long as its flag and its word
+// are the ones written here it is the same object, and fades on. (Forgotten there, it stayed as thin as it was then.)
 bool MidZeus2::df_hook()
 {
 	if (!distance_fade || !m_df_lists[0]) return false;
@@ -732,7 +772,7 @@ bool MidZeus2::df_hook()
 	const uint32_t f = ram_word(o + 0xF);
 	if (!f || (f & 0x4100) || m_df.count(o)) return false;
 	if (int64_t(int32_t(ram_word(o + 0x14))) * 2 < int64_t(int32_t(m_ram0[m_dd_near]))) return false;   // (brought in near: at a race's start)
-	m_df[o] = {ram_word(o + 0x11), ram_word(o + 0x10) >> 16, 8};
+	m_df[o] = {ram_word(o + 0x10) >> 16, 8};
 	dd_state.faded++;
 	const uint32_t w10 = ram_word(o + 0x10);
 	ram_store(o + 0xF, f | 0x100u);
@@ -750,8 +790,15 @@ void MidZeus2::apply_distance_fade()
 	for (auto it = m_df.begin(); it != m_df.end();)
 	{
 		const uint32_t o = it->first;
-		if (!m_df_now.count(o) || ram_word(o + 0x11) != it->second.model) { it = m_df.erase(it); continue; }
-		const uint32_t w10 = ram_word(o + 0x10), f = ram_word(o + 0xF);
+		const uint32_t w10 = ram_word(o + 0x10), f = ram_word(o + 0xF), was = it->second.alpha;
+		const bool ours = (f & 0x100u) && w10 >> 16 == (((0x100u - was) >> 1) << 8 | was);
+		if (!m_df_now.count(o) || !ours)
+		{
+			// (taken out of the lists while it fades: given back as it was)
+			if (ours) { ram_store(o + 0xF, f & ~0x100u); ram_store(o + 0x10, (it->second.upper << 16) | (w10 & 0xffff)); }
+			it = m_df.erase(it);
+			continue;
+		}
 		const uint32_t a = it->second.alpha = it->second.alpha + 8;
 		if (a >= 0xF7)
 		{
@@ -1069,6 +1116,7 @@ bool MidZeus2::run_frame()
 	// MAME's run loop: timeslices until the screen's VBLANK begins (the video manager's frame update)
 	m_frame_done = false;
 	m_zeus->m_hud_shown = peek(0x78) == 1;   // (RAM 0x78: a race is on, machine/zeus2_telemetry.cpp)
+	m_zeus->m_car_chosen = peek(0x74) == 3;  // (RAM 0x74, the game's state: 2 the selection, 3 the car chosen, 4 the start, 5 the race)
 	apply_wide_cull();
 	apply_draw_distance();
 	m_fw_wall0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

@@ -337,6 +337,9 @@ public:
 	// the road half and half), 1 modern (`m_shadow_strength` dark; on the GPU its edges `m_shadow_soft` arcade pixels
 	// soft, zeus2_gpu.cpp), 2 none. ([video] shadows, shadow_strength, shadow_softness)
 	int m_shadow_mode = 0;
+	// The game draws the shadow of the chosen car in the selection too, but only from the moment it is chosen: it popped up
+	// there. Modern shadows leave it out. (the machine says so each picture)
+	bool m_car_chosen = false;
 	float m_shadow_strength = 0.55f, m_shadow_soft = 3.0f;
 	bool m_full2d = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
 	// the sky band's repeat (sky_period_update): its tiles since the last vblank (render-window columns and rows, the

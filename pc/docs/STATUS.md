@@ -4,6 +4,33 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (22 December 2026)
+- **Cruis'n Exotica: black bars flashing up, see-through flags, the shadow in the car selection, frame by frame**
+  (22 December; the user's drive in Korea: "kurz einblitzende schwarze streifen und formen", "viele scheinen zu anderen
+  autos hinzuziehen", flags see-through, the shadow in the selection "ploppt auf", no way to go frame by frame). On
+  main and in RELEASE (22 December), launcher and `exotica-2.4.dll` together: with an older module the game stops.
+  - The black bars: shadows of cars far ahead, with `no_lod` only. It had taken the game's limit of 12,000 away, and the
+    shadow's corners go to the Zeus as 16-bit integers: beyond 32,767 a shadow came out near the camera (dark shapes on
+    road and grass), and at the edge itself some corners wrapped and some did not - a bar over the whole width, in the
+    sky too, for one or two pictures. The limit is 32,000 now (`MidZeus2::apply_no_lod`; the module must be made anew),
+    and a shadow whose corners lie more than half the range apart is not drawn (`zeus2_draw_direct_quad`). Every track
+    had cars beyond the range. Every picture of a Korea race (2,100 to 5,500), played build against this one: bars in the
+    old, none in the new; eleven tracks, 9,000 pictures each: no shadow or tyre mark longer than a car.
+  - Shadows of cars far to the side: the game's check knows only the distance ahead, so a car more than 32,000 to the
+    side, but less ahead, had its shadow at a wrong place, near the player too. A hook at that check (`shadow_hook`, 2.4:
+    6BD9, `no_lod` only) works out the car's place as the camera has it and calls it too far ahead; the game leaves the
+    shadow out itself. 6 (Alaska) to 343 (Sahara) such car-pictures a race; Sahara 5160 to 5295 and Mars 7570 to 7700
+    before and after: only those small patches go.
+  - Flags and other moving objects nearly see-through: with `distance_fade`, an object whose model changed while it
+    faded in was forgotten and stayed as thin as it was. It is known by its own flag and weights now
+    (`apply_distance_fade`). 2 to 148 objects a race on all eleven tracks (most in Hong Kong and on Mars).
+  - The car selection: the game itself draws the chosen car's shadow, from the moment it is chosen (RAM 0x74 = 3).
+    Modern shadows leave it out there (`zeus2_device::m_car_chosen`); "Original" keeps it.
+  - Frame by frame, as the V-Unit games have it (it never was in Exotica): the Pause key holds and lets go, F10 the next
+    picture, F12 saves it (names with milliseconds now). California Speed does not have it.
+  - The upright edge in Korea's mountains is the game's: each 256-column panel is drawn from column 2 to 254, so four
+    columns are missing at every joint (the panels in the ROM fit). Not changed.
+  Tested: 4:3 as the board, 21:9 at 400 %, and full detail with shadows off: 150 of 150 pictures each as before. Game
+  program, hidden, OpenGL 2x 21:9, with a new module: flags, selection, stepping. Vulkan not run.
 - **Cruis'n Exotica: tyre marks thrown to the screen edges, the flag woman behind her box** (21 December, evening; the
   user: at 21:9 two more skid marks left and right of the car on a wheelie start, black bars coming into the picture
   in Korea; then: the dark box around the flag woman is the cabinet's, but she belongs in front of it, with a photo of
