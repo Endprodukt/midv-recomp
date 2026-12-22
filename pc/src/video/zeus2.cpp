@@ -1898,7 +1898,7 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 	extra.solid_enable = ((texmode & 0x0c00) == 0x0c00);
 	extra.transcolor = (texmode & 0x180) ? 0 : 0x100;
 	extra.texbase = m_state->WAVERAM_BLOCK0(m_state->zeus_texbase);
-	extra.depth_min_enable = true;// (m_state->m_renderRegs[0x14] & 0x008000);
+	extra.depth_min_enable = !m_state->m_depth_bias;   // (MAME: true;// (m_state->m_renderRegs[0x14] & 0x008000))
 	extra.zbuf_min = util::sext(m_state->m_renderRegs[0x15], 24);
 	extra.depth_test_enable = !(m_state->m_renderRegs[0x14] & 0x000020);
 	//extra.depth_test_enable &= !(m_state->m_renderRegs[0x14] & 0x008000);
@@ -1953,15 +1953,13 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 	// (Blended ones too outside a race - the panel fading into the next race; in a race a blended one is a flash.)
 	if (!m_state->m_full2d)
 	{
-		bool flat = true;
 		float lo = 1e9f, hi = -1e9f, top = 1e9f, bottom = -1e9f;
 		for (int i = 0; i < numverts; i++)
 		{
-			flat = flat && clipvert[i].p[0] == 0.0f;
 			lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); top = std::min(top, clipvert[i].y); bottom = std::max(bottom, clipvert[i].y);
 		}
 		const auto &c = m_state->zeus_cliprect;
-		if (extra.hud_candidate(flat) && (!extra.blend_enable || !m_state->m_hud_shown) && lo <= float(c.min_x) + 1 && hi >= float(c.max_x) - 1 && top <= float(c.min_y) + 1 && bottom >= float(c.max_y) - 1)
+		if (extra.hud_candidate(clipvert, numverts) && (!extra.blend_enable || !m_state->m_hud_shown) && lo <= float(c.min_x) + 1 && hi >= float(c.max_x) - 1 && top <= float(c.min_y) + 1 && bottom >= float(c.max_y) - 1)
 			m_state->m_full2d = true;
 	}
 	// a modern car shadow (zeus2_device::m_shadow_mode): the shadow's picture by the strength over the road by the rest
@@ -2018,9 +2016,7 @@ void zeus2_renderer::draw_wide(const vertex_t *clipvert, int numverts, zeus2_pol
 	{
 		// The HUD to the screen edges (the V-Unit games' setting): during a race the 2D polygons, drawn without the depth
 		// test or at depth 0, move with the margin when they lie in the outer thirds of the render window.
-		bool flat = true;
-		for (int i = 0; i < numverts && flat; i++) flat = clipvert[i].p[0] == 0.0f;
-		if (extra.hud_candidate(flat))
+		if (extra.hud_candidate(clipvert, numverts))
 		{
 			float lo = 1e9f, hi = -1e9f;
 			for (int i = 0; i < numverts; i++) { lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); }
@@ -2033,9 +2029,7 @@ void zeus2_renderer::draw_wide(const vertex_t *clipvert, int numverts, zeus2_pol
 	std::copy(clipvert, clipvert + numverts, wv);
 	{
 		// (a polygon over the whole render window: over the margins too)
-		bool flat = true;
-		for (int i = 0; i < numverts && flat; i++) flat = clipvert[i].p[0] == 0.0f;
-		zeus2_widen_whole(wv, numverts, m_state->zeus_cliprect, float(m), extra.hud_candidate(flat));
+		zeus2_widen_whole(wv, numverts, m_state->zeus_cliprect, float(m), extra.hud_candidate(clipvert, numverts));
 	}
 	for (int i = 0; i < numverts; i++)
 	{
@@ -2129,12 +2123,13 @@ void zeus2_renderer::render_poly_8bit(int32_t scanline, const extent_t &extent, 
 		}
 		else if (object.depth_min_enable)
 		{
-			// Render reg 0x15 is a floor on the depth value, not a per-object bias
+			// MAME's reading: render reg 0x15 is a floor on the depth value
 			curDepthVal = std::max(curz, object.zbuf_min);
 		}
 		else
 		{
-			curDepthVal = curz;
+			// (zeus2_device::m_depth_bias: reg 0x15 moves the polygon back)
+			curDepthVal = curz + object.zbuf_min;
 		}
 		if (curDepthVal < 0)
 			curDepthVal = 0;

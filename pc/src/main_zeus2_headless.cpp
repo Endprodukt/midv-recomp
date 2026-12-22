@@ -147,6 +147,7 @@ int main(int argc, char **argv)
 		if (!m.link.start(host, addr, port, err)) { std::fprintf(stderr, "link: %s\n", err.c_str()); return 1; }
 	}   // full detail at any distance (MidZeus2::apply_no_lod)
 	if (std::getenv("NOLIGHT")) m.zeus().m_vertex_light = false;
+	if (std::getenv("NODBIAS")) m.zeus().m_depth_bias = false;   // (reg 0x15 as MAME reads it: a floor, zeus2_device::m_depth_bias)
 	if (std::getenv("WIDE") && !std::getenv("NOWCULL")) m.set_wide_cull(std::atoi(std::getenv("WIDE")));   // (NOWCULL=1: the game's own screen test)   // the quads unlit, as MAME draws them   // the game's program as it is (MidZeus2::fix_menu_blink), as MAME runs it
 	std::string err;
 	if (!m.load_roms(zip, version, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }

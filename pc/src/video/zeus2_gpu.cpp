@@ -109,9 +109,7 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	float dx = 0.0f;
 	if (m > 0 && m_hud > 0 && z.m_hud_shown)
 	{
-		bool flat = true;
-		for (int i = 0; i < n && flat; i++) flat = v[i].p[0] == 0.0f;
-		if (e.hud_candidate(flat))
+		if (e.hud_candidate(v, n))
 		{
 			float lo = 1e9f, hi = -1e9f;
 			for (int i = 0; i < n; i++) { lo = std::min(lo, v[i].x); hi = std::max(hi, v[i].x); }
@@ -125,10 +123,8 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	zeus2_gpu_vertex wv[16];
 	if (m > 0 && n <= 16)
 	{
-		bool flat = true;
-		for (int i = 0; i < n && flat; i++) flat = v[i].p[0] == 0.0f;
 		std::copy(v, v + n, wv);
-		if (zeus2_widen_whole(wv, n, c, float(m), e.hud_candidate(flat))) v = wv;
+		if (zeus2_widen_whole(wv, n, c, float(m), e.hud_candidate(v, n))) v = wv;
 	}
 
 	GpuZeusVert g{};
@@ -167,7 +163,8 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 		GpuZeusVert q = g;
 		q.x = p.x + float(col0 + m) + dx;
 		q.y = p.y + float(local);
-		q.z = p.p[0]; q.upz = p.p[1]; q.vpz = p.p[2]; q.ooz = p.p[3]; q.lpz = p.p[4];
+		q.z = e.depth_min_enable ? p.p[0] : p.p[0] + float(e.zbuf_min);   // (zeus2_device::m_depth_bias)
+		q.upz = p.p[1]; q.vpz = p.p[2]; q.ooz = p.p[3]; q.lpz = p.p[4];
 		m_tris.push_back(q);
 	};
 	for (int i = 2; i < n; i++) { corner(v[0]); corner(v[i - 1]); corner(v[i]); }
