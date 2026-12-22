@@ -1,6 +1,7 @@
 // California Speed: texture export and replacement for the Voodoo 1 (voodoo_texrepl.h)
 #include "voodoo_texrepl.h"
 
+#include "miniz.h"
 #include "png_io.h"
 #include "video_backend.h"
 
@@ -70,7 +71,12 @@ uint32_t VoodooTexRepl::texture(int tmu, const voodoo_triangle_setup::tmu_setup 
 {
 	if (!active() || !ram || !t.lookup) return 0;
 	tmu &= 1;
-	const Key k{tmu, t.lodoffset[0], (texmode >> 8) & 15, uint32_t(t.wmask) + 1, uint32_t(t.hmask) + 1};
+	// the largest level the texture has (lodmin, as the rasterizer picks it): a texture of 128 x 128 is level 1 of the
+	// TMU's 256 - level 0's address and size name memory that is not its own
+	uint32_t top = uint32_t(std::max<int>(t.lodmin, 0)) >> 8;
+	top += (~uint32_t(t.lodmask) >> top) & 1;
+	top = std::min<uint32_t>(top, (t.lodmask & 0x100) ? 8 : 7);
+	const Key k{tmu, t.lodoffset[top], (texmode >> 8) & 15, std::max((uint32_t(t.wmask) + 1) >> top, 1u), std::max((uint32_t(t.hmask) + 1) >> top, 1u)};
 	uint64_t ck = 0xcbf29ce484222325ull;
 	ck = mix(ck, uint64_t(k.tmu)); ck = mix(ck, k.base); ck = mix(ck, k.fmt); ck = mix(ck, k.w); ck = mix(ck, k.h);
 	if (dynamic_lookup(k.fmt))
@@ -145,6 +151,54 @@ std::string VoodooTexRepl::load(IVideoBackend *be)
 		}
 	}
 	if (!m_cfg.replace || !be || m_cfg.repl_dir.empty()) return std::string();
+	// pack.ctp (tools/texpack/mkpack_cs.py): the pictures BC7-compressed, a layer each - Cruis'n Exotica's file
+	// (zeus2_texrepl.cpp) with every picture over its whole layer and no places. Where it lies, the PNGs are not read.
+	{
+		std::ifstream in(m_cfg.repl_dir + "/pack.ctp", std::ios::binary | std::ios::ate);
+		if (in)
+		{
+			std::vector<uint8_t> file(size_t(in.tellg()));
+			in.seekg(0);
+			in.read(reinterpret_cast<char *>(file.data()), std::streamsize(file.size()));
+			const auto u16 = [&](size_t o) { return uint32_t(file[o]) | (uint32_t(file[o + 1]) << 8); };
+			const auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
+			const auto u64 = [&](size_t o) { return uint64_t(u32(o)) | (uint64_t(u32(o + 4)) << 32); };
+			if (!in || file.size() < 32 || std::memcmp(file.data(), "CTPZ", 4) != 0 || u32(4) != 1 || u32(8) != 1)
+				return "California Speed: pack.ctp is not a pack of this version (build it again with tools/texpack/mkpack_cs.py)";
+			const uint32_t L = u32(12), layers = u32(16), levels = u32(20), npics = u32(24);
+			if (L < 32 || L > 2048 || (L & (L - 1)) || layers < 1 || layers > 2048 || levels < 1 || (L >> (levels - 1)) < 4 || npics != layers || u32(28) != 0 ||
+			    file.size() < 32 + size_t(npics) * 16)
+				return "California Speed: pack.ctp: bad header";
+			const uint32_t mips = m_cfg.mipmaps ? levels : 1;
+			size_t lbytes = 0, use_bytes = 0;   // BC7: a byte per pixel
+			for (uint32_t l = 0; l < levels; l++) { lbytes += size_t(L >> l) * (L >> l); if (l < mips) use_bytes += size_t(L >> l) * (L >> l); }
+			if (size_t(layers) * use_bytes > (size_t(m_cfg.budget_mb) << 20))
+				return "California Speed: pack.ctp needs " + std::to_string((size_t(layers) * use_bytes) >> 20) + " MB of graphics memory; texture_pack_mb is " + std::to_string(m_cfg.budget_mb);
+			size_t o = 32 + size_t(npics) * 16;
+			std::vector<std::pair<size_t, size_t>> parts;
+			for (uint32_t i = 0; i < layers; i++)
+			{
+				if (o + 4 > file.size() || o + 4 + u32(o) > file.size() || u16(32 + size_t(i) * 16 + 8) != i) return "California Speed: pack.ctp: cut short";
+				parts.push_back({o + 4, u32(o)});
+				o += 4 + u32(o);
+			}
+			if (!be->init_replacements(int(L), int(L), int(layers), true, 1, 1, int(mips))) return "California Speed: the texture pack did not fit into the graphics memory";
+			std::vector<uint8_t> blocks(lbytes);
+			for (uint32_t i = 0; i < layers; i++)
+			{
+				mz_ulong n = mz_ulong(blocks.size());
+				if (mz_uncompress(blocks.data(), &n, file.data() + parts[i].first, mz_ulong(parts[i].second)) != MZ_OK || n != blocks.size())
+				{
+					m_layer.clear();
+					return "California Speed: pack.ctp: damaged";
+				}
+				be->upload_replacement(int(i), blocks.data());
+				m_layer[u64(32 + size_t(i) * 16)] = i + 1;
+			}
+			return "California Speed: loaded pack.ctp: " + std::to_string(layers) + " replacement textures in layers of " + std::to_string(L) + " x " + std::to_string(L) + ", " +
+			       std::to_string(mips) + " levels (" + std::to_string((size_t(layers) * use_bytes) >> 20) + " MB)";
+		}
+	}
 	// tex_<hash>.png: each a layer of its own, all layers the size of the largest picture (a power of two, 2048 at most;
 	// smaller while the budget would be passed)
 	struct Pic { uint64_t hash; int w, h; std::vector<uint8_t> rgba; };
