@@ -94,10 +94,15 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   whole screen reach over the margins; what the game sends beyond 0..512 (the `set_projection` hook above) is drawn
   there. `set_hud_spread` / `set_hud_shown`: the 2D pieces in the outer thirds move out while the game program says a
   race's HUD is up.
-- Textures: export to `textures/calspeed/dump` (`tex_<hash>.png` of LOD 0 as the rasterizer decodes it, the hash of the
-  texels, format, size and the palette or NCC table, written once unchanged for 30 frames; `pictures.txt` lists place,
-  format and size), replacement from `textures/calspeed/replace` (any size, own mipmaps; the texture's own texels keep
-  the chroma key).
+- Textures: export to `textures/calspeed/dump` (`tex_<hash>.png` of the texture's largest level as the rasterizer
+  decodes it, the hash of the texels, format, size and the palette or NCC table, written once unchanged for 30 frames;
+  `pictures.txt` lists place, format and size), replacement from `textures/calspeed/replace`: `pack.ctp` if it lies
+  there (BC7, a layer a picture, `tools/texpack/mkpack_cs.py`), else loose `tex_<hash>.png` (any size, own mipmaps; as
+  PNGs every layer is uncompressed). The texture's own texels keep the chroma key.
+  **Until 22 December 2026 a texture smaller than 256 was exported and replaced wrongly:** such a texture is a lower
+  level of the TMU's 256 (lodmin), and level 0's address and size name memory that is not its own, so the export held
+  256-wide pictures of neighbouring textures and a replacement showed those. Exports from before are of no use.
+  TEXTURES.md, "California Speed", has the export and the pack.
 - Test: `calspeed_headless --gpu S [--gpu-margin M] [--gpu-backend gl|vk] [--gpu-dump DIR] [--gpu-replace DIR]` in a
   window that is never shown; each shot writes `csgpu_<frame>.png` and the difference to the machine's picture. At 1x,
   every 300th frame of 0..5400 (boot, attract, race, high scores): mean difference 0.0..2.3 of 255, at most 0.01 % of

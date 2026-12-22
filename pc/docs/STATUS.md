@@ -27,7 +27,19 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   of buttons, axes and hat through such a layout was not tried: no such pad here.**
 - **Linked play: short numbered packets, datagrams beside TCP** (22 December; the user: "moeglichst fluessig mit moeglichst
   schlechten Umstaenden", all five games). NETWORK.md, "The second way". Loss on the line no longer holds the link up for
-  300 ms and more; the upload is a fraction. Works with a 0.5.1 game on the other side (then as before).
+  300 ms and more; the upload is a fraction. Works with a 0.5.1 game on the other side (then as before). Later the
+  same day: TCP only for what datagrams do not bring in time, extra copies by the measured loss. Game programs on a bad
+  line (50 ms, 30 ms jitter, 2 % loss, a model): Cruis'n Exotica's longest pauses 311 to 484 ms before, 90 to 246 ms now.
+  **Not played, not over a real line; California Speed's link was not exercised by the test (no packets with the
+  autopilot, old or new); Cruis'n USA's game programs did not reach a race in the test; Off Road Challenge showed three
+  pauses of about 800 ms at both ends at once, not looked into.**
+- **California Speed: texture export corrected, upscaled pack** (22 / 23 December; the user: "exportiere ... die California
+  speed Texturen mach den upscale wie bei den anderen"). Textures smaller than 256 were exported and replaced from the
+  wrong memory; fixed. 1,152 pictures exported, 1,089 upscaled into `textures/calspeed/replace/pack.ctp` (BC7, 362 MB of
+  graphics memory; loader in voodoo_texrepl.cpp, builder tools/texpack/mkpack_cs.py). TEXTURES.md, "California Speed".
+  **The export is not proven complete (no control run; endings, high-score entry, service menu not visited); 63 palette
+  variants of one car texture stay the game's; not looked at on the real screen.** The pack is in RELEASE and in the
+  user's folder, not in a GitHub release.
 - **Pictures in between by a copy half a step ahead: tried and taken out again** (22 December; the user after driving USA and
   World: "das bringt überhaupt nichts. wieder raus"). The code and its account (GRAPHICS.md, "The half step ahead") are
   in commit c29858b. What the drive's recomp.log showed and no hidden test had: on the screen, at 21:9, OpenGL, VSync, only
