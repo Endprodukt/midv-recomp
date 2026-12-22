@@ -628,14 +628,6 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("Low input lag (driver at most one frame behind)", &v.frame_ahead_limit));
 	help("The graphics driver otherwise queues several frames: the picture then follows the wheel about 35 ms later, and at high internal "
 	     "resolutions single pictures are shown a refresh early or late.");
-	ImGui::BeginDisabled(!gpu);
-	edited(L, ImGui::Checkbox("Pictures in between (new, being tried)", &v.half_step));
-	ImGui::EndDisabled();
-	help("Cruis'n USA, Cruis'n World and Off Road Challenge compute a new picture only every second refresh of the cabinet's monitor, about "
-	     "29 a second. On: a copy of the game runs half a step ahead and draws the picture that lies between, so 58 a second are shown. "
-	     "The game itself, its speed and its steering stay as they are; HUD and text change with the game's own pictures. Needs a "
-	     "second fast processor core and nearly twice the graphics power. Not with the software renderer and not with linked cabinets. "
-	     "Applies when the game is started. Cruis'n Exotica and California Speed draw about 57 pictures a second themselves: there the setting changes nothing.");
 
 	ImGui::SeparatorText("Detail in the distance");
 	{

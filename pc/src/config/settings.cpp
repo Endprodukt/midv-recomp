@@ -194,7 +194,6 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.perspective, modern);
 	field(v.distance_fade, modern);
 	field(v.interpolate, modern && VideoSettings::kInterpolateAvailable);
-	field(v.half_step, false);   // (in neither preset yet, see settings.h)
 	field(v.subpixel, modern);
 	field(v.scene_depth, modern);
 	field(v.draw_distance, modern ? 400 : 100);   // (Modern 400: the user, 18 Dec 2026)
@@ -372,7 +371,6 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.boolean("video", "frame_ahead_limit", video.frame_ahead_limit);
 	r.boolean("video", "interpolate", video.interpolate);
 	if (!VideoSettings::kInterpolateAvailable) video.interpolate = false; // switched off for now (settings.h)
-	r.boolean("video", "half_step", video.half_step);
 	r.boolean("video", "hide_mouse", video.hide_mouse);
 	r.boolean("video", "clean_sky", video.clean_sky);
 	r.boolean("video", "no_dither", video.no_dither);
@@ -633,7 +631,6 @@ std::string Settings::ini_text() const
 	  << "\n; texture_mipmaps: replacement textures far away are averaged (smaller levels, 16x anisotropic filter); false = the full level alone, sharper in a still picture, flickering in motion\ntexture_mipmaps = " << b(video.texture_mipmaps)
 	  << "\ntexture_filter = " << b(video.texture_filter) << "\nsmooth_output = " << b(video.smooth_output)
 	  << "\n; the graphics driver may be at most one frame behind the game (false: it queues several, which adds about 35 ms of input lag)\nframe_ahead_limit = " << b(video.frame_ahead_limit)
-	  << "\n; half_step: Cruis'n USA, Cruis'n World and Off Road Challenge show a picture in between their own (58 a second instead of 29)\nhalf_step = " << b(video.half_step)
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
 	  << "\n; California Speed (GPU renderer): smooth colours; false: the Voodoo's dither pattern of its 16-bit colours, as on the cabinet\nno_dither = " << b(video.no_dither)

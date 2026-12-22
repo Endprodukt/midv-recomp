@@ -175,7 +175,6 @@ MidVUnit::MidVUnit()
 MidVUnit::~MidVUnit()
 {
 	tween_twin_stop();   // (the twin's thread reads this machine's slots)
-	half_stop();
 	m_dcs_worker.reset();   // first: its last slices still deliver sound into members declared after it
 }
 
@@ -388,7 +387,6 @@ void MidVUnit::set_live_wide_margin(int margin)
 		changed++;
 	}
 	rom_patches.wide_margin = margin;
-	half_stop();   // (the copy's program has the margin in it too)
 	if (std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "live margin %d: %d words%c", margin, changed, 10);
 }
 
@@ -430,7 +428,6 @@ std::vector<std::vector<uint32_t>> MidVUnit::patch_images() const
 void MidVUnit::reset()
 {
 	if (m_twin) tween_free_slot(-1);   // (the twin's thread reads the slots this resets)
-	half_stop();   // (the copy is made anew, with the settings as they are then)
 	if (m_world && m_world_dd_table_words && m_world_dd_table_start + m_world_dd_table_words <= m_rom.size())
 	{
 		std::fill(m_rom.begin() + m_world_dd_table_start,
@@ -1055,8 +1052,6 @@ void MidVUnit::sync_hold()
 {
 	m_sync_left = std::max(0, m_cpu->icount());
 	m_sync_hold = true;
-	if (m_hs_run) half_answer();
-	else if (m_hs_shot_due) { m_hs_shot_due = false; half_shot('g', m_hs_prev.frame); }
 }
 
 bool MidVUnit::run_to_hold(int64_t budget)
@@ -1279,13 +1274,6 @@ void MidVUnit::bus_write(offs_t addr, uint32_t data)
 {
 	// (the second run of the drawing routine, tween_run: its polygons are taken, nothing else of it reaches a device)
 	if (m_tw_run && addr != 0x600000) return;
-	// (half_step: only where the copy's points lie is asked, or its picture: no device hears it. Its colours and
-	// textures are its own)
-	if (m_hs_run)
-	{
-		if (m_is_twin && addr >= 0xa00000 && addr < 0xc00000) { half_texture(size_t(addr - 0xa00000) * 2, data); return; }
-		if ((!m_hs_draw && !(m_is_twin && addr >= 0x9e0000 && addr < 0x9e8000)) || (addr >= 0x990000 && addr < 0x9e0000)) return;
-	}
 	if (addr == 0x600000)
 	{
 		dma_queue_write(data);
@@ -1404,7 +1392,7 @@ uint32_t MidVUnit::io_read(offs_t addr)
 	}
 	case 0x980020: return uint32_t(m_vpos);         // scanline
 	case 0x980040: return m_page_control;
-	case 0x980083: if (!m_hs_run || m_hs_draw) dma_trigger(); return 0;
+	case 0x980083: dma_trigger(); return 0;
 	case 0x990000: return 4;                        // INTCS
 	case 0x991030: return m_world || m_offroad ? uint32_t((inputs.in1 & 0x7fff) | pic_status()) * 0x10001u : inputs.in1;
 	case 0x991060:
@@ -2434,7 +2422,6 @@ void MidVUnit::page_control_write(uint32_t data)
 		if ((m_page_control ^ data) & 1) interp_flip(int(data & 1));
 		if (((m_page_control ^ data) & 4) && int((data >> 2) & 1) != int(data & 1)) interp_begin(int((data >> 2) & 1));
 	}
-	else if (m_gpu && half_step && ((m_page_control ^ data) & 4) && int((data >> 2) & 1) != int(data & 1)) half_begin(int((data >> 2) & 1));
 	if ((m_page_control ^ data) & 1) { page_flips++; if (quad_stats) poly_frame_end(); if (depth_stats) { depth_far_seen.push_back(m_depth_far_now); m_depth_far_now = 0; } }
 	if (((m_page_control ^ data) & 1) && !m_gpu)
 	{
@@ -2839,7 +2826,7 @@ bool MidVUnit::run_frame()
 			// finished 3D picture for many vblanks while it loads, and the margins must stay.)
 			for (int pg = 0; pg < 2; pg++)
 			{
-				if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) { m_gpu->clear_margins(pg); if (interpolate || half_step) interp_record_margins(pg); }
+				if (m_wide && m_cpu_page_writes[pg] > 512u * 400u / 2) { m_gpu->clear_margins(pg); if (interpolate) interp_record_margins(pg); }
 				m_cpu_page_writes[pg] = 0;
 			}
 			// pictures in between: the vblanks before the new picture's last show the way to it from the picture before
@@ -2852,18 +2839,7 @@ bool MidVUnit::run_frame()
 				m_gpu->latch(2, m_vis_h);
 				m_display_dirty = true; m_ip_shown = true;
 			}
-			else if (half_step && !interpolate && half_show())
-			{
-				// (half_step: the game's picture has been shown for a vblank; the one the copy drew follows it)
-				if (m_hs_on != m_hs_drawn) { m_hs_on = m_hs_drawn; half_shown++; m_display_dirty = true; }
-				m_gpu->latch(2, m_vis_h);
-			}
-			else
-			{
-				if (m_hs_on) { m_hs_on = 0; m_display_dirty = true; }
-				m_gpu->latch(m_present_page, m_vis_h);
-				if (half_step && !interpolate && m_hs_page[m_present_page]) half_draw(m_hs_page[m_present_page], false);   // (the copy's is ready already: the renderer draws it while the game works)
-			}
+			else m_gpu->latch(m_present_page, m_vis_h);
 			// The picture the game shows next, a vblank ahead. The game has sent it and waits for its turn; when that
 			// is due at this very vblank (the game swaps the pages right after this line, at the pace it has kept), its
 			// polygons are found now (interp_match) and the first picture on the way to it is drawn now, on page 2 - the
@@ -3063,7 +3039,6 @@ void MidVUnit::attach_video_backend(IVideoBackend *gpu)
 	m_gs.clear();
 	m_gz.clear();
 	m_gseg.clear();
-	m_hs_split = -1;
 	m_gq.reserve(4096);
 	if (!gpu)
 		return;
@@ -3131,7 +3106,6 @@ void MidVUnit::gpu_sync_state()
 	if (m_tex_hi >= 0)
 	{
 		if (interpolate) interp_note_state(true, m_tex_lo, m_tex_hi);
-		else if (half_step) half_note(m_tex_lo, m_tex_hi);
 		m_gpu->upload_texture_rows(m_textureram.data(), m_tex_lo, m_tex_hi);
 		m_tex_lo = 0x7fffffff; m_tex_hi = -1;
 	}
@@ -3153,7 +3127,7 @@ void MidVUnit::gpu_sync_state()
 		// The CPU layer has already cleared their valid bits, so refresh it all.
 		const int first = m_world ? 0 : m_ovl_lo[pg];
 		const int last = m_world ? 511 : m_ovl_hi[pg];
-		if (interpolate || half_step) interp_record_overlay(pg, layer, first, last, l, c, r);
+		if (interpolate) interp_record_overlay(pg, layer, first, last, l, c, r);
 		m_gpu->upload_overlay(pg, layer, first, last);
 		// pixels are consumed: clear the valid bits of the uploaded rows
 		for (int y = first; y <= last; y++)
@@ -3168,9 +3142,9 @@ void MidVUnit::gpu_flush_quads()
 	if ((!m_gpu && !m_is_twin) || m_gseg.empty())
 		return;
 	pieces_flush();
-	if (m_tw_run || m_hs_rec)
+	if (m_tw_run)
 	{
-		// (the second run of the drawing routine, and half_step's copy: into its own record, not to the renderer)
+		// (the second run of the drawing routine: into its own record, not to the renderer)
 		interp_record_batch(m_tw_rec);
 		m_gq.clear(); m_gq_z.clear(); m_gs_obj.clear(); m_gs_depth.clear(); m_gs.clear(); m_gz.clear(); m_gseg.clear();
 		m_gq_tag.clear(); m_gs_tag.clear(); m_gz_tag.clear();
@@ -3181,7 +3155,6 @@ void MidVUnit::gpu_flush_quads()
 	gpu_sync_state();
 	if (!m_gq.empty() && m_gq_page == int(m_page_control & 1)) m_front_drawn = true;   // drawn into the page that is on display
 	if (interpolate) interp_record_batch(m_rec[m_gq_page & 1]);
-	else if (half_step) half_record();
 	// quads and (modern) shadow passes go out in the order the game sent them, but together: the backend sees all quads
 	// before the first is painted, and need not shade what a later one hides (IVideoBackend::occlude)
 	m_gpu->occlude(m_gq_page, m_gq.data(), int(m_gq.size()));
@@ -3976,7 +3949,7 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		else pieces_flush();
 	}
 	std::vector<GpuQuad> &dst = kind == 1 ? m_gs : kind == 2 ? m_gz : m_gq;
-	if (m_gseg.empty() || m_gseg.back().kind != kind || (kind >= 2 && m_gseg.back().obj != obj) || int(m_gseg.size()) == m_hs_split) m_gseg.push_back({kind, int(dst.size()), 0, obj});
+	if (m_gseg.empty() || m_gseg.back().kind != kind || (kind >= 2 && m_gseg.back().obj != obj)) m_gseg.push_back({kind, int(dst.size()), 0, obj});
 	m_gseg.back().count++;
 	dst.push_back(g);
 	if (scene_depth && (kind == 0 || kind == 3)) { m_gq_z.resize(m_gq.size() - 1, {0.0f, 0.0f, 0.0f, 0.0f}); m_gq_z.push_back(depth); }
@@ -3997,9 +3970,8 @@ void MidVUnit::gpu_add_quad(const VQuad &q)
 		m_gs_obj.push_back(is_shadow ? (m_offroad ? ram_peek(m_cpu->reg(20)) : m_cpu->reg(8)) : 0u);
 		m_gs_depth.push_back(own);
 	}
-	const bool tagged = interpolate || half_keep();
-	if (tagged) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));
-	if (tagged && chi2) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));   // (the second box's)
+	if (interpolate) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));
+	if (interpolate && chi2) (kind == 1 ? m_gs_tag : kind == 2 ? m_gz_tag : m_gq_tag).push_back(quad_tag(q, is2d));   // (the second box's)
 	if (m_gq.size() + m_gs.size() + m_gz.size() >= 16384)   // (more than any picture of the two games has: 4,300 in World)
 		gpu_flush_quads();
 }
@@ -4314,7 +4286,7 @@ void MidVUnit::setup_offroad_hooks()
 	// thirteenth is for small far objects (1DE0: RPTB / MPYF3 R7,*AR1++(1),R0 / ADDF R4,R0). (The first version knew the
 	// first eight: the cut-out pictures' points, from the later loops, stayed on whole pixels - 5 to 12 % of the corners.)
 	for (int k = 0; k < kOffroadLoops; k++) { m_or_proj_pc[k] = ~0u; m_or_proj_kind[k] = 0; }
-	if (subpixel || half_step)   // (half_step: the drawing routine is found by them)
+	if (subpixel)
 	{
 		m_or_fx.assign(0x1000, 0.0f); m_or_fy.assign(0x1000, 0.0f);
 		for (uint32_t i = 0x100, k = 0; i + 3 < 0x20000 && k < uint32_t(kOffroadLoops); i++)
@@ -5043,7 +5015,6 @@ void MidVUnit::setup_world_feedback_hooks()
 	m_cpu->hook_pc[22] = m_bd_fix_pc;
 	m_sync_in_addr = wait_vbl_addr; m_sync_rate_addr = 0; m_sync_rate_imm = 1;
 	m_sync_ready = wait_vbl_pc != ~0u && wait_swap_pc != ~0u;
-	m_hs_clear = {wait_swap_addr, sort_busy_addr};
 	proj_find_loops();
 	m_cpu->refresh_hooks();
 	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
@@ -5513,7 +5484,6 @@ void MidVUnit::setup_idle_hooks()
 		for (const UsaLabel &l : usa_labels) if (l.code) m_cpu->jit_leaders.push_back(l.addr);
 	// (the routine that draws the 3D world: DIRQ, called once from the main loop - see tween_find)
 	m_tw_entry = usa_label("DIRQ") ? usa_label("DIRQ") : ~0u;
-	m_hs_clear = {m_idle_flag_addr};
 	proj_find_loops();
 	m_cpu->refresh_hooks();
 	m_zsort_first = true;

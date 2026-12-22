@@ -243,7 +243,7 @@ MidVUnit::QuadTag MidVUnit::quad_tag(const VQuad &q, bool is2d)
 	if (quad_z(q, z)) for (int k = 0; k < 4; k++) t.z[k] = z[k];
 	// (not for what the game's drawing routine sends while the tween keeps it: the game draws that part of the picture
 	// in between itself)
-	if (interpolate && interp3d && !cut && !m_tw_run && !(tween && m_tw_cur >= 0 && m_tw_slot[m_tw_cur].open)) proj_quad_source(q, t.obj, t.grp1, t.pt);
+	if (interp3d && !cut && !m_tw_run && !(tween && m_tw_cur >= 0 && m_tw_slot[m_tw_cur].open)) proj_quad_source(q, t.obj, t.grp1, t.pt);
 	return t;
 }
 
@@ -328,12 +328,11 @@ bool MidVUnit::proj_loop_hook(uint32_t pc)
 	for (int k = 0; k < kProjLoops; k++)
 	{
 		if (pc != m_pl_pc[k]) continue;
-		const bool watch = m_hs_open && m_hs_watch;
-		if (!interpolate && !watch) return true;
+		if (!interpolate) return true;
 		const uint32_t dst = m_cpu->reg(11), n = m_cpu->reg(27) + 1u;
 		if (!dst || n > 0x200u) return true;
 		// (tween: a run inside the game's drawing routine - what it was given; its points are taken when it ends)
-		if (watch || (tween && (m_tw_run || (m_tw_cur >= 0 && m_tw_slot[m_tw_cur].open))))
+		if (tween && (m_tw_run || (m_tw_cur >= 0 && m_tw_slot[m_tw_cur].open)))
 		{
 			TwOpen &o = m_tw_open;
 			o.on = true; o.loop = k; o.dst = dst; o.n = n; o.obj = m_cpu->reg(8); o.src = m_cpu->reg(9);
@@ -362,7 +361,7 @@ bool MidVUnit::proj_loop_hook(uint32_t pc)
 			o.idx = m_tw_seen_obj[o.obj]++;
 			if (!o.table) o.on = false;
 		}
-		if (!interpolate || m_tw_run || !interp3d || m_pl_other[k]) return true;
+		if (m_tw_run || !interp3d || m_pl_other[k]) return true;
 		for (int j = 7; j > 0; j--) m_pl_run[j] = m_pl_run[j - 1];
 		ProjRun &r = m_pl_run[0];
 		r = ProjRun{};
@@ -668,9 +667,8 @@ bool MidVUnit::proj_quad_source(const VQuad &q, uint32_t obj, int32_t &grp1, int
 	return true;
 }
 
-// gpu_flush_quads: the batch that is about to be drawn goes into its page's record (its segments s0 to s1: all of them,
-// but for half_record; only the last quads need to have tags)
-void MidVUnit::interp_record_batch(RecPage &r, size_t s0, size_t s1)
+// gpu_flush_quads: the batch that is about to be drawn goes into its page's record
+void MidVUnit::interp_record_batch(RecPage &r)
 {
 	if (!r.valid) return;
 	if (r.q.size() > 60000 || r.ovl.size() > 4000000)
@@ -680,26 +678,19 @@ void MidVUnit::interp_record_batch(RecPage &r, size_t s0, size_t s1)
 		if (&r != &m_tw_rec && (m_gq_page & 1) == m_ip_page) m_ip_steps = 0;
 		return;
 	}
-	s1 = std::min(s1, m_gseg.size());
-	int q0 = int(m_gq.size()), q1 = q0;
-	if (s0 == 0) q0 = 0;
-	else for (size_t i = s0; i < s1; i++) if (m_gseg[i].kind == 0 || m_gseg[i].kind == 3) { q0 = m_gseg[i].first; break; }
-	for (size_t i = s1; i < m_gseg.size(); i++) if (m_gseg[i].kind == 0 || m_gseg[i].kind == 3) { q1 = m_gseg[i].first; break; }
-	const auto tag_of = [](const std::vector<GpuQuad> &q, const std::vector<QuadTag> &t, int i) { return t.end() - ptrdiff_t(std::min(q.size() - size_t(i), t.size())); };
-	const int base = int(r.q.size()) - q0;
-	r.q.insert(r.q.end(), m_gq.begin() + q0, m_gq.begin() + q1);
-	r.tag.insert(r.tag.end(), tag_of(m_gq, m_gq_tag, q0), tag_of(m_gq, m_gq_tag, q1));
-	r.cmd.push_back({5, base + q0, q1 - q0, 0, 0, 0, 0});
-	for (size_t i = s0; i < s1; i++)
+	const int base = int(r.q.size());
+	r.q.insert(r.q.end(), m_gq.begin(), m_gq.end());
+	r.tag.insert(r.tag.end(), m_gq_tag.begin(), m_gq_tag.end());
+	r.cmd.push_back({5, base, int(m_gq.size()), 0, 0, 0, 0});
+	for (const GSeg &s : m_gseg)
 	{
-		const GSeg &s = m_gseg[i];
 		if (s.kind == 0) { r.cmd.push_back({0, base + s.first, s.count, 0, 0, 0, 0}); continue; }
 		if (s.kind == 3) { r.cmd.push_back({6, base + s.first, s.count, s.obj, 0, 0, 0}); continue; }   // (plain quads, painted as a car that is tested: scene_depth)
 		const std::vector<GpuQuad> &src = s.kind == 1 ? m_gs : m_gz;
 		const std::vector<QuadTag> &tags = s.kind == 1 ? m_gs_tag : m_gz_tag;
 		r.cmd.push_back({uint8_t(s.kind), int(r.q.size()), s.count, s.obj, 0, 0, 0});
 		r.q.insert(r.q.end(), src.begin() + s.first, src.begin() + s.first + s.count);   // (a car's quads: zp is still the corners' depth)
-		r.tag.insert(r.tag.end(), tag_of(src, tags, s.first), tag_of(src, tags, s.first + s.count));
+		r.tag.insert(r.tag.end(), tags.begin() + s.first, tags.begin() + s.first + s.count);
 	}
 }
 
@@ -717,15 +708,6 @@ void MidVUnit::interp_record_overlay(int pg, const uint16_t *layer, int first, i
 	if (first > last) return;
 	r.cmd.push_back({3, first, last - first + 1, uint32_t(r.ovl.size()), l, c, r3});
 	r.ovl.insert(r.ovl.end(), layer + size_t(first) * 512, layer + size_t(last + 1) * 512);
-}
-
-// (a picture in between) the rows as they were sent, and nothing else of the layer
-void MidVUnit::interp_overlay(const RecPage &r, const RecCmd &c)
-{
-	m_ip_layer.assign(512u * 512u, 0);
-	std::memcpy(m_ip_layer.data() + size_t(c.first) * 512, r.ovl.data() + c.obj, size_t(c.count) * 512 * sizeof(uint16_t));
-	m_gpu->set_overlay_offsets(c.a, c.b, c.c);
-	m_gpu->upload_overlay(2, m_ip_layer.data(), 0, 511);
 }
 
 void MidVUnit::interp_record_margins(int pg)
@@ -2966,7 +2948,14 @@ auto painted = [&](int first, int count) { if (scene_depth && count > 0) m_paint
 			painted(c.first, c.count);
 			break;
 		}
-		case 3: interp_overlay(r, c); overlay = true; break;
+		case 3:
+			// the rows as they were sent, and nothing else of the layer
+			m_ip_layer.assign(512u * 512u, 0);
+			std::memcpy(m_ip_layer.data() + size_t(c.first) * 512, r.ovl.data() + c.obj, size_t(c.count) * 512 * sizeof(uint16_t));
+			m_gpu->set_overlay_offsets(c.a, c.b, c.c);
+			m_gpu->upload_overlay(2, m_ip_layer.data(), 0, 511);
+			overlay = true;
+			break;
 		case 4: m_gpu->clear_margins(2); break;
 		}
 	}
@@ -3042,7 +3031,6 @@ void MidVUnit::tween_find()
 		m_cpu->hook_pc[64] = m_tw_entry;
 		for (int k = 0; k < 4; k++) m_cpu->hook_pc[65 + k] = m_tw_exit[k];
 	}
-	half_find();
 	if (std::getenv("ROMPATCH_LOG"))
 	{
 		std::fprintf(stderr, "Drawing routine: %06X, returns to %06X %06X %06X %06X (%d calls); the loops end before", m_tw_entry, m_tw_exit[0], m_tw_exit[1], m_tw_exit[2], m_tw_exit[3], calls);
@@ -3054,7 +3042,6 @@ void MidVUnit::tween_find()
 // 0: not one of the tween's places, or done and the other hooks may look at it; 2: the second run has ended
 int MidVUnit::tween_hook(uint32_t pc)
 {
-	if (half_step) if (const int h = half_hook(pc)) return h;
 	if (!interpolate || !tween || m_tw_entry == ~0u) return 0;
 	if (pc == m_tw_entry)
 	{
@@ -3261,10 +3248,9 @@ static void matrix_tween(const double *a, const double *b, double s, double *out
 // way from the picture before, and the game computes the points from them.
 void MidVUnit::tween_offroad(int kind)
 {
-	const bool watch = m_hs_open && m_hs_watch;
-	if (!watch && (!interpolate || !tween || m_tw_entry == ~0u)) return;
+	if (!interpolate || !tween || m_tw_entry == ~0u) return;
 	const bool keep = !m_tw_run && m_tw_cur >= 0 && m_tw_slot[m_tw_cur].open;
-	if (!keep && !m_tw_run && !watch) return;
+	if (!keep && !m_tw_run) return;
 	const uint32_t n = m_cpu->reg(27) + 1u;
 	if (n > 0x2AAu || m_cpu->reg(18) != 2u) return;
 	TwGroup g;
@@ -3287,7 +3273,6 @@ void MidVUnit::tween_offroad(int kind)
 	g.obj = m_cpu->reg(14);
 	g.ord = m_tw_seen[(uint64_t(g.obj) << 32) ^ (uint64_t(g.src) << 4) ^ uint64_t(kind & 12)]++;
 	g.idx = m_tw_seen_obj[(uint64_t(g.obj) << 8) ^ uint64_t(kind)]++;
-	if (watch) { half_offroad(g); return; }
 	if (keep) { m_tw_slot[m_tw_cur].g.push_back(g); return; }
 	// (Which run of the first one this is: by its name, not by its number - with the matrices part of the way the
 	// game can decide otherwise what to draw, an object more or less. One the first run did not have stays as it is.)
@@ -3873,25 +3858,6 @@ bool MidVUnit::tween_run(int page, float t)
 	return ok;
 }
 
-// (a texture pack: the twin has none - a polygon's replacement picture is looked up here, from what gpu_add_quad
-// gives the lookup: mode, palette, the texture's rectangle)
-void MidVUnit::tween_textures(GpuQuad *q, size_t n)
-{
-	if (!texrepl.active()) return;
-	for (size_t j = 0; j < n; j++)
-	{
-		GpuQuad &g = q[j];
-		if ((g.flags & 0x300) != 0x100 || (g.flags & 0xc00) == 0x400) continue;
-		uint16_t d[16] = {};
-		d[0] = uint16_t(g.flags); d[1] = uint16_t(g.pixdata); d[14] = uint16_t(g.texbase);
-		for (int i = 0; i < 4; i++) d[10 + i] = uint16_t(uint32_t(g.t[i * 2] - 0.5f) | (uint32_t(g.t[i * 2 + 1] - 0.5f) << 8));
-		const uint32_t board = g.texbase & 0x3ff0000u;
-		g.texbase &= 0xffffu; g.edge = 0;
-		texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);
-		g.texbase |= board;
-	}
-}
-
 // interp_draw: what the second run sent, painted as gpu_flush_quads paints a batch
 void MidVUnit::tween_replay(const RecPage &r, int q0, int q1)
 {
@@ -3920,7 +3886,20 @@ void MidVUnit::tween_replay(const RecPage &r, int q0, int q1)
 				for (int c = 0; c < 8; c++) b.p[c] = moved.p[c];
 			}
 	}
-	if (m_twin) tween_textures(m_tw_q.data(), n);
+	// (a texture pack: the twin has none - a polygon's replacement picture is looked up here, from what gpu_add_quad
+	// gives the lookup: mode, palette, the texture's rectangle)
+	if (m_twin && texrepl.active())
+		for (GpuQuad &g : m_tw_q)
+		{
+			if ((g.flags & 0x300) != 0x100 || (g.flags & 0xc00) == 0x400) continue;
+			uint16_t d[16] = {};
+			d[0] = uint16_t(g.flags); d[1] = uint16_t(g.pixdata); d[14] = uint16_t(g.texbase);
+			for (int i = 0; i < 4; i++) d[10 + i] = uint16_t(uint32_t(g.t[i * 2] - 0.5f) | (uint32_t(g.t[i * 2 + 1] - 0.5f) << 8));
+			const uint32_t board = g.texbase & 0x3ff0000u;
+			g.texbase &= 0xffffu; g.edge = 0;
+			texrepl.lookup(d, m_textureram.data(), m_palette_rgb.data(), m_tex_gen, &g);
+			g.texbase |= board;
+		}
 	m_tw_qz.assign(scene_depth ? n : 0, {0.0f, 0.0f, 0.0f, 0.0f});
 	if (scene_depth) for (size_t i = 0; i < n && i < w.tag.size(); i++) m_tw_qz[i] = {w.tag[i].z[0], w.tag[i].z[1], w.tag[i].z[2], w.tag[i].z[3]};
 	GpuQuad *q = m_tw_q.data();
@@ -4029,8 +4008,6 @@ void MidVUnit::tween_replay(const RecPage &r, int q0, int q1)
 	};
 	for (const RecCmd &c : w.cmd)
 	{
-		if (c.kind == 3) { interp_overlay(w, c); continue; }   // (half_step: the game's own rows, between what the copy drew and what the game adds)
-		if (c.kind == 4) { m_gpu->clear_margins(2); continue; }
 		if (c.first < 0 || c.count <= 0 || size_t(c.first) + size_t(c.count) > n) continue;
 		if (c.kind == 2 || c.kind == 6) pull(c.first);
 		// (a shadow is sent before its car: the ground that is to be painted before the car is to be painted before

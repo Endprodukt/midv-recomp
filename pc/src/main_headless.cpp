@@ -233,10 +233,6 @@ int main(int argc, char **argv)
 	// NATIVERATE=1: a game frame per vblank in a race (MidVUnit::native_rate). NRFAST=<hex,hex,...>: the wake addresses of
 	// the processes that run every frame, instead of the machine's list. NRCENSUS=1: the processes a race runs, at the end.
 	if (getenv("NATIVERATE")) m.native_rate = atoi(getenv("NATIVERATE")) != 0;
-	// HALFSTEP=<file>: the half step ahead (MidVUnit::half_step), where its things lie into this file (1: counts only)
-	if (const char *hs = getenv("HALFSHOT")) { char d[300] = ""; sscanf(hs, "%d,%d,%299s", &m.half_shot_from, &m.half_shot_to, d); m.half_shot_dir = d; }   // <from>,<to>,<directory>
-	if (getenv("HALFMIX")) m.half_mix = atoi(getenv("HALFMIX")) != 0;
-	if (const char *hs = getenv("HALFSTEP")) { m.half_step = m.subpixel = true; if (hs[0] != '1' || hs[1]) m.half_watch(fopen(hs, "w")); }
 	if (const char *nf = getenv("NRFAST"))
 	{
 		m.native_rate_fast.clear();
@@ -1154,18 +1150,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "audio: %zu samples @ %.1f Hz, %d blocks, peak %d\n", pcm.size(), rate, blocks, peak);
 	}
 	else fprintf(stderr, "audio: none (%zu samples)\n", pcm.size());
-	if (m.half_log) if (FILE *hw = fopen((std::string(getenv("HALFSTEP")) + ".words").c_str(), "w")) { m.half_words_write(hw); fclose(hw); }
-	if (m.half_runs)
-	{
-		std::vector<std::pair<uint32_t, uint32_t>> o; for (auto &e : m.m_hs_only) o.push_back({e.second, e.first});
-		std::sort(o.rbegin(), o.rend());
-		fprintf(stderr, "half step: %llu of %llu runs in the copy only; models:", (unsigned long long)m.half_only, (unsigned long long)m.half_runs);
-		for (size_t i = 0; i < o.size() && i < 10; i++) fprintf(stderr, " %X*%u", o[i].second, o[i].first);
-		fprintf(stderr, "%c", 10);
-	}
-	if (!m.half_times.empty()) { auto t = m.half_times; std::sort(t.begin(), t.end()); fprintf(stderr, "half step times: median %.2f ms, 90%% %.2f, 99%% %.2f%c", t[t.size() / 2], t[t.size() * 9 / 10], t[t.size() * 99 / 100], 10); }
-	if (m.half_step) fprintf(stderr, "half steps: %llu pictures, %llu failed, %llu frames of another length, %llu runs new in the copy as in the picture after; %.2f ms each (longest %.2f, %.2f of it copying)%c", (unsigned long long)m.half_pictures, (unsigned long long)m.half_failed,
-	                         (unsigned long long)m.half_other, (unsigned long long)m.half_new, m.half_ms / double(std::max<uint64_t>(1, m.half_pictures)), m.half_ms_max, m.half_copy_ms / double(std::max<uint64_t>(1, m.half_pictures)), 10);
 	{   // a checksum of everything the sound board put out (to compare runs)
 		uint64_t hsum = 1469598103934665603ull;
 		for (int16_t v : pcm) { hsum ^= uint16_t(v); hsum *= 1099511628211ull; }
