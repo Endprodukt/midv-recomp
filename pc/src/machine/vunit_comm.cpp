@@ -3057,16 +3057,27 @@ void VunitComm::drop(size_t i)
 // The connection as it was: TCP, every packet 0x300 bytes. On a line that loses packets TCP holds back everything behind
 // a lost segment until it has gone again (300 ms and more), and the padding makes the upload three to ten times what the
 // games say. Two games that both know the second way (the host says so in its FE packet, the guest answers FD, each side
-// changes after its FD) send each packet as long as its content, with a number, twice:
-//   over TCP as before - in order, everything arrives: the way that always works;
-//   in datagrams (UDP, the room's port) - each datagram carries the packets not yet known to have arrived (each again
-//   after 30 ms, at most 1200 bytes) and the number of the next packet this side waits for.
+// changes after its FD) send each packet as long as its content, with a number:
+//   in datagrams (UDP, the room's port) - a datagram carries the packets due and the number of the next packet this
+//   side waits for. A packet goes at once; a small one (up to 300 bytes) a second time 12 ms later, so one lost datagram
+//   costs 12 ms - a third time where more than 1 % of this side's datagrams get lost, a fourth above 4 %, and a large
+//   one twice above 2 % (the other side counts the datagrams it gets and says so; worked out every two seconds). Any
+//   packet again as soon as the other side says it has seen a later one and not this (it was lost), or
+//   when the word that it arrived is overdue (1.25 times the measured time there and back, 60 to 400 ms). At most 1200
+//   bytes a datagram;
+//   over TCP - a packet no datagram has brought across in twice the time there and back (at least 250 ms), and every
+//   packet while no datagram comes back (2 seconds without one: a router that passes TCP only): in order, everything
+//   arrives, the way that always works.
 // The receiver hands the packets on in the order of their numbers, each once, from whichever way brings it first. A lost
 // datagram costs the time to the next one; where UDP does not get through, TCP alone carries the game as before.
+// (Both ways for every packet, each again every 30 ms, was the first form: Cruis'n Exotica's packets are nearly full,
+// its upload was 2.5 times the old one, and on a slow line every packet went four times and more.)
 // TCP frame and datagram entry: number (4 bytes), length of the content (2), the packet's last two bytes (2), the
-// content (the packet without the zeros at its end). Datagram: D7, 02, key (4), next number waited for (4), entries.
+// content (the packet without the zeros at its end). Datagram: D7, 02, key (4), next number waited for (4), one past
+// the highest number seen (4), datagrams got (2), entries.
 namespace {
-constexpr double kResend = 0.030, kUdpDead = 2.0;
+constexpr double kTwice = 0.012, kResendLeast = 0.060, kResendMost = 0.400, kLate = 0.250, kUdpDead = 2.0;
+constexpr size_t kTwiceMost = 300;
 constexpr size_t kDatagramMost = 1200;
 void put32(uint8_t *p, uint32_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); p[2] = uint8_t(v >> 16); p[3] = uint8_t(v >> 24); }
 uint32_t get32(const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
@@ -3078,6 +3089,14 @@ double VunitComm::net_rand()
 	return double(m_rng) / 4294967296.0;
 }
 
+bool VunitComm::udp_due(const Peer &p, const Peer::Unacked &u, double t)
+{
+	if (u.count == 0 || u.sent == 0) return true;   // (not sent yet, or known to be lost)
+	const int copies = u.bytes.size() <= kTwiceMost ? (p.loss > 0.04 ? 4 : p.loss > 0.01 ? 3 : 2) : (p.loss > 0.02 ? 2 : 1);
+	if (u.count < copies) return t - u.sent >= kTwice;
+	return t - u.sent >= std::clamp(p.rtt * 1.25, kResendLeast, kResendMost);
+}
+
 bool VunitComm::udp_up(const Peer &p) const
 {
 	return m_udp_on && p.udp_port && now_seconds() - p.udp_heard < kUdpDead;
@@ -3087,33 +3106,61 @@ void VunitComm::udp_flush(Peer &p)
 {
 	if (!m_udp_on || !p.new_tx || !p.udp_port || m_udp == ~uintptr_t(0)) return;
 	const double t = now_seconds();
-	uint8_t d[kDatagramMost];
-	d[0] = 0xd7; d[1] = 2;
-	put32(d + 2, p.key);
-	put32(d + 6, p.rx_next);
-	size_t n = 10;
-	for (Peer::Unacked &u : p.unacked)
-	{
-		if (u.sent != 0 && t - u.sent < kResend) continue;
-		if (n + u.bytes.size() > sizeof d) break;
-		std::memcpy(d + n, u.bytes.data(), u.bytes.size());
-		n += u.bytes.size();
-		u.sent = t;
-	}
 	sockaddr_in a{};
 	a.sin_family = AF_INET;
 	a.sin_addr.s_addr = p.udp_ip;
 	a.sin_port = p.udp_port;
-	sendto(SOCKET(m_udp), reinterpret_cast<const char *>(d), int(n), 0, reinterpret_cast<sockaddr *>(&a), sizeof a);
+	uint8_t d[kDatagramMost];
+	d[0] = 0xd7; d[1] = 2;
+	put32(d + 2, p.key);
+	put32(d + 6, p.rx_next);
+	put32(d + 10, std::max(p.rx_high, p.rx_next));
+	d[14] = uint8_t(p.dgrams_in); d[15] = uint8_t(p.dgrams_in >> 8);
+	constexpr size_t kHead = 16;
+	size_t n = kHead;
+	int sent = 0;
+	auto go = [&] {
+		p.dgrams_out++;
+		sendto(SOCKET(m_udp), reinterpret_cast<const char *>(d), int(n), 0, reinterpret_cast<sockaddr *>(&a), sizeof a);
+		m_stat_dgram_out++;
+		m_stat_bytes += n;
+		n = kHead;
+		sent++;
+	};
+	for (Peer::Unacked &u : p.unacked)
+	{
+		if (!udp_due(p, u, t)) continue;
+		if (n + u.bytes.size() > sizeof d) { go(); if (sent >= 8) break; }   // (what does not fit goes in a datagram of its own)
+		std::memcpy(d + n, u.bytes.data(), u.bytes.size());
+		n += u.bytes.size();
+		if (u.first == 0) u.first = t;
+		u.sent = t;
+		u.count++;
+	}
+	if (n > kHead || !sent) go();
 	p.udp_sent = t;
 	p.ack_due = false;
-	m_stat_dgram_out++;
-	m_stat_bytes += n;
+}
+
+// Packets for TCP: all that wait (no datagram comes back), or those no datagram has brought across in time. In the
+// order of their numbers - the receiver takes a number missing over TCP for a packet given up.
+void VunitComm::to_tcp(Peer &p, bool all)
+{
+	const double t = now_seconds();
+	for (Peer::Unacked &u : p.unacked)
+	{
+		if (u.tcp) continue;
+		if (!all && (u.first == 0 || t - u.first < std::max(kLate, p.rtt * 2.0))) break;
+		p.out.insert(p.out.end(), u.bytes.begin(), u.bytes.end());
+		p.out_len.push_back(u.bytes.size());
+		u.tcp = true;
+	}
+	if (all) p.unacked.clear();
 }
 
 void VunitComm::udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port)
 {
-	if (n < 10 || d[0] != 0xd7 || d[1] != 2) return;
+	if (n < 16 || d[0] != 0xd7 || d[1] != 2) return;
 	const uint32_t key = get32(d + 2);
 	size_t i = 0;
 	while (i < m_peers.size() && (m_peers[i].key != key || !key)) i++;
@@ -3122,11 +3169,37 @@ void VunitComm::udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port)
 		Peer &p = m_peers[i];
 		if (m_mode == 1) { p.udp_ip = ip; p.udp_port = port; }   // (the guest's router chooses where its datagrams come from)
 		p.udp_heard = now_seconds();
+		p.dgrams_in++;
+		// the share of this side's datagrams that get lost, over at least two seconds and 50 datagrams
+		const uint32_t got = (p.loss_got & ~0xffffu) | uint32_t(d[14]) | uint32_t(d[15]) << 8;
+		const uint32_t got_now = got < p.loss_got ? got + 0x10000u : got;
+		if (p.loss_at == 0) { p.loss_at = p.udp_heard; p.loss_out = p.dgrams_out; p.loss_got = got_now; }
+		else if (p.udp_heard - p.loss_at >= 2.0 && p.dgrams_out - p.loss_out >= 50)
+		{
+			const double share = 1.0 - double(got_now - p.loss_got) / double(p.dgrams_out - p.loss_out);
+			p.loss = std::clamp(p.loss * 0.5 + share * 0.5, 0.0, 1.0);
+			p.loss_at = p.udp_heard; p.loss_out = p.dgrams_out; p.loss_got = got_now;
+		}
 		const uint32_t ack = get32(d + 6);
-		while (!p.unacked.empty() && p.unacked.front().seq < ack) p.unacked.pop_front();
+		while (!p.unacked.empty() && p.unacked.front().seq < ack)
+		{
+			// (the time there and back, from when the packet first went: a little long where that datagram was lost)
+			const Peer::Unacked &u = p.unacked.front();
+			if (u.first != 0) p.rtt = p.rtt > 0 ? p.rtt * 0.875 + (p.udp_heard - u.first) * 0.125 : p.udp_heard - u.first;
+			p.unacked.pop_front();
+		}
+		// lost: the other side has seen a later packet, one that went more than 20 ms after this one last did
+		const uint32_t high = get32(d + 10);
+		double later = 0;
+		for (const Peer::Unacked &u : p.unacked)
+			if (u.seq + 1 == high) later = u.first;
+		bool lost = false;
+		for (Peer::Unacked &u : p.unacked)
+			if (later != 0 && u.seq + 1 < high && u.count && u.sent != 0 && u.sent < later - 0.020) { u.sent = 0; lost = true; }
+		if (lost) udp_flush(p);
 	}
 	m_stat_dgram_in++;
-	for (size_t at = 10; at + 8 <= size_t(n);)
+	for (size_t at = 16; at + 8 <= size_t(n);)
 	{
 		const size_t len = size_t(d[at + 4]) | size_t(d[at + 5]) << 8;
 		if (len > 0x2fe || at + 8 + len > size_t(n)) break;
@@ -3144,6 +3217,7 @@ void VunitComm::accept_seq(size_t i, uint32_t seq, const std::array<uint8_t, 0x3
 {
 	Peer &p = m_peers[i];
 	if (seq < p.rx_next) return;   // (the other way was first)
+	if (seq - p.rx_next < 1024) p.rx_high = std::max(p.rx_high, seq + 1);
 	if (tcp)
 	{
 		// TCP brings them in order: a number missing before this one is a packet the sender gave up (send_to)
@@ -3202,15 +3276,9 @@ bool VunitComm::send_to(Peer &p, const uint8_t *data, size_t n)
 		put32(e.data(), p.tx_seq);
 		e[4] = uint8_t(len); e[5] = uint8_t(len >> 8); e[6] = f[0x2fe]; e[7] = f[0x2ff];
 		std::memcpy(e.data() + 8, f.data(), len);
-		p.out.insert(p.out.end(), e.begin(), e.end());
-		p.out_len.push_back(e.size());
-		if (udp_up(p))
-		{
-			p.unacked.push_back({p.tx_seq, std::move(e), 0.0});
-			if (p.unacked.size() > 512) p.unacked.pop_front();   // (TCP has them)
-		}
-		else p.unacked.clear();
+		p.unacked.push_back({p.tx_seq, std::move(e), 0.0, 0.0, 0, false});
 		p.tx_seq++;
+		to_tcp(p, !udp_up(p) || p.unacked.size() > 512);
 		udp_flush(p);
 	}
 	else if (data) { p.out.insert(p.out.end(), data, data + n); p.out_len.push_back(n); }
@@ -3426,13 +3494,16 @@ void VunitComm::check_sockets()
 			}
 			take(i, f);
 		}
-		// the second way's datagrams when no packet takes them along: what has not arrived again after 30 ms, the word
-		// that something has arrived after 5 ms, and one every 100 ms so that each side knows the way is open
+		// the second way when no packet takes it along: what no datagram has brought across goes again, or to TCP when it
+		// is late; the word that something has arrived after 5 ms; a datagram every 100 ms so that each side knows the way is open
 		if (!gone && p.new_tx && p.udp_port)
 		{
 			const double t = now_seconds();
 			bool again = false;
-			for (const Peer::Unacked &u : p.unacked) again |= t - u.sent >= kResend;
+			for (const Peer::Unacked &u : p.unacked) again |= udp_due(p, u, t);
+			const size_t waiting = p.out_len.size();
+			to_tcp(p, !udp_up(p));
+			if (p.out_len.size() != waiting && !send_to(p, nullptr, 0)) { gone = true; why = WSAGetLastError(); }
 			if ((again && udp_up(p)) || (p.ack_due && t - p.udp_sent >= 0.005) || t - p.udp_sent >= 0.1) udp_flush(p);
 		}
 		if (gone)

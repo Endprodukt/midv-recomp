@@ -118,9 +118,13 @@ private:
 		// the second way (vunit_comm.cpp, "the second way"): packets as long as their content and numbered, over UDP as well
 		bool new_tx = false, new_rx = false;   // this side sends / the other side sends that way from here on
 		uint32_t key = 0;                // names the connection in a datagram (the host makes it)
-		uint32_t tx_seq = 0, rx_next = 0;
-		struct Unacked { uint32_t seq; std::vector<uint8_t> bytes; double sent; };
+		uint32_t tx_seq = 0, rx_next = 0, rx_high = 0;   // (rx_high: one past the highest number seen)
+		struct Unacked { uint32_t seq; std::vector<uint8_t> bytes; double first, sent; int count; bool tcp; };   // (first / last time in a datagram, 0 not yet; how often; given to TCP)
 		std::deque<Unacked> unacked;     // sent, not yet known to have arrived: go again with later datagrams
+		double rtt = 0;                  // seconds from a datagram to the word that it arrived, smoothed; 0 not measured
+		// how many of this side's datagrams get lost: the other side counts those it gets and says so in each of its own
+		uint32_t dgrams_out = 0, dgrams_in = 0;
+		uint32_t loss_out = 0, loss_got = 0; double loss_at = 0, loss = 0;   // (the counts when the share was last worked out; the share 0..1)
 		std::map<uint32_t, std::array<uint8_t, 0x300>> held;   // arrived by UDP before the ones in front of them
 		uint32_t udp_ip = 0; uint16_t udp_port = 0;   // where the other side's datagrams come from (network order), 0 not known yet
 		double udp_heard = 0, udp_sent = 0;
@@ -155,6 +159,8 @@ private:
 	bool m_new = true, m_udp_on = true;      // (tests: VUNITCOMM_OLD=1 the connection as before 22 December 2026, VUNITCOMM_UDP=0 without the datagrams)
 	bool udp_up(const Peer &p) const;
 	void udp_flush(Peer &p);
+	void to_tcp(Peer &p, bool all);
+	static bool udp_due(const Peer &p, const Peer::Unacked &u, double t);
 	void udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port);
 	void take(size_t i, const std::array<uint8_t, 0x300> &f);
 	void accept_seq(size_t i, uint32_t seq, const std::array<uint8_t, 0x300> &f, bool tcp);
