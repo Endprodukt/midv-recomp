@@ -439,15 +439,23 @@ sent, 99 % within 170 ms, the slowest after 203 ms - the line itself takes 80 to
 - Cruis'n World, same line: 69 to 90 ms in the quiet stretches, 205 to 275 ms (single windows to 396) in the race.
 - Off Road Challenge, same line: 67 to 101 ms; three windows of 760 to 810 ms at both ends at once, about 80 seconds
   apart (not looked into; the game's own silence would look like that).
-- Cruis'n USA: the two programs agreed on the second way and exchanged packets, then both were silent for 140 seconds
-  and exchanged again; the run was stopped before a race. Nothing learnt about the link from it.
+- Cruis'n USA (23 December, with a save each; a first run with new saves was silent for 140 seconds): 95 seconds of
+  steady exchange, 290 packets each way in ten seconds. Good line: 17 ms at the guest, 35 ms at the host. Same bad
+  line: 51 to 207 ms at the guest, 69 to 362 ms at the host. No picture was looked at.
+
+**California Speed** (23 December; two `calspeed_headless` with the module and `--pace --autopilot`, 4500 frames, both
+with a save that has been through a first start): linked race on both lines ("1/2" and "2/2", the arrow "P1" over the
+other car). Longest pauses in the race: good line mostly 31 to 155 ms (once 515), 380 kbit/s; bad line 48 to 147 ms, 900 to
+1375 kbit/s; bad line with the old connection 311 to 389 ms, a third fewer frames through, and at the end the guest's
+picture no longer showed the linked places. Traps: a new save does not open the network, a game program that is
+stopped from outside has not written its save, and `calspeed` has no `--autopilot` in the game program (it stays in
+the attract mode and sends nothing).
 
 **Not done / not known.**
 
 - Nothing of it went over a real line or between two PCs, and nobody played it.
-- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's). California Speed: two hidden
-  game programs connect and agree on the second way, but with the test's autopilot they exchange no packet, with the
-  old connection neither: its link was not exercised.
+- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's). California Speed: raced
+  with the test tools; its game program only connected (it stood in the attract mode).
 - Still on the game's thread: sockets are read when the game talks to the link, and the host passes guests' packets on
   only then. A host that loads a track holds the guests' packets for that long. A thread of its own is the next step.
 - No waiting line that adapts to the jitter (California Speed has its fixed one, the V-Unit games none).
