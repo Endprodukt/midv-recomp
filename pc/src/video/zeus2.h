@@ -76,7 +76,15 @@ struct zeus2_poly_extra_data
 	// Exotica's direct shadows disable depth testing but stay on the road
 	// when the widescreen HUD moves to the edges.
 	// The scrolling sky tiles also bypass the depth test, clearing depth as they go.
-	bool hud_candidate(bool flat) const { return !depth_clear_enable && ucode_src != 0x1ba && (!depth_test_enable || flat); }
+	// A polygon of the 2D layer has every corner at one depth (the HUD and the panels at 0, a fade at a depth of its
+	// own). The tyre marks (microcode 0x136, blended) are drawn without the depth test too but lie on the road, their
+	// corners at different depths: taken for the HUD, their pieces in the outer thirds jumped out to the screen edges.
+	template <class V> bool hud_candidate(const V *v, int n) const
+	{
+		if (depth_clear_enable || ucode_src == 0x1ba) return false;
+		for (int i = 1; i < n; i++) if (v[i].p[0] != v[0].p[0]) return false;
+		return !depth_test_enable || v[0].p[0] == 0.0f;
+	}
 };
 
 /*************************************
@@ -321,6 +329,10 @@ public:
 	float m_hud_spread = 0.0f;   // with the margin: 0 = HUD in the 4:3 centre, 1 = at the screen edges
 	// The light each corner of a gouraud quad brings (zeus2_draw_quad); off draws them unlit, as MAME does.
 	bool m_vertex_light = true;
+	// Render reg 0x15 moves a polygon back by that much depth (on). MAME takes it for a floor under the depth, which
+	// does nothing where the game uses it: the start girl's dark box (0xFF, drawn after her at her own depth) then
+	// lay over her; on the cabinet she stands in front of it. Off = MAME's reading (headless NODBIAS=1).
+	bool m_depth_bias = true;
 	// Cruis'n Exotica's car shadows (zeus2_draw_direct_quad: microcode 1ba): 0 as the game draws them (its picture over
 	// the road half and half), 1 modern (`m_shadow_strength` dark; on the GPU its edges `m_shadow_soft` arcade pixels
 	// soft, zeus2_gpu.cpp), 2 none. ([video] shadows, shadow_strength, shadow_softness)

@@ -4,6 +4,28 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (21 December 2026)
+- **Cruis'n Exotica: tyre marks thrown to the screen edges, the flag woman behind her box** (21 December, evening; the
+  user: at 21:9 two more skid marks left and right of the car on a wheelie start, black bars coming into the picture
+  in Korea; then: the dark box around the flag woman is the cabinet's, but she belongs in front of it, with a photo of
+  a cabinet). Not in RELEASE yet: uncommitted in worktree `exotica-bremsstreifen-hochstart-b17241`.
+  - Tyre marks: the game draws them without the depth test (microcode 0x136, texture ED400, blended, reg 0x15 = 7FF),
+    and "HUD at the edges" took every polygon without the depth test for the HUD: a mark's pieces in the outer thirds
+    of the 4:3 picture moved out by the margin - beside the car on a wheelie, as dark bars at the edge whenever a car
+    braked or slid. Every track: 350 to 3,450 pieces a race on ten of the eleven tracks (none in Atlantis), 0 after.
+    A polygon of the 2D layer now has every corner at one depth (`zeus2_poly_extra_data::hud_candidate`: the HUD and
+    panels at 0, the fade at its own); the marks run into the distance. The HUD is placed as before (the same count of
+    its polygons moved on every track: 124,262 to 174,004 a race).
+  - The flag woman: her box (a solid blended quad) is drawn after her at her own depth with render reg 0x15 = FF. MAME
+    reads reg 0x15 as a floor under the depth, which does nothing there, so the box darkened her too. The game sets
+    0xFF or 0x7FF on its blended polygons (glass, water, objects fading in, the HUD's fade): read as an offset that
+    moves the polygon back, the box lies behind her - `zeus2_device::m_depth_bias` (on; headless `NODBIAS=1` = MAME's
+    reading). Side effect, not checked against a cabinet: a blended polygon now loses against an opaque one at nearly
+    its own depth - hairlines at windscreen frames, the water's edge at a shore moves by a pixel or two (201 of 450
+    attract pictures differ, most by under 750 pixels; the largest in-race difference away from the start 2,378).
+  Tested headless (JIT, the user's settings: 21:9, HUD at the edges, draw distance 400 %, no_lod, modern shadows), the
+  eleven tracks for 9,000 pictures each with wheelies and braking; 4:3 with `NODBIAS=1`: 135 of 135 pictures as the
+  released build. Game program, hidden, OpenGL 2x 21:9: the marks behind the wheels on Alaska, the woman in front of
+  her box in Korea. Not run: Vulkan, 16:9 (the same code).
 - **v0.5.1 released** (21 December, commit 5384dd3) as `MidV-Recomp-0.5.1-Windows-x64.zip`, 105 MB: the two entries
   below. Tested from the unpacked archive: all five games start, the V-Unit modules strict without misses.
 - **Cruis'n Exotica twice as fast in the machine** (21 December; PERFORMANCE.md "Exotica without the board's
@@ -23,7 +45,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   picture, its window never shown.
 - **README for five games**, with pictures of Cruis'n Exotica and California Speed; badge and links go to the project's
   page at RecompLauncher (recomplauncher.com/game/midv-recomp). Seen while making them, not looked into: at the start
-  of a Cruis'n Exotica race the flag woman stands in a faint dark box (Vulkan, modern shadows, 16:9).
+  of a Cruis'n Exotica race the flag woman stands in a faint dark box (Vulkan, modern shadows, 16:9) - the box is the
+  cabinet's, she belongs in front of it: the entry above.
 - **California Speed linked with four cabinets** (20 December, NETWORK.md "Four cabinets"): tested on one PC; corrected:
   from three cabinets on, games started together mixed up their senders. In RELEASE since 20 December.
   The start of a race holds over a bad line now (simulated; 21 of 23 starts, NETWORK.md "The start of a race over the
@@ -215,7 +238,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     is now widened over the margins too (`zeus2_widen_whole`, the CPU display buffer and the GPU).
   Then: no margin stood still while the picture moved on any track (a check of every picture against the one before),
   and contact sheets of every track showed nothing else at the edges. 4:3 unchanged: 52 of 52 pictures as the old build.
-  Seen, not a margin fault: the start girl (Holland, Hong Kong) stands in a dark rectangle, at 4:3 too.
+  Seen, not a margin fault: the start girl (Holland, Hong Kong) stands in a dark rectangle, at 4:3 too. (The cabinet's own;
+  she was behind it instead of in front: 21 December, evening.)
   The race results' plates fly out into the margins - the game's own animation, and that picture is shown 4:3 in the
   game program. **Open:** the headless tool draws with the CPU display buffer; the GPU path (OpenGL / Vulkan, what
   the game program uses) gets the same copies of the sky tiles but was built only, not run (the screen stays free).
