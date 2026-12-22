@@ -258,6 +258,14 @@ float steer_response(float raw, int source, const ControlSettings &c)
 	return c.stick_mode == 0 ? std::clamp(v, -1.0f, 1.0f) : v;
 }
 
+float stick_follow(float wheel, float target, int smoothing_ms, float frames)
+{
+	if (smoothing_ms <= 0) return target;
+	float step = frames * (1000.0f / 57.9f) / float(smoothing_ms);
+	if (wheel * target >= 0 && std::fabs(target) < std::fabs(wheel)) step *= 2.0f;
+	return wheel + std::clamp(target - wheel, -step, step);
+}
+
 float pedal_response(float p, int deadzone, int full, int linearity)
 {
 	const float dz = float(std::clamp(deadzone, 0, 90)) / 100.0f;
@@ -406,7 +414,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	}
 	m_steer_src = kSteerNone;
 	m_steer_raw = 0;
-	float steer = 0;
+	float steer = 0, stick = 0;   // (stick: the direct sticks' answer, which the wheel follows)
 	bool rel_stick = false;
 	float rel_speed = 0;
 	for (int k = 0; k < nsin; k++)
@@ -418,6 +426,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 			rel_stick = true;
 			if (std::fabs(r) > std::fabs(rel_speed)) rel_speed = r;
 		}
+		else if (sin[k].src != kSteerWheel) { if (std::fabs(r) > std::fabs(stick)) stick = r; }
 		else if (std::fabs(r) > std::fabs(steer)) steer = r;
 	}
 	if (rel_stick)
@@ -435,7 +444,12 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 		}
 		if (std::fabs(m_stick_wheel) > std::fabs(steer)) steer = m_stick_wheel;
 	}
-	else m_stick_wheel = steer;
+	else
+	{
+		// direct: the wheel follows the stick (stick_smoothing); under the menu, whose cursor the stick moves, it rests
+		m_stick_wheel = menu ? m_stick_wheel : stick_follow(m_stick_wheel, stick, c.stick_smoothing);
+		if (std::fabs(m_stick_wheel) > std::fabs(steer)) steer = m_stick_wheel;
+	}
 	if (std::fabs(key_steer) > std::fabs(steer)) steer = key_steer;
 
 	// pedals: the travel (0..1) of the bound axes (the further pressed), else an Xbox pad's trigger, then its answer

@@ -113,11 +113,17 @@ struct ControlSettings
 	int brake_deadzone = 2, brake_full = 100, brake_linearity = 100;
 	// Steering with a controller's stick (not a wheel; the user, 12 December 2026: a stick steered like a self-centring
 	// wheel). Direct: the stick's position is the wheel's. Relative: the stick turns the wheel, which stays where it is
-	// when the stick is let go, or returns at stick_return. The defaults leave the stick as it always was.
+	// when the stick is let go, or returns at stick_return.
+	// The defaults are the "Gamepad" preset (the user, 22 December 2026: "ein besseres analog stick preset für
+	// controller user"): the push answers finer near the centre and the wheel follows the stick at a limited speed, back
+	// to the centre twice as fast, so a thumb's jerk is not the wheel's. Before that: linearity 100, smoothing 0 (the
+	// launcher's "Linear" button). A wheel is never touched by any of them.
 	int stick_mode = 0;           // 0 direct, 1 relative
 	int stick_sensitivity = 100;  // percent: direct - the lock at a given push; relative - the turning speed
-	int stick_linearity = 100;    // percent: 100 straight, lower = finer near the centre (exponent 1 + (100 - x) / 50)
+	int stick_linearity = kStickLinearity;   // percent: 100 straight, lower = finer near the centre (exponent 1 + (100 - x) / 50)
+	int stick_smoothing = kStickSmoothing;   // direct: milliseconds the wheel takes from the centre to full lock at a full push, 0 at once
 	int stick_return = 0;         // percent: relative - how fast the wheel returns to the centre with the stick let go
+	static constexpr int kStickLinearity = 60, kStickSmoothing = 70;
 	ShifterMode shifter = ShifterMode::Sticky;
 	bool background_input = false;
 	bool allow_duplicate_devices = false;
@@ -125,6 +131,10 @@ struct ControlSettings
 	// Switch, PlayStation and other HID pads read through SDL3 (input/sdl_pads.h), as Xbox pads with rumble; off: as before
 	// (DirectInput). Xbox pads and wheels are never read through it.
 	bool sdl_gamepads = true;
+	// A pad Windows reads as a plain joystick and SDL's list of pads knows (about 300 in SDL3.dll, more with a
+	// gamecontrollerdb.txt beside the program) is laid out as an Xbox pad: it steers and its buttons are right without
+	// binding anything. Off: such a pad under its own name with its own axis and button numbers, as before.
+	bool known_pads = true;
 };
 
 struct FfbSettings

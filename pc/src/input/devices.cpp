@@ -164,6 +164,51 @@ const char *playstation_kind(DWORD vidpid)
 	return nullptr;
 }
 
+// One source of SDL's pad list: "b3", "a2", "+a5", "-a1", "a3~", "h0.4".
+PadSrc pad_src(std::string v)
+{
+	PadSrc p;
+	if (!v.empty() && (v[0] == '+' || v[0] == '-')) { p.half = v[0] == '+' ? 1 : -1; v.erase(0, 1); }
+	if (!v.empty() && v.back() == '~') { p.invert = true; v.pop_back(); }
+	if (v.size() < 2 || (v[0] != 'a' && v[0] != 'b' && v[0] != 'h') || !std::isdigit((unsigned char)v[1])) return p;
+	p.index = std::atoi(v.c_str() + 1);
+	if (v[0] == 'h')
+	{
+		const size_t dot = v.find('.');
+		if (dot == std::string::npos || p.index > 3) return p;
+		p.mask = std::atoi(v.c_str() + dot + 1);
+	}
+	p.kind = v[0];
+	return p;
+}
+
+// The fields of a pad's entry in SDL's list ("a:b1,b:b2,leftx:a0,...") as the Xbox pad's controls. false if the entry
+// lacks the left stick or the A button: not a pad to steer with.
+bool pad_map(const std::string &fields, PadSrc axis[6], PadSrc button[11], PadSrc dpad[4])
+{
+	static const char *const kAxis[6] = {"leftx", "lefty", "rightx", "righty", "lefttrigger", "righttrigger"};
+	static const char *const kButton[11] = {"a", "b", "x", "y", "leftshoulder", "rightshoulder", "back", "start", "leftstick", "rightstick", "guide"};
+	static const char *const kDpad[4] = {"dpup", "dpdown", "dpleft", "dpright"};
+	for (size_t pos = 0; pos < fields.size();)
+	{
+		size_t end = fields.find(',', pos);
+		if (end == std::string::npos) end = fields.size();
+		const std::string f = fields.substr(pos, end - pos);
+		pos = end + 1;
+		const size_t colon = f.find(':');
+		if (colon == std::string::npos) continue;
+		const std::string key = f.substr(0, colon);
+		const PadSrc src = pad_src(f.substr(colon + 1));
+		for (int i = 0; i < 6; i++) if (key == kAxis[i]) axis[i] = src;
+		for (int i = 0; i < 11; i++) if (key == kButton[i]) button[i] = src;
+		for (int i = 0; i < 4; i++) if (key == kDpad[i]) dpad[i] = src;
+	}
+	return axis[0].kind == 'a' && button[0].kind != 0;
+}
+
+// two d-pad directions as a hat, diagonals included: [down - up + 1][right - left + 1], hundredths of a degree
+constexpr int kDpadHat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};
+
 bool name_contains(const std::string &hay, const std::string &needle)
 {
 	if (needle.empty()) return false;
@@ -215,6 +260,7 @@ struct InputHub::Impl
 	IDirectInput8A *di = nullptr;
 	std::string ignore;
 	bool allow_dupes = false;
+	bool known_pads = true;           // lay out the pads SDL's list knows as Xbox pads
 	// SDL3 pads (sdl_pads.h): running for this hub, or why not
 	bool sdl_on = false;
 	std::string sdl_why = "off";
@@ -268,8 +314,9 @@ std::string InputHub::sdl_status() const
 	return m_impl->sdl_on ? "SDL3 " + sdl_pads::version() : m_impl->sdl_why;
 }
 
-bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates, bool sdl)
+bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates, bool sdl, bool known_pads)
 {
+	m_impl->known_pads = known_pads;
 	m_impl->owner = owner;
 	m_impl->ignore = ignore;
 	m_impl->allow_dupes = allow_duplicates;
@@ -370,6 +417,21 @@ void InputHub::refresh()
 				d.info.name = ps;
 				d.info.kind = ps;
 			}
+			// a pad SDL's list knows (a Logitech, Thrustmaster, 8BitDo ... that Windows reads as a plain joystick): its
+			// buttons and axes are laid out as the Xbox pad's, so it steers and its buttons are the right ones unbound
+			else if (hub->m_impl->known_pads && hub->m_impl->sdl_on && !d.info.wheel)
+			{
+				std::string known;
+				const std::string fields = sdl_pads::mapping_for(uint16_t(LOWORD(d.vidpid)), uint16_t(HIWORD(d.vidpid)), known);
+				PadSrc ax[6], bt[11], dp[4];
+				if (!fields.empty() && pad_map(fields, ax, bt, dp))
+				{
+					d.mapped = true;
+					std::copy(ax, ax + 6, d.map_axis); std::copy(bt, bt + 11, d.map_button); std::copy(dp, dp + 4, d.map_dpad);
+					if (!known.empty()) d.info.name = known;
+					d.info.kind = d.info.name;
+				}
+			}
 			dev->Acquire();
 			hub->m_dev.push_back(std::move(d));
 			return DIENUM_CONTINUE;
@@ -425,14 +487,14 @@ void InputHub::refresh()
 	}
 	int di_index = 0;
 	for (Dev &d : m_dev) d.info.index = di_index++;
-	// a PlayStation pad as an Xbox pad (its own name, "DualSense #2" for a second one; the base "XInput": the Xbox pad's
-	// bindings are its)
+	// a PlayStation pad or a known pad as an Xbox pad (its own name, "DualSense #2" for a second one; the base "XInput":
+	// the Xbox pad's bindings are its)
 	for (size_t i = 0; i < m_dev.size(); i++)
 	{
 		Dev &d = m_dev[i];
-		if (!d.playstation) continue;
+		if (!d.playstation && !d.mapped) continue;
 		int n = 1;
-		for (size_t k = 0; k < i; k++) n += m_dev[k].playstation && m_dev[k].info.kind == d.info.kind;
+		for (size_t k = 0; k < i; k++) n += (m_dev[k].playstation || m_dev[k].mapped) && m_dev[k].info.kind == d.info.kind;
 		d.info.name = d.info.kind + (n > 1 ? " #" + std::to_string(n) : std::string());
 		d.info.base = "XInput";
 		d.info.siblings = 0;
@@ -544,8 +606,7 @@ bool InputHub::poll(int i, DeviceState &out)
 		// first of them counted)
 		const int dx = ((g.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) ? 1 : 0);
 		const int dy = ((g.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) ? 1 : 0) - ((g.wButtons & XINPUT_GAMEPAD_DPAD_UP) ? 1 : 0);
-		static const int hat[3][3] = {{31500, 0, 4500}, {27000, -1, 9000}, {22500, 18000, 13500}};   // [dy + 1][dx + 1]
-		out.pov = hat[dy + 1][dx + 1];
+		out.pov = kDpadHat[dy + 1][dx + 1];
 		return true;
 	}
 
@@ -570,6 +631,36 @@ bool InputHub::poll(int i, DeviceState &out)
 		float f = span > 0 ? (float(slot_value(st, s) - d.lmin[s]) / span) * 2.0f - 1.0f : 0.0f;
 		return std::clamp(f, -1.0f, 1.0f);
 	};
+	if (d.mapped)
+	{
+		// a control's travel -1..1; a button or a hat direction: 1 held, -1 not (and so for a control the pad lacks)
+		auto value = [&](const PadSrc &p) {
+			if (p.kind == 'a')
+			{
+				int n = p.index, s = S_X;
+				for (; s <= S_SLIDER1; s++)
+					if (d.present[s] && n-- == 0) break;
+				float v = s <= S_SLIDER1 ? slot(s) : 0.0f;
+				if (p.invert) v = -v;
+				return p.half ? std::max(0.0f, p.half > 0 ? v : -v) * 2.0f - 1.0f : v;
+			}
+			if (p.kind == 'b') return p.index < 128 && (st.js.rgbButtons[p.index] & 0x80) ? 1.0f : -1.0f;
+			if (p.kind == 'h')
+			{
+				static const int bits[8] = {1, 3, 2, 6, 4, 12, 8, 9};   // up, up and right, right ...
+				const DWORD pov = st.js.rgdwPOV[p.index];
+				return (pov & 0xFFFF) != 0xFFFF && (bits[((pov + 2250) / 4500) % 8] & p.mask) ? 1.0f : -1.0f;
+			}
+			return -1.0f;
+		};
+		for (size_t a = 0; a < 6 && a < out.axis.size(); a++)
+			out.axis[a] = a < 4 && d.map_axis[a].kind != 'a' ? 0.0f : value(d.map_axis[a]);   // (a stick the pad lacks rests)
+		for (size_t b = 0; b < 11 && b < out.button.size(); b++) out.button[b] = value(d.map_button[b]) > 0.0f ? 1 : 0;
+		const int dx = int(value(d.map_dpad[3]) > 0.0f) - int(value(d.map_dpad[2]) > 0.0f);
+		const int dy = int(value(d.map_dpad[1]) > 0.0f) - int(value(d.map_dpad[0]) > 0.0f);
+		out.pov = kDpadHat[dy + 1][dx + 1];
+		return true;
+	}
 	if (d.playstation)
 	{
 		// DirectInput: buttons square cross circle triangle L1 R1 L2 R2 share options L3 R3 PS touchpad; the left stick x y,

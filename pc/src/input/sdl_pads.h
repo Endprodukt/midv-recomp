@@ -33,5 +33,9 @@ std::vector<Pad> list();
 bool read(uint32_t id, float axis[6], uint8_t button[11], int &pov);
 // 0..1 each, held until changed (SDL ends a rumble after about a minute: read() sends it again before that)
 void rumble(uint32_t id, float low, float high);
+// The layout of a pad DirectInput reads (USB ids), from SDL's list of known pads - about 300 in SDL3.dll, and those of a
+// gamecontrollerdb.txt beside the program (the community's list, SDL's format): the fields as SDL writes them
+// ("a:b1,b:b2,...,leftx:a0,..."), `name` the pad's name there. Empty if the list does not have the pad or SDL is not running.
+std::string mapping_for(uint16_t vendor, uint16_t product, std::string &name);
 
 } // namespace sdl_pads
