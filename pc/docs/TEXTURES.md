@@ -425,3 +425,37 @@ banners and the "New HOT TIME" page, now in the export, and parts of known pictu
 
 Not seen in any run: the free game for 10,000 miles (it needs 10,000 miles on a profile). One run of about 100 crashed
 (headless, Mars, frame 40,000; see STATUS.md); run again, it did not.
+
+## California Speed (Voodoo 1): export, upscale and pack (22 and 23 December 2026)
+
+The user: "Ueberpruefe und exportiere uebrigens die California speed Texturen mach den upscale wie bei den anderen und
+Pack das Paket in mein ordner".
+
+**The check found the export wrong.** A first export (1,624 pictures) was upscaled and packed; in the game the
+replacements showed other textures' pictures. Replacing with the exported originals themselves showed the same (27 % of
+a menu picture's pixels wrong), so the fault was the export's: every picture was 256 wide or high. A Voodoo texture
+smaller than 256 is a lower level of the TMU's 256 (`lodmin`); `VoodooTexRepl::texture` took level 0's address and
+size. Now it takes the largest level the texture has, as the rasterizer picks it. With the new export's originals as
+replacements the pictures are the game's (0.03 and 0.04 % of the pixels more than 40 apart at 4x).
+
+**Export.** `calspeed_headless --gpu 1 --gpu-dump DIR --autopilot --menu-wheel N --frames 26000` for N = 0, 40, 60, 80,
+90, 100, 115, 156, 176, 186, 196, 216, 226, 236 (three to five races each) and the attract mode for 40,000 frames:
+1,152 pictures (`texwork/calspeed/dump`), from 2 x 2 to 256 x 256. **Not proven complete:** which tracks and cars the
+runs reached was not worked out, no control run was made, and the endings, the high-score entry and the service menu
+were not visited.
+
+**Left as the game's.** 63 pictures are one 64 x 64 texture (base 373000, format 5) whose palette the game changes all
+the time (`texwork/calspeed/animated.txt`): each palette is a hash of its own, a replacement would only fit one of
+them.
+
+**Upscale**, as for the other games: `classify.py` (575 photo, 577 drawn), `upscale.py` with 4x-PBRify_UpscalerV4 for
+photo and 4xHDcube4 for drawn. Pictures with a side of 256 at twice their size (`OUTSCALE=2`), smaller ones at four
+times.
+
+**Pack.** As loose PNGs the game gives every picture an uncompressed layer of the largest size: over 2 GB for a full
+set, which the game halved to fit `texture_pack_mb` - no gain. `tools/texpack/mkpack_cs.py texwork/calspeed` writes
+`replace/pack.ctp`: Cruis'n Exotica's file with one picture a layer (512 x 512, BC7, eight levels) and no places.
+1,089 pictures, 268 MB on disk, 362 MB of graphics memory. `VoodooTexRepl::load` reads it before it looks for PNGs
+(where a pack lies, PNGs beside it are not read). Checked headless at 4x, OpenGL and Vulkan (the two 0.00 % apart):
+the transmission menu and a race, every picture in its place, grass, road and walls sharper. Not looked at on the
+user's screen.

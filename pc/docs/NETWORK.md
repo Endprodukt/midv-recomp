@@ -381,16 +381,25 @@ again (not to be changed per connection). The cabinets' states, which a game wan
 it. And the filling made the upload three to ten times what the games say (Cruis'n USA about 600 kbit/s, California
 Speed 2.1 Mbit/s to each guest).
 
-**Now.** Two games that both know it send each packet as long as its content, with a number, on two ways at once:
+**Now.** Two games that both know it send each packet as long as its content, with a number:
 
-- over TCP as before: in order, everything arrives. This is the way that always works;
-- in datagrams (UDP, the room's port number): each datagram carries the packets not yet known to have arrived (each
-  again after 30 ms, at most 1200 bytes a datagram) and the number of the next packet this side waits for.
+- in datagrams (UDP, the room's port number). A packet goes at once; a small one (up to 300 bytes) a second time 12 ms
+  later, so that one lost datagram costs 12 ms. Each side counts the datagrams it gets and says so; where more than
+  1 % of a side's datagrams get lost its small packets go three times, above 4 % four times, and large ones twice
+  above 2 %. Every datagram also says which packet the sender waits for and the highest it has seen: a packet the
+  other side has passed over goes again at once, any packet again when the word that it arrived is overdue (1.25
+  times the measured time there and back, 60 to 400 ms). At most 1200 bytes a datagram;
+- over TCP only what no datagram has brought across in twice the time there and back (at least 250 ms), and everything
+  while no datagram comes back for two seconds. This is the way that always works.
 
 The receiver hands the packets to the game in the order of their numbers, each once, from whichever way brings it
-first. A lost datagram costs the time to the next one. Where datagrams do not get through (a router that passes TCP
-only), TCP alone carries the game as before, and network.log says so. The games see the same packets in the same order
-as before: nothing in their protocols changed.
+first. Where datagrams do not get through (a router that passes TCP only), TCP alone carries the game as before, and
+network.log says so. The games see the same packets in the same order as before: nothing in their protocols changed.
+
+The first form of the day sent every packet over TCP as well and every unconfirmed packet again each 30 ms. Its pauses
+were shorter still (78 to 155 ms on the lines below), but each packet went about seven times on a slow line, and Cruis'n
+Exotica, whose packets are nearly full, sent 390 kbit/s as a guest and 915 as the host. That was taken back for the
+form above.
 
 - Start: the host's FE packet carries 2 and a key after the cabinet number; a guest that knows the second way answers
   FD and changes, the host changes after its own FD. A 0.5.1 game reads the first three bytes of FE only and never
@@ -405,20 +414,40 @@ as before: nothing in their protocols changed.
   with that chance it and everything behind it waits 300 ms more). That is a model of TCP's behaviour, not a real line.
 
 **Measured** (two Cruis'n USA test tools on this PC in real time, `LINK=`, `PACE=1 REALCLOCK=1`, 4200 frames with a
-race; the longest pause between two arriving packets in each ten seconds, and how often the game found no packet):
+race; of the pauses between two arriving packets the longest in each ten seconds, averaged over the run, for the two
+cabinets; how often the game found no packet; the upload in the race):
 
-| line (each way) | before: longest pause, reads without a packet | now |
+| line (each way) | before | now |
 |---|---|---|
-| good | 77 ms | 78 ms, upload 26 to 146 kbit/s instead of about 600 |
-| 50 ms, 30 ms jitter, 2 % loss | 346 to 388 ms, 40 to 43 % | 78 to 93 ms, 24 to 25 % |
-| 80 ms, 60 ms jitter, 5 % loss | 355 to 421 ms, 49 to 62 % | 94 to 140 ms, 30 to 31 % |
-| 30 ms, 10 ms jitter, 10 % loss | 323 to 328 ms, 90 to 94 %; the cabinets did not race together | 125 to 155 ms, 25 to 30 %; linked race |
+| good | 77 ms; about 600 kbit/s | 61 and 68 ms, 16 and 24 %; 80 to 120 kbit/s |
+| 50 ms, 30 ms jitter, 2 % loss | 346 to 388 ms, 40 to 43 % | 70 and 175 ms, 19 and 25 %; 130 to 215 kbit/s |
+| 80 ms, 60 ms jitter, 5 % loss | 355 to 421 ms, 49 to 62 % | 82 and 152 ms, 23 and 28 %; 180 to 280 kbit/s |
+| 30 ms, 10 ms jitter, 10 % loss | 323 to 328 ms, 90 to 94 %; the cabinets did not race together | 92 and 156 ms, 20 and 24 %; linked race; 170 to 280 kbit/s |
+| 150 ms, 40 ms jitter, 3 % loss | 336 and 351 ms, 67 and 70 % | 146 and 183 ms, 18 and 25 %; 145 to 215 kbit/s |
+
+Single pauses of 220 to 440 ms still happen on the bad lines (the longest of a whole run). With every packet's time
+written down (80 ms, 60 ms jitter, 5 % loss; a temporary trace): half of the packets were there 123 ms after they were
+sent, 99 % within 170 ms, the slowest after 203 ms - the line itself takes 80 to 140 ms.
+
+**The game programs** (packed RELEASE of 22 December 23:58, two hidden programs each on this PC, `--link host` /
+`--link join`, the autopilot, `[network] upnp = false`; the longest pause in each ten seconds):
+
+- Cruis'n Exotica, 50 ms, 30 ms jitter, 2 % loss: before 311 to 343 ms at the guest and 314 to 484 ms at the host; now
+  195 to 246 ms at the guest (once 70) and 90 to 142 ms at the host. Upload about 200 kbit/s (guest) and 250 (host); the
+  first form of the day sent 390 and 915. Its packets are large, so they go once and a lost one waits for the other
+  side's word. On a good line 17 to 52 ms, 80 to 170 kbit/s. All packets came by datagram.
+- Cruis'n World, same line: 69 to 90 ms in the quiet stretches, 205 to 275 ms (single windows to 396) in the race.
+- Off Road Challenge, same line: 67 to 101 ms; three windows of 760 to 810 ms at both ends at once, about 80 seconds
+  apart (not looked into; the game's own silence would look like that).
+- Cruis'n USA: the two programs agreed on the second way and exchanged packets, then both were silent for 140 seconds
+  and exchanged again; the run was stopped before a race. Nothing learnt about the link from it.
 
 **Not done / not known.**
 
 - Nothing of it went over a real line or between two PCs, and nobody played it.
-- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's); Cruis'n Exotica and California
-  Speed: see "Tested" below for what was run.
+- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's). California Speed: two hidden
+  game programs connect and agree on the second way, but with the test's autopilot they exchange no packet, with the
+  old connection neither: its link was not exercised.
 - Still on the game's thread: sockets are read when the game talks to the link, and the host passes guests' packets on
   only then. A host that loads a track holds the guests' packets for that long. A thread of its own is the next step.
 - No waiting line that adapts to the jitter (California Speed has its fixed one, the V-Unit games none).
