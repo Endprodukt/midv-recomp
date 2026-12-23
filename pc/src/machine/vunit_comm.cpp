@@ -2869,7 +2869,19 @@ void VunitComm::send_vsync(uint8_t state)
 // last read is read now, as one packet (join_packets) - nothing is lost and nothing waits, a packet that waits is a
 // thirtieth of a second by which the other car is behind and by which those 30 frames get shorter. When nothing has
 // arrived the game reads a packet without messages. With `framesync` it waits for one first (a quarter of a second
-// at most). Off Road Challenge's packets are one cabinet's state of 40 bytes: the newest, as in MAME's device.
+// at most). Off Road Challenge's packets are one cabinet's state of 40 bytes: the newest, as in MAME's device - but
+// never past a change of its state (offroad_same_state).
+// (Off Road Challenge: whether two packets carry the same state, all but the counters, the truck's place and the sums.
+// Some states are sent in one packet only - the end of "Waiting for challengers", the steps at the line. 23 December
+// 2026, a line with 50 ms, 30 ms jitter and 2 % loss: the host stayed in "Waiting for challengers", the guest at the
+// line. More than 16 waiting are not kept: then the newest counts more.)
+static bool offroad_same_state(const std::array<uint8_t, 0x300> &a, const std::array<uint8_t, 0x300> &b)
+{
+	for (const int i : {3, 4, 5, 13, 14, 15, 16, 17, 20, 21, 24, 25, 28, 31, 32})
+		if (a[i] != b[i]) return false;
+	return true;
+}
+
 void VunitComm::recv_begin(uint8_t idx)
 {
 	if (m_framesync && m_link_alive[idx]) wait_recv_ready(idx);
@@ -2877,7 +2889,8 @@ void VunitComm::recv_begin(uint8_t idx)
 	auto &q = m_pend[idx];
 	// (testing: VUNITCOMM_MAME=1 is MAME's device for all three games - the newest packet, the last one again)
 	static const bool as_mame = std::getenv("VUNITCOMM_MAME") != nullptr;
-	if (m_linktype == 3 || as_mame) while (q.size() > 1) { q.pop_front(); m_stat_overrun++; }
+	if (m_linktype == 3 || as_mame)
+		while (q.size() > 1 && (as_mame || q.size() > 16 || offroad_same_state(q[0], q[1]))) { q.pop_front(); m_stat_overrun++; }
 	else while (q.size() > 1 && join_packets(q[0], q[1], m_linktype == 2 ? 354 : 560)) { q.pop_front(); m_stat_joined++; }
 	if (!q.empty())
 	{
