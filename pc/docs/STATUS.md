@@ -4,6 +4,12 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (23 December 2026)
+- **California Speed: a scene renderer, first stage** (23 December, the user: "Dann Szenen-Renderer fuer California
+  Speed versuchen", after meathax/gauntletdarkleg). In the test tool only (`SCENECAP`): the game's objects, matrices
+  and projection are captured, and every object point projected from them is the game's own value to the bit
+  (602,052 corners over 153 pictures); a half-way pose made from two pictures lands 0.48 pixels on average from the
+  game's own middle picture (86.7 % within 1/4 pixel). Drawing, materials, cars, shadows and HUD are not begun; nothing
+  changed in the game program. docs/CALSPEED.md, "A scene renderer, first stage".
 - **California Speed's program still has its names; Cruis'n Exotica's has none** (23 December, the user asked to
   check): the ELF files on California Speed's disk carry a symbol table, 1,740 functions and 738 variables, and the
   2.1a program in RAM is that code; `tools/calspeed_syms.py` lists them. Exotica's program ROMs are a bare image.
