@@ -540,7 +540,8 @@ at the power-up. MAME itself still has the fault.
 `OBJLOG=<from>` (objects drawn at another place than last time), `MEMWATCH=<hex>[,<from>]` with `--interp` (who writes a word),
 `SCENELOG=<from>` (every model played from keyframes: keyframe, time left, a keyframe's time), `PIXLOG=<x>,<y>,<from>,<to>`
 (every triangle over a pixel with its texture and a sum of its colour table, the palettes the game hands over, the
-textures it selects, its sorted polygon list; the comment in main_seattle_headless.cpp).
+textures it selects, its sorted polygon list; the comment in main_seattle_headless.cpp), `SCENECAP=<from>,<to>` (the
+scene by objects and matrices, checked against the game's own points; "A scene renderer").
 `--hidden` of the game programs showed the window all the same until today (the window's style had WS_VISIBLE); it holds now, in
 the V-Unit program too.
 
@@ -565,6 +566,50 @@ meathax/gauntletdarkleg, which reads its scene from such structures and draws it
 Cruis'n Exotica has none: its program ROMs (u10 to u13, put together as the machine loads them) are a bare image
 without a file header, a symbol or string table or a run of names; the only texts are the game's own. Its other ROMs
 were searched the same way.
+
+## A scene renderer, first stage (23 December 2026; the user: "Dann Szenen-Renderer fuer California Speed versuchen")
+
+The aim, after meathax/gauntletdarkleg: take the scene from the game (objects, their matrices, the camera) instead of
+the finished triangles, draw it with a renderer of our own, and so get pictures between two game steps at any rate
+and later the geometry ray tracing needs. Nothing of it is in the game program yet. What stands is the capture and
+its proof, in calspeed_headless (`SCENECAP=<from>,<to>`):
+
+- **What the game's renderer does** (names from the program's table). `mb_renderObject` (a0 the object record, a1 its
+  place) stores the object at 806DD4F0 and the place at 806DD518; `objSetup` builds the camera once a picture
+  (`InitCamera`: the camera's matrix 80315518, 12 floats, and place 80315508) and per object the model-to-view matrix
+  with `SetCamera` (angles of the object at 806DD4E4 / 806DD4E8; out if its sphere is not seen, `clipObj`); then
+  `transformPoints` or `transformPointsNoClip` walk the object's polygon lists (+7C their number, +80 the lists, 12
+  bytes each: +0 the number of faces, +8 the array of face pointers) through `transformObj` / `transformObjNoClip`.
+- **The data.** Object: +70 the number of points, +88 the points, 24 bytes each (x y z, then the normal). Face: +0 its
+  normal, +C the texture word (palette above bit 16), +14 the number of corners, +18 flags (0200 skip, 02000000 a point
+  face, 0A000000 two-sided), +24 + 12 i the corners (the point's number first), +54 an animation. Model-to-view at
+  806DD560: nine floats by rows, then the translation (806DD584). Projection at 806DD550: scale x, scale y, centre x,
+  centre y; screen = -x / z * scale + centre, snapped to 1/8 pixel by adding and taking away 1048576. Light: the
+  normal against the light in object space (806DD5A0), ambient 806DD59C. Transformed points: 803159D0 + 48 * number
+  (+0 screen x, +4 y, +8 light, +14 -1/z, +20 view x y z, +2C outcode). The camera in object space (806DD5AC) decides
+  the back faces. The current texture is 806DD524.
+- **The proof.** 153 pictures of the Central Valley race at the board's rate: of 1,136,454 triangle corners the game
+  hands to `agcDrawTriangle`, 602,052 are an object's own points (`renderFaceNoClip`), and every one of them, projected
+  here from the model's point with the captured matrix, is the game's value to the bit. The rest are copies or cut
+  polygons: `DrawAlphaFaces` (the sorted list, 39 % of the triangles), `renderFace` (cut at the screen's edge, 6-7 %),
+  `RenderQuad` (1.3 %), `DustBunny` (under 1 %). 99.1 % of a picture's objects were drawn in the picture before too
+  (the same record), 23 to 27 objects a picture.
+- **Pictures in between, measured before anything is built.** With `--full-rate` the game itself makes a picture every
+  frame, so a step of the board's rate has a known middle. For every object drawn in three pictures in a row the
+  middle matrix was made from the outer two (rows blended and made square again, translation half way) and its
+  points projected: 2,745,448 points over 794 pictures land on average 0.48 pixels from the game's own middle
+  picture, 86.7 % within 1/4 pixel, 94.9 % within 1, 98.7 % within 4. Of the 1.3 % beyond 4 pixels four fifths are two
+  records of 24 points each drawn in three of four pictures - turning parts whose angle goes further than a blend can
+  follow (taken to be the wheels, not looked at) - without them 0.26 %.
+- **What that says.** The geometry of the picture can be made from scene data exactly, and half-way poses are
+  accurate. Pairing has to go by object record and by the draw's number in the picture (one record is drawn several
+  times). Not yet known from the scene: the materials (what `renderFace` makes of a face's flags, texture and
+  light), the texture coordinates, the cars (`mb_renderCar`), shadows, quads, dust, sky and HUD.
+- **The next stages.** (1) Keep the game's own materials: record every face the game draws with the state it used and
+  the model points behind its corners, and let the GPU renderer draw them again at a pose between two pictures; cut
+  faces are taken whole from the model and clipped by the graphics card. That gives rates above the game's and is
+  the shorter way. (2) Read all faces and materials from the models themselves, with nothing left of the game's
+  drawing: needed for ray tracing, and the long way. (1) is a part of (2).
 
 ## Fields that change colour, the windsurfers' speed (23 December 2026, github issues 14 and 13)
 
@@ -602,6 +647,7 @@ as speed.
 - Moving scenery on the stretches the autopilot did not reach, and on Willow Springs and Sears Point: not looked at.
 - The windsurfers' speed is the game's own lot (above); a switch that slows moving scenery would be an enhancement of its
   own and is not built.
+- The scene renderer has its capture and its proof only ("A scene renderer, first stage"); drawing is not begun.
 - A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
   The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
   will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.

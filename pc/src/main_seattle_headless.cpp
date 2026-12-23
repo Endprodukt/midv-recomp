@@ -41,6 +41,8 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <set>
+#include <cmath>
 #include <sstream>
 #include <thread>
 #ifdef _WIN32
@@ -383,6 +385,127 @@ int main(int argc, char **argv)
 			const uint32_t model = uint32_t(c.r[16]) & 0x1fffffff;
 			float f[2]; const uint32_t w[2] = {m.peek32(model + 0xd8), m.peek32(model + 0xdc)}; std::memcpy(f, w, 8);
 			std::fprintf(stderr, "S f%d model=%08X anim=%08X key=%08X left=%g whole=%g step=%d\n", obj_frame, uint32_t(c.r[16]), m.peek32(model + 0xbc), m.peek32(model + 0xc0), f[0], f[1], int32_t(m.peek32(model + 0xb8)));
+		});
+	}
+	// SCENECAP=<from>,<to>: the scene as the game's own renderer has it, object by object (the names are the program's,
+	// tools/calspeed_syms.py; docs/CALSPEED.md, "A scene renderer"). At transformObj (8004E344) the current object
+	// (806DD4F0: +70 its points, +88 the points, 24 bytes each: x y z, normal), its model-to-view matrix (806DD560: nine
+	// floats by rows, then the translation) and the projection (806DD550: scale x, scale y, centre x, centre y) are taken.
+	// At agcDrawTriangle (800CD460: three pointers to transformed points, 48 bytes each from 803159D0: +0 screen x, +4 y,
+	// +20 -1/z, +32 view x y z, +44 outcode) every corner that is a point of the current object is projected here from the
+	// model's own point with that matrix and compared with what the game sends. Per picture: objects, how many of them
+	// were drawn in the frame before as well (the same record: what pictures in between would pair), triangles, corners
+	// that are the object's points, of them equal within 1/100 pixel, the largest difference, and the triangles by caller.
+	// And the test of pictures in between from the scene: for every object drawn in three pictures in a row the middle
+	// one's matrix is made from the two around it (half way: the rows blended and made square again, the translation
+	// half way) and the object's points are projected with it; "between" counts how far they land from where the game's
+	// own middle picture has them (under 1/4, 1/2, 1, 2, 4 pixels, more; "far": the objects with points beyond 4),
+	// points in front of the camera only. With --full-rate the game makes a picture every frame, so that is a step of
+	// the board's own rate with the truth known. An object record drawn several times in a picture (the wheels) is
+	// taken at its first draw only.
+	if (const char *sc = std::getenv("SCENECAP"))
+	{
+		struct SceneCap
+		{
+			int from = 0, to = 0, frame = -1;
+			uint32_t obj = 0, points = 0, count = 0; float m[12] = {}, p[4] = {};
+			std::set<uint32_t> now, before;
+			std::unordered_map<uint32_t, std::array<float, 12>> mats[3];   // (this picture's, the one before, two before)
+			int between[6] = {}; double between_sum = 0; std::map<uint32_t, int> off4;
+			int objects = 0, paired = 0, triangles = 0, corners = 0, own = 0, equal = 0; float worst = 0;
+			std::map<uint32_t, int> callers;
+			void line()
+			{
+				if (frame < 0 || !triangles) return;
+				std::fprintf(stderr, "C f%d objects %d (%d drawn the frame before too) triangles %d corners %d of the object's points %d equal %d worst %.4f callers",
+				             frame, objects, paired, triangles, corners, own, equal, worst);
+				for (const auto &c : callers) std::fprintf(stderr, " %08X:%d", c.first, c.second);
+				std::fprintf(stderr, " between %d %d %d %d %d %d sum %.1f far", between[0], between[1], between[2], between[3], between[4], between[5], between_sum);
+				for (const auto &o : off4) std::fprintf(stderr, " %08X:%d", o.first, o.second);   // (objects with points more than 4 pixels off)
+				std::fprintf(stderr, "\n");
+				off4.clear();
+			}
+			void next(int f)   // (at the game's own swap, mb_bufferSwap: a picture's drawing goes over more than one frame)
+			{
+				line();
+				frame = f; callers.clear(); obj = 0;
+				before.swap(now); now.clear();
+				mats[2].swap(mats[1]); mats[1].swap(mats[0]); mats[0].clear();
+				for (int &b : between) b = 0;
+				between_sum = 0;
+				objects = paired = triangles = corners = own = equal = 0; worst = 0;
+			}
+		};
+		static SceneCap cap;
+		std::sscanf(sc, "%d,%d", &cap.from, &cap.to);
+		auto f32 = [&m](uint32_t a) { const uint32_t w = m.peek32(a & 0x1fffffff); float f; std::memcpy(&f, &w, 4); return f; };
+		m.cpu().add_pc_hook(0x80024D10, [&obj_frame](mips::Mips3 &) { if (obj_frame >= cap.from && obj_frame <= cap.to) cap.next(obj_frame); });
+		m.cpu().add_pc_hook(0x80050F50, [](mips::Mips3 &) { cap.obj = 0; });   // (RenderQuad uses the first four places of the same table for its own corners)
+		for (uint32_t at : {0x8004E344u, 0x8004E8BCu})   // (transformObj, transformObjNoClip)
+		m.cpu().add_pc_hook(at, [&m, &obj_frame, f32](mips::Mips3 &) {
+			if (obj_frame < cap.from || obj_frame > cap.to) return;
+			const uint32_t obj = m.peek32(0x006DD4F0);
+			const bool first = cap.now.insert(obj).second;
+			if (first) { cap.objects++; if (cap.before.count(obj)) cap.paired++; }
+			cap.obj = obj; cap.points = m.peek32((obj + 0x88) & 0x1fffffff); cap.count = m.peek32((obj + 0x70) & 0x1fffffff);
+			for (uint32_t i = 0; i < 12; i++) cap.m[i] = f32(0x806DD560 + 4 * i);
+			for (uint32_t i = 0; i < 4; i++) cap.p[i] = f32(0x806DD550 + 4 * i);
+			if (!first) return;
+			std::array<float, 12> now; std::copy(cap.m, cap.m + 12, now.begin());
+			cap.mats[0][obj] = now;
+			const auto a = cap.mats[2].find(obj), mid = cap.mats[1].find(obj);
+			if (a == cap.mats[2].end() || mid == cap.mats[1].end()) return;
+			float t[12];
+			for (int i = 0; i < 12; i++) t[i] = 0.5f * (a->second[i] + now[i]);
+			auto dot = [](const float *u, const float *v) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+			auto unit = [&](float *u, float len) { const float l = std::sqrt(dot(u, u)); if (l > 0) for (int i = 0; i < 3; i++) u[i] *= len / l; };
+			float len[3];
+			for (int r = 0; r < 3; r++) len[r] = 0.5f * (std::sqrt(dot(&a->second[3 * r], &a->second[3 * r])) + std::sqrt(dot(&now[3 * r], &now[3 * r])));
+			unit(t, 1);
+			{ const float d = dot(t + 3, t); for (int i = 0; i < 3; i++) t[3 + i] -= d * t[i]; }
+			unit(t + 3, 1);
+			{ const float d0 = dot(t + 6, t), d1 = dot(t + 6, t + 3); for (int i = 0; i < 3; i++) t[6 + i] -= d0 * t[i] + d1 * t[3 + i]; }
+			unit(t + 6, 1);
+			for (int r = 0; r < 3; r++) for (int i = 0; i < 3; i++) t[3 * r + i] *= len[r];
+			auto project = [&](const float *mm, const float *v, float *s) {
+				const float vx = mm[0] * v[0] + mm[1] * v[1] + mm[2] * v[2] + mm[9], vy = mm[3] * v[0] + mm[4] * v[1] + mm[5] * v[2] + mm[10], vz = mm[6] * v[0] + mm[7] * v[1] + mm[8] * v[2] + mm[11];
+				if (vz > -1.0f) return false;
+				s[0] = -vx / vz * cap.p[0] + cap.p[2]; s[1] = -vy / vz * cap.p[1] + cap.p[3];
+				return s[0] > -256 && s[0] < 768 && s[1] > -192 && s[1] < 576;
+			};
+			for (uint32_t k = 0; k < cap.count && k < 4096; k++)
+			{
+				const float v[3] = {f32(cap.points + 24 * k), f32(cap.points + 24 * k + 4), f32(cap.points + 24 * k + 8)};
+				float s0[2], s1[2];
+				if (!project(t, v, s0) || !project(mid->second.data(), v, s1)) continue;
+				const float d = std::sqrt((s0[0] - s1[0]) * (s0[0] - s1[0]) + (s0[1] - s1[1]) * (s0[1] - s1[1]));
+				cap.between[d < 0.25f ? 0 : d < 0.5f ? 1 : d < 1 ? 2 : d < 2 ? 3 : d < 4 ? 4 : 5]++;
+				cap.between_sum += d;
+				if (d >= 4) cap.off4[obj]++;
+			}
+		});
+		m.cpu().add_pc_hook(0x800CD460, [&obj_frame, f32](mips::Mips3 &c) {
+			if (obj_frame < cap.from || obj_frame > cap.to) return;
+			cap.triangles++; cap.callers[uint32_t(c.r[31])]++;
+			for (int k = 4; k <= 6; k++)
+			{
+				const uint32_t at = uint32_t(c.r[k]);
+				cap.corners++;
+				if (at < 0x803159D0u || (at - 0x803159D0u) % 48 || (at - 0x803159D0u) / 48 >= cap.count || !cap.obj) continue;
+				const uint32_t v = cap.points + (at - 0x803159D0u) / 48 * 24;
+				const float x = f32(v), y = f32(v + 4), z = f32(v + 8);
+				const float vx = cap.m[0] * x + cap.m[1] * y + cap.m[2] * z + cap.m[9];
+				const float vy = cap.m[3] * x + cap.m[4] * y + cap.m[5] * z + cap.m[10];
+				const float vz = cap.m[6] * x + cap.m[7] * y + cap.m[8] * z + cap.m[11];
+				const float w = -1.0f / vz;
+				// (the game snaps to an eighth of a pixel by adding and taking away 1048576)
+				volatile float sx = vx * w * cap.p[0] + cap.p[2], sy = vy * w * cap.p[1] + cap.p[3];
+				sx = sx + 1048576.0f; sx = sx - 1048576.0f; sy = sy + 1048576.0f; sy = sy - 1048576.0f;
+				const float d = std::max(std::fabs(sx - f32(at)), std::fabs(sy - f32(at + 4)));
+				cap.own++;
+				if (d < 0.01f) cap.equal++;
+				cap.worst = std::max(cap.worst, d);
+			}
 		});
 	}
 	uint16_t held_sys = 0, held_in1 = 0;
