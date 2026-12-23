@@ -537,13 +537,49 @@ at the power-up. MAME itself still has the fault.
 
 **Test switches** of calspeed_headless: `--autopilot` (machine/calspeed_pilot.h: follows the opponents), `--menu-wheel <0..255>`
 (its wheel outside a race: the track; 60 Monterey), `--pilot-log N`, `WLOG=<every>[,<from>]` (wheel, force, stand-in),
-`OBJLOG=<from>` (objects drawn at another place than last time), `MEMWATCH=<hex>[,<from>]` with `--interp` (who writes a word).
+`OBJLOG=<from>` (objects drawn at another place than last time), `MEMWATCH=<hex>[,<from>]` with `--interp` (who writes a word),
+`SCENELOG=<from>` (every model played from keyframes: keyframe, time left, a keyframe's time), `PIXLOG=<x>,<y>,<from>,<to>`
+(every triangle over a pixel with its texture and a sum of its colour table, the palettes the game hands over, the
+textures it selects, its sorted polygon list; the comment in main_seattle_headless.cpp).
 `--hidden` of the game programs showed the window all the same until today (the window's style had WS_VISIBLE); it holds now, in
 the V-Unit program too.
+
+## Fields that change colour, the windsurfers' speed (23 December 2026, github issues 14 and 13)
+
+**Central Valley: "much of the grass rapidly changes color"** (issue 14). A fault of the Voodoo emulation, MAME's code, and
+MAME shows it as well (driven hidden with the autopilot's recorded inputs: the same field jumps between green and yellow).
+The fields are one texture (number 0x56, 256x256, 8 bits with a palette) with five palettes; the game's `set_texture`
+(80031100) hands the palette over with every change (grTexDownloadTable, 800C7F6C). The emulation's `tmu_state::ncc_w`
+marked only the palette as changed, and `prepare_texture` looks at the palette only when the LOD, mode or base registers
+have changed. So a new palette for the texture that was already set was not taken until another texture came in between:
+two field polygons with different palettes, drawn one after the other, both got the first one's colours. The game draws
+them from a list sorted by depth (8034A590, drawn by 8004BDC8), so who follows whom changes from picture to picture, and
+with it the colour. Now a palette or NCC table write that changes something marks the texture as changed too (voodoo.cpp,
+the two places are commented as the port's own). How it was found: `PIXLOG` - the same polygon (list entry 373, texture
+word 00000056) got its green palette handed over in every frame, and was drawn with the yellow one whenever the entry
+before it was a field with palette 2.
+Checked: frames 4560 to 4760 of the autopilot's Central Valley race, every picture, with the software renderer and with
+`--gpu 2`, with a picture every frame and at the board's rate: no jump of the field's colour left (before: 7 in 100
+pictures). The same fault had made all flags at the roller coaster (attract mode) yellow; they have their own colours now.
+31 pictures each of five other races are the same to the pixel as before. A hidden GPU run of 4800 frames takes as long
+as before (46.4 s to 46.3 s). Not seen on a real screen.
+
+**Monterey: the windsurfers "run too fast in themselves"** (issue 13, the user). Measured, nothing changed. The speed is
+the game's: when a track is loaded every model of that kind gets its time per keyframe by lot, `rand() % 4 + 2` ticks
+(800210xx / 80022700; the tick counter 80491A98 goes up by one in every frame), and a windsurfer goes 68 units per
+keyframe: 34, 22.7, 17 or 13.6 units a frame. The picture every frame only puts the object on the way between two
+keyframes and does not change that: 68 units per keyframe time with it and without it (`OBJLOG`, `SCENELOG`: board
+rate 2,5,2,4,2,3 ticks for the six of one animation, three runs alike). A racing car does about 15.8 units a frame in
+the same units, so a windsurfer with the lot 2 is twice as fast as a car. MAME's tick counter goes up by one a frame as
+well (hidden run, 8375 of 8400 frames logged), so the same code gives the same speeds there; not compared with a real
+cabinet. Before the picture every frame the fast ones jumped 68 units every other frame, which reads as stutter and not
+as speed.
 
 ## Open
 
 - Moving scenery on the stretches the autopilot did not reach, and on Willow Springs and Sears Point: not looked at.
+- The windsurfers' speed is the game's own lot (above); a switch that slows moving scenery would be an enhancement of its
+  own and is not built.
 - A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
   The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
   will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.
