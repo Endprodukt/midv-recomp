@@ -9,7 +9,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   and projection are captured, and every object point projected from them is the game's own value to the bit
   (602,052 corners over 153 pictures); a half-way pose made from two pictures lands 0.48 pixels on average from the
   game's own middle picture (86.7 % within 1/4 pixel). Drawing, materials, cars, shadows and HUD are not begun; nothing
-  changed in the game program. docs/CALSPEED.md, "A scene renderer, first stage".
+  changed in the game program. docs/CALSPEED.md, "A scene renderer, first stage". **Set aside the same day** (the user,
+  while the next stage was being begun: "bau das wieder aus. wir lassen das erstmal"): the begun code is out again, the
+  capture switch stays in the test tool, what was found is in that section. Not to be taken up again unasked.
 - **California Speed's program still has its names; Cruis'n Exotica's has none** (23 December, the user asked to
   check): the ELF files on California Speed's disk carry a symbol table, 1,740 functions and 738 variables, and the
   2.1a program in RAM is that code; `tools/calspeed_syms.py` lists them. Exotica's program ROMs are a bare image.
