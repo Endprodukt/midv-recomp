@@ -57,16 +57,98 @@ backups copy them.
 internet or in the local network. So far they were tested only with several games on one PC, with simulated internet
 lines in between. Expect games that do not find each other, lose the connection or run out of step.
 
-1. Everyone needs the same version of MidV Recomp and the game's ROM set.
-2. In the launcher, **Network / Link**: one player opens a room and passes on the invite code, the others join with it.
-3. The host starts the game for everyone; in the game each player puts in a coin and presses start.
-
-The host's router must let the others in (the launcher asks it by UPnP); a connection without a public address of its
-own (DS-Lite, carrier NAT) can join but not host.
+In short: everyone opens the launcher's page **Network / Link**, one player opens a room, the others join it with the
+room's code, and the host starts the game on all PCs at once. Every step is written out below:
+[Linking several PCs, step by step](#linking-several-pcs-step-by-step).
 
 **Please tell us how it went, also when it worked:** the launcher's button **Write feedback on GitHub** opens a prepared
 report, or [write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Online%20test%3A%20). More:
 [pc/docs/NETWORK.md](pc/docs/NETWORK.md).
+
+## Linking several PCs, step by step
+
+One PC is one cabinet. Cruis'n USA links two, the other four games up to four. There are two ways:
+
+- **A room** (ways 1 and 2 below): you meet in the launcher, and one player starts the game on all PCs at the same
+  moment. This is the easy way, at home and over the internet.
+- **Local network, permanent** (way 3): for PCs that always stand together, like a row of cabinets. Set up once; from
+  then on the games link whenever they are started, and everyone starts their own game.
+
+### Before you start (every PC)
+
+1. Unpack the **same version** of MidV Recomp on every PC.
+2. Put the game's ROM set into the `roms` folder of every PC (California Speed also its `calspeed.chd`), as in the
+   [Quick start](#quick-start).
+3. Start the game once alone on every PC, so that you know it runs there and the controls are bound.
+4. The first time, Windows asks whether `MidV Recomp Launcher.exe` may use the network: **allow it**. In fullscreen
+   that question can lie behind the game - if nobody finds the host, look for it there.
+
+### Way 1: PCs at home, in the same network
+
+All PCs hang on the same router (cable is better than Wi-Fi).
+
+On the PC that hosts:
+
+1. Start `MidV Recomp Launcher.exe` and open the page **Network / Link**.
+2. Type **Your name**, pick the **Game**, press **Open a room**.
+3. Read the line **For players in your own network:** - behind it stands a code like `K7QF-2M9A-XP3D`. Tell it to the
+   others (the button **Copy** puts it into the clipboard).
+
+On every other PC (one, two or three of them):
+
+4. Start the launcher, open **Network / Link**, type **Your name**.
+5. Type the code into **Invite code** and press **Join the room**.
+6. The page now says "You are in the room. Nothing to do: your game starts by itself when the host starts it."
+
+Back on the host's PC:
+
+7. The list shows every player with a cabinet number (the host is cabinet 1) and the ping. When everyone is in the
+   list, press **Start the game for everyone**.
+8. On every PC the game starts by itself, shows "GAME STARTING - GET READY" until all have loaded, and then opens on
+   the selection of track and car for everyone together. Nobody has to put in coins or press START.
+
+### Way 2: players elsewhere, over the internet
+
+The steps are the same as in way 1, with one difference in step 3: the host passes on the line **Invite code:**
+(not the one for the own network), for example in a chat.
+
+- The host's router has to let the others in. The launcher asks the router by itself (UPnP) and says so: "Asking your
+  router...", then the invite code appears.
+- If no invite code appears, the router refused. Then either forward **TCP and UDP port 7770** to the host's PC in
+  the router, or let another player host.
+- A connection without a public address of its own (DS-Lite, carrier NAT - common with cable and mobile internet) can
+  join, but not host.
+- The ping behind each name says what to expect: below 80 ms good, below 150 ms playable, above that the other cars
+  lag behind.
+
+### Way 3: PCs that always stand together (local network, permanent)
+
+Once on every PC, in the launcher on **Network / Link**, section **Local network**:
+
+1. On the first PC: tick **Local network**, set **This cabinet is** to **Master**. It is cabinet 1.
+2. On every other PC: tick **Local network**, set **This cabinet is** to **Slave** and give each one its own
+   **Cabinet number** (2, 3, 4). For Cruis'n USA there is only number 2.
+3. Leave **Master's address** on `auto` (the slave finds the master by itself) and **Port** on 7770, the same on all.
+   Only if `auto` finds nothing: type the address the master's page shows behind "This cabinet's address".
+
+From then on, every time you want to play:
+
+4. Start the game on the master first (PLAY in the launcher, or the game's own program).
+5. Start the same game on the other PCs within about twenty seconds. A slave that finds no master runs by itself.
+6. As in the arcade: on every PC put in a coin and press START. The games then offer the linked race, as linked
+   cabinets do.
+
+There is no button that starts all PCs at once in this way - use a room (way 1) for that. To play alone again, untick
+**Local network**.
+
+### In the game, and when it does not work
+
+- A line at the lower edge of the picture says what the connection does (waiting for the others, a player left, a weak
+  connection). Switches for it are on the Network page under **In the game**.
+- Nobody joins: check that everyone has the same version, that Windows' firewall question was allowed on the host,
+  and that the code was typed right (the launcher says "That is not an invite code" for a typing error).
+- **Copy the network log** and **Save a report file** on the Network page collect what happened, to send with a report.
+- More, also for the command line: [pc/docs/NETWORK.md](pc/docs/NETWORK.md).
 
 ## Main features
 
