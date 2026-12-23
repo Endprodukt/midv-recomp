@@ -109,7 +109,8 @@ Ours:
   (their packets are lists of messages, two lists in a row are a list: `join_packets`; up to 560 bytes of data for
   Cruis'n USA, 354 for Cruis'n World - with more one of four games of Cruis'n World stopped), and a packet without
   messages when nothing has arrived. Nothing is lost, nothing is read twice and nothing waits. Off Road Challenge's
-  packets are one cabinet's state of 40 bytes: the newest, as in MAME's device.
+  packets are one cabinet's state of 40 bytes: the newest, as in MAME's device - since 23 December 2026 never past a
+  change of its state (`offroad_same_state`, "All five game programs in a linked race" below).
 - **The DIP switches** (`MidVUnit::link_dsw`): a linked game needs them set - Cruis'n USA bit 0 master / slave and bit 2
   linking, Cruis'n World the cabinet's number, linking and the number of cabinets, Off Road Challenge link and machine.
   The settings above set them when the game starts.
@@ -438,7 +439,7 @@ sent, 99 % within 170 ms, the slowest after 203 ms - the line itself takes 80 to
   side's word. On a good line 17 to 52 ms, 80 to 170 kbit/s. All packets came by datagram.
 - Cruis'n World, same line: 69 to 90 ms in the quiet stretches, 205 to 275 ms (single windows to 396) in the race.
 - Off Road Challenge, same line: 67 to 101 ms; three windows of 760 to 810 ms at both ends at once, about 80 seconds
-  apart (not looked into; the game's own silence would look like that).
+  apart (the game loads there, see below).
 - Cruis'n USA (23 December, with a save each; a first run with new saves was silent for 140 seconds): 95 seconds of
   steady exchange, 290 packets each way in ten seconds. Good line: 17 ms at the guest, 35 ms at the host. Same bad
   line: 51 to 207 ms at the guest, 69 to 362 ms at the host. No picture was looked at.
@@ -451,11 +452,28 @@ picture no longer showed the linked places. Traps: a new save does not open the 
 stopped from outside has not written its save, and `calspeed` has no `--autopilot` in the game program (it stays in
 the attract mode and sends nothing).
 
+**All five game programs in a linked race** (23 December, packed RELEASE of 08:10, two hidden programs each on this PC,
+really connected, up to six programs at once; pictures of both sides looked at). The figures above for Cruis'n Exotica were
+probably taken without a race: that program and California Speed's have no `--autopilot`, they need `--inputs`.
+
+- Good line and 50 ms / 30 ms jitter / 2 % loss: USA ("P1" / "P2" over the cars and on the map), World, Exotica and
+  California Speed ("1/2", "2/2") race together on both. Off Road Challenge: on the good line, on the bad one not every time.
+- Longest pauses in the race, good / bad line: USA 150 to 190 / 150 to 390 ms, World 150 to 230 / 150 to 450,
+  Off Road 80 to 120 / 105 to 145, Exotica about 200 / 210 to 330, California Speed 185 to 210 / 175 to 215. The good
+  line's figures are higher than for one pair alone (USA 17 and 35 ms): why was not looked into, several programs and
+  picture saving at once are likely.
+- **Off Road Challenge's start could hang** (seen once in the first 2 runs on the bad line, not in 10 later ones): the
+  host stayed in "Waiting for challengers", the guest stood at the line. Of packets that arrived together only the newest
+  was read, and some states are sent in one packet only. Now none is passed over at a change of state. With packets in
+  bursts of 130 ms on top of that line (`VUNITCOMM_BURST=130`, 60 seconds): before 0 of 5 pairs came to the race, now 3 of
+  5, the other two were still at the choice of track or gear box when the test ended. With the change a good line, two bad ones and four cabinets
+  on a bad one: all in the race.
+- Off Road's pauses of 760 to 830 ms are the game loading: the same places before every race, the same with the old
+  connection, none in the race.
+
 **Not done / not known.**
 
-- Nothing of it went over a real line or between two PCs, and nobody played it.
-- Cruis'n World and Off Road Challenge were not run with it (the same code as USA's). California Speed: raced
-  with the test tools; its game program only connected (it stood in the attract mode).
+- Nothing of it went over a real line or between two PCs, and nobody played it. No linked race was driven to its finish.
 - Still on the game's thread: sockets are read when the game talks to the link, and the host passes guests' packets on
   only then. A host that loads a track holds the guests' packets for that long. A thread of its own is the next step.
 - No waiting line that adapts to the jitter (California Speed has its fixed one, the V-Unit games none).

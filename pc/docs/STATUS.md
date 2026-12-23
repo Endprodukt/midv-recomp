@@ -25,6 +25,16 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   itself are not touched. Checked with test entries for two attached devices: listed as Xbox layouts by the entry's name,
   not without the entry, not with the switch off; the user's wheel, pedals and shifter are listed as before. **The reading
   of buttons, axes and hat through such a layout was not tried: no such pad here.**
+- **The programs ended without a word on a PC with an old Visual C++ runtime; the runtime is inside them now**
+  (23 December; the user's Surface Pro 7, solved there by installing the current runtime). The package never carried
+  the runtime, and a program of this compiler (19.44) needs 14.40 or newer: with 14.30 beside it the launcher ends with
+  0xC0000005 (reproduced), the new one starts. CMakeLists.txt, `CMAKE_MSVC_RUNTIME_LIBRARY`. GitHub's v0.5.1 still has
+  the fault. The launcher also says so now when OpenGL 3 is missing instead of ending silently (that message was not
+  seen on a PC without OpenGL).
+- **Off Road Challenge: a linked start could hang on a bad line** (23 December; host in "Waiting for challengers", guest
+  at the line). A state sent in one packet only was passed over when the next arrived with it; not any more. All five
+  games were driven linked as game programs on this PC, on a good and a simulated bad line: NETWORK.md, "All five game
+  programs in a linked race". Two PCs, a real line and a finish are still untried.
 - **Linked play: short numbered packets, datagrams beside TCP** (22 December; the user: "moeglichst fluessig mit moeglichst
   schlechten Umstaenden", all five games). NETWORK.md, "The second way". Loss on the line no longer holds the link up for
   300 ms and more; the upload is a fraction. Works with a 0.5.1 game on the other side (then as before). Later the
