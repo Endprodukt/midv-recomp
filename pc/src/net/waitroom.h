@@ -9,9 +9,12 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "arrival.h"
 
 class WaitRoom
 {
@@ -44,13 +47,16 @@ public:
 
 private:
 	// (the host asks each guest once a second - "PING|n", answered "PONG|n" - and tells everyone the shortest of the last
-	// eight times: "PINGS|2:35|3:80". A launcher that does not know the lines leaves them out.)
-	struct Guest { uintptr_t sock; std::string in; std::string name; int cabinet; int ping_n = 0; double ping_sent = 0, ping_next = 0; int ping_last[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; int ping_ms = -1; };
+	// eight times: "PINGS|2:35|3:80". A launcher that does not know the lines leaves them out. Both sides read their
+	// sockets once a picture, so each notes when the line arrived (arrival.h) and the guest adds how long the question
+	// lay before its answer went, in microseconds: "PONG|n|1234" - without it the time read up to 30 ms high.)
+	struct Guest { uintptr_t sock; std::string in; std::string name; int cabinet; int ping_n = 0; double ping_sent = 0, ping_next = 0; int ping_last[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; int ping_ms = -1; std::shared_ptr<ArrivalWatch> watch; };
 	int m_mode = 0;
 	std::string m_game, m_name, m_address, m_note, m_in;
 	int m_port = 0, m_most = 2, m_cabinet = 0;
 	bool m_started = false, m_wsa = false;
 	uintptr_t m_listen = ~uintptr_t(0), m_udp = ~uintptr_t(0), m_sock = ~uintptr_t(0);
+	ArrivalWatch m_watch;   // (a guest's: on m_sock)
 	std::vector<Guest> m_guests;
 	std::vector<Member> m_members;
 	double m_told = 0;

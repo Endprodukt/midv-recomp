@@ -77,6 +77,7 @@ int main(int argc, char **argv)
 	int link_log = 0;
 	bool chd_given = false, rom_given = false;
 	int frames = 600, shot_every = 0, start_at = -1, gas_at = -1, test_at = -1, test_len = 30;
+	int step_held = 0; bool step_any = false;   // (the input script's STEP)
 	bool interp = false, trace = false, dump = false, vlog = false;
 	uint32_t dump_pc = 0, dump_len = 0x40;
 	int prof_from = -1, prof_top = 40;
@@ -233,7 +234,9 @@ int main(int argc, char **argv)
 			std::istringstream ls(line);
 			int fr; std::string port; uint32_t mask = 0; int value = 0;
 			if (!(ls >> fr >> port) || port[0] == '#') continue;
-			if (port.rfind("ANALOG", 0) == 0) ls >> value; else ls >> std::hex >> mask >> std::dec >> value;
+			// ("<frame> STEP <-1|0|1>": a key or d-pad held to the left / let go / to the right - at a selection screen one
+			// entry a press, input/wheel_steps.h; a STEP line per change of what is chosen)
+			if (port.rfind("ANALOG", 0) == 0 || port == "STEP") ls >> value; else ls >> std::hex >> mask >> std::dec >> value;
 			script.emplace(fr, std::make_pair(port, std::make_pair(mask, value)));
 		}
 	}
@@ -308,6 +311,7 @@ int main(int argc, char **argv)
 				const std::string &port = it->second.first;
 				const uint32_t mask = it->second.second.first; const int value = it->second.second.second;
 				if (port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(port.c_str() + 6); if (n >= 0 && n < 8) m.inputs.analog[n] = uint8_t(value); continue; }
+				if (port == "STEP") { step_held = value; step_any = true; continue; }
 				uint16_t &h = port == "SYSTEM" ? held_sys : held_in1;
 				if (value) h |= uint16_t(mask); else h &= uint16_t(~mask);
 			}
@@ -316,6 +320,18 @@ int main(int argc, char **argv)
 			m.inputs.in1 = uint16_t(0xffff & ~held_in1);
 		}
 		if (gas_at >= 0) m.inputs.analog[1] = (f >= gas_at) ? 0xff : 0x00;
+		if (step_any)
+		{
+			static WheelSteps steps;
+			static WheelChoice was;
+			const WheelChoice wc = m.wheel_choice();
+			float w = 0;
+			if (steps.update(wc, step_held < 0, step_held > 0, 0.0f, w)) m.inputs.analog[0] = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
+			else m.inputs.analog[0] = 0x80;   // (keys alone: the wheel rests in the middle)
+			if (wc.up != was.up || wc.screen != was.screen || wc.chosen != was.chosen)
+				std::printf("STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(m.inputs.analog[0]));
+			was = wc;
+		}
 		// (the recompiler: the sound program's code is found in its memory before the tour as well - the hardware test
 		// boots the sound board with its own tests, and the end of the run no longer finds the game's sound program in memory;
 		// without this the module lacked code a race runs, 03C1)
@@ -384,6 +400,24 @@ int main(int argc, char **argv)
 		}
 		// WLOG=<every>[,<from>]: the wheel - the game's phase, its motor's force, the calibration's stand-in (Seattle::analog_port_w)
 		// and what the game read of wheel, gas and brake against what the inputs are
+		if (const char *ll = std::getenv("LINKLOG"))
+		{
+			// LINKLOG=<every>: for comparing linked cabinets, as exotica_headless' - the host clock (ms), the frame, racing, x and
+			// z of the player's car and of the nine others (calspeed_pilot.h)
+			static const int every = std::max(1, std::atoi(ll));
+			if (f % every == 0)
+			{
+				const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+				std::fprintf(stderr, "LL %lld %d %d", ms, f, int(m.racing() && !m.race_over()));
+				for (uint32_t r = 0; r <= CalspeedPilot::kCount; r++)
+				{
+					const uint32_t car = m.peek32((r ? CalspeedPilot::kOthers + 4 * (r - 1) : CalspeedPilot::kPlayer) & 0x1fffffffu);
+					if (CalspeedPilot::record(car)) std::fprintf(stderr, " %.0f %.0f", CalspeedPilot::word(m, car + 0x1e4), CalspeedPilot::word(m, car + 0x1ec));
+					else std::fprintf(stderr, " 0 0");
+				}
+				std::fprintf(stderr, "\n");
+			}
+		}
 		if (const char *wl = std::getenv("WLOG"))
 		{
 			static const int wl_every = std::max(1, std::atoi(wl)), wl_from = std::strchr(wl, ',') ? std::atoi(std::strchr(wl, ',') + 1) : 0;

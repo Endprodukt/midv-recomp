@@ -1,6 +1,7 @@
 #include "splash.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -112,6 +113,51 @@ LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 	return DefWindowProcA(h, msg, wp, lp);
 }
 
+// (testing: MIDV_SPLASH_SHOT=<name> - a game window hidden for a test has no loading picture on the screen; with this the
+// picture's window is made all the same, never shown, and what it would show is written to <name>_<n>.png at every
+// change, with a line in <name>.txt: "<n> <milliseconds> shown|caption|hidden <caption>")
+const char *g_test = std::getenv("MIDV_SPLASH_SHOT");
+void test_shot(HWND wnd, const char *what)
+{
+	if (!g_test) return;
+	static int n = 0;
+	const std::string name = g_test;
+	if (FILE *f = std::fopen((name + ".txt").c_str(), "a"))
+	{
+		std::fprintf(f, "%d %llu %s %s\n", n, static_cast<unsigned long long>(GetTickCount64()), what, wnd ? g_pic.caption.c_str() : "");
+		std::fclose(f);
+	}
+	RECT cr{};
+	if (wnd) GetClientRect(wnd, &cr);
+	if (cr.right > 0 && cr.bottom > 0)
+	{
+		BITMAPINFO bi{};
+		bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+		bi.bmiHeader.biWidth = cr.right;
+		bi.bmiHeader.biHeight = -cr.bottom;
+		bi.bmiHeader.biPlanes = 1;
+		bi.bmiHeader.biBitCount = 32;
+		bi.bmiHeader.biCompression = BI_RGB;
+		void *bits = nullptr;
+		HDC dc = CreateCompatibleDC(nullptr);
+		HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+		if (dc && bmp && bits)
+		{
+			HGDIOBJ old = SelectObject(dc, bmp);
+			paint(wnd, dc);
+			GdiFlush();
+			std::vector<uint8_t> rgba(size_t(cr.right) * size_t(cr.bottom) * 4);
+			const uint8_t *b = static_cast<const uint8_t *>(bits);
+			for (size_t i = 0; i + 3 < rgba.size(); i += 4) { rgba[i] = b[i + 2]; rgba[i + 1] = b[i + 1]; rgba[i + 2] = b[i]; rgba[i + 3] = 255; }
+			png_write_rgba(name + "_" + std::to_string(n) + ".png", cr.right, cr.bottom, rgba.data());
+			SelectObject(dc, old);
+		}
+		if (bmp) DeleteObject(bmp);
+		if (dc) DeleteDC(dc);
+	}
+	n++;
+}
+
 } // namespace
 
 void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool exotica, bool calspeed)
@@ -151,7 +197,8 @@ void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	wc.lpszClassName = "CruisnSplash";
 	RegisterClassA(&wc);   // fails harmlessly when registered before
-	if (!IsWindowVisible(game)) return;   // (a game window that is hidden for a test: no loading picture over it)
+	const bool visible = IsWindowVisible(game) != 0;
+	if (!visible && !g_test) return;   // (a game window that is hidden for a test: no loading picture over it)
 	RECT cr;
 	GetClientRect(game, &cr);
 	POINT tl{0, 0};
@@ -159,15 +206,19 @@ void Splash::show(HWND game, const char *caption, bool world, bool offroad, bool
 	// an owned popup: it stays above the game window without being a window of its own in the task bar
 	m_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "CruisnSplash", "", WS_POPUP, tl.x, tl.y, cr.right, cr.bottom, game, nullptr, hi, nullptr);
 	if (!m_wnd) return;
-	ShowWindow(m_wnd, SW_SHOWNOACTIVATE);
-	UpdateWindow(m_wnd);
+	if (visible)
+	{
+		ShowWindow(m_wnd, SW_SHOWNOACTIVATE);
+		UpdateWindow(m_wnd);
+	}
+	test_shot(m_wnd, "shown");
 }
 
 void Splash::set_caption(const char *caption)
 {
 	if (g_pic.caption == (caption ? caption : "")) return;
 	g_pic.caption = caption ? caption : "";
-	if (m_wnd) { InvalidateRect(m_wnd, nullptr, FALSE); UpdateWindow(m_wnd); }
+	if (m_wnd) { InvalidateRect(m_wnd, nullptr, FALSE); UpdateWindow(m_wnd); test_shot(m_wnd, "caption"); }
 }
 
 void Splash::hide()
@@ -175,4 +226,5 @@ void Splash::hide()
 	if (!m_wnd) return;
 	DestroyWindow(m_wnd);
 	m_wnd = nullptr;
+	test_shot(nullptr, "hidden");
 }

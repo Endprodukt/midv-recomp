@@ -34,7 +34,7 @@ int main(int argc, char **argv)
 	int frames = 300;
 	std::string wav, makenv, savenv, loadnv;
 	bool autoplay = false; int seq = 0;
-	struct Ev { int at, dur; uint16_t bit; bool in1 = false; };
+	struct Ev { int at, dur; uint16_t bit; bool in1 = false; int step = 0; };
 	std::vector<Ev> evs;
 	struct Ax { int at; char which; int val; };
 	std::vector<Ax> axes;
@@ -55,7 +55,8 @@ int main(int argc, char **argv)
 				else if (nm == "start") b = in0bit::START; else if (nm == "voldn") b = in0bit::VOLDN; else if (nm == "volup") b = in0bit::VOLUP; else if (nm == "service") b = in0bit::SERVICE;
 				// (the view buttons and the radio button are on the second input port)
 				const uint16_t b1 = nm == "view1" ? in1bit::VIEW1 : nm == "view2" ? in1bit::VIEW2 : nm == "view3" ? in1bit::VIEW3 : nm == "radio" ? in1bit::RADIO : uint16_t(0);
-				evs.push_back({at, dur, b1 ? b1 : b, b1 != 0});
+				// (left / right: a key or d-pad held to that side - at a selection screen one entry a press, input/wheel_steps.h)
+				evs.push_back({at, dur, b1 ? b1 : b, b1 != 0, nm == "left" ? -1 : nm == "right" ? 1 : 0});
 			}
 		}
 		else if (!strcmp(argv[i], "--axis") && i + 1 < argc)
@@ -368,6 +369,23 @@ int main(int argc, char **argv)
 		m.inputs.in0 = 0xffff;
 		m.inputs.in1 = 0x007f;
 		for (auto &e : evs) if (f >= e.at && f < e.at + e.dur) (e.in1 ? m.inputs.in1 : m.inputs.in0) &= ~e.bit;
+		{
+			static WheelSteps steps;
+			static bool any = false;
+			static WheelChoice was;
+			int held = 0;
+			for (auto &e : evs) if (e.step) { any = true; if (f >= e.at && f < e.at + e.dur) held = e.step; }
+			if (any)
+			{
+				const WheelChoice wc = m.wheel_choice();
+				float w = 0;
+				if (steps.update(wc, held < 0, held > 0, 0.0f, w)) m.inputs.wheel = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
+				else m.inputs.wheel = 0x80;   // (keys alone: the wheel rests in the middle)
+				if (wc.up != was.up || wc.screen != was.screen || wc.chosen != was.chosen)
+					fprintf(stderr, "STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(m.inputs.wheel));
+				was = wc;
+			}
+		}
 		if (autoplay)
 		{
 			int af = f - 1355;

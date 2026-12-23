@@ -20,6 +20,7 @@
 #include "../audio/dcs.h"
 #include "dcs_worker.h"
 #include "vunit_comm.h"
+#include "../input/wheel_steps.h"
 #include "../video/video_backend.h"
 #include "../cpu/tms320c3x/tms320c3x.h"
 
@@ -119,6 +120,9 @@ public:
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
 	void ram_poke(uint32_t a, uint32_t v) { if (a < m_ram0.size()) m_ram0[a] = v; else if (a >= 0x400000 && a - 0x400000 < m_ram1.size()) m_ram1[a - 0x400000] = v; }
 	uint32_t ram_peek(uint32_t a) const { return (a >= 0x809000 && a < 0x80A000) ? m_iram_page[a - 0x809000] : a < m_ram0.size() ? m_ram0[a] : (a >= 0x400000 && a - 0x400000 < m_ram1.size()) ? m_ram1[a - 0x400000] : 0xDEADBEEFu; }
+	// A selection screen chosen with the wheel is on, and what is chosen there (input/wheel_steps.h: keys and the d-pad go
+	// one entry a press)
+	WheelChoice wheel_choice() const;
 	bool in_attract() const
 	{
 		if (m_offroad) return offroad_attract();
@@ -527,6 +531,9 @@ private:
 	void offroad_sky_shift(const VQuad &q);
 	bool offroad_race_scene() const;       // ...a race is on the screen (not the screens that follow it)
 	uint32_t offroad_mode() const;         // Off Road Challenge: the game's mode word (see offroad_shown), ~0 when not known
+	void find_wheel_choice();              // (reset: the routine that turns the wheel into a choice, see wheel_choice)
+	uint32_t m_choice_pose = 0, m_choice_poses = 0, m_choice_mode = 0;   // ...its entry and their number in RAM, the mode word it reads (0: not found)
+	uint32_t m_choice_trans = 0;           // ...the transmission chosen, which its own routine keeps (0: not found)
 	void offroad_sky(const VQuad &q);      // ...widescreen: the sky's pictures repeated into the margins
 	std::vector<uint32_t> m_or_ztable;         // ...its longer 1/z table (draw distance above 100 %), mapped at kOffroadZTable
 	uint32_t m_or_2d_lo = 0, m_or_2d_hi = 0;   // ...its 2D routine (the sprites: HUD, texts, the sky's pictures)

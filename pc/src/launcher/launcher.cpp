@@ -1396,6 +1396,11 @@ void controls_analog(Launcher &L)
 		c.steer_keys = c.accel_keys = c.brake_keys = AnalogKeys{25, 20, 20};
 		L.dirty = true;
 	}
+	edited(L, ImGui::Checkbox("Selection screens: keys and d-pad go one entry per press", &c.menu_steps));
+	help("Track, car and transmission are chosen with the wheel's position. On: a steering key, a button bound to steering or "
+	     "the d-pad's left / right goes to the next entry and the choice stays there; held, it goes on. Meanwhile the d-pad's "
+	     "left and right do nothing else (by default: radio and view 2). Off: the keys turn the wheel as in a race and it runs "
+	     "back to the middle when they are let go. A wheel or a stick chooses as before either way.");
 	edited(L, ImGui::Checkbox("Read keyboard and controllers when the window is in the background", &c.background_input));
 	ImGui::SeparatorText("Monitor (what goes to the game, the keyboard included)");
 	ImGui::ProgressBar((L.ctl.steer_value() + 1) * 0.5f, ImVec2(300, 0), "steer");
@@ -2355,9 +2360,10 @@ void page_network(Launcher &L)
 	edited(L, ImGui::Checkbox("Show the ping all the time", &n.show_ping));
 	help("The ping to the other players at the lower edge of the game's picture during the whole linked game.");
 	edited(L, ImGui::Checkbox("Smooth the other players' cars", &n.smooth));
-	help("Cruis'n USA and Cruis'n World. The other players' cars drive on evenly when the connection brings their positions late or in "
-	     "bursts, a little behind where they really are (about two game frames). Off: every car stands exactly where its last packet "
-	     "had it, as on the cabinets' cable - on a weak line it jumps.");
+	help("Cruis'n USA, Cruis'n World and Cruis'n Exotica. The other players' cars drive on evenly when the connection brings their "
+	     "positions late or in bursts, a little behind where they really are (about two game frames). Off: every car stands exactly where "
+	     "its last packet had it, as on the cabinets' cable - on a weak line it jumps. (Off Road Challenge sends no positions; California "
+	     "Speed moves the other cars on by itself.)");
 
 	// ---- when a connection does not come about: what happened, to pass on
 	ImGui::Spacing();

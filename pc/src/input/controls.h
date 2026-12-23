@@ -56,6 +56,10 @@ public:
 	// shows, so that its live marks follow that game's actions.
 	int game_override = -1;
 
+	// A selection screen the game chooses with the wheel, as the machine reads it (wheel_choice()): the game program sets
+	// it before update(). Keys, bound buttons and d-pads then go one entry a press (wheel_steps.h, [controls] menu_steps).
+	WheelChoice choice;
+
 	// ---- live monitor for the launcher ---------------------------------------------------------
 	int gear() const { return m_gear; }                       // 0 = neutral
 	float steer_value() const { return m_steer_out; }        // -1..1 as sent to the game
@@ -123,6 +127,7 @@ private:
 
 	float m_steer_out = 0, m_accel_out = 0, m_brake_out = 0;
 	float m_stick_wheel = 0;    // the wheel the relative stick steering turns
+	WheelSteps m_steps;         // the wheel the keys and d-pads turn at a selection screen
 	float m_steer_raw = 0, m_accel_raw = 0, m_brake_raw = 0;
 	int m_steer_src = kSteerNone;
 	bool m_accel_src = false, m_brake_src = false;

@@ -27,11 +27,37 @@ void wr32(uint8_t *p, double v)
 	const uint32_t i = uint32_t(int32_t(std::llround(std::clamp(v, -2147483000.0, 2147483000.0))));
 	for (int b = 0; b < 4; b++) p[b] = uint8_t(i >> (8 * b));
 }
-// nine numbers of 1/32000 that are a rotation: each row as long as 1, the rows square to each other
-bool rotation(const uint8_t *p)
+// a number of the TMS320C3x, as Cruis'n Exotica's messages hold them: the exponent, the sign, 23 bits behind the point
+double rdti(const uint8_t *p)
+{
+	const uint32_t w = uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+	const int e = int8_t(w >> 24);
+	if (e == -128) return 0.0;
+	const double f = double(w & 0x7fffff) / 8388608.0;
+	return std::ldexp((w >> 23) & 1 ? -2.0 + f : 1.0 + f, e);
+}
+void wrti(uint8_t *p, double v)
+{
+	uint32_t w = 0x80000000u;   // (0)
+	if (v != 0.0 && std::isfinite(v))
+	{
+		int e;
+		const double half = std::frexp(std::abs(v), &e);   // (0.5 up to 1)
+		e -= 1;                                             // v is 1 up to 2 times 2^e, or -2 up to -1 times it:
+		if (v < 0 && half == 0.5) e -= 1;                   // (-1 is -2 times the half)
+		long long f = std::llround((std::ldexp(v, -e) + (v > 0 ? -1.0 : 2.0)) * 8388608.0);
+		if (f >= 8388608) { f = 0; e += v > 0 ? 1 : -1; }
+		if (e > 127) { e = 127; f = v > 0 ? 0x7fffff : 0; }
+		if (e >= -127) w = uint32_t(uint8_t(int8_t(e))) << 24 | (v < 0 ? 0x800000u : 0u) | uint32_t(f);
+	}
+	for (int b = 0; b < 4; b++) p[b] = uint8_t(w >> (8 * b));
+}
+// nine numbers that are a rotation (of 1/32000 in two bytes, or Cruis'n Exotica's): each row as long as 1, the rows
+// square to each other
+bool rotation(const uint8_t *p, bool words)
 {
 	double m[9];
-	for (int k = 0; k < 9; k++) m[k] = rd16(p + 2 * k) / 32000.0;
+	for (int k = 0; k < 9; k++) m[k] = words ? rdti(p + 4 * k) : rd16(p + 2 * k) / 32000.0;
 	for (int r = 0; r < 3; r++)
 	{
 		const double *a = m + 3 * r, *b = m + 3 * ((r + 1) % 3);
@@ -61,13 +87,19 @@ bool packet_data(const std::array<uint8_t, 0x300> &f, const uint8_t *&data, size
 // The kinds: Cruis'n USA CB_CAR_UPDATE 7, CB_RACER_UPDATE 12, CB_RHO_UPDATE 18, CB_FLY_UPDATE 21 (COMM.EQU); Cruis'n
 // World 0C the player's, 0E the racers, 10 the traffic (from its packets, 23 December 2026: 17800 such messages in
 // 4200 packets, each cabinet's every frame).
+// Cruis'n Exotica 2.4 (from a slave's blocks, 23 December 2026; 2168 of them in a race, the player's car and four to
+// seven computer cars in each): 23 words - 10Ch and a word that stays (the player's car), or 10Eh and the car's
+// number; the place and the matrix as twelve numbers; CARYROT, CARTURN, CARVROT in radians and CARSPEED (the car's
+// way is against CARYROT, a step in a picture 1.62 times CARSPEED, as measured from the places); five more words.
 bool LinkSmooth::set_game(int game)
 {
 	reset();
 	m_head = m_size = 0;
+	m_words = false;
 	std::memset(m_kinds, 0, sizeof m_kinds);
 	if (game == 1) { m_head = 2; m_size = 46; m_kinds[0] = 7; m_kinds[1] = 12; m_kinds[2] = 18; m_kinds[3] = 21; }
 	else if (game == 2) { m_head = 3; m_size = 48; m_kinds[0] = 0x0c; m_kinds[1] = 0x0e; m_kinds[2] = 0x10; }
+	else if (game == 4) { m_words = true; m_head = 8; m_size = 92; m_kinds[0] = 0x0c; m_kinds[1] = 0x0e; }
 	return m_size != 0;
 }
 
@@ -83,11 +115,12 @@ void LinkSmooth::reset()
 size_t LinkSmooth::find(const uint8_t *data, size_t n, size_t from) const
 {
 	if (!m_size) return n;
-	for (size_t i = from; i + size_t(m_size) <= n; i++)
+	for (size_t i = from; i + size_t(m_size) <= n; i += m_words ? 4 : 1)
 	{
 		const uint8_t k = data[i];
 		if (k == 0 || (k != m_kinds[0] && k != m_kinds[1] && k != m_kinds[2] && k != m_kinds[3])) continue;
-		if (rotation(data + i + m_head + 12)) return i;
+		if (m_words && (data[i + 1] != 1 || data[i + 2] || data[i + 3])) continue;
+		if (rotation(data + i + m_head + 12, m_words)) return i;
 	}
 	return n;
 }
@@ -96,6 +129,7 @@ size_t LinkSmooth::find(const uint8_t *data, size_t n, size_t from) const
 // flies after a crash, Cruis'n USA's 21, is still that car.)
 uint32_t LinkSmooth::key(const uint8_t *m) const
 {
+	if (m_words) return uint32_t(m[0]) << 16 | (m[0] == m_kinds[0] ? 0u : uint32_t(m[4]) | uint32_t(m[5]) << 8);
 	const uint8_t kind = m[0] == 21 && m_kinds[3] == 21 ? 18 : m[0];
 	return uint32_t(kind) << 16 | uint32_t(m[1]) | (m_head == 3 ? uint32_t(m[2]) << 8 : 0u);
 }
@@ -169,6 +203,15 @@ void LinkSmooth::write(const Sample &s, const double err[3], std::vector<uint8_t
 	const size_t at = out.size();
 	out.insert(out.end(), s.bytes.begin(), s.bytes.begin() + m_size);
 	uint8_t *m = out.data() + at + m_head;
+	if (m_words)
+	{
+		// (the angles stay on the turn the game's own were on: it counts them on past a full turn)
+		const double yrot = rdti(m + 48), vrot = rdti(m + 56);
+		for (int k = 0; k < 3; k++) wrti(m + 4 * k, s.p[k] + err[k]);
+		for (int k = 0; k < 9; k++) wrti(m + 12 + 4 * k, s.m[k]);
+		wrti(m + 48, yrot + wrap(s.yrot - yrot)); wrti(m + 52, s.turn); wrti(m + 56, vrot + wrap(s.vrot - vrot)); wrti(m + 60, s.speed);
+		return;
+	}
 	for (int k = 0; k < 3; k++) wr32(m + 4 * k, s.p[k] + err[k]);
 	for (int k = 0; k < 9; k++) wr16(m + 12 + 2 * k, s.m[k] * 32000.0);
 	wr16(m + 30, s.yrot * 1000.0); wr16(m + 32, s.turn * 1000.0); wr16(m + 34, s.vrot * 1000.0); wr16(m + 36, s.speed);
@@ -184,17 +227,46 @@ void LinkSmooth::sent(const uint8_t *data, size_t n)
 int LinkSmooth::read(const std::deque<std::array<uint8_t, 0x300>> &q, std::vector<uint8_t> &out, size_t most)
 {
 	out.clear();
-	if (!m_size) return -1;
+	if (!m_size || m_words) return -1;
+	std::vector<std::pair<const uint8_t *, size_t>> datas;
+	for (const auto &f : q)
+	{
+		const uint8_t *d; size_t size;
+		if (!packet_data(f, d, size)) { if (datas.empty()) return -1; break; }
+		datas.push_back({d, size});
+	}
+	return take(datas, out, most);
+}
+
+int LinkSmooth::read_words(const std::vector<std::vector<uint32_t>> &blocks, std::vector<uint32_t> &out, size_t most)
+{
+	out.clear();
+	if (!m_size || !m_words) return -1;
+	std::vector<std::vector<uint8_t>> bytes(blocks.size());
+	std::vector<std::pair<const uint8_t *, size_t>> datas;
+	for (size_t b = 0; b < blocks.size(); b++)
+	{
+		bytes[b].reserve(4 * blocks[b].size());
+		for (const uint32_t w : blocks[b]) for (int k = 0; k < 4; k++) bytes[b].push_back(uint8_t(w >> (8 * k)));
+		datas.push_back({bytes[b].data(), bytes[b].size()});
+	}
+	std::vector<uint8_t> made;
+	const int used = take(datas, made, 4 * most);
+	for (size_t i = 0; i + 4 <= made.size(); i += 4) out.push_back(uint32_t(made[i]) | uint32_t(made[i + 1]) << 8 | uint32_t(made[i + 2]) << 16 | uint32_t(made[i + 3]) << 24);
+	return used;
+}
+
+// `datas`: the messages of the packets that wait, oldest first
+int LinkSmooth::take(const std::vector<std::pair<const uint8_t *, size_t>> &datas, std::vector<uint8_t> &out, size_t most)
+{
 	// The packets taken now: as many as leave room for the cars (a game that was held up has many waiting).
 	struct Part { const uint8_t *p; size_t n; bool car; double frame; };
 	std::vector<Part> parts;
 	const size_t room = most > m_tracks.size() * size_t(m_size) ? most - m_tracks.size() * size_t(m_size) : 0;
 	int used = 0;
 	size_t pass = 0;
-	for (const auto &f : q)
+	for (const auto &[d, size] : datas)
 	{
-		const uint8_t *d; size_t size;
-		if (!packet_data(f, d, size)) { if (!used) return -1; break; }
 		const size_t first = parts.size();
 		size_t add = 0, i = 0;
 		while (i < size)
@@ -205,7 +277,7 @@ int LinkSmooth::read(const std::deque<std::array<uint8_t, 0x300>> &q, std::vecto
 			i = c < size ? c + size_t(m_size) : size;
 		}
 		// (what fills a packet's last word is left out: the packet made here is filled itself)
-		if (parts.size() > first && !parts.back().car && parts.back().n == 1 && parts.back().p[0] == 0) { parts.pop_back(); add--; }
+		if (!m_words && parts.size() > first && !parts.back().car && parts.back().n == 1 && parts.back().p[0] == 0) { parts.pop_back(); add--; }
 		if (used && pass + add > room) { parts.resize(first); break; }
 		pass += add; used++;
 	}
@@ -238,9 +310,18 @@ int LinkSmooth::read(const std::deque<std::array<uint8_t, 0x300>> &q, std::vecto
 			s.n = frame;
 			std::memcpy(s.bytes.data(), m.p, size_t(m_size));
 			const uint8_t *v = m.p + m_head;
-			for (int c = 0; c < 3; c++) s.p[c] = rd32(v + 4 * c);
-			for (int c = 0; c < 9; c++) s.m[c] = rd16(v + 12 + 2 * c) / 32000.0;
-			s.yrot = rd16(v + 30) / 1000.0; s.turn = rd16(v + 32) / 1000.0; s.vrot = rd16(v + 34) / 1000.0; s.speed = rd16(v + 36);
+			if (m_words)
+			{
+				for (int c = 0; c < 3; c++) s.p[c] = rdti(v + 4 * c);
+				for (int c = 0; c < 9; c++) s.m[c] = rdti(v + 12 + 4 * c);
+				s.yrot = rdti(v + 48); s.turn = rdti(v + 52); s.vrot = rdti(v + 56); s.speed = rdti(v + 60);
+			}
+			else
+			{
+				for (int c = 0; c < 3; c++) s.p[c] = rd32(v + 4 * c);
+				for (int c = 0; c < 9; c++) s.m[c] = rd16(v + 12 + 2 * c) / 32000.0;
+				s.yrot = rd16(v + 30) / 1000.0; s.turn = rd16(v + 32) / 1000.0; s.vrot = rd16(v + 34) / 1000.0; s.speed = rd16(v + 36);
+			}
 			const uint32_t name = key(m.p);
 			const bool is_new = m_tracks.find(name) == m_tracks.end();
 			Track &t = m_tracks[name];
@@ -283,7 +364,10 @@ int LinkSmooth::read(const std::deque<std::array<uint8_t, 0x300>> &q, std::vecto
 	for (auto &t : m_tracks) if (t.second.fresh) order.push_back(t.first);
 	bool ahead = false, passed = false;
 	size_t written = 0;
-	const auto pass_all = [&]() { for (const Part &m : parts) if (!m.car) out.insert(out.end(), m.p, m.p + m.n); passed = true; };
+	// (Cruis'n Exotica: what stands before a block's first car stays before the cars, the block as the game made it)
+	size_t lead = 0;
+	if (m_words) for (; lead < parts.size() && !parts[lead].car; lead++) out.insert(out.end(), parts[lead].p, parts[lead].p + parts[lead].n);
+	const auto pass_all = [&]() { for (size_t k = lead; k < parts.size(); k++) if (!parts[k].car) out.insert(out.end(), parts[k].p, parts[k].p + parts[k].n); passed = true; };
 	for (const uint32_t name : order)
 	{
 		Track &t = m_tracks[name];

@@ -519,9 +519,38 @@ host / guest, two game programs on one PC with the test's bad line (`VUNITCOMM_N
 | Cruis'n World before | 0.5 / 0.4 % | 2.0 / 0.9 % | 0.4 / 0.5 % |
 | Cruis'n World smoothed | 0.7 / 0.2 % | 0.6 / 0.3 % | 0.8 / 0.4 % |
 
-Cruis'n World hardly jumped before (its own code smooths); the switch does no harm there. **Not for Off Road Challenge**
-(its packets carry no places: nothing to smooth) **and not for Cruis'n Exotica and California Speed** (where their
-packets carry the cars is not known). Test switches: `--link-smooth 0|1`, the test tool's `LINKSMOOTH`.
+Cruis'n World hardly jumped before (its own code smooths); the switch does no harm there. Test switches:
+`--link-smooth 0|1`, the test tools' `LINKSMOOTH`.
+
+**Cruis'n Exotica** (later on 23 December). A slave sends its cars in the block the master asks for once a picture
+(`FWLOG=2` of the test tool prints the blocks): message 10Ch the player's car, 10Eh a computer car with its number, 23
+words each - the place, the matrix, CARYROT, CARTURN, CARVROT, CARSPEED as the board's own numbers, five more words; the
+same message as Cruis'n USA's in another notation (the car's way is against CARYROT, a step in a picture 1.62 times
+CARSPEED, measured from 1874 steps). Without a block the master gave its game only the slave's state, so that car stood,
+and two blocks that came together went in as one, so it jumped. With the switch on the master makes one block a picture
+(`MidZeus2::fw_master_answer`, `LinkSmooth::read_words`): the messages of the blocks that have come, in their order, and
+each car once at this picture's moment, as above. Every slave gets that block from the master, so the others see the car
+the same. Two test tools on one PC in real time, the pilot driving, a race of 5000 pictures; on the master, the other
+player's car - pictures in which it did not move / in which its step changed by more than half a usual step:
+
+| | good line | 80 ms, 60 jitter, 5 % lost |
+|---|---|---|
+| Cruis'n Exotica before | 1.8 / 8.0 % | 30.0 / 81.3 % |
+| Cruis'n Exotica smoothed | 0.0 / 2.0 % | 0.3 / 3.5 % |
+
+On the slave nothing changes and nothing is needed: it takes the exchange from the master and waits for it, so the
+master's car moves as evenly as its own (1.2 / 6.0 % against its own car's 1.2 / 4.8 % on the bad line) - on a bad line
+the slave's whole game stutters by that much, which is the bus, not the cars. The linked race with two game programs on
+the bad line: places "1/2" and "2/2", the arrow "P2", as before.
+
+**California Speed: measured, nothing built.** The game moves the other cars on by itself: their places change every
+second picture on any line (81 to 93 of 100 updates two pictures apart, good line and bad), and the frames are already
+handed over one picture of each sender a picture ("In step with the picture" above). The other player's step differed
+from the one before by more than half in 7.1 / 4.6 % of the updates on a good line (host / guest) and in 12.4 / 11.2 %
+with 80 ms, 60 jitter, 5 % lost (`LINKLOG=1` of `calspeed_headless`, two of them with the module, the pilot driving).
+Tried: two and three pictures kept in hand instead of one - 22 to 27 % and 17 to 26 % against 17 to 20 % in the same
+run of three pairs at once (the PC loaded): no gain, taken out. **Off Road Challenge** sends no places: nothing to
+smooth.
 
 **Notices over the game** (`link_notice_tick` in main_win.cpp, all five games; `GameMenu::notice`, a box at the lower
 edge). A host: "A player has joined / left - N players are linked", "The other players have left - you play alone",
@@ -530,12 +559,26 @@ seconds "The host is not reached (N s). Is the host's game running?", then "Conn
 interrupted: nothing from the other players for N s" after 2.5 seconds of silence, "Weak connection: ping X ms, Y % lost
 - the other cars may jump" above 200 ms or from 10 % lost. Every change of notice is a line in `network.log` whether
 shown or not. `notices` switches them for online play, `notices_lan` for the local network, `show_ping` adds "Ping N ms".
+"Connection interrupted" was seen in a picture of the game too (`--window-shot`), not only in the log.
 
 **The ping.** In the game: the shortest time from a datagram to its confirmation in the last two seconds
-(`VunitComm::status`). The other game looks at its sockets once a frame, so it reads up to a frame above the line's
-ping, and higher on a line that loses much in a game that sends little (Cruis'n Exotica). In the waiting room the host
-asks each guest once a second ("PING|n", "PONG|n") and tells everyone ("PINGS|2:35|3:80", the shortest of the last
-eight); a launcher from before ignores the lines.
+(`VunitComm::status`). In the waiting room the host asks each guest once a second ("PING|n", "PONG|n") and tells
+everyone ("PINGS|2:35|3:80", the shortest of the last eight); a launcher from before ignores the lines.
+**Exact since later on 23 December** (before, a game looked at its sockets once a frame and the figure read up to a
+frame too high on each side): a thread of its own takes every datagram off the socket with the time it came
+(`net/arrival.cpp`, `DatagramReader`; the room's TCP sockets `ArrivalWatch`), and each datagram ends with how long the
+packet it confirms lay at the other side before the confirmation left (four bytes: A5, 1, tenths of a millisecond; the
+room's PONG carries microseconds). The ping is arrival minus sending minus that. A game or launcher from before ignores
+the end and sends none: with it the figure is the coarse one. Two Cruis'n USA programs on one PC, the log's "ping N ms":
+
+| line | before | now |
+|---|---|---|
+| direct | 14 to 16 ms | below 1 (shown as 1) |
+| 40 ms each way | 100 to 102 ms | 80 ms |
+| 40 ms, 20 jitter, 3 % lost | 114 to 119 ms | 80 to 83 ms |
+
+Two launchers in a room on one PC: 1 ms (about 30 before); a new one with one from before 63 and 142 ms in single runs.
+All five games linked over 80 ms each way with 60 jitter and 5 % lost: 161 to 169 ms.
 
 **The start for all** (`room_start_tick` in main_win.cpp, `[network] auto_start`, online rooms only). Before, every
 player put in coins and pressed START in the attract mode. Now the loading picture stays ("GAME STARTING - GET READY",
@@ -550,6 +593,12 @@ once; a guest without a word starts after 60. Test switch `--link-room <players>
 from a room). Seen in pictures of both sides, two game programs of each of the five games on one PC, twice: both in
 the selection together, then in the race. A pair without `--link-room` (the local network) and a pair with
 `auto_start = false` stay in the attract mode. A guest 50 seconds late: the host races alone, the guest gets the word.
+With four players (later on 23 December; four hidden game programs on one PC, Cruis'n World, Off Road Challenge, Cruis'n
+Exotica, California Speed): all four in the selection together, "room start: done, the selection is shown" in each log.
+The loading picture's course was read with `MIDV_SPLASH_SHOT=<name>` (`platform/splash.cpp`: a hidden game has no
+loading picture on the screen; with it every change of the picture goes to `<name>_<n>.png` and a line in `<name>.txt`)
+in all five games: the game's picture, "GAME STARTING - GET READY", "WAITING FOR THE OTHER PLAYERS ...", gone at the
+selection. On a real screen nobody has looked at it.
 
 **The logs.** Beside the programs, all text:
 
@@ -569,12 +618,13 @@ Test aids: `CRUISN_ROOM=open|join`, `CRUISN_SHOT_AT`, `CRUISN_REPORT`, `MIDV_CRA
 
 ## Not done, plainly
 
-- **23 December 2026.** Everything above on one PC with two game programs and the test's bad line: nothing over the
-  real internet, not two PCs, nothing played by people. The loading picture of the start for all was not seen on a
-  screen (the tests run hidden, where it is not shown), "Connection interrupted" was seen in the log only, the room's
-  start with three or four players was not tried. The cars of Off Road Challenge, Cruis'n Exotica and California Speed
-  are not smoothed. Cruis'n Exotica's "the attract mode runs" is told by the picture's colours, not by a word of the
-  game. The ping reads a little high (see above).
+- **23 December 2026.** Everything above on one PC with two or four game programs and the test's bad line: nothing
+  over the real internet, not two PCs, nothing played by people. The loading picture of the start for all was read from
+  the hidden programs' pictures, not seen on a screen. The cars of Off Road Challenge (no places in its packets) and of
+  California Speed (measured: the game moves them on itself) are not smoothed; Cruis'n Exotica's are, on the master -
+  with two cabinets, not tried with three and four. Cruis'n Exotica's "the attract mode runs" is told by the picture's
+  colours, not by a word of the game. A ping between a build from before the exact measurement and a new one is the
+  coarse figure.
 
 - **11 December 2026: the change above was not played by people**, and no linked race was driven to its end. It is
   the likely reason for "no start over the internet" below (the picture at 30 ms is the same: at the line, no "Ready,

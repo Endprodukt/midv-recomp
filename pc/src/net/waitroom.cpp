@@ -168,6 +168,7 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 		return false;
 	}
 	m_mode = 2;
+	m_watch.start(m_sock);
 	m_address = address; m_port = port; m_name = plain(name);
 	m_cabinet = 0;
 	m_started = false;
@@ -185,6 +186,7 @@ void WaitRoom::close(bool keep_port)
 	if (m_router.joinable()) m_router.join();
 	if (m_mode == 1 && m_router_open && !keep_port) room::upnp_close(m_port);
 	m_router_open = false;
+	m_watch.stop();
 	for (Guest &g : m_guests) closesocket(SOCKET(g.sock));
 	m_guests.clear();
 	for (uintptr_t *s : {&m_listen, &m_udp, &m_sock})
@@ -268,21 +270,31 @@ void WaitRoom::poll()
 			if (!cabinet) { room::log("waiting room: %s turned away - the room is full", who); send_line(s, "FULL"); closesocket(s); continue; }
 			room::log("waiting room: %s has connected, cabinet %d", who, cabinet);
 			m_guests.push_back({uintptr_t(s), "", "Player", cabinet});
+			m_guests.back().watch = std::make_shared<ArrivalWatch>();
+			m_guests.back().watch->start(uintptr_t(s));
 			roster();
 		}
 		for (size_t i = 0; i < m_guests.size();)
 		{
 			Guest &g = m_guests[i];
+			const double arrived = g.watch ? g.watch->begin() : 0;   // (when the first of what is read now arrived, 0 not known)
 			const bool there = read_into(SOCKET(g.sock), g.in);
+			if (g.watch) g.watch->end();
 			std::string line;
+			bool first = true;
 			while (take_line(g.in, line))
 			{
 				const std::vector<std::string> f = split(line, '|');
+				const bool was_first = first;
+				first = false;
 				if (f.size() >= 2 && f[0] == "HELLO") { g.name = plain(f[1]); roster(); room::log("waiting room: cabinet %d is \"%s\"", g.cabinet, g.name.c_str()); }
 				else if (f.size() >= 2 && f[0] == "PONG" && std::atoi(f[1].c_str()) == g.ping_n && g.ping_sent > 0)
 				{
 					// (the shortest of the last eight: each side looks at its connection once a picture of its launcher)
-					g.ping_last[g.ping_n & 7] = int((now_seconds() - g.ping_sent) * 1000.0 + 0.5);
+					// (exact when the answer's arrival is known and the guest says how long the question lay there)
+					double s = now_seconds() - g.ping_sent;
+					if (was_first && arrived != 0 && f.size() >= 3) s = arrived - g.ping_sent - double(std::atoi(f[2].c_str())) / 1e6;
+					g.ping_last[g.ping_n & 7] = std::max(1, int(s * 1000.0 + 0.5));
 					const int before = g.ping_ms;
 					g.ping_ms = -1;
 					for (const int v : g.ping_last) if (v >= 0 && (g.ping_ms < 0 || v < g.ping_ms)) g.ping_ms = v;
@@ -309,11 +321,16 @@ void WaitRoom::poll()
 	}
 	else if (m_mode == 2)
 	{
+		const double arrived = m_watch.begin();
 		const bool there = read_into(SOCKET(m_sock), m_in);
+		m_watch.end();
 		std::string line;
+		bool first = true;
 		while (take_line(m_in, line))
 		{
 			const std::vector<std::string> f = split(line, '|');
+			const bool was_first = first;
+			first = false;
 			if (f.size() >= 3 && f[0] == "ROSTER")
 			{
 				const size_t before = m_members.size();
@@ -329,7 +346,8 @@ void WaitRoom::poll()
 				m_note = "In the room. The host starts the game.";
 				if (m_members.size() != before || m_cabinet != cab_before) room::log("waiting room: in the room for %s as cabinet %d, %d in it", m_game.c_str(), m_cabinet, int(m_members.size()));
 			}
-			else if (f.size() >= 2 && f[0] == "PING") send_line(SOCKET(m_sock), "PONG|" + f[1]);
+			else if (f.size() >= 2 && f[0] == "PING")
+				send_line(SOCKET(m_sock), "PONG|" + f[1] + (was_first && arrived != 0 ? "|" + std::to_string(int(std::clamp((now_seconds() - arrived) * 1e6, 0.0, 5e6))) : std::string()));
 			else if (f[0] == "PINGS")
 			{
 				for (size_t k = 1; k < f.size(); k++)

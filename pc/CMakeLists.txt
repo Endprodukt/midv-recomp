@@ -30,7 +30,7 @@ target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/link_smooth.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/link_smooth.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/net/arrival.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
 target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
 target_include_directories(machine PUBLIC src)
 target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)

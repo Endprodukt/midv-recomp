@@ -1273,11 +1273,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (g_quit) return 0;
 	// (an online room's start, room_start_tick: the loading picture stays until the selection of track and car stands)
 	Splash room_splash;
-	const char *room_caption = "";
-	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !g_hidden)
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty())
 	{
-		room_caption = "GAME STARTING - GET READY";
-		room_splash.show(hwnd, room_caption, world, offroad);
+		room_splash.show(hwnd, "GAME STARTING - GET READY", world, offroad);
 	}
 	boot_to_attract();
 	hook_audio(true);
@@ -1587,7 +1585,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		{
 			const double pi0 = prof.on ? perf_now_ms() : 0.0;
 			bool focused = GetForegroundWindow() == hwnd;
+			controls.choice = m.wheel_choice();   // (a selection screen: keys and d-pad one entry a press, input/wheel_steps.h)
 			controls.update(m.inputs, focused);
+			controls.choice = WheelChoice{};
 			if (prof.on) rec.input += float(perf_now_ms() - pi0);
 			{
 				const RoomStart rs = room_start_tick(m.link, S.network, m.in_attract());
@@ -1595,7 +1595,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (rs.start) m.inputs.in0 &= ~in0bit::START;
 				static bool room_muted = false;
 				if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
-				if (rs.hide && room_splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; room_splash.set_caption(room_caption); }
+				if (rs.hide && room_splash.shown()) room_splash.set_caption(rs.caption);   // (every frame: the start-up's own loading picture has put its caption on it)
 				if (!rs.hide && (room_muted || room_splash.shown()))
 				{
 					room_muted = false;

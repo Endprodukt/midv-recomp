@@ -311,6 +311,7 @@ void MidZeus2::reset()
 	m_phy_regs[6] |= (1 << 6) | 0x0b;      // cable environment, 11 more registers
 	m_phy_reset_timer->adjust(msched::attotime::zero, 0);   // power_on_reset
 	m_atf.clear(); m_grf.clear(); m_fw_out.clear(); m_fw_rx.clear(); for (auto &b : m_fw_blocks) b.clear(); for (auto &st : m_fw_state) st.clear();
+	for (LinkSmooth &s : m_fw_smooth) s.set_game(4);
 	m_lp_have = false;
 	m_lp_wait.clear();
 	m_lp_shift = {};
@@ -1152,6 +1153,16 @@ uint32_t MidZeus2::peek(uint32_t a)
 	return p ? p[a & (tms320c3x_device::PAGE_WORDS - 1)] : 0xdeadbeefu;
 }
 
+WheelChoice MidZeus2::wheel_choice()
+{
+	WheelChoice w;
+	if (m_version != "exotica-2.4" || peek(0x74) != 2) return w;
+	w.screen = peek(0x114F);
+	w.up = w.screen >= 2 && w.screen < 64;
+	w.chosen = peek(0x114E);
+	return w;
+}
+
 void MidZeus2::poke(uint32_t a, uint32_t v)
 {
 	if (m_bus->wpage[(a & 0xffffff) >> tms320c3x_device::PAGE_SHIFT]) m_cpu->poke_code(a & 0xffffff, v);
@@ -1684,6 +1695,56 @@ void MidZeus2::fw_master_answer(const std::vector<uint32_t> &p)
 		for (int k = 2; k <= 4; k++) if (p[5] == (1u << (k - 1))) c = k;
 		if (!c || !(m_fw_members & (1u << (c - 1)))) return;
 		std::deque<FwBlock> &blocks = m_fw_blocks[c];
+		// (the state for the pictures without a block: its messages 2 (one word) and 3 (four) at its front)
+		auto keep_state = [&](const std::vector<uint32_t> &last) {
+			size_t i = 0;
+			while (i < last.size())
+			{
+				const uint32_t t = last[i] & 0xff;
+				const size_t len = t == 2 ? 2 : t == 3 ? 5 : 0;
+				if (!len || i + len > last.size()) break;
+				i += len;
+			}
+			m_fw_state[c].assign(last.begin(), last.begin() + ptrdiff_t(i));
+		};
+		// (FWLOG=2: the words of the block the master takes for a slave)
+		auto log_block = [&](const std::vector<uint32_t> &data) {
+			if (!fw_log() || std::atoi(std::getenv("FWLOG")) < 2) return;
+			std::fprintf(stderr, "FWB f%llu cabinet %d:", (unsigned long long)m_frames, c);
+			for (uint32_t w : data) std::fprintf(stderr, " %08X", w);
+			std::fprintf(stderr, "\n");
+		};
+		if (link.smooth)
+		{
+			// The slave's cars evenly between its blocks (machine/link_smooth.h; the launcher's "Smooth the other players'
+			// cars"): one block a picture made here - the messages of the blocks that have come, in their order, each of
+			// its cars once, where it is at this picture's moment. Without a new block the cars drive on, behind the
+			// slave's state. Every slave gets the block from here, so the others see that car the same.
+			std::vector<std::vector<uint32_t>> whole;
+			for (const FwBlock &b : blocks) { if (b.data.size() < b.len) break; whole.push_back(b.data); }
+			std::vector<uint32_t> data;
+			const int used = m_fw_smooth[c].read_words(whole, data, 0x1f0);
+			if (used >= 0)
+			{
+				for (int k = 0; k < used; k++) blocks.pop_front();
+				if (used > 0) { keep_state(whole[size_t(used) - 1]); fw_blocks_given++; fw_blocks_joined += uint64_t(used - 1); }
+				else
+				{
+					data.insert(data.begin(), m_fw_state[c].begin(), m_fw_state[c].end());
+					if (!data.empty()) fw_blocks_state++;
+				}
+				if (data.empty()) return;
+				give(c, {6u, uint32_t(data.size())});
+				for (size_t at = 0; at < data.size(); at += 0x3c)
+				{
+					std::vector<uint32_t> d = {9u};
+					d.insert(d.end(), data.begin() + ptrdiff_t(at), data.begin() + ptrdiff_t(std::min(data.size(), at + 0x3c)));
+					give(c, d);
+				}
+				log_block(data);
+				return;
+			}
+		}
 		if (!blocks.empty() && blocks.front().data.size() >= blocks.front().len)
 		{
 			FwBlock b = blocks.front();
@@ -1710,17 +1771,9 @@ void MidZeus2::fw_master_answer(const std::vector<uint32_t> &p)
 					give(c, d);
 				}
 			}
-			// (the state for the pictures without a block: its messages 2 (one word) and 3 (four) at its front)
-			size_t i = 0;
-			while (i < last.size())
-			{
-				const uint32_t t = last[i] & 0xff;
-				const size_t len = t == 2 ? 2 : t == 3 ? 5 : 0;
-				if (!len || i + len > last.size()) break;
-				i += len;
-			}
-			m_fw_state[c].assign(last.begin(), last.begin() + ptrdiff_t(i));
+			keep_state(last);
 			fw_blocks_given++;
+			log_block(b.data);
 		}
 		else if (!m_fw_state[c].empty())
 		{

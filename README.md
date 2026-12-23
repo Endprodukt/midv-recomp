@@ -92,6 +92,7 @@ report, or [write one here](https://github.com/Endprodukt/midv-recomp/issues/new
 
 **Controls**
 - Keyboard, pads, DirectInput wheels, pedals and shifters, several devices at once, free binding
+- Track, car and gears are chosen one entry per press with the keys or the d-pad; a wheel or stick chooses as on the cabinet
 - Force feedback: *Vanilla* (exactly what the arcade computes) or *Modern* (built from the game's car physics:
   kerbs, collisions, surfaces, landings ...)
 - Options menu inside the game; cabinet lamps as outputs for MameHooker and Hook Of The Reaper
