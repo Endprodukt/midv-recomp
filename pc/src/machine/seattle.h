@@ -17,6 +17,7 @@
 
 #include "../emu/mame_sched.h"
 #include "vunit_comm.h"
+#include "../input/wheel_steps.h"
 
 namespace mips { class Mips3; }
 class Dcs2;
@@ -161,6 +162,18 @@ public:
 	// Diego and Mojave Desert - no picture every frame, the HUD in the middle, no Modern force feedback there. 0x806E3EF4 is 1
 	// only in a game started from the attract mode, 0x800FA528 stays 0 always.)
 	bool racing() const { const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
+	// A selection screen chosen with the wheel is on, and what is chosen there (input/wheel_steps.h). California Speed
+	// 2.1a, found by comparing the RAM with the wheel at several places: phase 4 the track (0x80701D94: 0 to 14, 7 the
+	// middle), 6 the car (0x803B57BC: 0 to 9), 7 the transmission (0x80701D98).
+	WheelChoice wheel_choice() const
+	{
+		WheelChoice w;
+		const uint32_t p = phase();
+		if (m_version != "calspeed-2.1a" || (p != 4 && p != 6 && p != 7)) return w;
+		w.up = true; w.screen = p;
+		w.chosen = ram32(p == 4 ? 0x80701D94u : p == 6 ? 0x803B57BCu : 0x80701D98u);
+		return w;
+	}
 	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 11 the start lights, 12 the race, 15 over the finish line and 13 out of time
 	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
 	// selection.

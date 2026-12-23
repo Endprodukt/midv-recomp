@@ -510,6 +510,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (std::string v = z_arg(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
 		if (std::string v = z_arg(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
 		if (std::string v = z_arg(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 4);
+		if (std::string v = z_arg(a, "--link-smooth"); !v.empty()) n.smooth = v != "0";
 		if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
 		{
 			// a further cabinet of a local link: the master's game is looked for in the network for up to twenty seconds
@@ -532,6 +533,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
+			m.link.smooth = n.smooth;   // (the master: the slaves' cars between their blocks, MidZeus2::fw_master_answer)
 			int cabinet = n.mode == 1 ? 1 : n.cabinet;
 			if (n.mode == 2)
 			{
@@ -609,8 +611,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	power_up();
 	gpu_on(true);
 	// (an online room's start, main_win.cpp's room_start_tick: the loading picture stays until the selection stands)
-	const char *room_caption = "";
-	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !hidden) { room_caption = "GAME STARTING - GET READY"; say(room_caption); }
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty()) say("GAME STARTING - GET READY");
 	else splash.hide();
 	bool room_wanted = S.network.room_mode && S.network.auto_start && m.link.active();
 	// With the GPU renderer the board's rasteriser draws nothing while the game does not read its pictures back
@@ -728,7 +729,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			if (left > 0.002) Sleep(DWORD((left - 0.0015) * 1000.0)); else YieldProcessor();
 		}
 	};
-	const bool unpaced = !shot.empty();   // (a picture for a test: as fast as it goes; --frames keeps the game's pace)
+	const bool unpaced = !shot.empty() && end_frames == 0;   // (a picture for a test: as fast as it goes; with --frames at the game's pace, as a linked test needs)
 	double next = now_sec();
 	ZScript sc;
 	MachineInputs mi;
@@ -806,7 +807,12 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			}
 		}
 		// (with a script only the script plays: the devices attached do not take part in a test)
-		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
+		if (script_events.empty())
+		{
+			controls.choice = m.wheel_choice();   // (a selection screen: keys and d-pad one entry a press, input/wheel_steps.h)
+			controls.update(mi, GetForegroundWindow() == hwnd);
+			controls.choice = WheelChoice{};
+		}
 		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
 		// in their own window over the game's last picture (as the V-Unit games' software picture has it). Back to the
 		// attract mode: the board starts again from its save.
@@ -932,7 +938,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			z_map_inputs(mi, controls, pressed, m.inputs);
 			static bool room_muted = false;
 			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
-			if (rs.hide && splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; splash.set_caption(room_caption); }
+			if (rs.hide && splash.shown()) splash.set_caption(rs.caption);
 			if (!rs.hide && room_muted)
 			{
 				room_muted = false;

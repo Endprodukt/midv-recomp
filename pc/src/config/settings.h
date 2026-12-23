@@ -125,6 +125,10 @@ struct ControlSettings
 	int stick_return = 0;         // percent: relative - how fast the wheel returns to the centre with the stick let go
 	static constexpr int kStickLinearity = 60, kStickSmoothing = 70;
 	ShifterMode shifter = ShifterMode::Sticky;
+	// The selection screens (track, car, transmission) are chosen with the wheel. With this on, a steering key, a button
+	// bound to steering or a d-pad's left / right goes one entry a press there and the choice stays (input/wheel_steps.h);
+	// off: the keys turn the wheel as in a race. The analog wheel and stick are the same either way.
+	bool menu_steps = true;
 	bool background_input = false;
 	bool allow_duplicate_devices = false;
 	std::string ignore_devices = "vJoy";
@@ -227,7 +231,7 @@ struct Settings
 		int cabinets = 4;                // how many cabinets a room of Cruis'n World or Off Road Challenge is for (Cruis'n USA: always 2). No setting:
 		                                 // a room is for as many as the game links; --link-cabinets on a game's command line for testing
 		bool framesync = false;          // wait for the others' packets (the same picture everywhere; not for Off Road Challenge, not over the internet)
-		bool smooth = true;              // the other cabinets' cars evenly between their packets (machine/link_smooth.h; Cruis'n USA, Cruis'n World)
+		bool smooth = true;              // the other cabinets' cars evenly between their packets (machine/link_smooth.h; Cruis'n USA, Cruis'n World, Cruis'n Exotica)
 		bool notices = true;             // online play says over the game's picture what the connection does (waiting, joined, weak, interrupted)
 		bool notices_lan = false;        // ... and play in the local network as well (off: the user, 23 December 2026)
 		bool show_ping = false;          // ... and the ping all the time

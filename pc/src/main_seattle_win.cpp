@@ -267,8 +267,9 @@ void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs 
 	si.system = uint16_t(sys & ~script.system);
 	si.in1 = uint16_t(in1 & ~script.in1);
 	si.gear = mi.gear;
-	const int wheel = 0x10 + (int(mi.wheel) * 0xe0 + 127) / 255;
-	si.analog[0] = script.analog[0] >= 0 ? uint8_t(script.analog[0]) : uint8_t(wheel);
+	// (the wheel comes as 0x10..0xf0 already, input/controls.cpp. Until 23 December 2026 it was narrowed once more, to
+	// 0x1e..0xe3: the wheel's right end did not reach the last track of the selection, San Francisco, from 0xe8 on)
+	si.analog[0] = script.analog[0] >= 0 ? uint8_t(script.analog[0]) : mi.wheel;
 	si.analog[1] = script.analog[1] >= 0 ? uint8_t(script.analog[1]) : mi.accel;
 	si.analog[2] = script.analog[2] >= 0 ? uint8_t(script.analog[2]) : mi.brake;
 }
@@ -606,8 +607,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	};
 	power_up();
 	// (an online room's start, main_win.cpp's room_start_tick: the loading picture stays until the selection stands)
-	const char *room_caption = "";
-	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !s_hidden) { room_caption = "GAME STARTING - GET READY"; say(room_caption); }
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty()) say("GAME STARTING - GET READY");
 	else splash.hide();
 	if (s_quit) return 0;
 
@@ -800,7 +800,12 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		if (!wshot.empty() && frame == wshot_at) wshot_now = true;
 		// (with a script only the script plays: the devices attached do not take part in a test)
 		const double pr_in = prof.on ? perf_now_ms() : 0.0;
-		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
+		if (script_events.empty())
+		{
+			controls.choice = m.wheel_choice();   // (a selection screen: keys and d-pad one entry a press, input/wheel_steps.h)
+			controls.update(mi, GetForegroundWindow() == hwnd);
+			controls.choice = WheelChoice{};
+		}
 		if (prof.on) rec.input = float(perf_now_ms() - pr_in);
 		// The pause (the "pause" action, P by default): the machine stands still, no sound, no force, and the settings show
 		// in their own window over the game's last picture. Back to the attract mode: the board starts again from its save.
@@ -926,7 +931,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			s_map_inputs(mi, pressed, m.inputs);
 			static bool room_muted = false;
 			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
-			if (rs.hide && splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; splash.set_caption(room_caption); }
+			if (rs.hide && splash.shown()) splash.set_caption(rs.caption);
 			if (!rs.hide && room_muted)
 			{
 				room_muted = false;

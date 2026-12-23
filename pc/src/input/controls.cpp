@@ -282,10 +282,24 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 
 	const ControlSettings &c = m_s.controls;
 	m_active.clear();
+	// A selection screen chosen with the wheel (choice, from the game): every d-pad's left and right go from entry to
+	// entry there (below), so what else is bound to those two directions rests meanwhile (the pad's defaults: the radio
+	// and view 2).
+	const bool stepping = c.menu_steps && choice.up && !menu;
+	auto pad_on = [&](const std::string &bindings) {
+		if (!stepping) return pad_down(bindings);
+		for (const std::string &one : split_bindings(bindings))
+		{
+			std::string device, what;
+			const int dir = split_binding(one, device, what) ? pov_dir(what) : -1;
+			if (dir != 9000 && dir != 27000 && pad_down_one(one)) return true;
+		}
+		return false;
+	};
 	auto active = [&](const char *id) {
 		auto k = c.key.find(id);
 		auto p = c.pad.find(id);
-		bool on = (k != c.key.end() && key_down(k->second, focused)) || (p != c.pad.end() && !p->second.empty() && pad_down(p->second));
+		bool on = (k != c.key.end() && key_down(k->second, focused)) || (p != c.pad.end() && !p->second.empty() && pad_on(p->second));
 		if (on) m_active.push_back(id);
 		return on;
 	};
@@ -450,7 +464,20 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 		m_stick_wheel = menu ? m_stick_wheel : stick_follow(m_stick_wheel, stick, c.stick_smoothing);
 		if (std::fabs(m_stick_wheel) > std::fabs(steer)) steer = m_stick_wheel;
 	}
-	if (std::fabs(key_steer) > std::fabs(steer)) steer = key_steer;
+	if (stepping)
+	{
+		// one entry a press: the steering keys, buttons bound to steering and every d-pad. The keys do not turn the wheel
+		// here; the analog wheel is as it was, and has the wheel again as soon as it is moved (wheel_steps.h).
+		const MenuNav pads = menu_nav(false);
+		m_steer_acc = Acc{};
+		float held = 0;
+		if (m_steps.update(choice, sl || pads.left, sr || pads.right, steer, held)) steer = held;
+	}
+	else
+	{
+		m_steps.update(WheelChoice{}, false, false, steer, steer);
+		if (std::fabs(key_steer) > std::fabs(steer)) steer = key_steer;
+	}
 
 	// pedals: the travel (0..1) of the bound axes (the further pressed), else an Xbox pad's trigger, then its answer
 	auto pedal_raw = [&](const AxisBinding &b, const char *trigger, bool &have) -> float {

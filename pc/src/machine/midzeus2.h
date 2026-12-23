@@ -17,6 +17,7 @@
 #include "../emu/mame_sched.h"
 #include "../emu/mame_screen.h"
 #include "vunit_comm.h"
+#include "../input/wheel_steps.h"
 #include <array>
 #include <deque>
 #include <unordered_map>
@@ -130,6 +131,10 @@ public:
 	tms320c3x_device &cpu_debug() { return *m_cpu; }
 	uint32_t peek(uint32_t a);
 	void poke(uint32_t a, uint32_t v);   // (testing: a RAM word, as the program would write it)
+	// A selection screen chosen with the wheel is on, and what is chosen there (input/wheel_steps.h). Cruis'n Exotica 2.4,
+	// found by comparing the RAM with the wheel at several places: RAM 0x74 is 2 on the selection screens (0 the attract
+	// mode, 5 a race); the wheel's choice is RAM 0x114E out of 0x114F entries (11 tracks, 2 transmissions, 4 cars).
+	WheelChoice wheel_choice();
 	// The operator's adjustments (the service menu's ADJUSTMENTS MENU): adjustment n in the timekeeper's RAM at 4n, four
 	// bytes, the highest first (the game's D909 / D92A). At its start the game puts any value outside its range back to
 	// the default. Used by the game program for the launcher's Game settings (Settings::adjustments_exotica).
@@ -373,6 +378,7 @@ private:
 	struct FwBlock { uint32_t len; std::vector<std::vector<uint32_t>> packets; std::vector<uint32_t> data; };   // (a slave's 6 and 9s)
 	std::deque<FwBlock> m_fw_blocks[5];                // (the master: each slave's blocks not yet asked for)
 	std::vector<uint32_t> m_fw_state[5];               // (the master: each slave's messages 2 and 3 of its last block)
+	LinkSmooth m_fw_smooth[5];                         // (the master, link.smooth: each slave's cars between its blocks)
 	std::vector<uint8_t> m_fw_out;                     // (gathered for the transport, fw_send_raw)
 
 	std::string m_version;

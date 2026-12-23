@@ -459,6 +459,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	}
 	r.choice("controls", "shifter", controls.shifter, kShifter);
 	r.boolean("controls", "background_input", controls.background_input);
+	r.boolean("controls", "menu_steps", controls.menu_steps);
 	r.boolean("controls", "allow_duplicate_devices", controls.allow_duplicate_devices);
 	r.str("controls", "ignore_devices", controls.ignore_devices);
 	r.boolean("controls", "sdl_gamepads", controls.sdl_gamepads);
@@ -660,7 +661,10 @@ std::string Settings::ini_text() const
 
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms << "\n\n";
 
-	o << "[controls]\n; shifter: sticky | toggling | sequential | h-pattern (MAME's shifter types)\nshifter = " << to_string(controls.shifter) << "\nbackground_input = " << b(controls.background_input) << "\nallow_duplicate_devices = "
+	o << "[controls]\n; shifter: sticky | toggling | sequential | h-pattern (MAME's shifter types)\nshifter = " << to_string(controls.shifter) << "\nbackground_input = " << b(controls.background_input)
+	  << "\n; menu_steps: at the selection screens (track, car, transmission) a steering key or a d-pad's left / right goes"
+	     "\n; one entry a press and the choice stays; false: the keys turn the wheel as in a race. Wheel and stick: unchanged"
+	  << "\nmenu_steps = " << b(controls.menu_steps) << "\nallow_duplicate_devices = "
 	  << b(controls.allow_duplicate_devices) << "\nignore_devices = " << controls.ignore_devices
 	  << "\n; Switch, PlayStation and other HID pads through SDL3 (SDL3.dll), as Xbox pads with rumble\nsdl_gamepads = " << b(controls.sdl_gamepads)
 	  << "\n; a pad from SDL's list of known pads (and gamecontrollerdb.txt beside the program) laid out as an Xbox pad\nknown_pads = " << b(controls.known_pads) << "\n\n";
@@ -704,7 +708,7 @@ std::string Settings::ini_text() const
 	  << "\ncabinet = " << network.cabinet
 	  << "\n; wait for the other cabinets' packets: the same picture on all of them (a local network only; not Off Road Challenge)"
 	  << "\nframesync = " << b(network.framesync)
-	  << "\n; the other players' cars drive on evenly when the connection brings their packets unevenly (Cruis'n USA, Cruis'n World;"
+	  << "\n; the other players' cars drive on evenly when the connection brings their packets unevenly (Cruis'n USA, Cruis'n World, Cruis'n Exotica;"
 	  << "\n; false: every car exactly where its last packet had it, as on the cabinets' cable)"
 	  << "\nsmooth = " << b(network.smooth)
 	  << "\n; linked play says over the game's picture what the connection does: waiting for players, a player joined or left,"

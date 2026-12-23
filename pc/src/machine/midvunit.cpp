@@ -475,6 +475,7 @@ void MidVUnit::reset()
 	if (m_world) { setup_world_feedback_hooks(); world_zone_setup(); }
 	else if (m_offroad) setup_offroad_hooks();
 	else setup_idle_hooks();
+	find_wheel_choice();
 	// the hand-written routines the program has, on hooks of their own
 	m_cpu->native_enabled = native_routines;
 	native_routines_found = m_cpu->native_install();
@@ -4174,6 +4175,62 @@ bool MidVUnit::writer_is_2d()
 // screen. The player's step through a game is a second word (0x1BE1C: 1 to 0xB the selection screens, 0x10 the race from
 // "prepare to race" to "time expired", 0xD the continue screen, 0xE game over): a race scene is on only while it is 0x10.
 uint32_t MidVUnit::offroad_mode() const { return m_rom_version == "offroad-1.63" ? m_ram0[0x1C0DC] : ~0u; }
+
+// The selection screens are chosen with the wheel (input/wheel_steps.h: keys and the d-pad go one entry a press).
+// Cruis'n USA and World: one routine turns the wheel into the choice for the track, the car and the initials (GETCHOICE
+// in the original source, INTRO.ASM: POSE is the entry, POSES their number). It is found in every revision by its
+// instructions, the two words' addresses are read from them. USA: the screens are on in the game's mode 3 (MINTRO, the
+// selection screens) and 6 (MINIT, the initials); World: mode 3 (its initials were not looked at). The transmission has
+// a routine of its own (WHEEL_ROUT, TRANS.ASM: the wheel left of the middle is automatic, right of it manual, read
+// through a slow filter; CHOSEN_TRANSMISSION, found the same way) and a mode of its own, 8 (MCT). World 2.5 showed no
+// transmission screen in a game from the attract mode.
+// Off Road Challenge 1.63 (found by comparing the RAM with the wheel at several places): the step word says the screen -
+// 1 the trucks, a carousel: the wheel 30 or more off the centre turns it on, one truck in 64 frames (the truck: RAM
+// 0x1BED2); 3 the transmission (0x1BED0); 0xA the track (0x1BDF1: the six tracks lie along the wheel's travel, the fifth
+// at both ends).
+void MidVUnit::find_wheel_choice()
+{
+	m_choice_pose = m_choice_poses = m_choice_mode = m_choice_trans = 0;
+	if (m_offroad) return;
+	const std::vector<uint32_t> &c = m_rom;
+	for (uint32_t i = 16; i + 16 < 0x20000u && i + 16 < c.size(); i++)
+		if (c[i] == 0x17820003u && c[i + 1] == 0x00030002u && c[i + 2] == 0x0A60F19Au && (c[i + 8] & 0xffff0000u) == 0x02200000u && (c[i + 10] & 0xffff0000u) == 0x04A00000u)
+		{
+			m_choice_pose = c[i + 8] & 0xffffu; m_choice_poses = c[i + 10] & 0xffffu;
+			if ((c[i - 15] & 0xffff0000u) == 0x08240000u) m_choice_mode = c[i - 15] & 0xffffu;   // (USA from 2.0: the routine reads _MODE)
+			break;
+		}
+	for (uint32_t i = 16; i + 16 < 0x20000u && i + 16 < c.size(); i++)
+		if (c[i] == 0x0460C4CDu && c[i + 1] == 0x43E08000u && c[i + 2] == 0x0460F666u && c[i + 3] == 0x44E00000u && (c[i - 2] & 0xffff0000u) == 0x08210000u)
+		{
+			m_choice_trans = c[i - 2] & 0xffffu;
+			break;
+		}
+}
+
+WheelChoice MidVUnit::wheel_choice() const
+{
+	WheelChoice w;
+	if (m_offroad)
+	{
+		if (offroad_mode() != 2) return w;
+		const uint32_t step = m_ram0[0x1BE1C];
+		if (step != 1 && step != 3 && step != 0xA) return w;
+		w.up = true; w.screen = step; w.turning = step == 1;
+		w.chosen = m_ram0[step == 1 ? 0x1BED2 : step == 3 ? 0x1BED0 : 0x1BDF1];
+		return w;
+	}
+	if (!m_choice_pose) return w;
+	uint32_t mode = ~0u;
+	if (m_world) { if (const uint32_t fa = world_flags_addr()) mode = m_ram0[fa - 1] == 6 ? ~0u : m_ram0[fa - 1]; }
+	else if (m_choice_mode) mode = m_ram0[m_choice_mode] & 0xf;
+	if (mode == 8 && m_choice_trans) { w.up = true; w.screen = 0x100; w.chosen = m_ram0[m_choice_trans]; return w; }
+	if (mode != 3 && mode != 6) return w;
+	w.screen = m_ram0[m_choice_poses];
+	w.up = w.screen >= 2 && w.screen < 64;
+	w.chosen = m_ram0[m_choice_pose];
+	return w;
+}
 bool MidVUnit::offroad_race_scene() const { const uint32_t mode = offroad_mode(); return (mode == 3 || mode == 4) && m_ram0[0x1BE1C] == 0x10; }
 bool MidVUnit::offroad_attract() const { const uint32_t mode = offroad_mode(); return mode == 0 || mode == 1 || mode == 6 || mode == 7; }
 // The 3D world fills the picture in the demo race, the race and its end. The selection screens are 3D rooms too, but made

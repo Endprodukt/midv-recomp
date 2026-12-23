@@ -4,14 +4,47 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (23 December 2026)
+- **Selection screens: keys and the d-pad go one entry per press** (23 December; the user: "Keyboard- und D-Pad-Eingabe
+  noch ein bisschen benutzerfreundlicher in den Menues ... analog muss genau so weiter funktionieren"). All five games
+  choose track, car and gears by where the wheel stands, so a key held the wheel to one side and the choice ran to the
+  end. Now, while such a screen is up, a press of steer left / right or of any pad's d-pad left / right goes one entry:
+  a wheel that is not there turns at two of the cabinet's units a frame until the game's own "chosen" word changes and
+  stays there (`input/wheel_steps.h`, `Controls::update`; each machine says which screen is up and what is chosen,
+  `wheel_choice()` in midvunit.cpp, midzeus2.cpp, seattle.h - the words and how they were found are in the comments
+  there). Held: again after 24 frames, then every 6 after the last change. At the end of a list nothing happens. Off
+  Road Challenge's truck carousel gets a short push and waits for the next truck. As soon as the wheel or the stick
+  moves by more than 6 % its position counts again, as before - nothing is detected or set for that. Switch:
+  `[controls] menu_steps` (launcher: Controls > Bindings, below the list, "Selection screens: keys and d-pad go one
+  entry per press"; on by default). While such a screen is up other actions bound to a d-pad's left / right rest (the
+  default pad has the radio and view 2 there).
+  Tested with the three test tools, which feed the same code (`--press left@F+D` / `right@...` in cruisn_headless, `STEP`
+  lines in the input scripts of exotica_headless and calspeed_headless): one entry per press, both ways through the
+  whole list, the ends, a held key, in Cruis'n USA 4.5 (track, gears, car), Cruis'n World 2.5 (track, car), Off Road
+  Challenge 1.63 (truck, gears, track), Cruis'n Exotica 2.4 (track, gears, car), California Speed 2.1a (track, car,
+  gears). Tried and taken out: a step that gets faster the further the wheel has gone - California Speed answers five
+  frames late and took two entries. **Not tested: a real key or d-pad on the game's window** (hidden windows get no
+  keys), the screens for the initials, other versions than those named (Cruis'n USA and World find their words by the
+  code's form in every version; the other three games only in the version named - elsewhere the keys act as before).
+  The launcher's checkbox is below the fold of the page and was not seen in a picture.
+- **California Speed: the wheel reaches the whole range** (23 December, found with the above). The game program
+  narrowed the wheel twice (to 1Eh..E3h instead of MAME's 10h..F0h): the last track of the selection, San Francisco
+  (from E8h), could not be chosen with a wheel, and full lock was 12 % short in the race. Now the range is MAME's.
+- **Linked play, second round** (23 December; the user: "alles Offene bearbeiten"). NETWORK.md has the figures. The
+  room's start with four players in the four games that link four; "Connection interrupted" seen in a picture; the
+  loading picture's course read from the hidden programs; the ping exact (a thread takes each datagram with its time,
+  each datagram says how long the packet it confirms lay: a direct line reads 1 ms instead of 14 to 16, 40 ms each way
+  80 instead of 100); the other cars smoothed in Cruis'n Exotica too (on the master: 30 % of the pictures without
+  movement and 81 % with a wrong step on the bad line become 0.3 % and 3.5 %); California Speed measured and left as it
+  is (the game moves the cars on itself, a longer hold gave nothing). Cruis'n Exotica's program keeps the game's pace
+  with `--shot` and `--frames` together, as California Speed's (a linked test ran four times too fast when the hidden
+  window's VSync did not hold it back).
 - **Linked play on weak lines, what the players are told, logs** (23 December; the user: "moeglichst fluessig und stabil
   auch bei schwachen Leitungen ... alle Nutzer muessen immer wissen was gerade passiert ... wir braeuchten logs"). The
   account with its figures is in NETWORK.md, "Weak lines, what the players are told, the logs". In short:
   - The other players' cars are smoothed in Cruis'n USA and Cruis'n World (`[network] smooth`, Modern on, Original off;
     `machine/link_smooth.cpp`): on the test's line with 80 ms, 60 ms jitter and 5 % loss the share of reads with a jump
     of the other car falls in Cruis'n USA from 49 / 47 % to 0.4 / 0.9 % (host / guest). Not for Off Road Challenge (its
-    packets carry no places), not for Cruis'n Exotica and California Speed (where the cars are in their packets is not
-    known).
+    packets carry no places). Cruis'n Exotica and California Speed: the entry above.
   - Notices over the game in all five games (connecting, joined, left, host not reached, connection interrupted, weak
     connection with ping and loss), switched by `notices` (online, on) and `notices_lan` (local network, off: the user),
     `show_ping` for the ping all the time.
@@ -24,7 +57,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
     crashes (the build's `.map` file, kept in the build folder, resolves it); `network.log` has ping and loss every ten
     seconds; "Save a report file" on the Network page writes `midv-report.txt` without addresses and invite codes.
   - **Not tested: the real internet, two PCs, people.** All of it ran on one PC against the test's bad line. The loading
-    picture of the start for all was not seen on a screen (hidden tests do not show it).
+    picture of the start for all was not seen on a screen (read from the hidden programs' pictures, the entry above).
 - **Where the time goes in Cruis'n Exotica and California Speed, measured again** (23 December, the user's settings: 4x,
   supersampling 2, 21:9, draw distance 400, no_lod; hidden, OpenGL). Cruis'n Exotica: 4.1 ms of machine a frame, a large
   reserve - main CPU 57 % of the samples (the Zeus drawing path 23 % of all), sound CPU 15.5 %; nothing there that would
@@ -711,8 +744,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
 
 ## Open
 - Linked play, after 23 December: a session over the real internet with two PCs (the logs and the report file are made
-  for it); the other cars' smoothing for Cruis'n Exotica and California Speed (their packets' car places have to be found
-  first); the room's start with three and four players; the loading picture of the start for all seen on a screen.
+  for it); the loading picture of the start for all seen on a screen; Cruis'n Exotica's smoothing with three and four
+  cabinets.
+- Selection screens by keys and d-pad: try it with a real keyboard and pad in all five games; the screens for the
+  initials; the words for other versions of Off Road Challenge, Cruis'n Exotica and California Speed.
 
 - More pictures a second: out for now by the user's decision; do not bring an option back unasked.
 - Cruis'n World's other tracks against MAME in a race (the track must be chosen by the wheel in `record.lua`; a poke
@@ -998,10 +1033,10 @@ What it means here:
 - The game's original 1994 source was moved from the repository's root to `original-source/` on 11 December 2026
   (the user: the file list on GitHub was too long). Older texts that say "the repository's root" mean that folder.
 
-- The newest sources are in the worktree `F:\cruisin-usa-pc\.claude\worktrees\disable-60hz-issues-f3f288`
-  (branch `claude/disable-60hz-issues-f3f288`): the same commit as `origin/main` since 11 December 2026, with its build tree.
-  It was copied on 11 December 2026 from the worktree `reverent-hamilton-5d3b48`, which is one day's work behind now.
-  The main folder is on an October branch. A fresh worktree starts from an old commit: copy from the newest one.
+- The newest sources are in the main folder `F:\cruisin-usa-pc`, branch `main` (23 December 2026; its `pc/build`
+  makes the package in `RELEASE`). The work of 22 and 23 December is merged there and not pushed: `origin/main` and the
+  GitHub release (v0.5.1) are older. It was made in the worktree `exotica-bremsstreifen-hochstart-b17241`, whose
+  `pc/build` builds the programs and test tools in a few minutes.
 - Build: `cmake -S pc -B pc/build -DCRUISN_ROMS=D:/Mame/roms -DCRUISN_MODULES="4.5;world-2.4;world-2.5;offroad-1.63"`
   (Zig 0.17.1 in `pc/third_party/zig`), then `cmake --build pc/build --config Release` (15 minutes the first time;
   a change to `midvunit.h`, the CPU cores or the headless tool makes the four modules again, 10 minutes). The package

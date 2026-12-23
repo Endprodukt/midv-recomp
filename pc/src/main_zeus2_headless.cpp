@@ -5,11 +5,13 @@
 // --inputs: what the player does, applied after the frame named (MAME's Lua does the same from its frame callback):
 //   <frame> <PORT> <mask hex> <0|1>   a switch of SYSTEM, IN1 or KEYPAD (as MAME names the ports), 1 = pressed
 //   <frame> ANALOG<n> <value>         a pedal or the wheel (1 brake, 2 gas, 3 wheel), the value the board reads
+//   <frame> STEP <-1|0|1>             a key or d-pad held to the left / let go / to the right: at a selection screen one
+//                                     entry a press (input/wheel_steps.h); a STEP line per change of what is chosen
 // --rom ZIP and --ver V are the same as the first argument and --version (the module maker, tools/recomp, calls it so).
 // Environment, as cruisn_headless: SCALE=<1..8> internal resolution, WIDE=<columns> widescreen (86 is 16:9, 192 is 21:9); JIT=1 the main CPU translated, DCSJIT=0 the sound CPU interpreted; RECOMP_OUT=<path>
 // the recompiler (RECOMP_NAME, RECOMP_PARTS, RECOMP_DCS_PARTS); RECOMP_DLL=<module> runs the recompiled program, STATIC=1
 // static, STATIC=2 strict as well (a block the module lacks stops the run: STOPPED in the report).
-// ADJ=1C=1,...: adjustments. LINK=host:<port> | join:<address>:<port>: linked cabinets (the cabinet from --dips); PACE=1 real time; FWLOG=1 the packets.
+// ADJ=1C=1,...: adjustments. LINK=host:<port> | join:<address>:<port>: linked cabinets (the cabinet from --dips); PACE=1 real time; FWLOG=1 the packets, 2 also the words of the slaves' blocks.
 // FRAMELOG=<file>: a line per frame - the frame, the race flag (RAM 78h), a number made of the picture shown, the page the
 //   monitor reads (Zeus register 38h), the player's car (x, z, mph) and the emulated time: the game's own pictures counted.
 // NOLOD=1: full detail at any distance (the launcher's no_lod, MidZeus2::apply_no_lod).
@@ -112,7 +114,7 @@ int main(int argc, char **argv)
 			int frame; std::string port;
 			if (!(ls >> frame >> port) || port[0] == '#') continue;
 			InputEvent e{port, 0, 0};
-			if (port.rfind("ANALOG", 0) == 0) ls >> e.value;
+			if (port.rfind("ANALOG", 0) == 0 || port == "STEP") ls >> e.value;
 			else ls >> std::hex >> e.mask >> std::dec >> e.value;
 			events.emplace(frame, e);
 		}
@@ -144,6 +146,7 @@ int main(int argc, char **argv)
 		if (host) port = std::atoi(l.c_str() + 5);
 		else if (l.rfind("join:", 0) == 0) { const size_t c = l.find(':', 5); addr = l.substr(5, c - 5); port = std::atoi(l.c_str() + c + 1); }
 		m.link.room_cabinets = 4;
+		m.link.smooth = std::getenv("LINKSMOOTH") != nullptr;   // (as cruisn_headless: the other cabinets' cars between their blocks)
 		if (!m.link.start(host, addr, port, err)) { std::fprintf(stderr, "link: %s\n", err.c_str()); return 1; }
 	}   // full detail at any distance (MidZeus2::apply_no_lod)
 	if (std::getenv("NOLIGHT")) m.zeus().m_vertex_light = false;
@@ -238,6 +241,7 @@ int main(int argc, char **argv)
 	}
 
 	const auto t0 = std::chrono::steady_clock::now();
+	int step_held = 0; bool step_any = false;   // (the input script's STEP)
 	const bool pace = std::getenv("PACE") != nullptr;   // PACE=1: in real time (57.13 pictures a second), as a game program
 #ifdef _WIN32
 	if (pace) timeBeginPeriod(1);   // (as the game program: sleeps of a millisecond, not of the default 15.6)
@@ -297,6 +301,19 @@ int main(int argc, char **argv)
 			else if (e.port == "ANALOG1") m.inputs.brake = uint8_t(e.value);
 			else if (e.port == "ANALOG2") m.inputs.gas = uint8_t(e.value);
 			else if (e.port == "ANALOG3") m.inputs.wheel = uint8_t(e.value);
+			else if (e.port == "STEP") { step_held = e.value; step_any = true; }
+		}
+		if (step_any)
+		{
+			static WheelSteps steps;
+			static WheelChoice was;
+			const WheelChoice wc = m.wheel_choice();
+			float w = 0;
+			if (steps.update(wc, step_held < 0, step_held > 0, 0.0f, w)) m.inputs.wheel = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
+			else m.inputs.wheel = 0x80;   // (keys alone: the wheel rests in the middle)
+			if (wc.up != was.up || wc.screen != was.screen || wc.chosen != was.chosen)
+				std::printf("STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(m.inputs.wheel));
+			was = wc;
 		}
 		if (dump_from >= 0 && f >= dump_from && (f - dump_from) % dump_every == 0)
 		{
