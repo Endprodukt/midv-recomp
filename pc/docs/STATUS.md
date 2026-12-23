@@ -4,6 +4,21 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (23 December 2026)
+- **California Speed: the fields of Central Valley no longer change colour** (23 December, github issue 14). A fault of
+  the Voodoo emulation (MAME's code, MAME shows it too): a new palette for the texture that was already set was not
+  taken until another texture came in between, so two fields with different palettes drawn one after the other got the
+  same colours, and the game's sorting by depth changed from picture to picture who followed whom. A palette write now
+  marks the texture as changed (video/voodoo/voodoo.cpp, `ncc_w`). Checked hidden over 201 pictures in a row with both
+  renderers and both rates: no jump left; the flags at the roller coaster have their own colours now (were all yellow);
+  five other races unchanged to the pixel; running time unchanged. Not seen on a real screen. docs/CALSPEED.md,
+  "Fields that change colour".
+- **California Speed: the windsurfers' speed is the game's own** (23 December, github issue 13, the user: "jetzt sind
+  die in sich zu schnell"). Measured, nothing changed: every such model gets 2 to 5 ticks per keyframe by lot when the
+  track loads, 68 units per keyframe, with and without the picture every frame; MAME's tick is the same. The fastest
+  are twice as fast as a racing car. docs/CALSPEED.md, same section.
+- **README: "Linking several PCs, step by step"** (23 December, the user: "eine Anleitung, wie man mehrere Cabinets oder
+  das Netzwerk miteinander verbindet ... in einfachen, einzelnen Schritten"): three ways (same network, internet,
+  PCs that always stand together), written from the launcher's page and the one-PC tests; not tried on several real PCs.
 - **Selection screens: keys and the d-pad go one entry per press** (23 December; the user: "Keyboard- und D-Pad-Eingabe
   noch ein bisschen benutzerfreundlicher in den Menues ... analog muss genau so weiter funktionieren"). All five games
   choose track, car and gears by where the wheel stands, so a key held the wheel to one side and the choice ran to the

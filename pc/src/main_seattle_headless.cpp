@@ -287,6 +287,104 @@ int main(int argc, char **argv)
 			std::fprintf(stderr, "O f%d %s obj=%08X at=%08X ra=%08X pos %.2f %.2f %.2f\n", obj_frame, first ? "new" : "moved", a0, a1, uint32_t(c.r[31]), f[0], f[1], f[2]);
 		});
 	}
+	// PIXLOG=<x>,<y>,<from>,<to>: every triangle the game draws over that pixel of the board's picture in those frames, in
+	// the order drawn (without --gpu, which is the Voodoo's observer itself; x = -1: every triangle of the texture at the
+	// TMU address y instead): its corners, its texture (level 0's address in the TMU's memory, size, levels, format), a sum
+	// of the table that makes its colours, the modes, the colour and the depth it starts with (X). With them: a palette that
+	// has changed at the Voodoo (T), every run of texture memory written (W) - and what the game does on its side: the
+	// palettes it hands over (L: grTexDownloadTable, 800C7F6C, a1 = 2: a2 the palette, ra who asked), the textures it selects
+	// (H: 80031100, a0 the texture with the palette's number above bit 16) and the polygons of its sorted list as they are
+	// drawn (F: 8004BE70, the list at 8034A590, 208 bytes each: the texture words at +4 and +200, the corners on the screen).
+	// The Voodoo works through its FIFO later than the game hands things over: the triangle numbers of L are the device's
+	// at that moment, not the place in the order. Found github issue 14 with it (voodoo.cpp, ncc_w)
+	if (const char *pl = std::getenv("PIXLOG"))
+	{
+		struct PixLog final : voodoo_draw_sink
+		{
+			int x = 0, y = 0, from = 0, to = 0, n = 0; const int *frame = nullptr;
+			uint32_t run_at = 0, run_len = 0, pal = 0; int run_n = 0;
+			void run_end()
+			{
+				if (run_len) std::fprintf(stderr, "W f%d after #%d texture memory %06X..%06X\n", *frame, run_n, run_at, run_at + run_len - 1);
+				run_len = 0;
+			}
+			void texture_written(int, uint32_t at, uint32_t bytes) override
+			{
+				if (*frame < from || *frame > to) return;
+				if (run_len && (at != run_at + run_len || run_n != n)) run_end();
+				if (!run_len) { run_at = at; run_n = n; }
+				run_len += bytes;
+			}
+			void triangle(const voodoo_draw_state &st, const voodoo_triangle_setup &t) override
+			{
+				n++;
+				if (*frame < from || *frame > to) return;
+				if (t.tmu[0].enabled && ((st.tmu_regs[0][0x300 / 4] >> 8) & 15) == 5)
+				{
+					uint32_t h = 2166136261u;
+					for (int i = 0; i < 256; i++) h = (h ^ (t.tmu[0].lookup[i] & 0xffffff)) * 16777619u;
+					if (h != pal) std::fprintf(stderr, "T f%d #%d the Voodoo's palette is now sum %08X\n", *frame, n, h);
+					pal = h;
+				}
+				const float px = float(x) + 0.5f, py = ((t.fbzmode >> 17) & 1) ? float(st.yorigin - y) + 0.5f : float(y) + 0.5f;
+				auto side = [&](int a, int b) { return (t.vx[b] - t.vx[a]) * (py - t.vy[a]) - (t.vy[b] - t.vy[a]) * (px - t.vx[a]); };
+				const float s0 = side(0, 1), s1 = side(1, 2), s2 = side(2, 0);
+				// (x = -1: every triangle of the texture at the TMU address y instead)
+				if (x < 0 ? !(t.tmu[0].enabled && int(t.tmu[0].lodoffset[0]) == y) : !((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0))) return;
+				const double dx = double(px) - double(t.ax) / 16.0, dy = double(py) - double(t.ay) / 16.0;
+				const double z = (double(t.startz) + double(t.dzdx) * dx + double(t.dzdy) * dy) / 4096.0;
+				const double w = (double(t.startw) + double(t.dwdx) * dx + double(t.dwdy) * dy) / 4294967296.0;
+				// (the table that makes colours of the texels: a palette or an NCC table changes it)
+				uint32_t table = 2166136261u;
+				if (t.tmu[0].enabled) for (int i = 0; i < 256; i++) table = (table ^ t.tmu[0].lookup[i]) * 16777619u;
+				std::fprintf(stderr, "X f%d #%d (%.1f %.1f) (%.1f %.1f) (%.1f %.1f) tex=%06X %dx%d lod %d..%d format %X table %08X texmode=%08X fbzcp=%08X fbzmode=%08X alpha=%08X rgb %d %d %d z=%.2f w=%.6f\n",
+				             *frame, n, t.vx[0], t.vy[0], t.vx[1], t.vy[1], t.vx[2], t.vy[2], t.tmu[0].enabled ? t.tmu[0].lodoffset[0] : 0xffffffu,
+				             t.tmu[0].wmask + 1, t.tmu[0].hmask + 1, t.tmu[0].lodmin >> 8, t.tmu[0].lodmax >> 8, (st.tmu_regs[0][0x300 / 4] >> 8) & 15, table, t.texmode0, t.fbzcp, t.fbzmode, t.alphamode,
+				             t.startr >> 12, t.startg >> 12, t.startb >> 12, z, w);
+			}
+			void swap(const voodoo_draw_state &) override { run_end(); n = 0; }
+		};
+		static PixLog log;
+		std::sscanf(pl, "%d,%d,%d,%d", &log.x, &log.y, &log.from, &log.to);
+		log.frame = &obj_frame;
+		if (gpu_scale == 0) m.voodoo().set_draw_sink(&log);
+		m.cpu().add_pc_hook(0x800C7F6C, [&m, &obj_frame](mips::Mips3 &c) {
+			if (obj_frame < log.from || obj_frame > log.to || uint32_t(c.r[5]) != 2) return;
+			uint32_t sum = 2166136261u;
+			for (uint32_t i = 0; i < 256; i++) sum = (sum ^ (m.peek32((uint32_t(c.r[6]) + 4 * i) & 0x1fffffff) & 0xffffff)) * 16777619u;
+			std::fprintf(stderr, "L f%d after #%d palette %08X (sum %08X) ra %08X\n", obj_frame, log.n, uint32_t(c.r[6]), sum, uint32_t(c.r[31]));
+		});
+		m.cpu().add_pc_hook(0x80031100, [&obj_frame](mips::Mips3 &c) {
+			if (obj_frame < log.from || obj_frame > log.to) return;
+			std::fprintf(stderr, "H f%d texture %08X ra %08X\n", obj_frame, uint32_t(c.r[4]), uint32_t(c.r[31]));
+		});
+		m.cpu().add_pc_hook(0x8004BE70, [&m, &obj_frame](mips::Mips3 &c) {
+			if (obj_frame < log.from || obj_frame > log.to) return;
+			const uint32_t e = 0x0034A590u + uint32_t(c.r[18]);
+			const int n = int32_t(m.peek32(e + 204));
+			std::fprintf(stderr, "F f%d entry %u texture %08X corners %d at", obj_frame, uint32_t(c.r[18]) / 208, m.peek32(e + 4) | m.peek32(e + 200), n);
+			for (int k = 0; k < n && k < 8; k++)
+			{
+				const uint32_t w[2] = {m.peek32(e + 8 + k * 24), m.peek32(e + 12 + k * 24)};
+				float f[2]; std::memcpy(f, w, 8);
+				std::fprintf(stderr, " (%.0f,%.0f)", f[0], f[1]);
+			}
+			std::fprintf(stderr, "\n");
+		});
+	}
+	// SCENELOG=<from frame>: every model played from keyframes as the game has updated it (800620E4's walk, at 80062118,
+	// s0 the model): its animation (+BC), the keyframe it shows (+C0), the time to the next (+D8), a keyframe's time (+DC),
+	// the time the update was for (+B8)
+	if (const char *sl = std::getenv("SCENELOG"))
+	{
+		static const int scene_from = std::atoi(sl);
+		m.cpu().add_pc_hook(0x80062118, [&m, &obj_frame](mips::Mips3 &c) {
+			if (obj_frame < scene_from) return;
+			const uint32_t model = uint32_t(c.r[16]) & 0x1fffffff;
+			float f[2]; const uint32_t w[2] = {m.peek32(model + 0xd8), m.peek32(model + 0xdc)}; std::memcpy(f, w, 8);
+			std::fprintf(stderr, "S f%d model=%08X anim=%08X key=%08X left=%g whole=%g step=%d\n", obj_frame, uint32_t(c.r[16]), m.peek32(model + 0xbc), m.peek32(model + 0xc0), f[0], f[1], int32_t(m.peek32(model + 0xb8)));
+		});
+	}
 	uint16_t held_sys = 0, held_in1 = 0;
 	const auto t0 = std::chrono::steady_clock::now();
 	int shown_at = -1;

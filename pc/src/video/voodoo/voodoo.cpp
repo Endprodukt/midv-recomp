@@ -385,15 +385,21 @@ void tmu_state::ncc_w(offs_t regnum, u32 data)
 		rgb_t argb = argbexpand<6,6,6,6>(data, 18, 12, 6, 0);
 
 		// set and mark dirty
+		// (PC port, not in MAME: the texture is marked dirty too. prepare_texture looks at the palette only when the
+		// LOD/mode/base registers have changed, so a new palette for the texture that is already set was not taken until
+		// another texture came in between - California Speed's fields in Central Valley, one texture with five palettes,
+		// changed colour with the order of the sorted polygons, in MAME as well; github issue 14, 23 Dec 2026)
 		if (m_palette[0][index] != rgb)
 		{
 			m_palette[0][index] = rgb;
 			m_palette_dirty[0] = true;
+			m_regdirty = true;
 		}
 		if (m_palette[1][index] != argb)
 		{
 			m_palette[1][index] = argb;
 			m_palette_dirty[1] = true;
+			m_regdirty = true;
 		}
 		return;
 	}
@@ -402,9 +408,10 @@ void tmu_state::ncc_w(offs_t regnum, u32 data)
 	if (m_reg.read(regnum) == data)
 		return;
 
-	// write the updated data and mark dirty
+	// write the updated data and mark dirty (PC port: the texture too, as above)
 	m_reg.write(regnum, data);
 	m_palette_dirty[2 + regindex / 12] = true;
+	m_regdirty = true;
 }
 
 
