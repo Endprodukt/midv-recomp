@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (23 December 2026)
+- **California Speed's program still has its names; Cruis'n Exotica's has none** (23 December, the user asked to
+  check): the ELF files on California Speed's disk carry a symbol table, 1,740 functions and 738 variables, and the
+  2.1a program in RAM is that code; `tools/calspeed_syms.py` lists them. Exotica's program ROMs are a bare image.
+  docs/CALSPEED.md, "The program's own names". Nothing in the games was changed.
 - **California Speed: the fields of Central Valley no longer change colour** (23 December, github issue 14). A fault of
   the Voodoo emulation (MAME's code, MAME shows it too): a new palette for the texture that was already set was not
   taken until another texture came in between, so two fields with different palettes drawn one after the other got the

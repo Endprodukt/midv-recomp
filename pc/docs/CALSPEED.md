@@ -544,6 +544,28 @@ textures it selects, its sorted polygon list; the comment in main_seattle_headle
 `--hidden` of the game programs showed the window all the same until today (the window's style had WS_VISIBLE); it holds now, in
 the V-Unit program too.
 
+## The program's own names (23 December 2026; the user: "Pruefe ob Exotica und California Speed Namenstabellen haben")
+
+California Speed has them. The hard disk holds the game's program as ELF files with their symbol table: three copies
+of the 2.1a program (at 2047F600, 44693200 and 447ABE00 of the disk as plain sectors) and an older one (4D066800). Of
+the first's code, 258,541 of 258,596 words are the program running in RAM. It names 1,740 functions and 738 variables,
+global ones only: static functions have no name (one stretch of 107 KB from 80088A1C is without). No debug sections,
+no source lines, no types; the file entries are assembler includes (`phx_root.mac`, `seattle.mac`, `sst.mac` ...).
+`tools/calspeed_syms.py <raw image> [number]` lists them (the image: `chdman extracthd` of the user's CHD into a
+scratch folder). What this document found by reading the code has these names:
+`mb_setView` 80024A10 (set_projection), `transformObj` 8004E344, `SetTexSource` 80031100 (set_texture),
+`mb_renderObject` 8004EF44 (draw_object), `DrawAlphaFaces` 8004BDC8 (the sorted list's drawing; its count
+`alpha_count` 80491984), `renderSPFace` 8004C79C, `renderFlagFace` 8004CC44, `agcDrawTriangle` 800CD460,
+`root_proc_all` 800620E4 (the keyframe models' walk), `Game` 80701D80 (the phase), `texture` 806DF790 (the texture
+table), `Check_3Dfx` 8004BC90, `Abort` 80012A38. The renderer's entry points are `mb_init`, `mb_setView`,
+`mb_setLightDirection`, `mb_setCameraTranslation`, `mb_renderObject`, `mb_renderCar`, `mb_renderShadow`,
+`mb_bufferSwap` - the same family of names as Gauntlet Dark Legacy's engine (MBDrawFrame, MBView in
+meathax/gauntletdarkleg, which reads its scene from such structures and draws it with its own renderer).
+
+Cruis'n Exotica has none: its program ROMs (u10 to u13, put together as the machine loads them) are a bare image
+without a file header, a symbol or string table or a run of names; the only texts are the game's own. Its other ROMs
+were searched the same way.
+
 ## Fields that change colour, the windsurfers' speed (23 December 2026, github issues 14 and 13)
 
 **Central Valley: "much of the grass rapidly changes color"** (issue 14). A fault of the Voodoo emulation, MAME's code, and
