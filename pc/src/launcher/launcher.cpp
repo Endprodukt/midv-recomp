@@ -2896,7 +2896,22 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(scale);
 	ImGui_ImplWin32_Init(hwnd);
-	ImGui_ImplOpenGL3_Init("#version 130");
+	if (!rc || !ImGui_ImplOpenGL3_Init("#version 130"))
+	{
+		// (no OpenGL 3: Windows' own OpenGL 1.1 answers where the graphics driver is missing)
+		const char *have = rc ? reinterpret_cast<const char *>(glGetString(GL_VERSION)) : nullptr;
+		const std::string text = std::string("The launcher needs OpenGL 3 (the games OpenGL 4.5 or Vulkan 1.1). This PC offers: ") + (have ? have : "no OpenGL") +
+		    ".\n\nInstall the current driver of the graphics card.";
+		ImGui_ImplWin32_Shutdown();
+		ImGui::DestroyContext();
+		wglMakeCurrent(nullptr, nullptr);
+		if (rc) wglDeleteContext(rc);
+		ReleaseDC(hwnd, dc);
+		DestroyWindow(hwnd);
+		UnregisterClassA("CruisnLauncher", hi);
+		MessageBoxA(owner, text.c_str(), "MidV Recomp Launcher", MB_ICONERROR);
+		return in_game ? 1 : 0;
+	}
 
 	if (!in_game) { hub.shutdown(); hub.init(hwnd, settings.controls.ignore_devices, settings.controls.allow_duplicate_devices, settings.controls.sdl_gamepads, settings.controls.known_pads); }
 
