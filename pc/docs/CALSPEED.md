@@ -610,6 +610,31 @@ its proof, in calspeed_headless (`SCENECAP=<from>,<to>`):
   faces are taken whole from the model and clipped by the graphics card. That gives rates above the game's and is
   the shorter way. (2) Read all faces and materials from the models themselves, with nothing left of the game's
   drawing: needed for ray tracing, and the long way. (1) is a part of (2).
+- **Set aside** (23 December 2026, the user while stage (1) was being begun: "bau das wieder aus. wir lassen das
+  erstmal"). Nothing of the next stages is in the code; the capture switch above stays in the test tool. Not to be
+  taken up again unasked. What the begun work found, for whoever takes it up:
+  - The user's display runs at 60 Hz and the game already shows a picture of its own at every refresh there
+    (`calspeed_full_rate`; recomp.log: 4144 of 4153 race pictures stayed one refresh). Pictures in between show
+    nothing new on that screen; they count above 60 Hz, as the proof of the method for the V-Unit games and as the
+    ground for ray tracing.
+  - Every corner handed to `agcDrawTriangle` by `renderFaceNoClip`, `renderFace` (the cut polygons too) and
+    `RenderQuad` is a 48-byte point record with its place in view space at +20 (hex), and that place projects to the
+    record's screen place (all of 685,173 corners over 153 pictures). So a corner needs only its object's matrix to
+    be put somewhere else, whatever the clipper did to it.
+  - The sorted list (`DrawAlphaFaces`): 208 bytes an entry from 8034A590, `alpha_count` (80491984) of them: +0 the
+    sort key (the largest -1/z of its corners), +4 the texture, +8 up to eight corners of 24 bytes (the first half
+    of a point record: screen x, y, light, ..., -1/z at +14 hex), +C8 the face's texture word, +CC the number of
+    corners. The list is sorted (`qsort`) before it is drawn, so an entry's object has to be found by its contents,
+    not its number; its corners' places come from screen x, y and -1/z. `DustBunny`'s corners (from 800284AC,
+    800285FC) are another record without a place in view space.
+  - The camera: view = C (p + E), C the nine floats at 80315518 by rows, E the three at 80315508. An object's matrix
+    at 806DD560 is that times the object's own (rotation at 806DD4F4, nine floats; the track's is the unit matrix).
+    Blending two pictures' object matrices directly gives each object a slightly different camera; the camera and
+    the object's own matrix are to be blended apart.
+  - The GPU renderer (video/voodoo_gpu.cpp) draws each triangle from the planes the Voodoo's registers hold; a
+    triangle put elsewhere needs its planes made again from the values at its corners. OpenGL keeps three pages,
+    Vulkan four (the fourth is the picture through the gamma table); whether the game leaves the third free for a
+    picture in between was not looked at.
 
 ## Fields that change colour, the windsurfers' speed (23 December 2026, github issues 14 and 13)
 
@@ -647,7 +672,8 @@ as speed.
 - Moving scenery on the stretches the autopilot did not reach, and on Willow Springs and Sears Point: not looked at.
 - The windsurfers' speed is the game's own lot (above); a switch that slows moving scenery would be an enhancement of its
   own and is not built.
-- The scene renderer has its capture and its proof only ("A scene renderer, first stage"); drawing is not begun.
+- The scene renderer has its capture and its proof only ("A scene renderer, first stage"); drawing is not begun, and
+  the work is set aside on the user's word (23 December 2026).
 - A picture every frame ("Performance", last part): played by the user on 19 Dec 2026 ("ganz gut").
   The fullest scenes take 14 to 15 ms of the 16.6 ms on this PC (i5-13600K): a slower PC
   will show single pictures twice there. The attract mode and the selection screens stay at the board's pace.
