@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include "machine/link_smooth.h"
 #include <functional>
 #include <map>
 #include <string>
@@ -31,6 +32,7 @@ public:
 	std::function<void(int, int)> cpu_irq;       // an interrupt line of the main CPU (line, state)
 	std::function<uint32_t()> dsw_read;          // the DIP switches
 	bool framesync = false;                      // wait for the other cabinets' packets (the same picture on all; not for Off Road Challenge)
+	bool smooth = false;                         // the other cabinets' cars evenly between their packets (machine/link_smooth.h; Cruis'n USA)
 	void set_linktype(uint8_t linktype);         // 1 Cruis'n USA, 2 Cruis'n World, 3 Off Road Challenge
 	void reset();
 	uint32_t data_r();                           // 997000
@@ -46,12 +48,22 @@ public:
 	bool linked() const { return m_rx_state == 2 && m_tx_state == 2; }
 	int peers() const { return int(m_peers.size()); }
 	int link_id() const { return m_linkid; }     // the cabinet number the game has taken (0: none yet)
+	// What the connection is like right now, for the notices over the game and the logs: the worst of the connected
+	// cabinets. ping_ms -1: not measured (no datagram comes back); silent_ms: since anything last arrived.
+	struct Status { int peers = 0, ping_ms = -1, loss_percent = 0, silent_ms = 0; bool datagrams = false; };
+	Status status() const;
 	// The host gives every guest its cabinet number when it connects (the lowest that is free, 2 up to room_cabinets)
 	// and tells it how many cabinets the room has; a guest beyond that is turned away. A guest reads both here once it
 	// is connected (0: not told yet) - before its game starts, because the games read their DIP switches at the start.
 	int room_cabinets = 2;                       // (host) 2..4
 	int assigned_cabinet() const { return m_assigned; }
 	int assigned_cabinets() const { return m_assigned_cabinets; }
+	// One start for all (an online room, main_win.cpp's room_start_tick): each game says when it is ready - its attract
+	// mode runs -, the host gives the word once every game of the room has said so, and all press START on it.
+	int start_players = 0;                       // (host) the players the room had, the host among them
+	void start_ready();                          // this game is ready
+	bool start_word() const { return m_go; }     // the word has been given
+	void start_now();                            // (host) the word without waiting any longer
 	uint64_t frames_in = 0, frames_out = 0;
 	size_t waiting() const { return m_pend[0].size() + m_pend[1].size() + m_pend[2].size() + m_pend[3].size(); }   // packets the game has not read yet
 	// Whole packets as they are, for a game whose link is not this bus (Cruis'n Exotica's FireWire, machine/midzeus2.cpp):
@@ -122,6 +134,11 @@ private:
 		struct Unacked { uint32_t seq; std::vector<uint8_t> bytes; double first, sent; int count; bool tcp; };   // (first / last time in a datagram, 0 not yet; how often; given to TCP)
 		std::deque<Unacked> unacked;     // sent, not yet known to have arrived: go again with later datagrams
 		double rtt = 0;                  // seconds from a datagram to the word that it arrived, smoothed; 0 not measured
+		// the ping to show: the shortest such time of the last two seconds (the smoothed one holds the wait of the other
+		// game, which looks at its connection once a frame)
+		double ping = 0, ping_low = 0, ping_at = 0;
+		double heard = 0;                // when anything last arrived from it, either way
+		bool ready = false, ready_told = false;   // (the start for all) it has said it is ready / it was told that this game is
 		// how many of this side's datagrams get lost: the other side counts those it gets and says so in each of its own
 		uint32_t dgrams_out = 0, dgrams_in = 0;
 		uint32_t loss_out = 0, loss_got = 0; double loss_at = 0, loss = 0;   // (the counts when the share was last worked out; the share 0..1)
@@ -151,9 +168,13 @@ private:
 	uint64_t m_stat_given = 0, m_stat_again = 0, m_stat_overrun = 0, m_stat_joined = 0;
 	static bool join_packets(const std::array<uint8_t, 0x300> &first, std::array<uint8_t, 0x300> &later, size_t most);
 	void recv_begin(uint8_t idx);
+	LinkSmooth m_smooth[4];                  // (one for each other cabinet)
+	std::vector<uint8_t> m_smooth_out;
+	uint64_t m_stat_smooth = 0;              // reads that went through it
 	double m_lag = 0, m_burst = 0;
 	std::deque<std::pair<double, std::array<uint8_t, 0x300>>> m_lagq;
 	int m_assigned = 0, m_assigned_cabinets = 0;
+	bool m_ready = false, m_go = false;      // (the start for all)
 	bool send_to(Peer &p, const uint8_t *data, size_t n);
 	// the second way
 	bool m_new = true, m_udp_on = true;      // (tests: VUNITCOMM_OLD=1 the connection as before 22 December 2026, VUNITCOMM_UDP=0 without the datagrams)

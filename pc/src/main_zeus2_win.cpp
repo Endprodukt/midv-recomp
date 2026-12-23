@@ -7,6 +7,7 @@
 #include "main_zeus2_win.h"
 
 #include <mmsystem.h>
+#include <GL/gl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,7 @@
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
+#include "platform/game_log.h"
 #include "audio/dcs2.h"
 #include "video/bezel.h"
 #include "video/png_io.h"
@@ -39,6 +41,11 @@
 #pragma comment(lib, "winmm.lib")
 
 void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
+void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
+// What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
+// the game still hidden behind the loading picture with this caption.
+struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
 
 namespace {
 
@@ -498,6 +505,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		Settings::Network &n = S.network;
 		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }
 		if (std::string v = z_arg(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
+		if (std::string v = z_arg(a, "--link-room"); !v.empty()) { n.room_mode = n.mode; n.room_players = std::atoi(v.c_str()); }   // (testing: as started from an online room of that many players)
 		if (std::string v = z_arg(a, "--link-address"); !v.empty()) n.address = v;
 		if (std::string v = z_arg(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
 		if (std::string v = z_arg(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
@@ -584,7 +592,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		m.set_gpu(on && video ? &zgpu : nullptr);
 		if (on && video) zgpu.attach(video.get());
 	};
+	bool room_attract = false;   // (an online room's start) the attract mode's first picture has been seen
 	auto power_up = [&]() {
+		room_attract = false;
 		if (!(S.fast_boot && script_events.empty() && shot.empty())) return;
 		gpu_on(false);
 		say("Starting Cruis'n Exotica...");
@@ -592,13 +602,17 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		{
 			m.run_frame();
 			if (f % 30 == 0) pump();
-			if (f > 300 && z_colourful(m)) break;
+			if (f > 300 && z_colourful(m)) { room_attract = true; break; }
 		}
 		gpu_on(true);
 	};
 	power_up();
 	gpu_on(true);
-	splash.hide();
+	// (an online room's start, main_win.cpp's room_start_tick: the loading picture stays until the selection stands)
+	const char *room_caption = "";
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !hidden) { room_caption = "GAME STARTING - GET READY"; say(room_caption); }
+	else splash.hide();
+	bool room_wanted = S.network.room_mode && S.network.auto_start && m.link.active();
 	// With the GPU renderer the board's rasteriser draws nothing while the game does not read its pictures back
 	// (zeus2_device::m_draw_pixels): the picture comes from the GPU, the CPU's time goes to the game. The game reads them
 	// only in the power-up's tests (frame_read, which switches the rasteriser on at once); it stays on until 600 frames
@@ -612,7 +626,24 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	// draws them into its own window picture (IVideoBackend::set_menu). Otherwise (the CPU's picture) the pause shows it in
 	// a window of its own.
 	GameMenu menu;
-	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
+	// (testing, as the V-Unit games: --window-shot <png> --window-shot-at <frame> saves the window as it is shown, with what
+	// is drawn over the game's picture, read from the OpenGL back buffer right before the swap)
+	static const std::string wshot = z_arg(a, "--window-shot");
+	static const int wshot_at = std::atoi(z_arg(a, "--window-shot-at").c_str());
+	static bool wshot_now = false;
+	if (video && shot.empty() && video->set_overlay([&menu] {
+		    menu.render();
+		    if (!wshot_now) return;
+		    wshot_now = false;
+		    GLint vpv[4] = {}; glGetIntegerv(GL_VIEWPORT, vpv);
+		    const int w = vpv[2], h = vpv[3];
+		    std::vector<uint8_t> px(size_t(w) * h * 4), flip(px.size());
+		    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+		    for (int y = 0; y < h; y++) std::memcpy(&flip[size_t(y) * w * 4], &px[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
+		    for (size_t i = 3; i < flip.size(); i += 4) flip[i] = 255;
+		    png_write_rgba(wshot, w, h, flip.data());
+	    }))
 	{
 		if (menu.init(hwnd, S, ini, hub, controls)) z_menu = &menu;
 		else video->set_overlay(nullptr);
@@ -668,6 +699,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads, S.controls.known_pads);
 	controls.ffb_start(hwnd);
+	game_log::start(version, S, video ? video->name() : "CPU", hidden || !shot.empty());
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;
 	const bool audio_ok = S.audio.enabled && audio.start();
@@ -755,6 +787,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			}
 		}
 		frame++;
+		if (!wshot.empty() && frame == wshot_at) wshot_now = true;
 		// (testing: --aspect-at <frame>=<4:3|16:9|21:9>,... changes the aspect at those frames as the pause menu does)
 		{
 			static const std::string aspect_at = z_arg(a, "--aspect-at");
@@ -888,7 +921,27 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			}
 			pause_held = ph || controls.action_active("pause");
 		}
-		z_map_inputs(mi, controls, sc, m.inputs);
+		{
+			// (what this program knows of the game: the power-up's screens are over when a picture has the attract mode's
+			// colours, and START has been pressed when `selection` says so)
+			if (!room_attract && room_wanted && frame > 300 && frame % 10 == 0 && z_colourful(m)) room_attract = true;
+			const RoomStart rs = room_start_tick(m.link, S.network, room_attract && !selection && m.peek(0x78) != 1);
+			if (!rs.hide) room_wanted = false;
+			ZScript pressed = sc;
+			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
+			z_map_inputs(mi, controls, pressed, m.inputs);
+			static bool room_muted = false;
+			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
+			if (rs.hide && splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; splash.set_caption(room_caption); }
+			if (!rs.hide && room_muted)
+			{
+				room_muted = false;
+				audio.clear();
+				audio.set_volume(float(S.audio.volume) / 100.0f);
+				splash.hide();
+				if (!hidden) SetForegroundWindow(hwnd);
+			}
+		}
 		// START is active low. Keep the attract drive wide and follow the
 		// game's race flag through track, car and transmission selection.
 		if (!(m.inputs.system & 4) && m.peek(0x78) != 1) selection = true;
@@ -900,7 +953,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			const bool test = !(m.inputs.system & 0x0010);
 			if (zd.m_frame_reads != raster_reads || test || !zd.m_gpu) { raster_reads = zd.m_frame_reads; raster_quiet = 0; }
 			else if (raster_quiet < 600) raster_quiet++;
-			zd.m_draw_pixels = keep_raster || raster_quiet < 600;
+			zd.m_draw_pixels = keep_raster || raster_quiet < 600 || (room_wanted && !room_attract);   // (... and while the room's start looks for the attract mode's picture)
 		}
 		const double t_run = now_sec();
 		m.run_frame();
@@ -918,6 +971,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				z_quit = true;
 			}
 		}
+		link_notice_tick(m.link, S.network, menu);
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)

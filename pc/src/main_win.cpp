@@ -38,6 +38,7 @@
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
 #include "platform/splash.h"
+#include "platform/game_log.h"
 #include "platform/recomp_build.h"
 #include "video/video_backend.h"
 #include "video/png_io.h"
@@ -91,6 +92,146 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 		if (!lobby.empty()) { std::string e; room::lobby_remove(lobby, me, e); }
 		if (upnp) room::upnp_close(me.port);
 	});
+}
+
+// Linked play says what the connection does, in a box over the game's picture (GameMenu::notice) and in network.log:
+// a guest that has not reached the host yet, a host whose room is still empty, a player who joined or left, a weak
+// connection (ping above 200 ms, or a tenth of the datagrams lost) and one that brings nothing at all. Once a frame
+// while the menu is closed; shared by all five games. [network] notices switches it for online play, notices_lan for the
+// local network (off unless set), show_ping adds the ping.
+void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu)
+{
+	if (!link.active() || !menu.available() || menu.is_open()) return;
+	static double t0 = 0, event_until = 0, weak_until = 0;
+	static int peers_before = -1, said = 0;
+	static std::string event;
+	static bool had = false;
+	const double t = double(GetTickCount64()) / 1000.0;
+	if (t0 == 0) t0 = t;
+	const VunitComm::Status st = link.status();
+	const bool host = n.mode == 1;
+	std::vector<std::string> lines;
+	bool warning = false;
+	int kind = 0;   // (what is said, for the log: 1 not reached, 2 interrupted, 3 weak)
+	char text[160];
+	if (peers_before >= 0 && st.peers != peers_before && host)
+	{
+		std::snprintf(text, sizeof text, st.peers > peers_before ? "A player has joined - %d players are linked" : "A player has left - %d players are linked", st.peers + 1);
+		event = st.peers ? text : "The other players have left - you play alone";
+		event_until = t + 5.0;
+	}
+	if (peers_before == 0 && st.peers && !host) { event = "Connected to the host"; event_until = t + 4.0; }
+	peers_before = st.peers;
+	if (!st.peers)
+	{
+		if (host && t < event_until) lines.push_back(event);
+		else if (host && !had && t - t0 < 12.0) lines.push_back("Linked play: waiting for the other players to join");
+		else if (!host && !had && t - t0 >= 2.0)
+		{
+			if (t - t0 < 10.0) lines.push_back("Connecting to the host...");
+			else
+			{
+				std::snprintf(text, sizeof text, "The host is not reached (%d s). Is the host's game running?", int(t - t0));
+				lines.push_back(text);
+				lines.push_back("This game keeps trying; network.log beside the programs says why.");
+				warning = true; kind = 1;
+			}
+		}
+	}
+	else
+	{
+		had = true;
+		if (st.silent_ms > 2500)
+		{
+			std::snprintf(text, sizeof text, "Connection interrupted: nothing from the other players for %d s", st.silent_ms / 1000);
+			lines.push_back(text);
+			warning = true; kind = 2;
+		}
+		else
+		{
+			if (st.ping_ms > 200 || st.loss_percent >= 10) weak_until = t + 4.0;
+			if (t < weak_until)
+			{
+				if (st.ping_ms >= 0) std::snprintf(text, sizeof text, "Weak connection: ping %d ms, %d %% lost - the other cars may jump", st.ping_ms, st.loss_percent);
+				else std::snprintf(text, sizeof text, "Weak connection - the other cars may jump");
+				lines.push_back(text);
+				warning = true; kind = 3;
+			}
+			else if (t < event_until) lines.push_back(event);
+		}
+	}
+	if (kind != said)
+	{
+		if (kind) room::log("link: notice over the game - %s (ping %d ms, %d %% lost, %d ms since anything arrived, %s)", lines[0].c_str(), st.ping_ms, st.loss_percent, st.silent_ms,
+		                    st.datagrams ? "datagrams arrive" : "no datagram arrives");
+		else room::log("link: the notice over the game is gone (ping %d ms, %d %% lost)", st.ping_ms, st.loss_percent);
+		said = kind;
+	}
+	if (!(n.room_mode ? n.notices : n.notices_lan)) lines.clear();
+	if (n.show_ping && st.peers && lines.empty())
+	{
+		if (st.ping_ms >= 0) std::snprintf(text, sizeof text, "Ping %d ms", st.ping_ms); else std::snprintf(text, sizeof text, "Ping not measured");
+		lines.push_back(text);
+	}
+	menu.notice(lines, warning);
+}
+
+struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+
+// A game started from the launcher's online room goes to its selection by itself, with every other game of the room
+// (the user, 23 December 2026; not for cabinets linked over the local network, which start as in the arcade): the game
+// says that it is ready - its attract mode runs -, the host gives the word when all are (VunitComm::start_ready), and
+// from the word on each game presses four coins and START. Until the selection stands the loading picture stays over the
+// game. `attract` is what the game's program knows: the attract mode runs, nobody plays - a game is ready when that has
+// held for a second (the start-up's screens take no START), and while it still holds after a START the coins and START
+// are pressed again, six times at most. A game that does not come: the host gives the word after 45 seconds, a guest
+// goes by itself after 60. Once a frame of the game; shared by all five games. [network] auto_start.
+RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract)
+{
+	RoomStart r;
+	static int state = 0, k = 0, held = 0, left = 0, rounds = 0;   // 0 the game starts up, 1 waiting for the word, 2 pressing, 3 done
+	static double t0 = 0;
+	if (state == 3 || !n.room_mode || !n.auto_start || !link.active()) return r;
+	const double t = double(GetTickCount64()) / 1000.0;
+	if (t0 == 0) t0 = t;
+	if (state == 0)
+	{
+		held = attract ? held + 1 : 0;
+		if (held >= 60)
+		{
+			link.start_players = n.room_players;
+			link.start_ready();
+			t0 = t; state = 1;
+			room::log("room start: this game is ready (%s, %d players in the room) - waiting for the others", n.room_mode == 1 ? "host" : "guest", n.room_players);
+		}
+		else if (t - t0 > 180.0) { state = 3; room::log("room start: the game's attract mode has not come within three minutes - no automatic start"); return r; }
+	}
+	if (state == 1)
+	{
+		if (n.room_mode == 1 && !link.start_word() && t - t0 > 45.0) { room::log("room start: not every game has come within 45 seconds - starting without it"); link.start_now(); }
+		if (link.start_word() || t - t0 > 60.0)
+		{
+			room::log(link.start_word() ? "room start: coins and START are pressed now" : "room start: no word from the host within 60 seconds - this game starts by itself");
+			state = 2; k = 0;
+		}
+	}
+	if (state == 2)
+	{
+		k++;
+		for (int c = 0; c < 4; c++) r.coin |= k >= 10 + 40 * c && k < 20 + 40 * c;
+		r.start = k >= 200 && k < 208;
+		left = k >= 208 && !attract ? left + 1 : 0;
+		if (left >= 45) { state = 3; room::log("room start: done, the selection is shown"); return r; }
+		if (k >= 420)
+		{
+			if (++rounds >= 6) { state = 3; room::log("room start: the game has not taken START in six tries - no automatic start"); return r; }
+			room::log("room start: the attract mode still runs - coins and START again");
+			k = 0;
+		}
+	}
+	r.hide = true;
+	r.caption = state == 1 && t - t0 > 3.0 ? "WAITING FOR THE OTHER PLAYERS ..." : "GAME STARTING - GET READY";
+	return r;
 }
 
 namespace {
@@ -672,7 +813,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.native_rate = usa_native_rate;
 	// The link to other cabinets (machine/vunit_comm.h): this game hosts a room or joins one, and its DIP switches say
 	// that it is linked and which cabinet it is. --link host|join, --link-address, --link-port, --link-cabinet,
-	// --link-cabinets, --link-framesync 1 for testing.
+	// --link-cabinets, --link-framesync 1, --link-smooth 0 for testing.
 	{
 		Settings::Network &n = S.network;
 		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }   // (from the launcher's waiting room)
@@ -682,10 +823,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (std::string v = arg_value(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 4);
 		if (std::string v = arg_value(a, "--link-cabinets"); !v.empty()) n.cabinets = std::clamp(std::atoi(v.c_str()), 2, 4);
 		if (std::string v = arg_value(a, "--link-framesync"); !v.empty()) n.framesync = v != "0";
+		if (std::string v = arg_value(a, "--link-smooth"); !v.empty()) n.smooth = v != "0";
+		if (std::string v = arg_value(a, "--link-room"); !v.empty()) { n.room_mode = n.mode; n.room_players = std::atoi(v.c_str()); }   // (testing: as started from an online room of that many players)
 		if (n.mode)
 		{
 			std::string err;
 			m.link.framesync = n.framesync && !offroad;
+			m.link.smooth = n.smooth;
 			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
 			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
 			{
@@ -921,6 +1065,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads, S.controls.known_pads);
 	controls.ffb_start(hwnd);
+	game_log::start(S.version, S, video ? video->name() : "CPU", g_hidden || autoplay || !shot.empty());
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", S.version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	Outputs outputs;
 	if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);
@@ -1126,6 +1271,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 	}
 	if (g_quit) return 0;
+	// (an online room's start, room_start_tick: the loading picture stays until the selection of track and car stands)
+	Splash room_splash;
+	const char *room_caption = "";
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !g_hidden)
+	{
+		room_caption = "GAME STARTING - GET READY";
+		room_splash.show(hwnd, room_caption, world, offroad);
+	}
 	boot_to_attract();
 	hook_audio(true);
 	std::fill(std::begin(g_pressed), std::end(g_pressed), false);
@@ -1436,6 +1589,22 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			bool focused = GetForegroundWindow() == hwnd;
 			controls.update(m.inputs, focused);
 			if (prof.on) rec.input += float(perf_now_ms() - pi0);
+			{
+				const RoomStart rs = room_start_tick(m.link, S.network, m.in_attract());
+				if (rs.coin) m.inputs.in0 &= ~in0bit::COIN1;
+				if (rs.start) m.inputs.in0 &= ~in0bit::START;
+				static bool room_muted = false;
+				if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
+				if (rs.hide && room_splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; room_splash.set_caption(room_caption); }
+				if (!rs.hide && (room_muted || room_splash.shown()))
+				{
+					room_muted = false;
+					audio.clear();
+					audio.set_volume(float(S.audio.volume) / 100.0f);
+					room_splash.hide();
+					if (!g_hidden) SetForegroundWindow(hwnd);
+				}
+			}
 			if (autoplay)
 			{
 				static int af = 0; af++;
@@ -1571,6 +1740,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					g_quit = true;
 				}
 			}
+			link_notice_tick(m.link, S.network, menu);
 			if (g_quit) {}
 			else if (m.cpu_debug().recomp_stopped || (m.dcs() && m.dcs()->cpu_debug().recomp_stopped))
 			{
@@ -1641,6 +1811,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 		pace_presents += pace_show ? 1 : 0;
 		if (pace_show) present(); else if (video) video->flush();   // (the frame's polygons start on the GPU now, not with the next swap)
+		if (wshot_pending >= 0 && video && video->menu_supported())
+		{
+			// (--window-shot where the backend draws the menu itself, Vulkan: the window read back after the present)
+			std::vector<uint32_t> wpx;
+			int ww = 0, wh = 0;
+			if (video->read_window(wpx, ww, wh)) png_write_rgba(wshot.substr(0, wshot.rfind('.')) + "_" + std::to_string(wshot_pending) + ".png", ww, wh, reinterpret_cast<const uint8_t *>(wpx.data()));
+			wshot_pending = -1;
+		}
 		if (wshot_quit && wshot_pending < 0) g_quit = true;
 		if (pace_mode && sync_k && video) vblank_clock::wait_next();
 		if (fake_hz > 0) { const double n = now_sec(); wait_until(std::ceil(n * fake_hz + 1e-6) / fake_hz); }
