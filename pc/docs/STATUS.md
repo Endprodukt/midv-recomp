@@ -3,7 +3,36 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
-## State (22 December 2026)
+## State (23 December 2026)
+- **Linked play on weak lines, what the players are told, logs** (23 December; the user: "moeglichst fluessig und stabil
+  auch bei schwachen Leitungen ... alle Nutzer muessen immer wissen was gerade passiert ... wir braeuchten logs"). The
+  account with its figures is in NETWORK.md, "Weak lines, what the players are told, the logs". In short:
+  - The other players' cars are smoothed in Cruis'n USA and Cruis'n World (`[network] smooth`, Modern on, Original off;
+    `machine/link_smooth.cpp`): on the test's line with 80 ms, 60 ms jitter and 5 % loss the share of reads with a jump
+    of the other car falls in Cruis'n USA from 49 / 47 % to 0.4 / 0.9 % (host / guest). Not for Off Road Challenge (its
+    packets carry no places), not for Cruis'n Exotica and California Speed (where the cars are in their packets is not
+    known).
+  - Notices over the game in all five games (connecting, joined, left, host not reached, connection interrupted, weak
+    connection with ping and loss), switched by `notices` (online, on) and `notices_lan` (local network, off: the user),
+    `show_ping` for the ping all the time.
+  - The launcher's room says what is happening in one line and shows each guest's ping with a word for it.
+  - A game started from an online room goes to its selection for everyone (`auto_start`; the user: "als haette man
+    Start gedrueckt", online only - the local network starts as in the arcade): the loading picture stays ("GAME STARTING -
+    GET READY"), the games tell each other when their attract mode runs, then coins and START are pressed for all.
+    Both sides in the selection together in all five games, two game programs each.
+  - `recomp.log` begins each start with the system and the settings and gets a line with the place when the program
+    crashes (the build's `.map` file, kept in the build folder, resolves it); `network.log` has ping and loss every ten
+    seconds; "Save a report file" on the Network page writes `midv-report.txt` without addresses and invite codes.
+  - **Not tested: the real internet, two PCs, people.** All of it ran on one PC against the test's bad line. The loading
+    picture of the start for all was not seen on a screen (hidden tests do not show it).
+- **Where the time goes in Cruis'n Exotica and California Speed, measured again** (23 December, the user's settings: 4x,
+  supersampling 2, 21:9, draw distance 400, no_lod; hidden, OpenGL). Cruis'n Exotica: 4.1 ms of machine a frame, a large
+  reserve - main CPU 57 % of the samples (the Zeus drawing path 23 % of all), sound CPU 15.5 %; nothing there that would
+  be felt. California Speed: 6.9 ms on average, in the race 1572 frames at 4 to 8 ms, 1900 at 8 to 12, 357 at 12 to
+  16.6, 3 above (longest 31 ms) - little reserve with "Frame rate in the race" on. The Voodoo's register-write path is
+  about 35 % of the machine, the game's code the rest: the split of 19 December, where the write path and the recompiler
+  were tried and gave nothing. No change made. What is left for California Speed is the larger job named then (the GPU
+  renderer's work on its own thread); a slower PC switches "Frame rate in the race" off.
 - **Stick steering preset "Gamepad", for all five games** (22 December; the user: "ein besseres analog stick preset fuer
   controller user", with a picture of another project's stick-to-wheel curve: nothing for 120 ms, then a straight ramp to
   full lock at 270 ms). Ours had no time behaviour at all: the stick's position was the wheel's in the same frame, straight
@@ -681,6 +710,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   a second time without them.
 
 ## Open
+- Linked play, after 23 December: a session over the real internet with two PCs (the logs and the report file are made
+  for it); the other cars' smoothing for Cruis'n Exotica and California Speed (their packets' car places have to be found
+  first); the room's start with three and four players; the loading picture of the start for all seen on a screen.
 
 - More pictures a second: out for now by the user's decision; do not bring an option back unasked.
 - Cruis'n World's other tracks against MAME in a race (the track must be chosen by the wheel in `record.lua`; a poke

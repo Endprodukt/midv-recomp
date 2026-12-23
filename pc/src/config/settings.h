@@ -227,6 +227,11 @@ struct Settings
 		int cabinets = 4;                // how many cabinets a room of Cruis'n World or Off Road Challenge is for (Cruis'n USA: always 2). No setting:
 		                                 // a room is for as many as the game links; --link-cabinets on a game's command line for testing
 		bool framesync = false;          // wait for the others' packets (the same picture everywhere; not for Off Road Challenge, not over the internet)
+		bool smooth = true;              // the other cabinets' cars evenly between their packets (machine/link_smooth.h; Cruis'n USA, Cruis'n World)
+		bool notices = true;             // online play says over the game's picture what the connection does (waiting, joined, weak, interrupted)
+		bool notices_lan = false;        // ... and play in the local network as well (off: the user, 23 December 2026)
+		bool show_ping = false;          // ... and the ping all the time
+		bool auto_start = true;          // an online room's game goes to the selection by itself: coins and START pressed for everyone at once
 		bool upnp = true;                // (host) ask the router to open the port (net/room.h)
 		std::string name = "Room";       // (host) the room's name in the lists
 		std::string lobby;               // the web address of a lobby that lists rooms on the internet ("" = none; tools/lobby)
@@ -234,6 +239,7 @@ struct Settings
 		// in place of `mode` and `address` for this start only
 		int room_mode = 0;
 		std::string room_address;
+		int room_players = 0;            // (not saved; host) the players the room had when it was started, the host among them
 	} network;
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off

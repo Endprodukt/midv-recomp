@@ -210,6 +210,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.display_sync, false);
 	field(s.steady_cadence, modern);
 	field(s.calspeed_full_rate, modern);
+	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
 	{
@@ -470,6 +471,11 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.integer("network", "port", network.port, 1, 65535);
 	r.integer("network", "cabinet", network.cabinet, 2, 4);
 	r.boolean("network", "framesync", network.framesync);
+	r.boolean("network", "smooth", network.smooth);
+	r.boolean("network", "notices", network.notices);
+	r.boolean("network", "notices_lan", network.notices_lan);
+	r.boolean("network", "show_ping", network.show_ping);
+	r.boolean("network", "auto_start", network.auto_start);
 	r.boolean("network", "upnp", network.upnp);
 	r.str("network", "name", network.name);
 	r.str("network", "lobby", network.lobby);
@@ -698,6 +704,18 @@ std::string Settings::ini_text() const
 	  << "\ncabinet = " << network.cabinet
 	  << "\n; wait for the other cabinets' packets: the same picture on all of them (a local network only; not Off Road Challenge)"
 	  << "\nframesync = " << b(network.framesync)
+	  << "\n; the other players' cars drive on evenly when the connection brings their packets unevenly (Cruis'n USA, Cruis'n World;"
+	  << "\n; false: every car exactly where its last packet had it, as on the cabinets' cable)"
+	  << "\nsmooth = " << b(network.smooth)
+	  << "\n; linked play says over the game's picture what the connection does: waiting for players, a player joined or left,"
+	  << "\n; a weak or interrupted connection. notices: in online play; notices_lan: in the local network; show_ping: the ping"
+	  << "\n; all the time as well"
+	  << "\n; auto_start: a game started from an online room goes to its selection by itself - behind the loading picture the"
+	  << "\n; coins and START are pressed for every player at the same moment (false: everyone puts in coins and presses START)"
+	  << "\nauto_start = " << b(network.auto_start)
+	  << "\nnotices = " << b(network.notices)
+	  << "\nnotices_lan = " << b(network.notices_lan)
+	  << "\nshow_ping = " << b(network.show_ping)
 	  << "\n; host: ask the router to open the port (UPnP); the room's name in the lists; lobby: the web address of a room list (docs/NETWORK.md)"
 	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength

@@ -5,6 +5,7 @@
 #include "main_seattle_win.h"
 
 #include <mmsystem.h>
+#include <GL/gl.h>
 
 #include <algorithm>
 #include <dwmapi.h>
@@ -35,6 +36,7 @@
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
+#include "platform/game_log.h"
 #include "cpu/mips3/mips3.h"
 #include "net/room.h"
 #include "cpu/mips3/mips3_recomp.h"
@@ -48,6 +50,11 @@
 #pragma comment(lib, "winmm.lib")
 
 void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
+void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
+// What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
+// the game still hidden behind the loading picture with this caption.
+struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
 
 namespace {
 
@@ -499,6 +506,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		Settings::Network &n = S.network;
 		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }
 		if (std::string v = s_arg(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
+		if (std::string v = s_arg(a, "--link-room"); !v.empty()) { n.room_mode = n.mode; n.room_players = std::atoi(v.c_str()); }   // (testing: as started from an online room of that many players)
 		if (std::string v = s_arg(a, "--link-address"); !v.empty()) n.address = v;
 		if (std::string v = s_arg(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
 		if (std::string v = s_arg(a, "--link-cabinet"); !v.empty()) n.cabinet = std::clamp(std::atoi(v.c_str()), 2, 8);
@@ -597,14 +605,34 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		}
 	};
 	power_up();
-	splash.hide();
+	// (an online room's start, main_win.cpp's room_start_tick: the loading picture stays until the selection stands)
+	const char *room_caption = "";
+	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty() && !s_hidden) { room_caption = "GAME STARTING - GET READY"; say(room_caption); }
+	else splash.hide();
 	if (s_quit) return 0;
 
 	// The options menu over the game, as the other games: OpenGL draws it with each present, Vulkan gets its triangles and
 	// draws them into its own window picture (IVideoBackend::set_menu). Otherwise (the CPU's picture) the pause shows it in
 	// a window of its own.
 	GameMenu menu;
-	if (video && shot.empty() && video->set_overlay([&menu] { menu.render(); }))
+	// (testing, as the V-Unit games: --window-shot <png> --window-shot-at <frame> saves the window as it is shown, with what
+	// is drawn over the game's picture, read from the OpenGL back buffer right before the swap)
+	static const std::string wshot = s_arg(a, "--window-shot");
+	static const int wshot_at = std::atoi(s_arg(a, "--window-shot-at").c_str());
+	static bool wshot_now = false;
+	if (video && shot.empty() && video->set_overlay([&menu] {
+		    menu.render();
+		    if (!wshot_now) return;
+		    wshot_now = false;
+		    GLint vpv[4] = {}; glGetIntegerv(GL_VIEWPORT, vpv);
+		    const int w = vpv[2], h = vpv[3];
+		    std::vector<uint8_t> px(size_t(w) * h * 4), flip(px.size());
+		    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+		    for (int y = 0; y < h; y++) std::memcpy(&flip[size_t(y) * w * 4], &px[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
+		    for (size_t i = 3; i < flip.size(); i += 4) flip[i] = 255;
+		    png_write_rgba(wshot, w, h, flip.data());
+	    }))
 	{
 		if (menu.init(hwnd, S, ini, hub, controls)) s_menu = &menu;
 		else video->set_overlay(nullptr);
@@ -647,6 +675,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	hub.shutdown();
 	hub.init(hwnd, S.controls.ignore_devices, S.controls.allow_duplicate_devices, S.controls.sdl_gamepads, S.controls.known_pads);
 	controls.ffb_start(hwnd);
+	game_log::start(version, S, video ? video->name() : "CPU", s_hidden || !shot.empty());
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;
 	const bool audio_ok = S.audio.enabled && audio.start();
@@ -768,6 +797,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (s_h != g_view_h) { g_view_h = s_h; apply_live(); }
 		}
 		frame++;
+		if (!wshot.empty() && frame == wshot_at) wshot_now = true;
 		// (with a script only the script plays: the devices attached do not take part in a test)
 		const double pr_in = prof.on ? perf_now_ms() : 0.0;
 		if (script_events.empty()) controls.update(mi, GetForegroundWindow() == hwnd);
@@ -886,7 +916,26 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			static const int no_lod_from = s_arg(a, "--no-lod-from").empty() ? 0 : std::atoi(s_arg(a, "--no-lod-from").c_str());
 			if (no_lod_from > 0 && frame == no_lod_from) m.no_lod = true;
 		}
-		s_map_inputs(mi, sc, m.inputs);
+		{
+			// (what this program knows of the game: the power-up's screens are over when the game's first coloured picture
+			// has been seen - raster_check -, and the phases below the track selection's 4 are the attract mode's: 0 and 1
+			// in the attract mode, 3 for a moment after START, measured 23 Dec 2026)
+			const RoomStart rs = room_start_tick(m.link, S.network, (!raster_on || (keep_raster && frame > raster_from && s_colourful(m))) && m.phase() < 4);
+			SScript pressed = sc;
+			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
+			s_map_inputs(mi, pressed, m.inputs);
+			static bool room_muted = false;
+			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
+			if (rs.hide && splash.shown() && rs.caption != room_caption) { room_caption = rs.caption; splash.set_caption(room_caption); }
+			if (!rs.hide && room_muted)
+			{
+				room_muted = false;
+				audio.clear();
+				audio.set_volume(float(S.audio.volume) / 100.0f);
+				splash.hide();
+				if (!s_hidden) SetForegroundWindow(hwnd);
+			}
+		}
 		// TEST (the service menu): the board draws again - the menu's tests read the chip's pictures back as the power-up's
 		// do, and with the rasteriser off the screen stayed black (the user, 18 Dec 2026: "das testmenü kommt immer noch
 		// nicht ... dann schwarzes bild"). Off again once the game's colourful pictures are back (raster_check).
@@ -955,6 +1004,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 				s_quit = true;
 			}
 		}
+		link_notice_tick(m.link, S.network, menu);
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		// The game's own wheel force (output mode 4, a signed byte, as the other games' wheel latch); with the Modern force

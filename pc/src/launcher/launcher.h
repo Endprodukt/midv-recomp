@@ -42,11 +42,15 @@ public:
 	bool message(void *hwnd, unsigned msg, unsigned long long wp, long long lp);   // window messages while open; true = taken
 	Action frame();               // builds this frame's menu; what was chosen
 	void render();                // draws it (OpenGL: called by the video backend right before the buffer swap)
+	// While the menu is closed: these lines in a small box at the lower edge of the game's picture (linked play: what the
+	// connection does), every frame anew; no lines, no box. warning: in the warning colour.
+	void notice(const std::vector<std::string> &lines, bool warning = false);
 
 private:
 	struct Impl;
 	Impl *m_impl = nullptr;
 	bool m_open = false;
+	bool m_notice = false;        // a notice was built this frame
 };
 
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).

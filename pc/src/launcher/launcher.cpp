@@ -31,6 +31,7 @@
 #include "../machine/nvram_manager.h"
 #include "../outputs/outputs.h"
 #include "../platform/monitors.h"
+#include "../platform/game_log.h"
 #include "../video/png_io.h"
 #include "../video/bezel.h"
 #include "../video/video_backend.h"
@@ -2160,6 +2161,7 @@ void room_tick(Launcher &L, HWND hwnd)
 	const int game = room_game_index(g_room.game());
 	Settings::Network &n = L.s.network;
 	n.room_mode = g_room.hosting() ? 1 : 2;
+	n.room_players = int(g_room.members().size());
 	n.room_address = g_room.address();
 	n.port = g_room.port();
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
@@ -2188,7 +2190,8 @@ std::string online_feedback_url()
 	           "**What worked:** \n\n"
 	           "**What did not work** (opening the room, joining, the start of the race, during the race, the finish): \n\n"
 	           "**Connections** (cable / Wi-Fi, country or distance, ping if known): \n\n"
-	           "**Network log** (optional; launcher > Network / Link > Copy the network log. It can contain IP addresses: remove them before you post it, this page is public):\n");
+	           "**Report file** (launcher > Network / Link > Trouble > Save a report file: drag midv-report.txt into this field. It holds your PC's parts, "
+	           "the settings and the ends of both logs; public IP addresses and invite codes are taken out of it):\n");
 }
 
 void page_network(Launcher &L)
@@ -2247,8 +2250,27 @@ void page_network(Launcher &L)
 	else
 	{
 		ImGui::Text("%s  -  %s", g_room.hosting() ? "Your room" : "In the room", kRoomGameNames[room_game_index(g_room.game())]);
+		{
+			// what is happening right now, and what there is to do
+			const int here = int(g_room.members().size());
+			std::string now;
+			if (!g_room.hosting()) now = g_room.cabinet() ? "You are in the room. Nothing to do: your game starts by itself when the host starts it."
+			                                              : "Connected. Waiting for the host's list of players...";
+			else if (g_room.router_asked()) now = "Asking your router to let the other players in (a few seconds)...";
+			else if (here < 2) now = "Your room is open. Pass on the invite code and wait here for the players.";
+			else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
+			ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s", now.c_str());
+		}
 		for (const WaitRoom::Member &m : g_room.members())
+		{
 			ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
+			if (m.ping_ms < 0) continue;
+			// the ping between this player's launcher and the host's
+			ImGui::SameLine();
+			if (m.ping_ms < 80) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "  ping %d ms - good", m.ping_ms);
+			else if (m.ping_ms < 150) ImGui::TextColored(ImVec4(0.95f, 0.9f, 0.4f, 1), "  ping %d ms - playable", m.ping_ms);
+			else ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "  ping %d ms - slow: the other cars will lag behind", m.ping_ms);
+		}
 		ImGui::Spacing();
 		if (g_room.hosting())
 		{
@@ -2260,9 +2282,21 @@ void page_network(Launcher &L)
 			}
 			else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
 			if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+			if (g_room.internet_code().empty() && !g_room.router_asked())
+				ImGui::TextWrapped("What helps: forward TCP and UDP port %d to this PC in your router, or let a player host whose router opens the port by itself.", g_room.port());
+			if (const std::string lan = room::local_ip(); !lan.empty())
+			{
+				// (players in the same network do not need the router)
+				const std::string c = room::invite_encode(lan, g_room.port());
+				ImGui::Text("For players in your own network:  %s", c.c_str());
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Copy##lan")) ImGui::SetClipboardText(c.c_str());
+			}
 			ImGui::Spacing();
 			if (ImGui::Button("Start the game for everyone", ImVec2(260, 0))) g_room.start();
-			help("Every launcher in the room starts the game now, yours as the host. In the game everyone puts in a coin and presses start.");
+			help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
+			     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
+			     "(\"Online: go to the selection for everyone\" below; off: everyone puts in coins and presses START).");
 			ImGui::SameLine();
 		}
 		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
@@ -2304,6 +2338,27 @@ void page_network(Launcher &L)
 		help("The same on all cabinets (TCP and UDP).");
 	}
 
+	// ---- what linked play shows in the game
+	ImGui::Spacing();
+	ImGui::SeparatorText("In the game");
+	edited(L, ImGui::Checkbox("Online: go to the selection for everyone", &n.auto_start));
+	help("A game started from an online room does not stop at its attract mode: behind the loading picture (\"GAME STARTING - GET READY\") "
+	     "every player's game waits until all are loaded, then the coins and START are pressed for everyone at the same moment and the picture "
+	     "opens on the selection of track and car. Off: the attract mode shows, everyone puts in coins and presses START. "
+	     "Cabinets linked over the local network always start as in the arcade.");
+	edited(L, ImGui::Checkbox("Connection notices in online play", &n.notices));
+	help("A line at the lower edge of the game's picture says what the connection does: waiting for the other players, a player joined or "
+	     "left, the host is not reached, a weak connection (ping above 200 ms or a tenth of the packets lost), a connection that brings nothing. "
+	     "Off: nothing is shown over the game; network.log still records it.");
+	edited(L, ImGui::Checkbox("Connection notices in the local network", &n.notices_lan));
+	help("The same notices for cabinets linked over the local network (the section above).");
+	edited(L, ImGui::Checkbox("Show the ping all the time", &n.show_ping));
+	help("The ping to the other players at the lower edge of the game's picture during the whole linked game.");
+	edited(L, ImGui::Checkbox("Smooth the other players' cars", &n.smooth));
+	help("Cruis'n USA and Cruis'n World. The other players' cars drive on evenly when the connection brings their positions late or in "
+	     "bursts, a little behind where they really are (about two game frames). Off: every car stands exactly where its last packet "
+	     "had it, as on the cabinets' cable - on a weak line it jumps.");
+
 	// ---- when a connection does not come about: what happened, to pass on
 	ImGui::Spacing();
 	ImGui::SeparatorText("Trouble");
@@ -2312,6 +2367,26 @@ void page_network(Launcher &L)
 	help("network.log beside the programs: every step of opening, finding and joining a room and of the link in the game, with the time and "
 	     "Windows' error. Paste it into your report when a connection does not work; it can contain IP addresses, remove them before you post it in public.");
 	if (ImGui::GetTime() - copied < 3.0) { ImGui::SameLine(); ImGui::TextDisabled("Copied."); }
+	static double saved = -10;
+	static bool saved_ok = false;
+	if (ImGui::Button("Save a report file", ImVec2(220, 0)))
+	{
+		const std::string path = exe_relative("midv-report.txt");
+		saved_ok = false;
+		if (FILE *f = std::fopen(path.c_str(), "wb"))
+		{
+			const std::string text = game_log::report(L.ini_path);
+			saved_ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+			std::fclose(f);
+		}
+		saved = ImGui::GetTime();
+		// (the folder opens with the file marked: it is there to be attached)
+		if (saved_ok) { std::string w = path; for (char &ch : w) if (ch == '/') ch = '\\'; ShellExecuteA(nullptr, "open", "explorer.exe", ("/select,\"" + w + "\"").c_str(), nullptr, SW_SHOWNORMAL); }
+	}
+	help("midv-report.txt beside the programs, for a report of any problem, not only the network's: this PC (Windows, processor, memory, graphics "
+	     "card, display), the settings, and the ends of recomp.log (every start of a game, what was loaded, the pace, a crash) and network.log. "
+	     "Public IP addresses and invite codes are taken out. The folder opens with the file marked; attach it to your report.");
+	if (ImGui::GetTime() - saved < 4.0) { ImGui::SameLine(); ImGui::TextDisabled(saved_ok ? "Saved: midv-report.txt" : "The file could not be written."); }
 }
 
 void page_about(Launcher &)
@@ -2615,7 +2690,38 @@ struct GameMenu::Impl
 	std::vector<ImDrawIdx> idx;
 	std::vector<IVideoBackend::MenuCmd> cmds;
 	Impl(Settings &s, const std::string &ini, InputHub &hub, Controls &ctl) : L(s, ini, hub, ctl) {}
+	void to_backend();
 };
+
+void GameMenu::Impl::to_backend()
+{
+	// this frame's lists to the backend, in one run of corners and one of indices
+	const ImDrawData *dd = ImGui::GetDrawData();
+	vtx.clear(); idx.clear(); cmds.clear();
+	for (int n = 0; dd && n < dd->CmdListsCount; n++)
+	{
+		const ImDrawList *list = dd->CmdLists[n];
+		const uint32_t v0 = uint32_t(vtx.size()), i0 = uint32_t(idx.size());
+		vtx.insert(vtx.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
+		idx.insert(idx.end(), list->IdxBuffer.Data, list->IdxBuffer.Data + list->IdxBuffer.Size);
+		for (const ImDrawCmd &c : list->CmdBuffer)
+		{
+			if (c.UserCallback || c.ElemCount == 0) continue;
+			IVideoBackend::MenuCmd m;
+			m.texture = uintptr_t(c.GetTexID());
+			m.clip[0] = c.ClipRect.x - dd->DisplayPos.x; m.clip[1] = c.ClipRect.y - dd->DisplayPos.y;
+			m.clip[2] = c.ClipRect.z - dd->DisplayPos.x; m.clip[3] = c.ClipRect.w - dd->DisplayPos.y;
+			m.first_index = i0 + c.IdxOffset; m.index_count = c.ElemCount; m.vertex_base = v0 + c.VtxOffset;
+			cmds.push_back(m);
+		}
+	}
+	IVideoBackend::MenuDraw d;
+	d.vertices = vtx.data(); d.vertex_count = int(vtx.size());
+	d.indices = idx.data(); d.index_count = int(idx.size());
+	d.cmds = cmds.data(); d.cmd_count = int(cmds.size());
+	d.width = dd ? dd->DisplaySize.x : 0.0f; d.height = dd ? dd->DisplaySize.y : 0.0f;
+	draw_by->set_menu(&d);
+}
 
 bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, IVideoBackend *draw_by)
 {
@@ -2692,6 +2798,7 @@ void GameMenu::open()
 {
 	if (!m_impl) return;
 	m_open = true;
+	m_notice = false;
 	m_impl->L.game_action = 0;
 	m_impl->L.status.clear();
 	m_impl->L.saved = false;
@@ -2739,43 +2846,50 @@ GameMenu::Action GameMenu::frame()
 	draw_ui(L, m_impl->scale, m_impl->logo, m_impl->logo_w, m_impl->logo_h, m_impl->hwnd);
 	ImGui::End();
 	ImGui::Render();
-	if (m_impl->draw_by)
-	{
-		// this frame's lists to the backend, in one run of corners and one of indices
-		const ImDrawData *dd = ImGui::GetDrawData();
-		m_impl->vtx.clear(); m_impl->idx.clear(); m_impl->cmds.clear();
-		for (int n = 0; dd && n < dd->CmdListsCount; n++)
-		{
-			const ImDrawList *list = dd->CmdLists[n];
-			const uint32_t v0 = uint32_t(m_impl->vtx.size()), i0 = uint32_t(m_impl->idx.size());
-			m_impl->vtx.insert(m_impl->vtx.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
-			m_impl->idx.insert(m_impl->idx.end(), list->IdxBuffer.Data, list->IdxBuffer.Data + list->IdxBuffer.Size);
-			for (const ImDrawCmd &c : list->CmdBuffer)
-			{
-				if (c.UserCallback || c.ElemCount == 0) continue;
-				IVideoBackend::MenuCmd m;
-				m.texture = uintptr_t(c.GetTexID());
-				m.clip[0] = c.ClipRect.x - dd->DisplayPos.x; m.clip[1] = c.ClipRect.y - dd->DisplayPos.y;
-				m.clip[2] = c.ClipRect.z - dd->DisplayPos.x; m.clip[3] = c.ClipRect.w - dd->DisplayPos.y;
-				m.first_index = i0 + c.IdxOffset; m.index_count = c.ElemCount; m.vertex_base = v0 + c.VtxOffset;
-				m_impl->cmds.push_back(m);
-			}
-		}
-		IVideoBackend::MenuDraw d;
-		d.vertices = m_impl->vtx.data(); d.vertex_count = int(m_impl->vtx.size());
-		d.indices = m_impl->idx.data(); d.index_count = int(m_impl->idx.size());
-		d.cmds = m_impl->cmds.data(); d.cmd_count = int(m_impl->cmds.size());
-		d.width = dd ? dd->DisplaySize.x : 0.0f; d.height = dd ? dd->DisplaySize.y : 0.0f;
-		m_impl->draw_by->set_menu(&d);
-	}
+	if (m_impl->draw_by) m_impl->to_backend();
 	const int a = L.game_action;
 	L.game_action = 0;
 	return a == 1 ? Action::Continue : a == 2 ? Action::Attract : a == 3 ? Action::Exit : Action::None;
 }
 
+// A notice while the menu is closed: one small box at the lower edge, over the game's picture, drawn the menu's way.
+// It takes nothing of the mouse or the keys.
+void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
+{
+	if (!m_impl || m_open) return;
+	if (lines.empty())
+	{
+		if (m_notice && m_impl->draw_by) m_impl->draw_by->set_menu(nullptr);
+		m_notice = false;
+		return;
+	}
+	m_notice = true;
+	ImGuiIO &io = ImGui::GetIO();
+	const ImGuiConfigFlags flags = io.ConfigFlags;
+	io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+	if (!m_impl->draw_by) ImGui_ImplOpenGL3_NewFrame();
+	ImGui_ImplWin32_NewFrame();
+	ImGui::NewFrame();
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 14.0f * m_impl->scale), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+	ImGui::SetNextWindowBgAlpha(0.78f);
+	ImGui::Begin("##game_notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+	             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+	ImGui::SetWindowFontScale(std::clamp(vp->Size.y / (600.0f * m_impl->scale), 1.0f, 3.0f));   // (read from the seat, not the desk)
+	for (const std::string &l : lines)
+	{
+		if (warning) ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s", l.c_str());
+		else ImGui::TextUnformatted(l.c_str());
+	}
+	ImGui::End();
+	ImGui::Render();
+	if (m_impl->draw_by) m_impl->to_backend();
+	io.ConfigFlags = flags;
+}
+
 void GameMenu::render()
 {
-	if (!m_impl || !m_open || m_impl->draw_by) return;
+	if (!m_impl || (!m_open && !m_notice) || m_impl->draw_by) return;
 	if (ImDrawData *dd = ImGui::GetDrawData()) ImGui_ImplOpenGL3_RenderDrawData(dd);
 }
 
@@ -2939,6 +3053,17 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (in_game && test_action == "controls") L.page = P_CONTROLS;   // (test: --pause-do controls shows that page, then exits)
 	if (const char *pg = std::getenv("CRUISN_PAGE")) L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));      // testing aid
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
+	// (testing aids: CRUISN_ROOM=open opens a room for Cruis'n USA, =join joins the one on this PC; CRUISN_SHOT_AT=<pictures>
+	// is when CRUISN_SHOT's picture is taken, 20 without it)
+	if (const char *rm = in_game ? nullptr : std::getenv("CRUISN_ROOM"))
+	{
+		std::string e;
+		if (std::string(rm) == "open") g_room.open(L.s.network.port, "usa", L.s.network.name, 2, false, e);
+		else g_room.join("127.0.0.1", L.s.network.port, L.s.network.name, e);
+	}
+	if (std::getenv("CRUISN_REPORT"))   // (testing aid: the report file's text into midv-report.txt, without opening its folder)
+		if (FILE *f = std::fopen(exe_relative("midv-report.txt").c_str(), "wb")) { const std::string text = game_log::report(L.ini_path); std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+	const int shot_at = std::getenv("CRUISN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_SHOT_AT"))) : 20;
 	MachineInputs scratch;
 	g_launcher_tab = &L.tab;
 	bool running = true;
@@ -3006,7 +3131,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 		if (page_shot) test_frames++;
 		const std::string shot = page_shot ? page_shot : in_game ? test_shot : std::string();
-		if (test_frames == 20 && !shot.empty())
+		if (test_frames == (page_shot ? shot_at : 20) && !shot.empty())
 		{
 			std::vector<uint8_t> pixels(size_t(cr.right) * cr.bottom * 4), flipped(pixels.size());
 			glReadPixels(0, 0, cr.right, cr.bottom, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());

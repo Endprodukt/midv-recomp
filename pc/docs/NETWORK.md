@@ -23,6 +23,14 @@ player away, and a player who cannot reach the host learns it here, not in the g
 for everyone": every launcher closes the waiting room and starts the game - the host's as the room's host, the others'
 joining it - and the games link as described below. A joining game waits up to fifteen seconds for the host's game.
 
+What the page says while a room is open (23 December 2026): one line of state at the top ("Asking your router...",
+"Your room is open. Pass on the invite code and wait here for the players.", "N players are here. Start the game when
+everyone is in.", a guest: "You are in the room. Nothing to do: your game starts by itself when the host starts it."),
+behind each guest its **ping** to the host ("ping 30 ms - good" below 80, "playable" below 150, "slow: the other cars
+will lag behind" above), what helps when the router did not open the port, and the code for players in the same network.
+Below, the section "In the game" with the switches of the next section, and under "Trouble" the button "Save a report
+file" (see "The logs" below).
+
 No server: the host's launcher is the meeting place, on the port its game uses afterwards. The waiting room speaks
 lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name", "START|game", "FULL"); the game's link is another
 connection on the same port, made when the game runs. The numbers in the game are given again by the host's game in
@@ -41,6 +49,14 @@ unfinished and hardly tested, and "Write feedback on GitHub" opens a prepared is
 
 Only in `cruisn.ini`, `[network]`: `framesync` (each game waits for the others' data: a local network only, not Off Road
 Challenge) and `upnp` (false: no room asks the router, the launcher's included). A local network's master never does: it is not opened to the internet.
+
+On the page, section "In the game", and in `[network]` (23 December 2026):
+
+- `auto_start = true` - "Online: go to the selection for everyone". A game started from an online room does not stop at
+  its attract mode ("The start for all" below). Never for the local network: those cabinets start as in the arcade.
+- `notices = true` - "Connection notices in online play"; `notices_lan = false` - "Connection notices in the local
+  network" (the user: optional there and rather off); `show_ping = false` - "Show the ping all the time".
+- `smooth = true` - "Smooth the other players' cars" (Cruis'n USA and Cruis'n World; on in Modern, off in Original).
 
 **Three ways to find a room, none of which costs anything:**
 
@@ -483,7 +499,82 @@ probably taken without a race: that program and California Speed's have no `--au
   The projects of "wanszai" on GitHub (Daytona USA 2, Scud Race, Sega Rally, Virtua Racing with online play) use their
   own servers in several regions for that; how their transport works is not published there.
 
+## Weak lines, what the players are told, the logs (23 December 2026)
+
+The user: as smooth and stable as possible on weak lines, everybody always knows what is happening, notices on a bad
+connection, the ping in the launcher, logs to help players with problems.
+
+**The other players' cars, smoothed** (`machine/link_smooth.cpp`, `[network] smooth`). The games put a car where the
+last packet said, so a line whose packets come unevenly makes the other car jump. With the switch on the cars of the
+other cabinets are shown on an even time base one and a half to three packets behind the newest: between two packets
+the place in between, without a new packet the car drives on by its last movement (15 frames at most), a correction is
+spread over some frames. The cars are found in the packets by their form (kind byte and a rotation matrix), nothing
+else of a packet is touched. Share of the game's reads in which the other car's step changed by more than a metre,
+host / guest, two game programs on one PC with the test's bad line (`VUNITCOMM_NET=<delay>,<jitter>,<loss %>`):
+
+| | good line | 50 ms, 30 jitter, 2 % lost | 80 ms, 60 jitter, 5 % lost |
+|---|---|---|---|
+| Cruis'n USA before | 2.7 / 3.4 % | 57.1 / 7.2 % | 49.0 / 47.4 % |
+| Cruis'n USA smoothed | 3.4 / 0.2 % | 0.8 / 0.0 % | 0.4 / 0.9 % |
+| Cruis'n World before | 0.5 / 0.4 % | 2.0 / 0.9 % | 0.4 / 0.5 % |
+| Cruis'n World smoothed | 0.7 / 0.2 % | 0.6 / 0.3 % | 0.8 / 0.4 % |
+
+Cruis'n World hardly jumped before (its own code smooths); the switch does no harm there. **Not for Off Road Challenge**
+(its packets carry no places: nothing to smooth) **and not for Cruis'n Exotica and California Speed** (where their
+packets carry the cars is not known). Test switches: `--link-smooth 0|1`, the test tool's `LINKSMOOTH`.
+
+**Notices over the game** (`link_notice_tick` in main_win.cpp, all five games; `GameMenu::notice`, a box at the lower
+edge). A host: "A player has joined / left - N players are linked", "The other players have left - you play alone",
+at the start "Linked play: waiting for the other players to join". A guest: "Connecting to the host...", after ten
+seconds "The host is not reached (N s). Is the host's game running?", then "Connected to the host". Linked: "Connection
+interrupted: nothing from the other players for N s" after 2.5 seconds of silence, "Weak connection: ping X ms, Y % lost
+- the other cars may jump" above 200 ms or from 10 % lost. Every change of notice is a line in `network.log` whether
+shown or not. `notices` switches them for online play, `notices_lan` for the local network, `show_ping` adds "Ping N ms".
+
+**The ping.** In the game: the shortest time from a datagram to its confirmation in the last two seconds
+(`VunitComm::status`). The other game looks at its sockets once a frame, so it reads up to a frame above the line's
+ping, and higher on a line that loses much in a game that sends little (Cruis'n Exotica). In the waiting room the host
+asks each guest once a second ("PING|n", "PONG|n") and tells everyone ("PINGS|2:35|3:80", the shortest of the last
+eight); a launcher from before ignores the lines.
+
+**The start for all** (`room_start_tick` in main_win.cpp, `[network] auto_start`, online rooms only). Before, every
+player put in coins and pressed START in the attract mode. Now the loading picture stays ("GAME STARTING - GET READY",
+then "WAITING FOR THE OTHER PLAYERS ..."), the game's sound off behind it; each game tells the host when its attract
+mode runs (two packets of the transport's own, FC "RDY" and FC "GO!"), the host gives the word when every player of the
+room has, and all press four coins and START. The picture opens on the selection of track and car. What "the attract
+mode runs" is: the V-Unit games' mode word (`in_attract`), California Speed's phase below 4, Cruis'n Exotica's first
+coloured picture after the power-up's screens. If the attract mode still runs after a START the coins and START go
+again, six times at most (Off Road Challenge needs the second: the first START falls into "initializing offroad
+network"). A game that does not come: the host starts after 45 seconds, and a game that comes later is given the word at
+once; a guest without a word starts after 60. Test switch `--link-room <players>` (a game started with `--link` as if
+from a room). Seen in pictures of both sides, two game programs of each of the five games on one PC, twice: both in
+the selection together, then in the race. A pair without `--link-room` (the local network) and a pair with
+`auto_start = false` stay in the attract mode. A guest 50 seconds late: the host races alone, the guest gets the word.
+
+**The logs.** Beside the programs, all text:
+
+- `recomp.log` - each start now begins with "START <time>, built <date>; <Windows, processor, memory, graphics cards,
+  display mode>" and a "settings:" line; a crash writes "CRASH <time>: exception ... at <module>+<offset>; called
+  from: ..." (`platform/game_log.cpp`; the offsets are looked up in the build's `MidV Recomp Launcher.map`, which stays
+  in the build folder - keep the map of every build that is given out). Trimmed when above 600 KB.
+- `network.log` - every ten seconds per connection "ping N ms (smoothed N ms), X % of this side's datagrams lost,
+  datagrams arrive / NO datagram arrives (TCP alone), N packets not yet confirmed", the smoothing's line, every notice,
+  the room's start ("room start: ...").
+- "Save a report file" (launcher, Network page, Trouble) writes `midv-report.txt`: system, settings, the ends of both
+  logs, with public addresses, invite codes and the ini's addresses taken out - the one file a player sends. The
+  prepared GitHub issue asks for it.
+
+Test aids: `CRUISN_ROOM=open|join`, `CRUISN_SHOT_AT`, `CRUISN_REPORT`, `MIDV_CRASH_TEST`, `--window-shot <png>
+--window-shot-at <frame>` (a picture with the notices in it).
+
 ## Not done, plainly
+
+- **23 December 2026.** Everything above on one PC with two game programs and the test's bad line: nothing over the
+  real internet, not two PCs, nothing played by people. The loading picture of the start for all was not seen on a
+  screen (the tests run hidden, where it is not shown), "Connection interrupted" was seen in the log only, the room's
+  start with three or four players was not tried. The cars of Off Road Challenge, Cruis'n Exotica and California Speed
+  are not smoothed. Cruis'n Exotica's "the attract mode runs" is told by the picture's colours, not by a word of the
+  game. The ping reads a little high (see above).
 
 - **11 December 2026: the change above was not played by people**, and no linked race was driven to its end. It is
   the likely reason for "no start over the internet" below (the picture at 30 ms is the same: at the line, no "Ready,

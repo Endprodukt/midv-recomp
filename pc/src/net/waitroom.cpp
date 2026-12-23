@@ -202,18 +202,19 @@ void WaitRoom::roster()
 {
 	m_members.clear();
 	m_members.push_back({1, m_name});
-	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name});
+	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name, g.ping_ms});
 	std::sort(m_members.begin(), m_members.end(), [](const Member &a, const Member &b) { return a.cabinet < b.cabinet; });
 	m_changed = true;
 }
 
 void WaitRoom::tell_all()
 {
-	std::string list;
+	std::string list, pings = "PINGS";
 	for (const Member &m : m_members) list += "|" + std::to_string(m.cabinet) + ":" + m.name;
+	for (const Guest &g : m_guests) pings += "|" + std::to_string(g.cabinet) + ":" + std::to_string(g.ping_ms);
 	for (size_t i = 0; i < m_guests.size();)
 	{
-		if (send_line(SOCKET(m_guests[i].sock), "ROSTER|" + m_game + "|" + std::to_string(m_guests[i].cabinet) + list)) { i++; continue; }
+		if (send_line(SOCKET(m_guests[i].sock), "ROSTER|" + m_game + "|" + std::to_string(m_guests[i].cabinet) + list) && send_line(SOCKET(m_guests[i].sock), pings)) { i++; continue; }
 		room::log("waiting room: cabinet %d (\"%s\") is gone - the list could not be sent: %s", m_guests[i].cabinet, m_guests[i].name.c_str(), room::wsa_text(WSAGetLastError()).c_str());
 		closesocket(SOCKET(m_guests[i].sock));
 		m_guests.erase(m_guests.begin() + ptrdiff_t(i));
@@ -278,6 +279,25 @@ void WaitRoom::poll()
 			{
 				const std::vector<std::string> f = split(line, '|');
 				if (f.size() >= 2 && f[0] == "HELLO") { g.name = plain(f[1]); roster(); room::log("waiting room: cabinet %d is \"%s\"", g.cabinet, g.name.c_str()); }
+				else if (f.size() >= 2 && f[0] == "PONG" && std::atoi(f[1].c_str()) == g.ping_n && g.ping_sent > 0)
+				{
+					// (the shortest of the last eight: each side looks at its connection once a picture of its launcher)
+					g.ping_last[g.ping_n & 7] = int((now_seconds() - g.ping_sent) * 1000.0 + 0.5);
+					const int before = g.ping_ms;
+					g.ping_ms = -1;
+					for (const int v : g.ping_last) if (v >= 0 && (g.ping_ms < 0 || v < g.ping_ms)) g.ping_ms = v;
+					for (Member &m : m_members) if (m.cabinet == g.cabinet) m.ping_ms = g.ping_ms;
+					if (before < 0) room::log("waiting room: cabinet %d (\"%s\") answers, ping %d ms", g.cabinet, g.name.c_str(), g.ping_ms);
+					g.ping_sent = 0;
+					g.ping_next = now_seconds() + 1.0;
+				}
+			}
+			if (there && (g.ping_sent == 0 ? now_seconds() >= g.ping_next : now_seconds() - g.ping_sent >= 3.0))
+			{
+				// (a second after the last answer; unanswered, again after three)
+				g.ping_n++;
+				g.ping_sent = now_seconds();
+				send_line(SOCKET(g.sock), "PING|" + std::to_string(g.ping_n));
 			}
 			if (there) { i++; continue; }
 			room::log("waiting room: cabinet %d (\"%s\") has left or was cut off", g.cabinet, g.name.c_str());
@@ -308,6 +328,16 @@ void WaitRoom::poll()
 				}
 				m_note = "In the room. The host starts the game.";
 				if (m_members.size() != before || m_cabinet != cab_before) room::log("waiting room: in the room for %s as cabinet %d, %d in it", m_game.c_str(), m_cabinet, int(m_members.size()));
+			}
+			else if (f.size() >= 2 && f[0] == "PING") send_line(SOCKET(m_sock), "PONG|" + f[1]);
+			else if (f[0] == "PINGS")
+			{
+				for (size_t k = 1; k < f.size(); k++)
+				{
+					const size_t c = f[k].find(':');
+					if (c == std::string::npos) continue;
+					for (Member &m : m_members) if (m.cabinet == std::atoi(f[k].c_str())) m.ping_ms = std::atoi(f[k].c_str() + c + 1);
+				}
 			}
 			else if (f.size() >= 2 && f[0] == "START") { m_game = f[1]; m_started = true; room::log("waiting room: the host starts %s - this launcher starts it as cabinet %d, joining %s:%d", m_game.c_str(), m_cabinet, m_address.c_str(), m_port); }
 			else if (!f.empty() && f[0] == "FULL") { room::log("waiting room: turned away - the room is full"); m_note = "The room is full."; close(); return; }

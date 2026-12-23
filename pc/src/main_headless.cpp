@@ -208,6 +208,7 @@ int main(int argc, char **argv)
 		{
 			std::string err;
 			m.link.framesync = getenv("LINKSYNC") != nullptr;
+			m.link.smooth = getenv("LINKSMOOTH") != nullptr;
 			m.link.room_cabinets = link_cabinets;   // (the host's room: as many guests as the cabinets given)
 			if (!m.link.start(host, addr, port, err)) { fprintf(stderr, "link: %s%c", err.c_str(), 10); return 2; }
 			if (host)

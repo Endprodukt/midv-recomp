@@ -58,6 +58,7 @@ void VunitComm::reset()
 void VunitComm::set_linktype(uint8_t linktype)
 {
 	m_linktype = linktype;
+	for (LinkSmooth &s : m_smooth) s.set_game(linktype);
 
 	switch (m_linktype)
 	{
@@ -2889,6 +2890,30 @@ void VunitComm::recv_begin(uint8_t idx)
 	auto &q = m_pend[idx];
 	// (testing: VUNITCOMM_MAME=1 is MAME's device for all three games - the newest packet, the last one again)
 	static const bool as_mame = std::getenv("VUNITCOMM_MAME") != nullptr;
+	// The other cabinet's cars evenly between its packets (link_smooth.h): the packets that wait become one list of
+	// messages with every car once; when none waits the cars drive on.
+	if (smooth && !as_mame)
+	{
+		const int used = m_smooth[idx].read(q, m_smooth_out, m_linktype == 2 ? 354 : 560);
+		for (int i = 0; i < used; i++) q.pop_front();
+		if (used > 1) m_stat_joined += uint64_t(used - 1);
+		if (used >= 0 && !m_smooth_out.empty())
+		{
+			if (m_smooth_out.size() & 1) m_smooth_out.push_back(0);   // (CB_NULL fills the last word)
+			const size_t n = m_smooth_out.size();
+			uint8_t *f = m_link_buffer[idx];
+			unsigned sum = 0;
+			for (const uint8_t v : m_smooth_out) sum += v;
+			f[1] = uint8_t(n / 2 >> 8); f[2] = uint8_t(n / 2); f[3] = uint8_t(~f[1]); f[4] = uint8_t(~f[2]);
+			std::memcpy(f + 5, m_smooth_out.data(), n);
+			f[5 + n] = uint8_t(sum >> 8); f[6 + n] = uint8_t(sum);
+			m_link_length[idx] = uint16_t(n + 7);
+			if (used > 0) m_stat_given++; else m_stat_again++;
+			m_stat_smooth++;
+			m_link_ready[idx] = q.empty() ? 0 : 1;
+			return;
+		}
+	}
 	if (m_linktype == 3 || as_mame)
 		while (q.size() > 1 && (as_mame || q.size() > 16 || offroad_same_state(q[0], q[1]))) { q.pop_front(); m_stat_overrun++; }
 	else while (q.size() > 1 && join_packets(q[0], q[1], m_linktype == 2 ? 354 : 560)) { q.pop_front(); m_stat_joined++; }
@@ -3054,6 +3079,7 @@ void VunitComm::stop()
 	m_udp = ~uintptr_t(0);
 	m_rxq.clear();
 	for (auto &q : m_pend) q.clear();
+	for (LinkSmooth &s : m_smooth) s.reset();
 	if (m_mode) WSACleanup();
 	m_mode = 0;
 	m_rx_state = m_tx_state = 0;
@@ -3094,6 +3120,40 @@ constexpr size_t kTwiceMost = 300;
 constexpr size_t kDatagramMost = 1200;
 void put32(uint8_t *p, uint32_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); p[2] = uint8_t(v >> 16); p[3] = uint8_t(v >> 24); }
 uint32_t get32(const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
+}
+
+// The start for all: two packets of the transport's own, sent as the games' are (so they arrive, in order, either way).
+namespace {
+const uint8_t kStartReady[4] = {0xfc, 'R', 'D', 'Y'}, kStartGo[4] = {0xfc, 'G', 'O', '!'};
+}
+
+void VunitComm::start_ready() { m_ready = true; }
+
+void VunitComm::start_now()
+{
+	if (m_mode != 1 || m_go) return;
+	m_go = true;
+	uint8_t f[0x300] = {};
+	std::memcpy(f, kStartGo, 4);
+	for (Peer &p : m_peers) send_to(p, f, sizeof f);
+	room::log("link: this host gives the word to start, %d other game%s connected", int(m_peers.size()), m_peers.size() == 1 ? "" : "s");
+}
+
+VunitComm::Status VunitComm::status() const
+{
+	Status s;
+	s.peers = int(m_peers.size());
+	const double t = now_seconds();
+	s.datagrams = !m_peers.empty();
+	for (const Peer &p : m_peers)
+	{
+		const bool up = udp_up(p);
+		s.datagrams &= up;
+		if (up && p.ping > 0) s.ping_ms = std::max(s.ping_ms, int(p.ping * 1000.0 + 0.5));
+		if (up) s.loss_percent = std::max(s.loss_percent, int(p.loss * 100.0 + 0.5));
+		if (p.heard > 0) s.silent_ms = std::max(s.silent_ms, int((t - p.heard) * 1000.0));
+	}
+	return s;
 }
 
 double VunitComm::net_rand()
@@ -3181,7 +3241,7 @@ void VunitComm::udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port)
 	{
 		Peer &p = m_peers[i];
 		if (m_mode == 1) { p.udp_ip = ip; p.udp_port = port; }   // (the guest's router chooses where its datagrams come from)
-		p.udp_heard = now_seconds();
+		p.udp_heard = p.heard = now_seconds();
 		p.dgrams_in++;
 		// the share of this side's datagrams that get lost, over at least two seconds and 50 datagrams
 		const uint32_t got = (p.loss_got & ~0xffffu) | uint32_t(d[14]) | uint32_t(d[15]) << 8;
@@ -3199,6 +3259,14 @@ void VunitComm::udp_in(const uint8_t *d, int n, uint32_t ip, uint16_t port)
 			// (the time there and back, from when the packet first went: a little long where that datagram was lost)
 			const Peer::Unacked &u = p.unacked.front();
 			if (u.first != 0) p.rtt = p.rtt > 0 ? p.rtt * 0.875 + (p.udp_heard - u.first) * 0.125 : p.udp_heard - u.first;
+			if (u.first != 0)
+			{
+				// (shown from the first whole two seconds on: the first times hold the other game's loading)
+				const double s = std::max(p.udp_heard - u.first, 0.0005);
+				if (p.ping_at == 0) { p.ping_low = s; p.ping_at = p.udp_heard; }
+				else if (p.udp_heard - p.ping_at >= 2.0) { p.ping = p.ping_low; p.ping_low = s; p.ping_at = p.udp_heard; }
+				else p.ping_low = std::min(p.ping_low, s);
+			}
 			p.unacked.pop_front();
 		}
 		// lost: the other side has seen a later packet, one that went more than 20 ms after this one last did
@@ -3259,6 +3327,19 @@ void VunitComm::accept_seq(size_t i, uint32_t seq, const std::array<uint8_t, 0x3
 // A packet that has arrived: to this game, and the host passes it on to the other guests.
 void VunitComm::take(size_t i, const std::array<uint8_t, 0x300> &f)
 {
+	if (std::memcmp(f.data(), kStartReady, 4) == 0)
+	{
+		if (!m_peers[i].ready) room::log("link: cabinet %d says its game is ready to start%s", m_peers[i].cabinet, m_go ? " - the word was given before, it goes to this cabinet now" : "");
+		m_peers[i].ready = true;
+		// (a game that comes after the word: it starts at once, and joins if the others' selection is still open)
+		if (m_mode == 1 && m_go) { uint8_t g[0x300] = {}; std::memcpy(g, kStartGo, 4); send_to(m_peers[i], g, sizeof g); }
+		return;
+	}
+	if (std::memcmp(f.data(), kStartGo, 4) == 0)
+	{
+		if (m_mode == 2 && !m_go) { m_go = true; room::log("link: the host gives the word to start"); }
+		return;
+	}
 	if (m_lag > 0 || m_burst > 0) { double due = now_seconds() + m_lag; if (m_burst > 0) due = (double(int64_t(due / m_burst)) + 1.0) * m_burst; m_lagq.push_back({due, f}); } else m_rxq.push_back(f);
 	frames_in++;
 	{
@@ -3453,7 +3534,7 @@ void VunitComm::check_sockets()
 				m_late_tcp.push_back({due, p.sock, 0, 0, std::vector<uint8_t>(buf, buf + r)});
 				continue;
 			}
-			if (r > 0) { p.in.insert(p.in.end(), buf, buf + r); continue; }
+			if (r > 0) { p.in.insert(p.in.end(), buf, buf + r); p.heard = now_seconds(); continue; }
 			if (r == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { gone = true; why = r == 0 ? 0 : WSAGetLastError(); }
 			break;
 		}
@@ -3528,6 +3609,16 @@ void VunitComm::check_sockets()
 		else i++;
 	}
 	while (!m_lagq.empty() && m_lagq.front().first <= now_seconds()) { m_rxq.push_back(m_lagq.front().second); m_lagq.pop_front(); }
+	if (m_ready && !m_go)
+	{
+		// (the start for all) a guest tells the host that it is ready; the host gives the word when all of the room are
+		if (m_mode == 2)
+			for (Peer &p : m_peers)
+				if (!p.ready_told) { uint8_t f[0x300] = {}; std::memcpy(f, kStartReady, 4); send_to(p, f, sizeof f); p.ready_told = true; }
+		bool all = int(m_peers.size()) + 1 >= start_players;
+		for (const Peer &p : m_peers) all &= p.ready;
+		if (m_mode == 1 && all) start_now();
+	}
 	if (m_peers.empty()) { m_stat_next = 0; m_stat_last_rx = 0; }
 	else if (const double t = now_seconds(); m_stat_next == 0) { m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0; m_stat_given = m_stat_again = m_stat_overrun = m_stat_joined = 0; }
 	else if (t >= m_stat_next)
@@ -3542,6 +3633,20 @@ void VunitComm::check_sockets()
 			room::log("link: the last 10 seconds, the second way - %llu packets came first in a datagram, %llu first over TCP; %llu datagrams in, %llu out; %llu kbit/s sent%s",
 			          (unsigned long long)m_stat_udp_first, (unsigned long long)m_stat_tcp_first, (unsigned long long)m_stat_dgram_in, (unsigned long long)m_stat_dgram_out,
 			          (unsigned long long)(m_stat_bytes * 8 / 10000), m_stat_dgram_in ? "" : " (no datagram arrives: TCP alone carries the game)");
+		// each connection by itself: what a player's report needs to tell a slow line from a lossy one
+		for (const Peer &p : m_peers)
+			room::log("link: the last 10 seconds, %s - ping %d ms (smoothed %d ms), %.1f %% of this side's datagrams lost, %s, %d packets not yet confirmed",
+			          m_mode == 1 ? ("cabinet " + std::to_string(p.cabinet)).c_str() : "the host's game", int(p.ping * 1000.0 + 0.5), int(p.rtt * 1000.0 + 0.5), p.loss * 100.0,
+			          udp_up(p) ? "datagrams arrive" : p.new_tx ? "NO datagram arrives (TCP alone)" : "the first way (TCP)", int(p.unacked.size()));
+		if (smooth && m_stat_smooth)
+		{
+			uint64_t ahead = 0, left = 0; double most = 0, behind = 0;
+			for (LinkSmooth &s : m_smooth) { ahead += s.stat_ahead; left += s.stat_left_out; most = std::max(most, s.stat_ahead_most); behind = std::max(behind, s.stat_behind); s.stat_ahead = s.stat_left_out = 0; s.stat_ahead_most = 0; }
+			room::log("link: the last 10 seconds, the other cabinets' cars - %llu reads went through the smoothing, in %llu of them a car drove on without a new packet (at most %.1f frames), "
+			          "%llu times a car was left out because the packet was full; shown %.1f frames behind the newest packet",
+			          (unsigned long long)m_stat_smooth, (unsigned long long)ahead, most, (unsigned long long)left, behind);
+		}
+		m_stat_smooth = 0;
 		m_stat_udp_first = m_stat_tcp_first = m_stat_dgram_in = m_stat_dgram_out = m_stat_bytes = 0;
 		m_stat_next = t + 10.0; m_stat_in = frames_in; m_stat_out = frames_out; m_stat_gap = 0; m_stat_vsync = 0; m_stat_lost = 0; m_stat_given = m_stat_again = m_stat_overrun = m_stat_joined = 0;
 	}
@@ -3601,6 +3706,7 @@ void VunitComm::comm_tick()
 				m_buffer0[0x2fe] = m_link_length[buffer] >> 8;
 				m_buffer0[0x2ff] = m_link_length[buffer] & 0xff;
 				vc_log("VUNIT_COMM: send m_link_length[%d] = %u.\n", buffer, m_link_length[buffer]);
+				if (smooth) for (LinkSmooth &s : m_smooth) s.sent(m_link_buffer[buffer] + 1, std::min<size_t>(m_link_length[buffer], 0x2fe) - 1);
 				m_link_length[buffer] = 0;
 				send_frame(data_size);
 			}
