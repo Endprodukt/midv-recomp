@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 if(MSVC)
+  # the C++ runtime inside the programs: the package does not carry it, and with an older one on the PC (before 14.40) a
+  # program of this compiler ends at its first std::mutex without a word (a Surface Pro 7, 23 December 2026)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_compile_options(/utf-8 /permissive- /W3 /wd4244 /wd4267 /wd4146 /wd4018)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
   # symbols for the development profiler (no runtime cost); whole-program optimisation was measured and gave nothing
