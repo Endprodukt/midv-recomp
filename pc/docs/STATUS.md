@@ -4,6 +4,15 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (23 December 2026)
+- **v0.6.0 released** (23 December, commit 1fb3375, the user: "Neuer release bitte") as
+  `MidV-Recomp-0.6-Windows-x64.zip`, 105 MB: everything below down to "v0.5.1 released" (linked play on weak lines
+  with its notices, logs and the one start of an online room; the stick preset "Gamepad", known pads, selection by
+  keys and d-pad; the C++ runtime inside the programs; California Speed's fields, wheel range and texture
+  replacement; Cruis'n Exotica's black bars, flags, tyre marks and flag woman; the pause without a break). The archive
+  is made as before: programs, modules, SDL3.dll, texts, recomplauncher.json and an empty `roms` folder. Tested from
+  the unpacked archive, hidden: all five game programs start and end without a fault (Vulkan, pictures looked at), the
+  setup check passes, the five V-Unit modules strict without a missing block. Not tested: on a screen, with a wheel,
+  online between real PCs.
 - **California Speed: a scene renderer, first stage** (23 December, the user: "Dann Szenen-Renderer fuer California
   Speed versuchen", after meathax/gauntletdarkleg). In the test tool only (`SCENECAP`): the game's objects, matrices
   and projection are captured, and every object point projected from them is the game's own value to the bit
@@ -201,7 +210,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   eleven tracks for 9,000 pictures each with wheelies and braking; 4:3 with `NODBIAS=1`: 135 of 135 pictures as the
   released build. Game program, hidden, OpenGL 2x 21:9: the marks behind the wheels on Alaska, the woman in front of
   her box in Korea. Not run: Vulkan, 16:9 (the same code).
-- **After v0.5.1, not in a release**: the pause menu opens and closes without a break in all games (Vulkan draws it itself, the
+- **After v0.5.1, in v0.6.0**: the pause menu opens and closes without a break in all games (Vulkan draws it itself, the
   force feedback is opened again only after a change); California Speed's moving scenery (the windsurfers of Monterey Bay) moves in
   every picture; a race started with the gas steers as one started with START. CALSPEED.md "The pause without a break".
   To be tried by the user: fullscreen at 3440x1440, the real wheel. `--hidden` really hides the window now.
