@@ -134,7 +134,9 @@ Once on every PC, in the launcher on **Network / Link**, section **Local network
 From then on, every time you want to play:
 
 4. Start the game on the master first (PLAY in the launcher, or the game's own program).
-5. Start the same game on the other PCs within about twenty seconds. A slave that finds no master runs by itself.
+5. Start the same game on the other PCs. Each of them looks for the master's game when it starts, for up to twenty
+   seconds: the master has to be running already, or come up within that time. The master itself does not wait for
+   anyone. A slave that finds no master runs by itself; close it and start it again once the master runs.
 6. As in the arcade: on every PC put in a coin and press START. The games then offer the linked race, as linked
    cabinets do.
 
