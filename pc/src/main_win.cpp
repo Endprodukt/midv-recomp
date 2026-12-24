@@ -57,10 +57,18 @@ bool g_pressed[256];           // edge-triggered key presses
 bool g_quit = false;
 std::thread g_room_thread;             // (linked play, a host: the router's port and the lobby, beside the game)
 std::atomic<bool> g_room_stop{false};
+std::atomic<bool> g_room_keep_port{false};   // (the launcher's room comes back and takes the router's port over: not closed)
 // (however the program ends, the thread is told to finish - it takes the room off the lobby and closes the router's port)
 struct RoomEnd { ~RoomEnd() { g_room_stop = true; if (g_room_thread.joinable()) g_room_thread.join(); } } g_room_end;
 
 }   // (out of the unnamed namespace: main_zeus2_win.cpp calls it)
+
+// A game the launcher's online room has started (set after the launcher, below): when it ends the launcher comes back with
+// the room, so nothing else is said here. g_room_end_reason is why it ended: 0 the player ended it, 1 the host is gone,
+// 2 a guest that did not reach the host's game, 3 a host nobody's game came to.
+bool g_room_from_launcher = false;
+int g_room_end_reason = 0;
+RoomReturn g_room_return;   // (launcher.h: this start is the launcher coming back after such a game)
 
 // A host's room made known beside the game (a thread): the router's port (UPnP) and the lobby; the result goes to
 // recomp.log and network.log. Shared by the V-Unit games and Cruis'n Exotica (main_zeus2_win.cpp).
@@ -79,18 +87,20 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 		if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s\n", line.c_str()); std::fclose(f); }
 		room::log("%s", line.c_str());
 		// (the lobby keeps a room for twelve minutes: said again every five while the game runs)
-		for (int tick = 0; !lobby.empty() && !g_room_stop; tick++)
+		// (Until 24 December 2026 this loop ran only with a lobby set, so without one - always, so far - the router's port
+		// was taken back as soon as it was open: the players already connected stayed, nobody could come after them.)
+		for (int tick = 0; !g_room_stop; tick++)
 		{
-			if (tick % 300 == 0)
+			if (!lobby.empty() && tick % 3000 == 0)
 			{
 				std::string e;
 				if (!room::lobby_announce(lobby, me, e) && tick == 0)
 					if (FILE *f = std::fopen(log.c_str(), "a")) { std::fprintf(f, "%s room: not listed in the lobby: %s\n", ver.c_str(), e.c_str()); std::fclose(f); }
 			}
-			Sleep(1000);
+			Sleep(100);
 		}
 		if (!lobby.empty()) { std::string e; room::lobby_remove(lobby, me, e); }
-		if (upnp) room::upnp_close(me.port);
+		if (upnp && !g_room_keep_port) room::upnp_close(me.port);
 	});
 }
 
@@ -111,6 +121,14 @@ void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &men
 	const VunitComm::Status st = link.status();
 	const bool host = n.mode == 1;
 	std::vector<std::string> lines;
+	// (two revisions of a game do not race each other: said whatever the notices' switches say)
+	if (!host && !link.game_version.empty() && !link.host_version().empty() && link.host_version() != link.game_version)
+	{
+		lines.push_back("The host plays another revision of this game (" + link.host_version() + ", this PC " + link.game_version + ").");
+		lines.push_back("Linked play needs the same one on every PC: launcher, Game settings, Version.");
+		menu.notice(lines, true);
+		return;
+	}
 	bool warning = false;
 	int kind = 0;   // (what is said, for the log: 1 not reached, 2 interrupted, 3 weak)
 	char text[160];
@@ -176,7 +194,7 @@ void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &men
 	menu.notice(lines, warning);
 }
 
-struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
 
 // A game started from the launcher's online room goes to its selection by itself, with every other game of the room
 // (the user, 23 December 2026; not for cabinets linked over the local network, which start as in the arcade): the game
@@ -184,13 +202,19 @@ struct RoomStart { bool hide = false, coin = false, start = false; const char *c
 // from the word on each game presses four coins and START. Until the selection stands the loading picture stays over the
 // game. `attract` is what the game's program knows: the attract mode runs, nobody plays - a game is ready when that has
 // held for a second (the start-up's screens take no START), and while it still holds after a START the coins and START
-// are pressed again, six times at most. A game that does not come: the host gives the word after 45 seconds, a guest
-// goes by itself after 60. Once a frame of the game; shared by all five games. [network] auto_start.
+// are pressed again, six times at most.
+// Nobody goes alone (the user, 24 December 2026: "es muessen alle Teilnehmer warten, im Ladescreen, bis alle
+// startbereit sind"; before, the host gave the word after 45 seconds and a guest went by itself after 60): a game
+// that is connected is waited for as long as it loads, five minutes at most. A game that has not connected within 90
+// seconds is not coming - the host starts with those that are there; a host nobody came to and a guest that does not
+// reach the host give up (give_up: the game ends, the launcher's room comes back).
+// Once a frame of the game; shared by all five games. [network] auto_start.
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract)
 {
 	RoomStart r;
 	static int state = 0, k = 0, held = 0, left = 0, rounds = 0;   // 0 the game starts up, 1 waiting for the word, 2 pressing, 3 done
-	static double t0 = 0;
+	static double t0 = 0, t_host = 0;
+	static char caption[64];
 	if (state == 3 || !n.room_mode || !n.auto_start || !link.active()) return r;
 	const double t = double(GetTickCount64()) / 1000.0;
 	if (t0 == 0) t0 = t;
@@ -208,10 +232,35 @@ RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attr
 	}
 	if (state == 1)
 	{
-		if (n.room_mode == 1 && !link.start_word() && t - t0 > 45.0) { room::log("room start: not every game has come within 45 seconds - starting without it"); link.start_now(); }
-		if (link.start_word() || t - t0 > 60.0)
+		const int here = link.peers() + 1;
+		if (n.room_mode == 1 && !link.start_word())
 		{
-			room::log(link.start_word() ? "room start: coins and START are pressed now" : "room start: no word from the host within 60 seconds - this game starts by itself");
+			if (here < link.start_players && t - t0 > 90.0)
+			{
+				if (here < 2)
+				{
+					room::log("room start: no other player's game has connected within 90 seconds - this game ends");
+					state = 3; r.give_up = true;
+					return r;
+				}
+				room::log("room start: %d of %d games have connected within 90 seconds - the start goes on without the others", here, link.start_players);
+				link.start_players = here;
+			}
+			if (t - t0 > 300.0) { room::log("room start: a connected game has not become ready within five minutes - starting without waiting for it"); link.start_now(); }
+		}
+		if (n.room_mode == 2 && !link.start_word())
+		{
+			if (link.peers() || t_host == 0) t_host = t;
+			if (t - t_host > 90.0 || t - t0 > 330.0)
+			{
+				room::log(t - t_host > 90.0 ? "room start: the host's game has not been reached for 90 seconds - this game ends" : "room start: no word from the host within five and a half minutes - this game ends");
+				state = 3; r.give_up = true;
+				return r;
+			}
+		}
+		if (link.start_word())
+		{
+			room::log("room start: coins and START are pressed now");
 			state = 2; k = 0;
 		}
 	}
@@ -230,7 +279,15 @@ RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attr
 		}
 	}
 	r.hide = true;
-	r.caption = state == 1 && t - t0 > 3.0 ? "WAITING FOR THE OTHER PLAYERS ..." : "GAME STARTING - GET READY";
+	r.caption = "GAME STARTING - GET READY";
+	if (state == 1 && t - t0 > 3.0)
+	{
+		// who is waited for: the host knows how many games have not said they are ready, a guest whether it has the host
+		const int missing = n.room_mode == 1 ? std::max(0, link.start_players - link.peers() - 1) + link.start_unready() : 0;
+		if (missing > 0) std::snprintf(caption, sizeof caption, "WAITING FOR %d PLAYER%s TO LOAD ...", missing, missing == 1 ? "" : "S");
+		else std::snprintf(caption, sizeof caption, "%s", n.room_mode == 2 && !link.peers() ? "CONNECTING TO THE HOST ..." : "WAITING FOR THE OTHER PLAYERS ...");
+		r.caption = caption;
+	}
 	return r;
 }
 
@@ -546,6 +603,37 @@ int prepare_check(const std::string &a, const Settings &S)
 
 } // namespace
 
+// A game from the launcher's online room: however it ends - Esc, the host gone, a fault - the program is started again
+// as the launcher with the room (the user, 24 December 2026: "man sollte im launcher im Raum landen"; before, Esc ended
+// the game and with it the program, and the room was gone). `args` empty: not from a room.
+struct RoomBack
+{
+	std::string args;
+	bool host = false;
+	~RoomBack()
+	{
+		if (args.empty()) return;
+		// (a host's router port goes on to the room that opens again: this game's own asking is ended first, the port kept)
+		g_room_keep_port = host;
+		g_room_stop = true;
+		if (g_room_thread.joinable()) g_room_thread.join();
+		char self[MAX_PATH * 2];
+		const DWORD n = GetModuleFileNameA(nullptr, self, DWORD(sizeof self));
+		if (n == 0 || n >= sizeof self) return;
+		std::string cmd = "\"" + std::string(self) + "\" " + args + " --room-reason " + std::to_string(g_room_end_reason);
+		STARTUPINFOA si{};
+		si.cb = sizeof si;
+		PROCESS_INFORMATION pi{};
+		// (out of the job of a game's starter, which ends with this program: platform/game_starter.cpp)
+		if (CreateProcessA(self, cmd.data(), nullptr, nullptr, FALSE, CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi) ||
+		    CreateProcessA(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+		{
+			CloseHandle(pi.hThread);
+			CloseHandle(pi.hProcess);
+		}
+	}
+};
+
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 {
 	// real pixels on every monitor, before any window exists: otherwise Windows reports a scaled display smaller than it is (a 4K TV
@@ -755,9 +843,30 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 		return 0;
 	}
+	// (the program started again after a room's game: RoomBack above, launcher.h's g_room_return)
+	if (std::string v = arg_value(a, "--room-return"); !v.empty())
+	{
+		g_room_return.mode = v == "host" ? 1 : 2;
+		g_room_return.game = arg_value(a, "--room-game");
+		g_room_return.address = arg_value(a, "--room-address");
+		g_room_return.port = std::atoi(arg_value(a, "--room-port").c_str());
+		g_room_return.reason = std::atoi(arg_value(a, "--room-reason").c_str());
+	}
+	RoomBack room_back;
 	if (want_launcher)
 	{
 		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
+		if (S.network.room_mode)
+		{
+			const int g = game_of_version(S.version);
+			g_room_from_launcher = true;
+			room_back.host = S.network.room_mode == 1;
+			room_back.args = std::string("--room-return ") + (room_back.host ? "host" : "join") + " --room-game " +
+			                 (g == kGameCalspeed ? "calspeed" : g == kGameExotica ? "exotica" : g == kGameOffroad ? "offroad" : g == kGameWorld ? "world" : "usa") +
+			                 " --room-port " + std::to_string(S.network.port);
+			if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
+			if (!arg_value(a, "--ini").empty()) room_back.args += " --ini \"" + ini + "\"";
+		}
 	}
 	// The game's own settings ("Save for this game" in the pause menu) over the common ones, and the command line over both.
 	// (Only now: the launcher and the first start's saves above work with the common file alone.)
@@ -831,6 +940,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.link.framesync = n.framesync && !offroad;
 			m.link.smooth = n.smooth;
 			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
+			m.link.game_version = S.version;
 			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
 			{
 				// A further cabinet of a local link: the first cabinet is looked for in the network, for this game, for up
@@ -1591,6 +1701,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (prof.on) rec.input += float(perf_now_ms() - pi0);
 			{
 				const RoomStart rs = room_start_tick(m.link, S.network, m.in_attract());
+				if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; g_quit = true; }
 				if (rs.coin) m.inputs.in0 &= ~in0bit::COIN1;
 				if (rs.start) m.inputs.in0 &= ~in0bit::START;
 				static bool room_muted = false;
@@ -1736,7 +1847,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				else if (had_host)
 				{
 					room::log("link: the host is gone - this game ends (\"Host disconnected\")");
-					if (!autoplay) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+					g_room_end_reason = 1;
+					// (a game from the launcher's room: the room comes back and says it)
+					// (and no box from a hidden test's game: nobody is there to close it)
+					if (!autoplay && !g_hidden && !g_room_from_launcher) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
 					g_quit = true;
 				}
 			}

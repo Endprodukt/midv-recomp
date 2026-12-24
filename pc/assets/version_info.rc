@@ -1,0 +1,33 @@
+// What Windows shows about each program (Properties > Details), included by the six programs' .rc files, which name
+// MIDV_FILE_DESCRIPTION and MIDV_ORIGINAL_NAME first. A program without it is one more reason for a virus scanner's
+// guess (24 December 2026, VirusTotal on v0.6.0). The number is the release's: version.h.
+#include <winver.h>
+#include "version.h"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MIDV_VERSION_NUMBERS
+PRODUCTVERSION MIDV_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "MidV Recomp, open source (github.com/Endprodukt/midv-recomp)"
+      VALUE "FileDescription", MIDV_FILE_DESCRIPTION
+      VALUE "FileVersion", MIDV_VERSION_TEXT
+      VALUE "InternalName", MIDV_ORIGINAL_NAME
+      VALUE "LegalCopyright", "Source code and licences: github.com/Endprodukt/midv-recomp"
+      VALUE "OriginalFilename", MIDV_ORIGINAL_NAME
+      VALUE "ProductName", "MidV Recomp"
+      VALUE "ProductVersion", MIDV_VERSION_TEXT
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

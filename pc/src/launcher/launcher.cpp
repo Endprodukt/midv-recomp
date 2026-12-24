@@ -1,6 +1,7 @@
 #include "net/room.h"
 #include "net/waitroom.h"
 #include "launcher.h"
+#include "../../assets/version.h"
 
 #include <atomic>
 #include <thread>
@@ -79,8 +80,8 @@ void free_picture(GLuint tex)
 	else glDeleteTextures(1, &tex);
 }
 
-enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_NETWORK, P_ABOUT, P_COUNT };
-const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Network / Link", "About"};
+enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_ONLINE, P_LAN, P_ABOUT, P_COUNT };
+const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Online", "Local network", "About"};
 
 struct Launcher
 {
@@ -2154,14 +2155,78 @@ WaitRoom g_room;
 const char *const kRoomGames[5] = {"usa", "world", "offroad", "exotica", "calspeed"};
 const char *const kRoomGameNames[5] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica", "California Speed"};
 int room_game_index(const std::string &id) { return id == "calspeed" ? 4 : id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
+// the revision of a room's game that this PC would play (the host's goes to every guest: WaitRoom::open)
+std::string room_version(const Launcher &L, int game)
+{
+	return game == 4 ? L.s.version_calspeed : game == 3 ? L.s.version_exotica : game == 2 ? L.s.version_offroad : game == 1 ? L.s.version_world : L.s.version_usa;
+}
+// ("world-1.3" as the page says it: "1.3")
+std::string revision_text(const std::string &v) { return v.rfind("world-", 0) == 0 ? v.substr(6) : v; }
+
+// Back from a game of the room (launcher.h's g_room_return): a guest's launcher looks for the host's room, every three
+// seconds for up to ten minutes, until the host is back in it too. g_room_say: what the Online page says about the
+// game that ended.
+struct Rejoin { bool on = false; std::string address; int port = 0; double next = 0, until = 0; } g_rejoin;
+std::string g_room_say;
+
+// Rooms that are open in this PC's own network, looked for beside the launcher while the Online page shows them (a
+// broadcast every three seconds: room::lan_find waits for the answers).
+struct RoomScan
+{
+	std::thread th;
+	std::atomic<bool> busy{false};
+	std::mutex m;
+	std::vector<room::Found> found;
+	double next = 0;
+	~RoomScan() { if (th.joinable()) th.join(); }
+} g_scan;
+void room_scan_tick(int port)
+{
+	const double t = double(GetTickCount64()) / 1000.0;
+	if (g_scan.busy || t < g_scan.next) return;
+	if (g_scan.th.joinable()) g_scan.th.join();
+	g_scan.busy = true;
+	g_scan.next = t + 3.0;
+	g_scan.th = std::thread([port]() {
+		std::vector<room::Found> f = room::lan_find(port, 600);
+		{ std::lock_guard<std::mutex> lock(g_scan.m); g_scan.found = std::move(f); }
+		g_scan.busy = false;
+	});
+}
+
+// Joining with an invite code's address. A player in the host's own network: the code names the router's outside
+// address, which most routers do not answer from the inside - so when that address is not reached, the room is looked
+// for in this network as well (one code for everyone, 24 December 2026).
+bool room_join_address(const std::string &address, int port, const std::string &name, std::string &error)
+{
+	if (g_room.join(address, port, name, error, 2500)) return true;
+	std::string lan, e2;
+	for (const room::Found &r : room::lan_find(port, 600)) if (lan.empty()) lan = r.address;
+	if (lan.empty() || !g_room.join(lan, port, name, e2)) return false;
+	room::log("waiting room: the code's address was not reached, the room was found in this network at %s", lan.c_str());
+	error.clear();
+	return true;
+}
 
 void choose_game(Launcher &L, int game, HWND hwnd);
 
 // every frame: the room's messages, and when the host has started, this launcher's game
 void room_tick(Launcher &L, HWND hwnd)
 {
+	if (!g_room.active() && g_rejoin.on)
+	{
+		const double t = double(GetTickCount64()) / 1000.0;
+		if (t > g_rejoin.until) { g_rejoin.on = false; g_room_say = "The host's room has not opened again."; }
+		else if (t >= g_rejoin.next)
+		{
+			std::string e;
+			g_rejoin.next = t + 3.0;
+			g_room.join(g_rejoin.address, g_rejoin.port, L.s.network.name, e, 500, true);
+		}
+	}
 	if (!g_room.active()) return;
 	g_room.poll();
+	if (g_rejoin.on && g_room.active() && g_room.cabinet()) { g_rejoin.on = false; g_room_say.clear(); }   // (back in the room)
 	if (!g_room.started()) return;
 	const int game = room_game_index(g_room.game());
 	Settings::Network &n = L.s.network;
@@ -2169,9 +2234,14 @@ void room_tick(Launcher &L, HWND hwnd)
 	n.room_players = int(g_room.members().size());
 	n.room_address = g_room.address();
 	n.port = g_room.port();
+	// (the host's revision of Cruis'n World for this start, whatever this PC's own setting, which stays: two revisions do
+	// not race each other - 24 December 2026, a host on 2.4 and a guest on 1.3: the host's game started anew)
+	const std::string own_world = L.s.version_world, host_version = g_room.version();
+	if (game == 1 && (host_version == "world-2.5" || host_version == "world-2.4" || host_version == "world-1.3")) L.s.version_world = host_version;
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
 	choose_game(L, game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
-	if (!L.play) { n.room_mode = 0; L.page = P_HOME; }   // (the game's ROM set is missing here: choose_game has said so)
+	L.s.version_world = own_world;
+	if (!L.play) { n.room_mode = 0; L.page = P_ONLINE; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
 // GitHub's form for a new issue with the questions in it (nothing of this PC's goes into the address but the build's date)
@@ -2199,11 +2269,9 @@ std::string online_feedback_url()
 	           "the settings and the ends of both logs; public IP addresses and invite codes are taken out of it):\n");
 }
 
-void page_network(Launcher &L)
+// What both pages of linked play say first: it is open for testing, and where feedback goes.
+void network_notice()
 {
-	Settings::Network &n = L.s.network;
-	ImGui::TextWrapped("Linked play: races between cabinets, as the games have them - two in Cruis'n USA, up to four in Cruis'n World, "
-	                   "Off Road Challenge, Cruis'n Exotica and California Speed.");
 	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
 	ImGui::TextWrapped("OPEN FOR TESTING - not finished. Online play and play in the local network have hardly been tested, so far only with "
 	                   "several games on one PC and simulated internet lines. Expect games that do not find each other, lose the connection "
@@ -2216,156 +2284,43 @@ void page_network(Launcher &L)
 	ImGui::SameLine();
 	ImGui::TextDisabled("Tell us how it went, also when it worked.");
 	ImGui::Spacing();
-	static char name[32]; static bool name_init = false;
-	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
-	static int game = 0;
-	static char code[128] = "";
-	static std::string room_error;
+}
 
-	// ---- Online: players elsewhere meet in a room; the host starts the game for everyone
-	ImGui::SeparatorText("Online (open for testing)");
-	// (Greyed out from 11 to 20 December 2026; since then open for testing, the user's decision.)
-	if (!g_room.active())
+// ---- what linked play shows in the game: the switches of online play or of the local network
+void network_in_game(Launcher &L, bool online)
+{
+	Settings::Network &n = L.s.network;
+	ImGui::Spacing();
+	ImGui::SeparatorText("In the game");
+	if (online)
 	{
-		ImGui::TextDisabled("Players elsewhere. One opens a room and passes on its invite code; the others join; the host starts the game for all.");
-		ImGui::SetNextItemWidth(300);
-		if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
-		ImGui::SetNextItemWidth(300);
-		ImGui::Combo("Game", &game, kRoomGameNames, 5);
-		if (ImGui::Button("Open a room", ImVec2(220, 0)))
-		{
-			room_error.clear();
-			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, n.upnp, room_error)) room_error = "The room could not be opened: " + room_error + ".";
-		}
-		help("You are the host. Your launcher asks the router to let the others in and shows the invite code to pass on.");
-		ImGui::Spacing();
-		ImGui::SetNextItemWidth(300);
-		ImGui::InputText("Invite code", code, sizeof code);
-		help("The code the host gives you (like K7QF-2M9A-XP3D).");
-		if (ImGui::Button("Join the room", ImVec2(220, 0)))
-		{
-			room_error.clear();
-			std::string a; int p = n.port;
-			if (!room::invite_decode(code, a, p)) room_error = "That is not an invite code.";
-			else if (!g_room.join(a, p, n.name, room_error)) room_error = "Not joined: " + room_error + ".";
-		}
-		if (!room_error.empty()) ImGui::TextWrapped("%s", room_error.c_str());
-		if (!g_room.note().empty()) ImGui::TextDisabled("%s", g_room.note().c_str());
+		edited(L, ImGui::Checkbox("Go to the selection for everyone", &n.auto_start));
+		help("A game started from an online room does not stop at its attract mode: behind the loading picture (\"GAME STARTING - GET READY\") "
+		     "every player's game waits until all are loaded - as long as that takes -, then the coins and START are pressed for everyone at the "
+		     "same moment and the picture opens on the selection of track and car. Off: the attract mode shows, everyone puts in coins and presses START.");
+		edited(L, ImGui::Checkbox("Connection notices", &n.notices));
+		help("A line at the lower edge of the game's picture says what the connection does: waiting for the other players, a player joined or "
+		     "left, the host is not reached, a weak connection (ping above 200 ms or a tenth of the packets lost), a connection that brings nothing. "
+		     "Off: nothing is shown over the game; network.log still records it.");
 	}
 	else
 	{
-		ImGui::Text("%s  -  %s", g_room.hosting() ? "Your room" : "In the room", kRoomGameNames[room_game_index(g_room.game())]);
-		{
-			// what is happening right now, and what there is to do
-			const int here = int(g_room.members().size());
-			std::string now;
-			if (!g_room.hosting()) now = g_room.cabinet() ? "You are in the room. Nothing to do: your game starts by itself when the host starts it."
-			                                              : "Connected. Waiting for the host's list of players...";
-			else if (g_room.router_asked()) now = "Asking your router to let the other players in (a few seconds)...";
-			else if (here < 2) now = "Your room is open. Pass on the invite code and wait here for the players.";
-			else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
-			ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s", now.c_str());
-		}
-		for (const WaitRoom::Member &m : g_room.members())
-		{
-			ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
-			if (m.ping_ms < 0) continue;
-			// the ping between this player's launcher and the host's
-			ImGui::SameLine();
-			if (m.ping_ms < 80) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "  ping %d ms - good", m.ping_ms);
-			else if (m.ping_ms < 150) ImGui::TextColored(ImVec4(0.95f, 0.9f, 0.4f, 1), "  ping %d ms - playable", m.ping_ms);
-			else ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "  ping %d ms - slow: the other cars will lag behind", m.ping_ms);
-		}
-		ImGui::Spacing();
-		if (g_room.hosting())
-		{
-			if (!g_room.internet_code().empty())
-			{
-				ImGui::Text("Invite code:  %s", g_room.internet_code().c_str());
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(g_room.internet_code().c_str());
-			}
-			else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
-			if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-			if (g_room.internet_code().empty() && !g_room.router_asked())
-				ImGui::TextWrapped("What helps: forward TCP and UDP port %d to this PC in your router, or let a player host whose router opens the port by itself.", g_room.port());
-			if (const std::string lan = room::local_ip(); !lan.empty())
-			{
-				// (players in the same network do not need the router)
-				const std::string c = room::invite_encode(lan, g_room.port());
-				ImGui::Text("For players in your own network:  %s", c.c_str());
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Copy##lan")) ImGui::SetClipboardText(c.c_str());
-			}
-			ImGui::Spacing();
-			if (ImGui::Button("Start the game for everyone", ImVec2(260, 0))) g_room.start();
-			help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
-			     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
-			     "(\"Online: go to the selection for everyone\" below; off: everyone puts in coins and presses START).");
-			ImGui::SameLine();
-		}
-		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-		if (ImGui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ImVec2(180, 0))) g_room.close();
+		edited(L, ImGui::Checkbox("Connection notices", &n.notices_lan));
+		help("A line at the lower edge of the game's picture says what the connection does: waiting for the other cabinets, a cabinet joined or "
+		     "left, the master is not reached, a connection that brings nothing. Off: nothing is shown over the game; network.log still records it.");
 	}
-
-	// ---- Local network: cabinets that stand together. A lasting setting, off by default: with it on, this cabinet's
-	// games link by themselves whenever they are started (also directly, without the launcher).
-	ImGui::Spacing();
-	ImGui::SeparatorText("Local network");
-	bool on = n.mode != 0;
-	if (edited(L, ImGui::Checkbox("Local network", &on))) n.mode = on ? (n.mode ? n.mode : 1) : 0;
-	help("For cabinets that stand together in one network, for example two machines side by side. Off: every game runs by itself. "
-	     "On: this cabinet's games link with the other cabinets every time they start, without anything to do here again.");
-	if (n.mode)
-	{
-		static const char *const roles[] = {"Master", "Slave"};
-		int role = n.mode == 2 ? 1 : 0;
-		ImGui::SetNextItemWidth(300);
-		if (combo(L, "This cabinet is", role, roles)) n.mode = role ? 2 : 1;
-		help("One cabinet is the master, every other one a slave. Start the master's game first.");
-		if (n.mode == 2)
-		{
-			static const char *const numbers[] = {"2", "3", "4"};
-			int c = std::clamp(n.cabinet, 2, 4) - 2;
-			ImGui::SetNextItemWidth(300);
-			if (combo(L, "Cabinet number", c, numbers)) n.cabinet = c + 2;
-			help("The master is cabinet 1; each slave has another number. Cruis'n USA links two cabinets: its slave is 2.");
-			static char addr[128]; static bool addr_init = false;
-			if (!addr_init) { std::snprintf(addr, sizeof addr, "%s", n.address.empty() ? "auto" : n.address.c_str()); addr_init = true; }
-			ImGui::SetNextItemWidth(300);
-			if (edited(L, ImGui::InputText("Master's address", addr, sizeof addr))) n.address = addr[0] ? addr : "auto";
-			help("\"auto\": the slave finds the master in the network by itself when a game starts. Or the master's address, for example 192.168.1.20.");
-		}
-		else ImGui::TextDisabled("Cabinet number 1.  This cabinet's address: %s", room::local_ip().c_str());
-		ImGui::SetNextItemWidth(300);
-		edited(L, ImGui::InputInt("Port", &n.port, 0, 0));
-		n.port = std::clamp(n.port, 1, 65535);
-		help("The same on all cabinets (TCP and UDP).");
-	}
-
-	// ---- what linked play shows in the game
-	ImGui::Spacing();
-	ImGui::SeparatorText("In the game");
-	edited(L, ImGui::Checkbox("Online: go to the selection for everyone", &n.auto_start));
-	help("A game started from an online room does not stop at its attract mode: behind the loading picture (\"GAME STARTING - GET READY\") "
-	     "every player's game waits until all are loaded, then the coins and START are pressed for everyone at the same moment and the picture "
-	     "opens on the selection of track and car. Off: the attract mode shows, everyone puts in coins and presses START. "
-	     "Cabinets linked over the local network always start as in the arcade.");
-	edited(L, ImGui::Checkbox("Connection notices in online play", &n.notices));
-	help("A line at the lower edge of the game's picture says what the connection does: waiting for the other players, a player joined or "
-	     "left, the host is not reached, a weak connection (ping above 200 ms or a tenth of the packets lost), a connection that brings nothing. "
-	     "Off: nothing is shown over the game; network.log still records it.");
-	edited(L, ImGui::Checkbox("Connection notices in the local network", &n.notices_lan));
-	help("The same notices for cabinets linked over the local network (the section above).");
 	edited(L, ImGui::Checkbox("Show the ping all the time", &n.show_ping));
-	help("The ping to the other players at the lower edge of the game's picture during the whole linked game.");
+	help("The ping to the other players at the lower edge of the game's picture during the whole linked game (online and in the local network).");
 	edited(L, ImGui::Checkbox("Smooth the other players' cars", &n.smooth));
-	help("Cruis'n USA, Cruis'n World and Cruis'n Exotica. The other players' cars drive on evenly when the connection brings their "
-	     "positions late or in bursts, a little behind where they really are (about two game frames). Off: every car stands exactly where "
-	     "its last packet had it, as on the cabinets' cable - on a weak line it jumps. (Off Road Challenge sends no positions; California "
-	     "Speed moves the other cars on by itself.)");
+	help("Cruis'n USA, Cruis'n World and Cruis'n Exotica, online and in the local network. The other players' cars drive on evenly when the "
+	     "connection brings their positions late or in bursts, a little behind where they really are (about two game frames). Off: every car "
+	     "stands exactly where its last packet had it, as on the cabinets' cable - on a weak line it jumps. (Off Road Challenge sends no "
+	     "positions; California Speed moves the other cars on by itself.)");
+}
 
-	// ---- when a connection does not come about: what happened, to pass on
+// ---- when a connection does not come about: what happened, to pass on
+void network_trouble(Launcher &L)
+{
 	ImGui::Spacing();
 	ImGui::SeparatorText("Trouble");
 	static double copied = -10;
@@ -2393,6 +2348,208 @@ void page_network(Launcher &L)
 	     "card, display), the settings, and the ends of recomp.log (every start of a game, what was loaded, the pace, a crash) and network.log. "
 	     "Public IP addresses and invite codes are taken out. The folder opens with the file marked; attach it to your report.");
 	if (ImGui::GetTime() - saved < 4.0) { ImGui::SameLine(); ImGui::TextDisabled(saved_ok ? "Saved: midv-report.txt" : "The file could not be written."); }
+}
+
+// Online: players elsewhere meet in a room; the host starts the game for everyone. (One page with the local network,
+// "Network / Link", until 24 December 2026; the user: each its own tab.)
+void page_online(Launcher &L)
+{
+	Settings::Network &n = L.s.network;
+	ImGui::TextWrapped("Online play: races against players elsewhere - two in Cruis'n USA, up to four in Cruis'n World, Off Road Challenge, "
+	                   "Cruis'n Exotica and California Speed. One player opens a room, the others join it, and the host starts the game for all.");
+	network_notice();
+	static char name[32]; static bool name_init = false;
+	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
+	static int game = 0;
+	static char code[128] = "";
+	static std::string room_error;
+	const ImVec4 green(0.55f, 0.9f, 0.55f, 1), orange(1, 0.7f, 0.2f, 1);
+
+	// (Greyed out from 11 to 20 December 2026; since then open for testing, the user's decision.)
+	if (!g_room_say.empty()) ImGui::TextColored(orange, "%s", g_room_say.c_str());
+	if (!g_room.active() && g_rejoin.on)
+	{
+		// back from a game of the room: the host's room is looked for until it is open again
+		ImGui::SeparatorText("Back to the room");
+		ImGui::TextColored(green, "%s", g_room.host_in_game() ? "The host's game is still running. You are back in the room as soon as it ends - nothing to do."
+		                                                      : "Looking for the host's room - you are back in it as soon as the host is. Nothing to do.");
+		if (ImGui::Button("Stop looking", ImVec2(180, 0))) { g_rejoin.on = false; g_room_say.clear(); }
+	}
+	else if (!g_room.active())
+	{
+		ImGui::SetNextItemWidth(300);
+		if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
+		help("What the other players see in the room.");
+
+		// ---- rooms that are open right now
+		ImGui::SeparatorText("Open rooms");
+		room_scan_tick(n.port);
+		std::vector<room::Found> rooms;
+		{ std::lock_guard<std::mutex> lock(g_scan.m); rooms = g_scan.found; }
+		for (size_t i = 0; i < rooms.size(); i++)
+		{
+			const room::Found &r = rooms[i];
+			ImGui::BulletText("%s   -   %s   (%d of %d players, in your network)", kRoomGameNames[room_game_index(r.game)], r.name.c_str(), r.players, r.cabinets);
+			ImGui::SameLine();
+			if (ImGui::SmallButton(("Join##found" + std::to_string(i)).c_str()))
+			{
+				room_error.clear(); g_room_say.clear();
+				if (!g_room.join(r.address, r.port, n.name, room_error)) room_error = "Not joined: " + room_error + ".";
+			}
+		}
+		if (rooms.empty()) ImGui::TextDisabled("No room is open in your own network right now.");
+		ImGui::TextDisabled("This list shows rooms in your own network. Rooms of players elsewhere are joined with the host's invite code:");
+		ImGui::TextDisabled("a list of them needs a server, which this project does not have yet.");
+
+		// ---- a room of one's own
+		ImGui::SeparatorText("Open a room");
+		ImGui::SetNextItemWidth(300);
+		ImGui::Combo("Game", &game, kRoomGameNames, 5);
+		if (ImGui::Button("Open a room", ImVec2(220, 0)))
+		{
+			room_error.clear(); g_room_say.clear();
+			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, n.upnp, room_error, room_version(L, game))) room_error = "The room could not be opened: " + room_error + ".";
+		}
+		help("You are the host. Your launcher asks the router to let the others in and shows the invite code to pass on. "
+		     "Everyone plays the game in the revision you have set (Game settings, Version).");
+
+		// ---- somebody else's room
+		ImGui::SeparatorText("Join with an invite code");
+		ImGui::SetNextItemWidth(300);
+		ImGui::InputText("Invite code", code, sizeof code);
+		help("The code the host gives you (like K7QF-2M9A-XP3D).");
+		if (ImGui::Button("Join the room", ImVec2(220, 0)))
+		{
+			room_error.clear(); g_room_say.clear();
+			std::string a; int p = n.port;
+			if (!room::invite_decode(code, a, p)) room_error = "That is not an invite code.";
+			else if (!room_join_address(a, p, n.name, room_error)) room_error = "Not joined: " + room_error + ".";
+		}
+		if (!room_error.empty()) ImGui::TextWrapped("%s", room_error.c_str());
+		if (!g_room.note().empty()) ImGui::TextDisabled("%s", g_room.note().c_str());
+	}
+	else
+	{
+		const int room_game = room_game_index(g_room.game());
+		ImGui::SeparatorText(g_room.hosting() ? "Your room" : "In the room");
+		ImGui::Text("%s%s%s", kRoomGameNames[room_game], g_room.version().empty() || room_game != 1 ? "" : ", revision ", g_room.version().empty() || room_game != 1 ? "" : revision_text(g_room.version()).c_str());
+		{
+			// what is happening right now, and what there is to do
+			const int here = int(g_room.members().size());
+			std::string now;
+			if (!g_room.hosting()) now = g_room.cabinet() ? "You are in the room. Nothing to do: your game starts by itself when the host starts it."
+			                                              : "Connected. Waiting for the host's list of players...";
+			else if (g_room.router_asked()) now = "Asking your router to let the other players in (a few seconds)...";
+			else if (here < 2) now = "Your room is open. Pass on the invite code and wait here for the players.";
+			else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
+			ImGui::TextColored(green, "%s", now.c_str());
+		}
+		// (two revisions of a game do not race each other, and neither do two releases of this program)
+		if (!g_room.hosting() && room_game == 1 && !g_room.version().empty() && g_room.version() != L.s.version_world)
+			ImGui::TextDisabled("The host plays revision %s: for this room your game starts in it too (your own setting stays %s).", revision_text(g_room.version()).c_str(), revision_text(L.s.version_world).c_str());
+		if (!g_room.hosting() && !g_room.other_release().empty())
+			ImGui::TextColored(orange, "The host uses MidV Recomp %s, this PC %s. Linked play needs the same release on every PC.", g_room.other_release().c_str(), MIDV_VERSION_TEXT);
+		for (const WaitRoom::Member &m : g_room.members())
+		{
+			ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
+			if (m.ping_ms >= 0)
+			{
+				// the ping between this player's launcher and the host's
+				ImGui::SameLine();
+				if (m.ping_ms < 80) ImGui::TextColored(green, "  ping %d ms - good", m.ping_ms);
+				else if (m.ping_ms < 150) ImGui::TextColored(ImVec4(0.95f, 0.9f, 0.4f, 1), "  ping %d ms - playable", m.ping_ms);
+				else ImGui::TextColored(orange, "  ping %d ms - slow: the other cars will lag behind", m.ping_ms);
+			}
+			if (!m.release.empty())
+			{
+				ImGui::SameLine();
+				ImGui::TextColored(orange, "  MidV Recomp %s - another release than yours (%s)", m.release.c_str(), MIDV_VERSION_TEXT);
+			}
+		}
+		ImGui::Spacing();
+		if (g_room.hosting())
+		{
+			// One code (two until 24 December 2026, one for players elsewhere and one for the own network; the user: "warum
+			// gibt's zwei Nummern"): the one for players elsewhere also works in the own network, where the launcher finds
+			// the room by itself. Only a room the router did not open has the own network's code.
+			if (!g_room.internet_code().empty())
+			{
+				ImGui::Text("Invite code:  %s", g_room.internet_code().c_str());
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(g_room.internet_code().c_str());
+				ImGui::TextDisabled("For everyone. Players in your own network can also pick the room from their list of open rooms.");
+			}
+			else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
+			else
+			{
+				if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+				ImGui::TextWrapped("What helps: forward TCP and UDP port %d to this PC in your router, or let a player host whose router opens the port by itself.", g_room.port());
+				if (const std::string lan = room::local_ip(); !lan.empty())
+				{
+					// (players in the same network do not need the router)
+					const std::string c = room::invite_encode(lan, g_room.port());
+					ImGui::Text("Invite code, for players in your own network only:  %s", c.c_str());
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Copy##lan")) ImGui::SetClipboardText(c.c_str());
+				}
+			}
+			ImGui::Spacing();
+			if (ImGui::Button("Start the game for everyone", ImVec2(260, 0))) { g_room_say.clear(); g_room.start(); }
+			help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
+			     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
+			     "(\"Go to the selection for everyone\" below; off: everyone puts in coins and presses START). "
+			     "When the game ends - Esc - everyone is back in this room.");
+			ImGui::SameLine();
+		}
+		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+		if (ImGui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ImVec2(180, 0))) { g_room_say.clear(); g_room.close(); }
+	}
+	network_in_game(L, true);
+	network_trouble(L);
+}
+
+// Local network: cabinets that stand together. A lasting setting, off by default: with it on, this cabinet's games link by
+// themselves whenever they are started (also directly, without the launcher).
+void page_lan(Launcher &L)
+{
+	Settings::Network &n = L.s.network;
+	ImGui::TextWrapped("Linked cabinets in one network, as in the arcade - two in Cruis'n USA, up to four in Cruis'n World, Off Road Challenge, "
+	                   "Cruis'n Exotica and California Speed. Set once; from then on this cabinet's games link every time they start.");
+	network_notice();
+	ImGui::SeparatorText("Local network");
+	bool on = n.mode != 0;
+	if (edited(L, ImGui::Checkbox("Link this cabinet", &on))) n.mode = on ? (n.mode ? n.mode : 1) : 0;
+	help("For cabinets that stand together in one network, for example two machines side by side. Off: every game runs by itself. "
+	     "On: this cabinet's games link with the other cabinets every time they start, without anything to do here again. "
+	     "Set the same revision of a game on all cabinets (Game settings, Version).");
+	if (n.mode)
+	{
+		static const char *const roles[] = {"Master", "Slave"};
+		int role = n.mode == 2 ? 1 : 0;
+		ImGui::SetNextItemWidth(300);
+		if (combo(L, "This cabinet is", role, roles)) n.mode = role ? 2 : 1;
+		help("One cabinet is the master, every other one a slave. Start the master's game first.");
+		if (n.mode == 2)
+		{
+			static const char *const numbers[] = {"2", "3", "4"};
+			int c = std::clamp(n.cabinet, 2, 4) - 2;
+			ImGui::SetNextItemWidth(300);
+			if (combo(L, "Cabinet number", c, numbers)) n.cabinet = c + 2;
+			help("The master is cabinet 1; each slave has another number. Cruis'n USA links two cabinets: its slave is 2.");
+			static char addr[128]; static bool addr_init = false;
+			if (!addr_init) { std::snprintf(addr, sizeof addr, "%s", n.address.empty() ? "auto" : n.address.c_str()); addr_init = true; }
+			ImGui::SetNextItemWidth(300);
+			if (edited(L, ImGui::InputText("Master's address", addr, sizeof addr))) n.address = addr[0] ? addr : "auto";
+			help("\"auto\": the slave finds the master in the network by itself when a game starts. Or the master's address, for example 192.168.1.20.");
+		}
+		else ImGui::TextDisabled("Cabinet number 1.  This cabinet's address: %s", room::local_ip().c_str());
+		ImGui::SetNextItemWidth(300);
+		edited(L, ImGui::InputInt("Port", &n.port, 0, 0));
+		n.port = std::clamp(n.port, 1, 65535);
+		help("The same on all cabinets (TCP and UDP).");
+	}
+	network_in_game(L, false);
+	network_trouble(L);
 }
 
 void page_about(Launcher &)
@@ -2601,15 +2758,17 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
-		if (L.in_game && (i == P_HOME || i == P_GAME || i == P_NETWORK)) continue;
+		if (L.in_game && (i == P_HOME || i == P_GAME || i == P_ONLINE || i == P_LAN)) continue;
 		if (L.focus_req == 1 && L.page == i) ImGui::SetKeyboardFocusHere();
-		if (ImGui::Selectable(kPageNames[i], L.page == i, 0, ImVec2(0, 30 * scale))) { L.page = Page(i); if (!ImGui::IsMouseReleased(0)) L.focus_req = 2; }
+		// (ten pages since Online and Local network are two, 24 Dec 2026: the list's lines and the buttons below a little
+		// lower, so that About and the line "unsaved changes" under it are not behind the first button)
+		if (ImGui::Selectable(kPageNames[i], L.page == i, 0, ImVec2(0, (L.in_game ? 30 : 27) * scale))) { L.page = Page(i); if (!ImGui::IsMouseReleased(0)) L.focus_req = 2; }
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
 	// the buttons at the bottom: five games / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
 	const int nb = L.in_game ? 4 : 7;
-	const float bh = 36 * scale, gap = ImGui::GetStyle().ItemSpacing.y;
+	const float bh = (L.in_game ? 36 : 32) * scale, gap = ImGui::GetStyle().ItemSpacing.y;
 	// (in the game, one line more above the buttons: "Save for this game")
 	const float extra = L.in_game ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - extra - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
@@ -2669,7 +2828,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	case P_GAME: page_game(L); break;
 	case P_DIP: page_dip(L); break;
 	case P_OUTPUTS: page_outputs(L); break;
-	case P_NETWORK: page_network(L); break;
+	case P_ONLINE: page_online(L); break;
+	case P_LAN: page_lan(L); break;
 	case P_ABOUT: page_about(L); break;
 	default: break;
 	}
@@ -3061,15 +3221,44 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
 	// (testing aids: CRUISN_ROOM=open opens a room for Cruis'n USA, =join joins the one on this PC; CRUISN_SHOT_AT=<pictures>
 	// is when CRUISN_SHOT's picture is taken, 20 without it)
-	if (const char *rm = in_game ? nullptr : std::getenv("CRUISN_ROOM"))
+	// (CRUISN_ROOM=open:<game> and =join:<address> for another game or host, =code:<address> as with an invite code
+	// that names this address; CRUISN_ROOM_START=<pictures>: the host
+	// starts the game after that many pictures of the launcher, once a second player is in)
+	const int room_start_at = in_game || !std::getenv("CRUISN_ROOM_START") ? 0 : std::atoi(std::getenv("CRUISN_ROOM_START"));
+	if (const char *rm = in_game || g_room_return.mode ? nullptr : std::getenv("CRUISN_ROOM"))
 	{
 		std::string e;
-		if (std::string(rm) == "open") g_room.open(L.s.network.port, "usa", L.s.network.name, 2, false, e);
-		else g_room.join("127.0.0.1", L.s.network.port, L.s.network.name, e);
+		const std::string r = rm, what = r.find(':') == std::string::npos ? std::string() : r.substr(r.find(':') + 1);
+		const int game = room_game_index(what);
+		if (r.rfind("open", 0) == 0) g_room.open(L.s.network.port, what.empty() ? "usa" : kRoomGames[game], L.s.network.name, what.empty() || game == 0 ? 2 : 4, false, e, room_version(L, what.empty() ? 0 : game));
+		else if (r.rfind("code", 0) == 0) room_join_address(what, L.s.network.port, L.s.network.name, e);
+		else g_room.join(what.empty() ? "127.0.0.1" : what, L.s.network.port, L.s.network.name, e);
+	}
+	// Back from a game that the online room started (main_win.cpp's RoomBack): the Online page with the room - the host's
+	// open again, a guest looking for it - and what ended the game.
+	// (testing aid: CRUISN_RETURN_SHOT_AT=<pictures> is when such a launcher takes CRUISN_SHOT's picture, into <file>_return.png)
+	const bool room_returned = !in_game && g_room_return.mode != 0;
+	if (!in_game && g_room_return.mode)
+	{
+		L.page = P_ONLINE;
+		g_room_say = g_room_return.reason == 1 ? "The host has ended the game."
+		           : g_room_return.reason == 2 ? "The host's game was not reached: it did not start there, or the connection to it does not get through."
+		           : g_room_return.reason == 3 ? "No other player's game has connected to yours." : "";
+		if (g_room_return.mode == 1)
+		{
+			std::string e;
+			const int game = room_game_index(g_room_return.game);
+			if (!g_room.open(g_room_return.port, kRoomGames[game], L.s.network.name, game == 0 ? 2 : 4, L.s.network.upnp, e, room_version(L, game)))
+				g_room_say += (g_room_say.empty() ? "" : " ") + ("The room could not be opened again: " + e + ".");
+		}
+		else g_rejoin = {true, g_room_return.address, g_room_return.port, 0.0, double(GetTickCount64()) / 1000.0 + 600.0};
+		g_room_return.mode = 0;
 	}
 	if (std::getenv("CRUISN_REPORT"))   // (testing aid: the report file's text into midv-report.txt, without opening its folder)
 		if (FILE *f = std::fopen(exe_relative("midv-report.txt").c_str(), "wb")) { const std::string text = game_log::report(L.ini_path); std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
-	const int shot_at = std::getenv("CRUISN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_SHOT_AT"))) : 20;
+	if (!in_game && std::getenv("CRUISN_DIRTY")) L.dirty = true;   // (testing aid: the line "unsaved changes" in CRUISN_SHOT's picture)
+	const int shot_at = room_returned && std::getenv("CRUISN_RETURN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_RETURN_SHOT_AT")))
+	                  : std::getenv("CRUISN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_SHOT_AT"))) : 20;
 	MachineInputs scratch;
 	g_launcher_tab = &L.tab;
 	bool running = true;
@@ -3124,6 +3313,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			ImGui::End();
 		}
 		else draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;
 		ImGui::End();
@@ -3136,7 +3326,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		glClear(GL_COLOR_BUFFER_BIT);
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 		if (page_shot) test_frames++;
-		const std::string shot = page_shot ? page_shot : in_game ? test_shot : std::string();
+		const std::string shot = page_shot ? std::string(page_shot) + (room_returned ? "_return.png" : "") : in_game ? test_shot : std::string();
 		if (test_frames == (page_shot ? shot_at : 20) && !shot.empty())
 		{
 			std::vector<uint8_t> pixels(size_t(cr.right) * cr.bottom * 4), flipped(pixels.size());

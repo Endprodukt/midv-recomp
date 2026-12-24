@@ -3,6 +3,23 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
+## State (24 December 2026)
+- **Online play made dependable** (the user's report: Cruis'n World over the internet, the guest went to the selection
+  alone, the host was not in the game; Esc closed the launcher too; two codes; "online muss wirklich benutzerfreundlich
+  eingerichtet sein"). Cause, reproduced: the two PCs had different revisions of Cruis'n World (1.3 and 2.4) and the
+  room did not pass the revision on. Now: the room carries the host's revision and every guest starts it; nobody goes
+  alone (a connected game is waited for while it loads, a game that never connects ends and returns to the room);
+  when a room's game ends the launcher comes back with the room, host and guests; one invite code; the pages
+  **Online** (with a list of the rooms open in the own network) and **Local network** in place of "Network / Link";
+  the router's port is held while the game runs (it was given back at once). All in NETWORK.md, "Online play made
+  dependable". Tested hidden on one PC with two launchers for all five games; not on two real PCs, not over the
+  internet, not on a real screen.
+- **Virus scanners** (the user, VirusTotal on the 0.6.0 archive: 1 of 66, the files in it up to 5 of 69, learned
+  guesses; Windows Defender here finds nothing): the starters no longer start the launcher suspended, and all programs
+  carry version details (`assets/version.h`, now 0.6.1 - change it when a release is made). Not released, not scanned
+  anew: whether the guesses change is open.
+- Not released and not packaged: v0.6.0 on GitHub and the package in `RELEASE` are from before this work.
+
 ## State (23 December 2026)
 - **v0.6.0 released** (23 December, commit 1fb3375, the user: "Neuer release bitte") as
   `MidV-Recomp-0.6-Windows-x64.zip`, 105 MB: everything below down to "v0.5.1 released" (linked play on weak lines
@@ -779,9 +796,20 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). 
   a second time without them.
 
 ## Open
-- Linked play, after 23 December: a session over the real internet with two PCs (the logs and the report file are made
-  for it); the loading picture of the start for all seen on a screen; Cruis'n Exotica's smoothing with three and four
-  cabinets.
+- Linked play, after 24 December: a session over the real internet with two PCs (the logs and the report file are made
+  for it) - the first one, 23 December, failed on two revisions of Cruis'n World, which the room now sets; the loading
+  picture of the start for all and the return to the room seen on a screen; Cruis'n Exotica's smoothing with three and
+  four cabinets.
+- Online play for players who do not know each other (the user, 24 December; they do not want to pay for a server): a
+  list of open rooms needs a small server - `tools/lobby` (Cloudflare Worker, free plan, written, never run, the
+  launcher's page does not use it yet) would do at no cost, under an account of the user's. Hosts without a public
+  address (DS-Lite, carrier NAT) need hole punching through such a meeting point; a relay costs money or depends on a
+  free host that can go away. Nothing of it built.
+- The programs and virus scanners: after the next release, look at VirusTotal again; if Microsoft's guess stays, the
+  file can be reported to Microsoft as wrongly detected, and a free code signing for open source (SignPath
+  Foundation) can be applied for - both the user's to do.
+- `tools/lobby/README.md` still names the page "Network / Link" and two fields ("Rooms in the lobby", "Lobby (web
+  address)") that the launcher does not have.
 - Selection screens by keys and d-pad: try it with a real keyboard and pad in all five games; the screens for the
   initials; the words for other versions of Off Road Challenge, Cruis'n Exotica and California Speed.
 
@@ -1069,9 +1097,10 @@ What it means here:
 - The game's original 1994 source was moved from the repository's root to `original-source/` on 11 December 2026
   (the user: the file list on GitHub was too long). Older texts that say "the repository's root" mean that folder.
 
-- The newest sources are in the main folder `F:\cruisin-usa-pc`, branch `main` (23 December 2026; its `pc/build`
-  makes the package in `RELEASE`). The work of 22 and 23 December is merged there and not pushed: `origin/main` and the
-  GitHub release (v0.5.1) are older. It was made in the worktree `exotica-bremsstreifen-hochstart-b17241`, whose
+- The newest sources are in the main folder `F:\cruisin-usa-pc`, branch `main` (24 December 2026; its `pc/build`
+  makes the package in `RELEASE`). `origin/main` and the GitHub release v0.6.0 are commit 1fb3375 of 23 December; the
+  work of 24 December (online play, the starters) is merged into the local `main` and not pushed, not packaged, not
+  released. It was made in the worktree `exotica-bremsstreifen-hochstart-b17241`, whose
   `pc/build` builds the programs and test tools in a few minutes.
 - Build: `cmake -S pc -B pc/build -DCRUISN_ROMS=D:/Mame/roms -DCRUISN_MODULES="4.5;world-2.4;world-2.5;offroad-1.63"`
   (Zig 0.17.1 in `pc/third_party/zig`), then `cmake --build pc/build --config Release` (15 minutes the first time;

@@ -62,6 +62,7 @@ public:
 	// One start for all (an online room, main_win.cpp's room_start_tick): each game says when it is ready - its attract
 	// mode runs -, the host gives the word once every game of the room has said so, and all press START on it.
 	int start_players = 0;                       // (host) the players the room had, the host among them
+	int start_unready() const;                   // (host) the connected games that have not said they are ready
 	void start_ready();                          // this game is ready
 	bool start_word() const { return m_go; }     // the word has been given
 	void start_now();                            // (host) the word without waiting any longer
@@ -75,6 +76,11 @@ public:
 	// (host) rooms on the local network are found by a broadcast to the room's port (UDP): whoever gets `lan_question`
 	// there answers `lan_reply` (net/room.h makes both; empty: no answer)
 	std::string lan_question, lan_reply;
+	// The game's revision ("world-1.3"): the host tells every guest its own when the guest connects, and a guest whose
+	// revision is another one says so (main_win.cpp's link_notice_tick) - two revisions of a game do not race each other
+	// (24 December 2026: a room's host on Cruis'n World 2.4 and a guest on 1.3; the host's game started anew). Empty: not said.
+	std::string game_version;
+	const std::string &host_version() const { return m_host_version; }   // (guest) "" not told
 
 private:
 	uint8_t m_rx_state = 0;
@@ -160,6 +166,13 @@ private:
 	uintptr_t m_listen = ~uintptr_t(0);
 	uintptr_t m_udp = ~uintptr_t(0);
 	std::vector<Peer> m_peers;
+	// (host) connections taken in and not yet a cabinet: for a fifth of a second it is looked at whether the other side
+	// is a launcher asking for the waiting room ("HELLO|" - the room is closed while the game runs): that one is told
+	// "INGAME" and let go, and never counts as a player
+	struct Arriving { uintptr_t sock; double since; std::string who; };
+	std::vector<Arriving> m_arriving;
+	double m_ingame_said = 0;
+	std::string m_host_version;
 	std::deque<std::array<uint8_t, 0x300>> m_rxq;
 	double m_next_try = 0;
 	int m_tries = 0;                 // (guest) attempts to reach the host since the last connection

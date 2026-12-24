@@ -44,7 +44,9 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
 // What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
 // the game still hidden behind the loading picture with this caption.
-struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
+extern bool g_room_from_launcher;   // (main_win.cpp: the launcher's room started this game and comes back when it ends)
+extern int g_room_end_reason;
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
 
 namespace {
@@ -932,6 +934,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			// colours, and START has been pressed when `selection` says so)
 			if (!room_attract && room_wanted && frame > 300 && frame % 10 == 0 && z_colourful(m)) room_attract = true;
 			const RoomStart rs = room_start_tick(m.link, S.network, room_attract && !selection && m.peek(0x78) != 1);
+			if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; z_quit = true; }
 			if (!rs.hide) room_wanted = false;
 			ZScript pressed = sc;
 			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
@@ -973,7 +976,8 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			else if (had_host)
 			{
 				room::log("link: the host is gone - this game ends (\"Host disconnected\")");
-				if (shot.empty()) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+				g_room_end_reason = 1;
+				if (shot.empty() && !g_room_from_launcher) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
 				z_quit = true;
 			}
 		}

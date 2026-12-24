@@ -1,1 +1,4 @@
 1 ICON "calspeed.ico"
+#define MIDV_FILE_DESCRIPTION "California Speed: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "California Speed.exe"
+#include "version_info.rc"

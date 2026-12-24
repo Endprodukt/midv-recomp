@@ -1,1 +1,4 @@
 1 ICON "world.ico"
+#define MIDV_FILE_DESCRIPTION "Cruis'n World: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "Cruis'n World.exe"
+#include "version_info.rc"
