@@ -5,14 +5,15 @@ links two cabinets, Cruis'n World, Off Road Challenge, Cruis'n Exotica and Calif
 room, the others join it - on the local network or over the internet. Cruis'n Exotica's link is a FireWire bus, not the
 V-Unit games' twelve lines: see "Cruis'n Exotica" below; California Speed's is Ethernet: see "California Speed".
 
-## The page
+## The pages
 
-Launcher, page **Network / Link**. Two parts:
+Two pages of the launcher since 24 December 2026 (one, "Network / Link", before; the user: each its own tab):
 
 - **Online** - players elsewhere (`src/net/waitroom.cpp`). "Open a room" asks the router for the port (UPnP) and shows
-  one invite code to pass on; the others type it in and press "Join the room".
+  one invite code to pass on; the others type it in and press "Join the room". "Open rooms" lists the rooms that are
+  open in the own network, with a Join button each.
 - **Local network** - cabinets that stand together, for example two machines side by side. A lasting setting, off by
-  default (`[network] mode = 0`). On: "This cabinet is" Master (`mode = 1`) or Slave (`mode = 2`), a slave's "Cabinet
+  default (`[network] mode = 0`). "Link this cabinet" on: "This cabinet is" Master (`mode = 1`) or Slave (`mode = 2`), a slave's "Cabinet
   number" 2 to 4 (`cabinet`; the master is 1), the "Master's address" (`address`: `auto` - the slave looks for the
   master in the network when a game starts, for its own game, up to twenty seconds - or an address) and the "Port"
   (`port = 7770`, the same on all). From then on the cabinet's games link by themselves whenever they are started,
@@ -44,6 +45,69 @@ cabinets 1 and 2. The other games were not started from a room.
 
 **Open for testing** since 20 December 2026 (greyed out before, from 11 December): the page's notice says that it is
 unfinished and hardly tested, and "Write feedback on GitHub" opens a prepared issue (`online_feedback_url`).
+
+## Online play made dependable (24 December 2026)
+
+The user's report of 23 December, two PCs over the internet, Cruis'n World: the host - the slower PC - started the game,
+the guest's game was already there and went to the selection, the host was not in the game. A try with Cruis'n USA had
+worked. Esc closed the game and the launcher with it. Two invite codes. "So treffen sich ja nie Spieler die sich nicht
+kennen."
+
+**The cause: two revisions.** The guest's PC had Cruis'n World on revision 1.3, the default is 2.4, and the room did not
+pass the revision on. Reproduced with two hidden game programs on one PC (host 2.4, guest 1.3): the host's game starts
+anew (board test, "WAITING FOR CHALLENGERS"), the guest goes to the selection and races alone - the packets look as in
+the guest's network.log of that evening. With both on 1.3 the pair reaches the selection and the race together. Cruis'n
+USA has one revision, so it worked. The host PC's own log was not seen: that it ran 2.4 is the likely case, not proven.
+
+What was changed:
+
+- **The room has the game's revision.** The host's launcher tells it (`VERSION|<revision>|<release>` with the list, and
+  `START|game|revision`); a guest's launcher starts that revision for this game, its own setting stays as it is
+  (`room_tick`, Cruis'n World only - the other games have one revision). The page shows it ("Cruis'n World, revision
+  2.4"; a guest with another setting: "The host plays revision ...: for this room your game starts in it too").
+  Both launchers also tell their release of MidV Recomp (`HELLO|name|<release>`, `assets/version.h`), and the page warns
+  when they differ. The link itself carries the revision too (the host's first packet, FE): a guest's game with another
+  one writes it to network.log and says so over the game, whatever the notices' switches say ("The host plays another
+  revision of this game ...") - that is the local network's case, where no room sets it.
+- **Nobody goes alone** (the user: "es muessen alle Teilnehmer warten, im Ladescreen, bis alle startbereit sind").
+  Before, the host gave the word after 45 seconds whoever was missing, and a guest went by itself after 60. Now a game
+  that is connected is waited for as long as it loads (five minutes at most); the loading picture says for how many
+  ("WAITING FOR 1 PLAYER TO LOAD ...", a guest without the host: "CONNECTING TO THE HOST ..."). A game that has not
+  connected within 90 seconds is not coming: the host goes on with those that are there; a host nobody came to and a
+  guest that does not reach the host's game end and go back to the room, which says why.
+- **Back to the room.** The launcher and the games are one program, and it ended with the game. Now a game from a room
+  starts the program again when it ends (`RoomBack` in main_win.cpp: `--room-return host|join --room-game ...
+  --room-port ... --room-address ... --room-reason ...`, out of the starter's job): the host's room opens again on the
+  same port, with the router's port kept; a guest's launcher looks for the host's room every three seconds, up to ten
+  minutes ("Looking for the host's room ...", "Stop looking"), and is back in it by itself. A launcher that asks while
+  the host's game still runs is told so by the game (`INGAME`, vunit_comm.cpp: a connection that begins with `HELLO|`
+  is a launcher's, not a cabinet's) and says "The host's game is still running". The "Host disconnected" box is left
+  out for such a game; the page says "The host has ended the game."
+- **One code.** The page showed two, one for players elsewhere and one for the own network, because a PC in the host's
+  network usually cannot reach the router's outside address. Now the one code does both: when its address is not
+  reached, the launcher looks for the room in its own network on that port (`room_join_address`). Only a room whose
+  router did not open the port shows the own network's code.
+- **The router's port stayed open only for a moment** (found on the way): the game's own thread that asks the router
+  (`room_announce_start`) ran its loop only with a lobby set and closed the port at once without one. The players
+  already connected stayed, but nobody could come after them, and a second game was shut out. It now holds the port
+  until the game ends.
+
+Tested, all hidden on one PC (`CRUISN_ROOM=open:<game>`, `join:<address>`, `code:<address>`, `CRUISN_ROOM_START`,
+`CRUISN_RETURN_SHOT_AT`): two launchers, a room, the game started from it and both back in the room afterwards, for all
+five games; Cruis'n World with the host on 2.4 and the guest set to 1.3 - both start 2.4 and are in the selection
+together; the host started through a game's starter comes back too; a host alone and a guest without a host end after
+90 seconds; a launcher that comes back while the host's game runs is told so and waits; a code with an address that is
+not reached joins the room in the own network; the list of open rooms shows a second launcher's room. Not tested: two
+real PCs, the internet, a real router's port, a real screen (the loading picture's lines were not seen, they are not in
+the test's pictures), more than two players through the launcher's room.
+
+**The programs and virus scanners** (the user, VirusTotal on the 0.6.0 archive: one scanner of 66 on the archive, up to
+five of 69 on the files in it, among them Microsoft's "Wacatac.B!ml" - all of them learned guesses, none names a
+family; Windows Defender on this PC finds nothing in the same files). The games' starters started the launcher
+suspended, put it into a job and resumed it, which is also how code is put into another program. Now the starter joins
+the job itself and starts the launcher in the ordinary way (`platform/game_starter.cpp`), and every program carries
+version details (`assets/version_info.rc`, `assets/version.h`: name, description, version). Whether the scanners'
+guesses change is not known before a new archive has been scanned.
 
 ## Settings
 
@@ -588,8 +652,9 @@ room has, and all press four coins and START. The picture opens on the selection
 mode runs" is: the V-Unit games' mode word (`in_attract`), California Speed's phase below 4, Cruis'n Exotica's first
 coloured picture after the power-up's screens. If the attract mode still runs after a START the coins and START go
 again, six times at most (Off Road Challenge needs the second: the first START falls into "initializing offroad
-network"). A game that does not come: the host starts after 45 seconds, and a game that comes later is given the word at
-once; a guest without a word starts after 60. Test switch `--link-room <players>` (a game started with `--link` as if
+network"). A game that does not come: until 24 December 2026 the host started after 45 seconds and a guest without a
+word after 60; since then nobody goes alone, see "Online play made dependable" above. A game that comes later is given
+the word at once. Test switch `--link-room <players>` (a game started with `--link` as if
 from a room). Seen in pictures of both sides, two game programs of each of the five games on one PC, twice: both in
 the selection together, then in the race. A pair without `--link-room` (the local network) and a pair with
 `auto_start = false` stay in the attract mode. A guest 50 seconds late: the host races alone, the guest gets the word.
@@ -653,6 +718,10 @@ Test aids: `CRUISN_ROOM=open|join`, `CRUISN_SHOT_AT`, `CRUISN_REPORT`, `MIDV_CRA
   reached; a relay would need a server that is always on.
 - The lobby's service (`tools/lobby/worker.js`) was written and not run: there is no account to run it on yet. The
   program's side of it (`room::lobby_*`) was therefore not tried against it.
-- The Network / Link page was built and not looked at in the launcher.
+- The Online and Local network pages were looked at in hidden launchers' pictures only, not used by hand.
+- A list of rooms of players elsewhere: needs a server. `tools/lobby` has a small one for Cloudflare's free plan,
+  written and never run; the launcher's page does not use it (only `[network] lobby` in the ini, announced by a game).
+  A host behind a connection without a public address (DS-Lite, carrier NAT) still cannot host: that needs a
+  meeting point for hole punching or a relay.
 - California Speed: on one PC only (two test tools, two game programs) - no two PCs, no third or fourth cabinet, no
   race to its finish, nothing played by people. The first start of a new save runs without the link (the save has no unit number yet).

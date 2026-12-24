@@ -1,1 +1,4 @@
 1 ICON "usa.ico"
+#define MIDV_FILE_DESCRIPTION "Cruis'n USA: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "Cruis'n USA.exe"
+#include "version_info.rc"

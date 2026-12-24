@@ -3,6 +3,9 @@
 // --app <game> in front of its own command line, so the launcher's program behaves as that game's program did (its
 // game, its icon, its shortcut, a bare --play), waits for it and returns its exit code. Closing the starter (a test's
 // timeout, a launcher that stops the game) ends the game with it: both are in one job of the system.
+// The starter joins that job itself and the game is born in it. Until 24 December 2026 the game was created suspended,
+// put into the job and resumed - the steps of a program that injects code into another, and the guessing kind of virus
+// scanner said so (VirusTotal on v0.6.0: Microsoft "Wacatac.B!ml" and four more on a starter, nothing found by name).
 #include <windows.h>
 #include <string>
 
@@ -46,28 +49,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 	if (job)
 	{
 		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		// (BREAKAWAY_OK: the launcher a game from an online room starts when it ends - back in the room - leaves the job)
+		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
 		SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+		AssignProcessToJobObject(job, GetCurrentProcess());
 	}
 	STARTUPINFOW si{};
 	si.cb = sizeof si;
 	PROCESS_INFORMATION pi{};
-	if (!CreateProcessW(program.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi))
+	if (!CreateProcessW(program.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
 	{
 		const std::wstring text = L"MidV Recomp Launcher.exe was not found beside this program (" + dir +
 		    L").\n\n" CRUISN_STARTER_NAME L".exe starts the game through it: unpack the whole package into one folder.";
 		MessageBoxW(nullptr, text.c_str(), CRUISN_STARTER_NAME, MB_OK | MB_ICONERROR);
 		return 1;
 	}
-	if (job) AssignProcessToJobObject(job, pi.hProcess);
 	// (the game's window is to come to the front as if it had been started directly)
 	AllowSetForegroundWindow(pi.dwProcessId);
-	ResumeThread(pi.hThread);
 	CloseHandle(pi.hThread);
 	WaitForSingleObject(pi.hProcess, INFINITE);
 	DWORD code = 1;
 	GetExitCodeProcess(pi.hProcess, &code);
 	CloseHandle(pi.hProcess);
-	if (job) CloseHandle(job);
+	// (the job's handle closes with this program: closing it here would end this program before it has returned the code)
 	return int(code);
 }

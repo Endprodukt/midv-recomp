@@ -1,1 +1,4 @@
 1 ICON "exotica.ico"
+#define MIDV_FILE_DESCRIPTION "Cruis'n Exotica: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "Cruis'n Exotica.exe"
+#include "version_info.rc"

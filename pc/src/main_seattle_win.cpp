@@ -53,7 +53,9 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
 // What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
 // the game still hidden behind the loading picture with this caption.
-struct RoomStart { bool hide = false, coin = false, start = false; const char *caption = ""; };
+struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
+extern bool g_room_from_launcher;   // (main_win.cpp: the launcher's room started this game and comes back when it ends)
+extern int g_room_end_reason;
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
 
 namespace {
@@ -926,6 +928,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			// has been seen - raster_check -, and the phases below the track selection's 4 are the attract mode's: 0 and 1
 			// in the attract mode, 3 for a moment after START, measured 23 Dec 2026)
 			const RoomStart rs = room_start_tick(m.link, S.network, (!raster_on || (keep_raster && frame > raster_from && s_colourful(m))) && m.phase() < 4);
+			if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; s_quit = true; }
 			SScript pressed = sc;
 			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
 			s_map_inputs(mi, pressed, m.inputs);
@@ -1005,7 +1008,8 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			else if (had_host)
 			{
 				room::log("link: the host is gone - this game ends (\"Host disconnected\")");
-				if (shot.empty()) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
+				g_room_end_reason = 1;
+				if (shot.empty() && !g_room_from_launcher) MessageBoxA(hwnd, "Host disconnected.\n\nThe host's game has ended or the connection to it was lost.", game_name, MB_ICONINFORMATION);
 				s_quit = true;
 			}
 		}

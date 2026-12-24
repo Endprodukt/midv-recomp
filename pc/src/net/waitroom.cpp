@@ -1,6 +1,7 @@
 #include "waitroom.h"
 
 #include "room.h"
+#include "../../assets/version.h"
 
 #include <algorithm>
 #include <atomic>
@@ -67,7 +68,7 @@ bool take_line(std::string &in, std::string &line)
 
 WaitRoom::~WaitRoom() { close(); }
 
-bool WaitRoom::open(int port, const std::string &game, const std::string &name, int most, bool upnp, std::string &error)
+bool WaitRoom::open(int port, const std::string &game, const std::string &name, int most, bool upnp, std::string &error, const std::string &version)
 {
 	close();
 	WSADATA wsa;
@@ -99,6 +100,7 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	}
 	m_mode = 1;
 	m_port = port; m_game = game; m_name = plain(name); m_most = std::clamp(most, 2, 4);
+	m_version = version.empty() ? std::string() : plain(version);
 	m_cabinet = 1;
 	m_started = false;
 	m_note.clear();
@@ -108,8 +110,8 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	{
 		std::string all;
 		for (const std::string &ip : room::local_ips()) all += (all.empty() ? "" : ", ") + ip;
-		room::log("waiting room: opened for %s (up to %d cabinets) on TCP port %d, host \"%s\"; this PC's addresses: %s; found on the local network: %s",
-		          game.c_str(), m_most, port, m_name.c_str(), all.empty() ? "none" : all.c_str(), m_udp != ~uintptr_t(0) ? "yes" : "no (UDP port not free)");
+		room::log("waiting room: opened for %s%s%s (up to %d cabinets) on TCP port %d, host \"%s\", MidV Recomp %s; this PC's addresses: %s; found on the local network: %s",
+		          game.c_str(), m_version.empty() ? "" : ", revision ", m_version.c_str(), m_most, port, m_name.c_str(), MIDV_VERSION_TEXT, all.empty() ? "none" : all.c_str(), m_udp != ~uintptr_t(0) ? "yes" : "no (UDP port not free)");
 	}
 	if (upnp)
 		m_router = std::thread([this, port]() {
@@ -123,9 +125,11 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	return true;
 }
 
-bool WaitRoom::join(const std::string &address, int port, const std::string &name, std::string &error)
+bool WaitRoom::join(const std::string &address, int port, const std::string &name, std::string &error, int wait_ms, bool quiet)
 {
 	close();
+	m_quiet = quiet;
+	if (!quiet) m_host_in_game = false;
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { error = "no network"; return false; }
 	m_wsa = true;
@@ -134,7 +138,7 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 	hints.ai_socktype = SOCK_STREAM;
 	bool ok = false;
 	int code = -1;   // (-1: the address itself is not known)
-	room::log("waiting room: joining %s:%d as \"%s\" (this PC: %s)", address.c_str(), port, plain(name).c_str(), room::local_ip().c_str());
+	if (!quiet) room::log("waiting room: joining %s:%d as \"%s\" (this PC: %s)", address.c_str(), port, plain(name).c_str(), room::local_ip().c_str());
 	if (getaddrinfo(address.c_str(), std::to_string(port).c_str(), &hints, &res) == 0 && res)
 	{
 		const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -145,7 +149,7 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 			fd_set w, e;
 			FD_ZERO(&w); FD_SET(s, &w);
 			FD_ZERO(&e); FD_SET(s, &e);
-			timeval tv{3, 0};
+			timeval tv{wait_ms / 1000, (wait_ms % 1000) * 1000};
 			code = WSAETIMEDOUT;
 			if (select(0, nullptr, &w, &e, &tv) >= 1)
 			{
@@ -163,7 +167,7 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 		      : code == WSAECONNREFUSED ? "the PC at " + at + " answers, but no room is open there (the host has to open the room first)"
 		      : code == WSAETIMEDOUT ? "no answer from " + at + " (the room is not open, or the host's router or firewall does not let the port through)"
 		      : "no room answers at " + at + " (error " + std::to_string(code) + ")";
-		room::log("waiting room: NOT joined - %s", code == -1 ? "the address is not known (name not resolved)" : room::wsa_text(code).c_str());
+		if (!quiet) room::log("waiting room: NOT joined - %s", code == -1 ? "the address is not known (name not resolved)" : room::wsa_text(code).c_str());
 		WSACleanup(); m_wsa = false;
 		return false;
 	}
@@ -174,9 +178,12 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 	m_started = false;
 	m_members.clear();
 	m_in.clear();
+	m_version.clear();
+	m_other_release.clear();
 	m_note = "Connected. Waiting for the host's list...";
-	room::log("waiting room: connected to %s:%d, waiting for the host's list", address.c_str(), port);
-	send_line(SOCKET(m_sock), "HELLO|" + m_name);
+	if (!quiet) room::log("waiting room: connected to %s:%d, waiting for the host's list", address.c_str(), port);
+	// (the name, then this launcher's release: a host from before reads the name only)
+	send_line(SOCKET(m_sock), "HELLO|" + m_name + "|" MIDV_VERSION_TEXT);
 	return true;
 }
 
@@ -204,7 +211,7 @@ void WaitRoom::roster()
 {
 	m_members.clear();
 	m_members.push_back({1, m_name});
-	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name, g.ping_ms});
+	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name, g.ping_ms, g.release == MIDV_VERSION_TEXT ? std::string() : g.release});
 	std::sort(m_members.begin(), m_members.end(), [](const Member &a, const Member &b) { return a.cabinet < b.cabinet; });
 	m_changed = true;
 }
@@ -216,7 +223,9 @@ void WaitRoom::tell_all()
 	for (const Guest &g : m_guests) pings += "|" + std::to_string(g.cabinet) + ":" + std::to_string(g.ping_ms);
 	for (size_t i = 0; i < m_guests.size();)
 	{
-		if (send_line(SOCKET(m_guests[i].sock), "ROSTER|" + m_game + "|" + std::to_string(m_guests[i].cabinet) + list) && send_line(SOCKET(m_guests[i].sock), pings)) { i++; continue; }
+		// (VERSION: the game's revision this host plays and its release of MidV Recomp - a launcher from before leaves the line out)
+		if (send_line(SOCKET(m_guests[i].sock), "ROSTER|" + m_game + "|" + std::to_string(m_guests[i].cabinet) + list) && send_line(SOCKET(m_guests[i].sock), pings) &&
+		    send_line(SOCKET(m_guests[i].sock), "VERSION|" + m_version + "|" MIDV_VERSION_TEXT)) { i++; continue; }
 		room::log("waiting room: cabinet %d (\"%s\") is gone - the list could not be sent: %s", m_guests[i].cabinet, m_guests[i].name.c_str(), room::wsa_text(WSAGetLastError()).c_str());
 		closesocket(SOCKET(m_guests[i].sock));
 		m_guests.erase(m_guests.begin() + ptrdiff_t(i));
@@ -287,7 +296,13 @@ void WaitRoom::poll()
 				const std::vector<std::string> f = split(line, '|');
 				const bool was_first = first;
 				first = false;
-				if (f.size() >= 2 && f[0] == "HELLO") { g.name = plain(f[1]); roster(); room::log("waiting room: cabinet %d is \"%s\"", g.cabinet, g.name.c_str()); }
+				if (f.size() >= 2 && f[0] == "HELLO")
+				{
+					g.name = plain(f[1]);
+					g.release = f.size() >= 3 ? plain(f[2]) : std::string("before 0.6.1");
+					roster();
+					room::log("waiting room: cabinet %d is \"%s\", MidV Recomp %s", g.cabinet, g.name.c_str(), g.release.c_str());
+				}
 				else if (f.size() >= 2 && f[0] == "PONG" && std::atoi(f[1].c_str()) == g.ping_n && g.ping_sent > 0)
 				{
 					// (the shortest of the last eight: each side looks at its connection once a picture of its launcher)
@@ -324,6 +339,18 @@ void WaitRoom::poll()
 		const double arrived = m_watch.begin();
 		const bool there = read_into(SOCKET(m_sock), m_in);
 		m_watch.end();
+		// (what answered is the host's running game - "INGAME" from this release on, the link's first packet (FE) before:
+		// the room is closed while the game runs)
+		if (!m_cabinet && !m_in.empty() && (m_in.rfind("INGAME", 0) == 0 || uint8_t(m_in[0]) == 0xfe))
+		{
+			// (said once while the launcher keeps looking for the room)
+			if (!m_host_in_game) room::log("waiting room: the host's game is running at %s:%d - no room to join until it ends", m_address.c_str(), m_port);
+			m_mode = 0;   // (close() without its line in the log)
+			close();
+			m_host_in_game = true;
+			m_note = "The host's game is running. The room opens again when it ends.";
+			return;
+		}
 		std::string line;
 		bool first = true;
 		while (take_line(m_in, line))
@@ -344,6 +371,7 @@ void WaitRoom::poll()
 					if (c != std::string::npos) m_members.push_back({std::atoi(f[k].c_str()), f[k].substr(c + 1)});
 				}
 				m_note = "In the room. The host starts the game.";
+				m_host_in_game = m_quiet = false;
 				if (m_members.size() != before || m_cabinet != cab_before) room::log("waiting room: in the room for %s as cabinet %d, %d in it", m_game.c_str(), m_cabinet, int(m_members.size()));
 			}
 			else if (f.size() >= 2 && f[0] == "PING")
@@ -357,12 +385,20 @@ void WaitRoom::poll()
 					for (Member &m : m_members) if (m.cabinet == std::atoi(f[k].c_str())) m.ping_ms = std::atoi(f[k].c_str() + c + 1);
 				}
 			}
-			else if (f.size() >= 2 && f[0] == "START") { m_game = f[1]; m_started = true; room::log("waiting room: the host starts %s - this launcher starts it as cabinet %d, joining %s:%d", m_game.c_str(), m_cabinet, m_address.c_str(), m_port); }
+			else if (f.size() >= 3 && f[0] == "VERSION")
+			{
+				m_version = f[1];
+				m_other_release = f[2] == MIDV_VERSION_TEXT ? std::string() : f[2];
+			}
+			else if (f.size() >= 2 && f[0] == "START") { m_game = f[1]; if (f.size() >= 3 && !f[2].empty()) m_version = f[2]; m_started = true; room::log("waiting room: the host starts %s - this launcher starts it as cabinet %d, joining %s:%d", m_game.c_str(), m_cabinet, m_address.c_str(), m_port); }
 			else if (!f.empty() && f[0] == "FULL") { room::log("waiting room: turned away - the room is full"); m_note = "The room is full."; close(); return; }
 		}
 		if (!there && !m_started)
 		{
-			room::log("waiting room: the connection to the host has ended (the host closed the room, or it was cut off)");
+			// (a launcher that looks for a room to come back and was not let in yet: not a line every three seconds)
+			const bool looking = m_quiet && !m_cabinet;
+			if (looking) m_mode = 0;
+			else room::log("waiting room: the connection to the host has ended (the host closed the room, or it was cut off)");
 			close();
 			m_note = "The host has closed the room.";
 		}
@@ -372,7 +408,7 @@ void WaitRoom::poll()
 void WaitRoom::start()
 {
 	if (m_mode != 1) return;
-	for (Guest &g : m_guests) send_line(SOCKET(g.sock), "START|" + m_game);
+	for (Guest &g : m_guests) send_line(SOCKET(g.sock), "START|" + m_game + "|" + m_version);
 	m_started = true;
 	room::log("waiting room: this host starts %s for %d cabinets", m_game.c_str(), int(m_members.size()));
 }

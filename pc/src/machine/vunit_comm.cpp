@@ -3074,6 +3074,8 @@ void VunitComm::stop()
 {
 	for (Peer &p : m_peers) closesocket(SOCKET(p.sock));
 	m_peers.clear();
+	for (Arriving &a : m_arriving) closesocket(SOCKET(a.sock));
+	m_arriving.clear();
 	if (m_listen != ~uintptr_t(0)) closesocket(SOCKET(m_listen));
 	m_listen = ~uintptr_t(0);
 	m_reader.stop();
@@ -3130,6 +3132,13 @@ const uint8_t kStartReady[4] = {0xfc, 'R', 'D', 'Y'}, kStartGo[4] = {0xfc, 'G', 
 }
 
 void VunitComm::start_ready() { m_ready = true; }
+
+int VunitComm::start_unready() const
+{
+	int n = 0;
+	for (const Peer &p : m_peers) n += p.ready ? 0 : 1;
+	return n;
+}
 
 void VunitComm::start_now()
 {
@@ -3493,6 +3502,39 @@ void VunitComm::check_sockets()
 			if (s == INVALID_SOCKET) break;
 			char who[64] = "?";
 			inet_ntop(AF_INET, &from.sin_addr, who, sizeof who);
+			prepare(s);
+			m_arriving.push_back({uintptr_t(s), now_seconds(), who});
+		}
+		for (size_t k = 0; k < m_arriving.size();)
+		{
+			// A launcher that looks for the waiting room says "HELLO|" at once; a game says nothing before it is told its
+			// cabinet. A fifth of a second decides.
+			const SOCKET s = SOCKET(m_arriving[k].sock);
+			char first[6];
+			const int got = recv(s, first, sizeof first, MSG_PEEK);
+			const bool gone = got == 0 || (got < 0 && WSAGetLastError() != WSAEWOULDBLOCK);
+			const bool launcher = got == 6 && std::memcmp(first, "HELLO|", 6) == 0;
+			// (nothing yet, or the beginning of that word: not decided)
+			const bool open = !gone && !launcher && (got < 0 || (got < 6 && std::memcmp(first, "HELLO|", size_t(got)) == 0));
+			if (open && now_seconds() - m_arriving[k].since < 0.2) { k++; continue; }
+			const std::string who_s = m_arriving[k].who;
+			const char *who = who_s.c_str();
+			m_arriving.erase(m_arriving.begin() + ptrdiff_t(k));
+			if (launcher || gone)
+			{
+				if (launcher)
+				{
+					// (what the launcher sent is read first, and the sending side closed before the socket: a socket closed
+					// with unread data is reset, and the answer would be lost with it)
+					char rest[256];
+					while (recv(s, rest, sizeof rest, 0) > 0) {}
+					send(s, "INGAME\n", 7, 0);
+					shutdown(s, SD_SEND);
+					if (now_seconds() - m_ingame_said > 30.0) { m_ingame_said = now_seconds(); room::log("link: a launcher at %s asked for the waiting room - told that the game is running", who); }
+				}
+				closesocket(s);
+				continue;
+			}
 			// the guest's cabinet: the lowest number no other guest has (the host is 1); a full room turns it away
 			const int most = room_cabinets < 2 ? 2 : room_cabinets > 4 ? 4 : room_cabinets;
 			int cabinet = 0;
@@ -3504,7 +3546,6 @@ void VunitComm::check_sockets()
 			}
 			if (!cabinet) { room::log("link: %s turned away - all %d cabinets are taken", who, most); closesocket(s); continue; }
 			room::log("link: the game at %s has joined as cabinet %d of %d", who, cabinet, most);
-			prepare(s);
 			m_peers.push_back({uintptr_t(s), {}, {}, 0, cabinet});
 			// (a packet of the usual size that no game sends: FE, the guest's cabinet, the cabinets of the room; then 2 and
 			// the connection's key if this game knows the second way - a guest from before reads the first three only)
@@ -3514,6 +3555,12 @@ void VunitComm::check_sockets()
 				m_peers.back().key = (uint32_t(net_rand() * 65536.0) << 16 | uint32_t(now_seconds() * 1000.0)) ^ uint32_t(GetTickCount64()) * 2654435761u | 1u;
 				tell[3] = 2;
 				put32(tell + 4, m_peers.back().key);
+			}
+			// (the game's revision, bytes 8 on: its length, then the text - a guest from before does not read them)
+			if (!game_version.empty() && game_version.size() <= 40)
+			{
+				tell[8] = uint8_t(game_version.size());
+				std::memcpy(tell + 9, game_version.data(), game_version.size());
 			}
 			send_to(m_peers.back(), tell, sizeof tell);
 			vc_log("VUNIT_COMM: a guest has joined as cabinet %d (%d guests)\n", cabinet, int(m_peers.size()));
@@ -3621,6 +3668,12 @@ void VunitComm::check_sockets()
 				{
 					if (m_assigned != f[1] || m_assigned_cabinets != f[2]) room::log("link: the host says this game is cabinet %d of %d", int(f[1]), int(f[2]));
 					m_assigned = f[1]; m_assigned_cabinets = f[2];
+					if (f[8] && f[8] <= 40)
+					{
+						m_host_version.assign(reinterpret_cast<const char *>(f.data()) + 9, f[8]);
+						if (!game_version.empty() && m_host_version != game_version)
+							room::log("link: the host plays %s, this game %s - two revisions do not race each other: set the same one on all PCs", m_host_version.c_str(), game_version.c_str());
+					}
 					// the host knows the second way: this side changes to it after an FD, the host after its own
 					if (f[3] >= 2 && m_new && !p.new_tx) { p.key = get32(f.data() + 4); send_to(p, change, sizeof change); p.new_tx = true; }
 				}

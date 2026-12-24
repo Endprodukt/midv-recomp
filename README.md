@@ -57,8 +57,9 @@ backups copy them.
 internet or in the local network. So far they were tested only with several games on one PC, with simulated internet
 lines in between. Expect games that do not find each other, lose the connection or run out of step.
 
-In short: everyone opens the launcher's page **Network / Link**, one player opens a room, the others join it with the
-room's code, and the host starts the game on all PCs at once. Every step is written out below:
+In short: everyone opens the launcher's page **Online**, one player opens a room, the others join it with the
+room's code, and the host starts the game on all PCs at once. When the game ends, everyone is back in the room. Every
+step is written out below:
 [Linking several PCs, step by step](#linking-several-pcs-step-by-step).
 
 **Please tell us how it went, also when it worked:** the launcher's button **Write feedback on GitHub** opens a prepared
@@ -89,28 +90,35 @@ All PCs hang on the same router (cable is better than Wi-Fi).
 
 On the PC that hosts:
 
-1. Start `MidV Recomp Launcher.exe` and open the page **Network / Link**.
+1. Start `MidV Recomp Launcher.exe` and open the page **Online**.
 2. Type **Your name**, pick the **Game**, press **Open a room**.
-3. Read the line **For players in your own network:** - behind it stands a code like `K7QF-2M9A-XP3D`. Tell it to the
-   others (the button **Copy** puts it into the clipboard).
+3. Nothing to pass on: the room appears by itself on the other PCs of your network.
 
 On every other PC (one, two or three of them):
 
-4. Start the launcher, open **Network / Link**, type **Your name**.
-5. Type the code into **Invite code** and press **Join the room**.
+4. Start the launcher, open **Online**, type **Your name**.
+5. Under **Open rooms** the host's room is listed after a few seconds: press **Join** behind it. (If it is not
+   listed: type the host's **Invite code** into the field below and press **Join the room**.)
 6. The page now says "You are in the room. Nothing to do: your game starts by itself when the host starts it."
 
 Back on the host's PC:
 
 7. The list shows every player with a cabinet number (the host is cabinet 1) and the ping. When everyone is in the
    list, press **Start the game for everyone**.
-8. On every PC the game starts by itself, shows "GAME STARTING - GET READY" until all have loaded, and then opens on
-   the selection of track and car for everyone together. Nobody has to put in coins or press START.
+8. On every PC the game starts by itself, shows "GAME STARTING - GET READY" until all have loaded - a slow PC is
+   waited for, nobody starts without it -, and then opens on the selection of track and car for everyone together.
+   Nobody has to put in coins or press START.
+9. When the game ends (Esc), the launcher comes back with the room: the host's room is open again, and the other
+   players are put back into it by themselves. When the host ends the game, it ends for everyone.
+
+Cruis'n World exists in three revisions (Game settings, Version). In a room everyone plays the host's, whatever is set
+on the other PCs.
 
 ### Way 2: players elsewhere, over the internet
 
-The steps are the same as in way 1, with one difference in step 3: the host passes on the line **Invite code:**
-(not the one for the own network), for example in a chat.
+The steps are the same as in way 1, with one difference: the host passes on the **Invite code** the page shows (for
+example in a chat), and the others type it into **Invite code** and press **Join the room**. There is one code; it also
+works for a player in the host's own network.
 
 - The host's router has to let the others in. The launcher asks the router by itself (UPnP) and says so: "Asking your
   router...", then the invite code appears.
@@ -123,10 +131,10 @@ The steps are the same as in way 1, with one difference in step 3: the host pass
 
 ### Way 3: PCs that always stand together (local network, permanent)
 
-Once on every PC, in the launcher on **Network / Link**, section **Local network**:
+Once on every PC, in the launcher on the page **Local network**:
 
-1. On the first PC: tick **Local network**, set **This cabinet is** to **Master**. It is cabinet 1.
-2. On every other PC: tick **Local network**, set **This cabinet is** to **Slave** and give each one its own
+1. On the first PC: tick **Link this cabinet**, set **This cabinet is** to **Master**. It is cabinet 1.
+2. On every other PC: tick **Link this cabinet**, set **This cabinet is** to **Slave** and give each one its own
    **Cabinet number** (2, 3, 4). For Cruis'n USA there is only number 2.
 3. Leave **Master's address** on `auto` (the slave finds the master by itself) and **Port** on 7770, the same on all.
    Only if `auto` finds nothing: type the address the master's page shows behind "This cabinet's address".
@@ -141,15 +149,16 @@ From then on, every time you want to play:
    cabinets do.
 
 There is no button that starts all PCs at once in this way - use a room (way 1) for that. To play alone again, untick
-**Local network**.
+**Link this cabinet**. For Cruis'n World set the same revision on all PCs (Game settings, Version): two revisions do
+not race each other, and a slave's game says so.
 
 ### In the game, and when it does not work
 
 - A line at the lower edge of the picture says what the connection does (waiting for the others, a player left, a weak
-  connection). Switches for it are on the Network page under **In the game**.
+  connection). Switches for it are on the pages Online and Local network under **In the game**.
 - Nobody joins: check that everyone has the same version, that Windows' firewall question was allowed on the host,
   and that the code was typed right (the launcher says "That is not an invite code" for a typing error).
-- **Copy the network log** and **Save a report file** on the Network page collect what happened, to send with a report.
+- **Copy the network log** and **Save a report file** on both pages collect what happened, to send with a report.
 - More, also for the command line: [pc/docs/NETWORK.md](pc/docs/NETWORK.md).
 
 ## Main features
