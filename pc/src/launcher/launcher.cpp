@@ -38,6 +38,7 @@
 #include "../machine/nvram_manager.h"
 #include "../outputs/outputs.h"
 #include "../outputs/lamp_names.h"
+#include "../platform/audio_wasapi.h"
 #include "../platform/monitors.h"
 #include "../platform/game_log.h"
 #include "../video/png_io.h"
@@ -1236,6 +1237,22 @@ void page_video(Launcher &L)
 	if (!L.status.empty()) { ui::SameLine(); ImGui::TextDisabled("%s", L.status.c_str()); }
 }
 
+// How many channels Windows' playback device is set to, for the Audio page: asked for again every two seconds while the
+// page shows, on a thread of its own (it may be changed in Windows meanwhile). -1: not known yet, 0: no device.
+int playback_channels()
+{
+	static std::atomic<int> channels{-1};
+	static std::atomic<bool> asking{false};
+	static double asked = -10.0;
+	const double now = double(GetTickCount64()) / 1000.0;
+	if (now - asked > 2.0 && !asking.exchange(true))
+	{
+		asked = now;
+		std::thread([] { channels = AudioOut::device_channels(); asking = false; }).detach();
+	}
+	return channels;
+}
+
 void page_audio(Launcher &L)
 {
 	AudioSettings &a = L.s.audio;
@@ -1248,15 +1265,25 @@ void page_audio(Launcher &L)
 	const Shown g = shown(L);
 	if (g.rushes)
 	{
-		ui::SeparatorText("Speakers");
-		static const char *const outputs[] = {"Stereo", "Surround (5.1)"};
+		ui::SeparatorText("Stereo or 5.1");
+		static const char *const outputs[] = {"Stereo", "Surround 5.1"};
 		int out = a.surround ? 1 : 0;
 		ImGui::SetNextItemWidth(300);
-		if (combo(L, "Output", out, outputs)) a.surround = out != 0;
+		if (combo(L, "Stereo / surround 5.1", out, outputs)) a.surround = out != 0;
 		help(g.r2049 ? "The cabinet has five speakers: a pair above the monitor, a pair in the headrest and a woofer in the seat. Surround puts "
 		               "each on its own channel. Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo."
 		             : "The cabinet has a front pair, a rear pair and a speaker in the seat (4.1). Surround puts each on its own channel. "
 		               "Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo.");
+		// (whether 5.1 comes out is Windows' setting: said here, not found out by listening)
+		if (const int have = playback_channels(); have >= 6)
+			ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "Windows' playback device is set to %s: 5.1 can be played.", have == 8 ? "7.1" : have == 6 ? "5.1" : "more than 5.1");
+		else if (have > 0)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, a.surround ? ImVec4(1, 0.8f, 0.3f, 1) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+			ImGui::TextWrapped(a.surround ? "Windows' playback device is set to %d channel%s: the game plays in stereo until it is set to 5.1 in Windows' sound settings."
+			                              : "Windows' playback device is set to %d channel%s: for 5.1, set it to 5.1 in Windows' sound settings as well.", have, have == 1 ? "" : "s");
+			ImGui::PopStyleColor();
+		}
 		if (a.surround)
 		{
 			edited(L, ui::Checkbox("Seat speaker on the subwoofer channel", &a.surround_lfe));
@@ -1296,7 +1323,7 @@ void page_audio(Launcher &L)
 			}
 			ImGui::PopID();
 		}
-		if (ui::Button("As the game mixes it"))
+		if (ui::Button("Default mix"))
 		{
 			const AudioSettings d;
 			for (int i = 0; i < AudioSettings::kSpeakers; i++) { a.mix_level[i] = d.mix_level[i]; a.mix_position[i] = d.mix_position[i]; }
@@ -1305,6 +1332,15 @@ void page_audio(Launcher &L)
 		}
 		help("Every speaker at 100 % and in its own place: the mix the game had before there was a mixer.");
 	}
+	else
+	{
+		ui::SeparatorText("Stereo or 5.1");
+		ImGui::TextWrapped(g.vunit ? "This game's board has one sound channel: it plays on both speakers. 5.1 is there in San Francisco Rush, The Rock and Rush 2049."
+		                           : "This game's board has two sound channels: stereo. 5.1 is there in San Francisco Rush, The Rock and Rush 2049.");
+	}
+	ImGui::Spacing();
+	if (ui::Button("Default (all sound settings)")) { a = AudioSettings(); L.dirty = true; }
+	help("Sets this page back: sound on, volume 100 %, 60 ms, stereo, the mix as the game makes it.");
 	ImGui::Spacing();
 	ImGui::TextWrapped(g.r2049 ? "The sound board's program is interpreted; its stream is resampled to 48 kHz for the Windows mixer."
 	                           : "The sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the Windows mixer.");

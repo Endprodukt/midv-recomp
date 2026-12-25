@@ -3,6 +3,16 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
+## State (26 December 2026)
+- **Audio page: 5.1 is to be seen, and a Default button** (the user, 26 December: "sound option: default, das fehlt. ich
+  sehe keine option um den sound auf 5.1 zu stellen."). The choice was there in the Rush games, but closed it read only
+  "Stereo / Output". Now it is called "Stereo / surround 5.1", and under it stands how many channels Windows' playback
+  device is set to (`AudioOut::device_channels`, asked every two seconds on a thread of its own): this PC's has 2, so 5.1
+  comes out as stereo here until Windows is set. The other games say that their board has one channel (V-Unit) or two
+  and where 5.1 is. "Default (all sound settings)" sets the page back in every game; the mixer's own button is now
+  "Default mix". Checked hidden: launcher (USA, Rush, Rush 2049) and pause menu (Rush, California Speed), the change to 5.1
+  with the pad's presses in the pause menu. Open as before: nobody has heard it on a 5.1 set.
+
 ## State (25 December 2026)
 - **Pause always opens the game's menu** (the user, 25 December night: "in game sollen spiele immer das richtige
   spielmenue aufrufen, nicht unser fenster bitte (ausser man will das explizit, sollte eine option sein)"). The menu from

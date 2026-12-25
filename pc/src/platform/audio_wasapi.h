@@ -25,6 +25,9 @@ public:
 	// after start(true): what the device took, to show - "5.1 (the playback device has 8 channels)", or why it is stereo
 	// ("stereo: the playback device has 2 channels ..."); empty when surround was not asked for
 	const char *surround_note() const;
+	// how many channels Windows' default playback device is set to, 0 where there is none (it starts COM on the calling
+	// thread: not for a window's own)
+	static int device_channels();
 	void clear();
 	double dry_ms() const;                          // how long the sound had nothing to play so far, for recomp.log
 	void set_volume(float v);                       // 0..2 (1 = unity)

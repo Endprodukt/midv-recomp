@@ -135,6 +135,31 @@ struct AudioOut::Impl
 AudioOut::AudioOut() : m_impl(new Impl) {}
 AudioOut::~AudioOut() { stop(); }
 
+int AudioOut::device_channels()
+{
+	const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+	int n = 0;
+	IMMDeviceEnumerator *en = nullptr;
+	IMMDevice *dev = nullptr;
+	IAudioClient *client = nullptr;
+	WAVEFORMATEX *mix = nullptr;
+	if (SUCCEEDED(CoCreateInstance(CLSID_MMDeviceEnumerator_, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator_, (void **)&en)))
+	{
+		if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)))
+		{
+			if (SUCCEEDED(dev->Activate(IID_IAudioClient_, CLSCTX_ALL, nullptr, (void **)&client)))
+			{
+				if (SUCCEEDED(client->GetMixFormat(&mix)) && mix) { n = mix->nChannels; CoTaskMemFree(mix); }
+				client->Release();
+			}
+			dev->Release();
+		}
+		en->Release();
+	}
+	if (com) CoUninitialize();
+	return n;
+}
+
 bool AudioOut::start(bool surround)
 {
 	Impl &d = *m_impl;
