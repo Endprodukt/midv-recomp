@@ -429,6 +429,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	const std::string shot = s_arg(a, "--shot");
 	const int shot_frames = s_arg(a, "--shot-frames").empty() ? 0 : std::atoi(s_arg(a, "--shot-frames").c_str());
 	const int shot_every = s_arg(a, "--shot-every").empty() ? 0 : std::atoi(s_arg(a, "--shot-every").c_str());
+	const int shot_from = s_arg(a, "--shot-from").empty() ? 1 : std::atoi(s_arg(a, "--shot-from").c_str());   // (--shot-every's pictures from this frame on)
 	const int end_frames = s_arg(a, "--frames").empty() ? 0 : std::atoi(s_arg(a, "--frames").c_str());
 	const bool hidden = a.find("--hidden") != std::string::npos;
 	s_hidden = hidden;
@@ -607,6 +608,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// a game picture every frame in the race (Game page, [game] calspeed_full_rate; Seattle::full_rate; --full-rate 0|1 for tests)
 	m.full_rate = G.full_rate;
 	if (std::string v = s_arg(a, "--full-rate"); !v.empty()) m.full_rate = v != "0";
+	// Rush, The Rock: the cars before the other sorted objects (Game page, [game] rush_solid_first; --solid-first 0|1 for tests)
+	m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
+	if (std::string v = s_arg(a, "--solid-first"); !v.empty()) m.rush_solid_first = v != "0";
 	// Rush's objects drawn further out (Video page, [video] draw_distance: 100 the game's own distances, which below 100 % stay)
 	m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 	if (std::string v = s_arg(a, "--no-dither"); !v.empty()) S.video.no_dither = v != "0";   // (tests: the setting no_dither)
@@ -724,6 +728,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	};
 	// (Rush: the cabinet's place is its car's colour, given to the game when it asks: Seattle::link_node)
 	if (link_unit && G.rush() && !G.r2049()) m.link_node = link_unit - 1;
+	// (View 3 on the car selection takes another colour - Game page, [game] rush_colour_pick - on a cabinet of its own only)
+	m.colour_pick = !link_unit && (G.game == kGameRock ? S.rock_colour_pick : S.rush_colour_pick);
+	if (std::string v = s_arg(a, "--colour-pick"); !v.empty()) m.colour_pick = v != "0";
 	if (!apply_options() && link_unit && !G.rush()) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
 	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
@@ -810,6 +817,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// resolution, LOD, the bezel
 	auto apply_live = [&]() {
 		m.no_lod = S.video.no_lod;
+		m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 		load_bezel();
 		if (!video) return;
@@ -1098,9 +1106,11 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			else if (G.rush())
 			{
 				s_map_inputs_rush(mi, pressed, m.in_attract(), m.inputs);
-				// (testing: --autopilot drives, as calspeed_headless's; machine/rush_pilot.h)
+				// (testing: --autopilot drives, as calspeed_headless's; --menu-wheel its wheel at the selections, 0 to 255: 16
+				// takes the first track; machine/rush_pilot.h)
 				static const bool autopilot = a.find("--autopilot") != std::string::npos;
 				static RushPilot pilot;
+				if (static const std::string wheel = s_arg(a, "--menu-wheel"); !wheel.empty()) pilot.menu_wheel = uint8_t(std::atoi(wheel.c_str()));
 				if (autopilot && frame > 700) pilot.step(m);
 			}
 			else s_map_inputs(mi, pressed, m.inputs);
@@ -1235,7 +1245,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			std::snprintf(name, sizeof name, "screenshots/%s_%04d%02d%02d_%02d%02d%02d.png", G.key, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 			s_save_png(m, exe_relative(name), video.get(), vopt.scale, vopt.wide_margin);
 		}
-		if (!shot.empty() && shot_every > 0 && frame > 0 && frame < shot_frames && frame % shot_every == 0)
+		if (!shot.empty() && shot_every > 0 && frame >= shot_from && frame < shot_frames && frame % shot_every == 0)
 			s_save_png(m, shot + "." + std::to_string(frame) + ".png", video.get(), vopt.scale, vopt.wide_margin);
 		if (!shot.empty() && frame == shot_frames)
 		{

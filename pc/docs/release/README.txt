@@ -53,6 +53,10 @@ Keys in the game (defaults)
   transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
   San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice: their cabinets
   have no start button, so nothing is bound to one. The cabinet's Abort button is "Abort (Rush)" (End).
+  In San Francisco Rush and The Rock, View 3 on the car selection changes the car's colour (not in a linked game, where
+  every cabinet has its own; can be switched off under Game settings). Rush 2049 has this itself: View 1, "PAINT".
+  Also there: "Whole cars in rays of light" keeps the cars whole in the first track's tunnel, where the original game
+  cuts them away for a moment.
   Space is the clutch (or a pedal, bound under Controls), N reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go

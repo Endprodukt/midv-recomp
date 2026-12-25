@@ -60,6 +60,20 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     neutral). ffb_modern.cpp, Rush games only: the jolt plays through neutral, engine and grain six times as strong
     (about 2.6 % and 1.7 %). **Not felt on a wheel.** Without code: strength 100 % with "Self-aligning torque" 50 %
     doubles every effect against the steering force.
+  - **Cars cut away by the rays of light in track 1's tunnel** (the user: "im Tunnel, wo die Sonnenstrahlen von rechts
+    kommen, stimmen die Effekte am Auto nicht"; "kann nicht authentisch sein"). Compared with MAME 0.289 itself: it cuts
+    the cars away the same way, by the game's own drawing order (RUSH.md, "Whole cars in rays of light"). Corrected by a
+    switch, on by default and in Modern, off in Original: the cars are drawn before the rays. Both games.
+    Pictured in the hidden game program at the user's settings (21:9, Vulkan 4x), Rush, tunnel off and on; headless a whole
+    race and the initials in each game with this switch and the colour's on, 15,000 frames, no block missing.
+    **Left:** something see-through behind a ray (tyre smoke, a car fading in after a crash) can still be cut.
+  - **The car's colour with View 3** on the car selection, San Francisco Rush and The Rock, single player only (RUSH.md,
+    "The enhancements"; Game page, "View 3 changes the car's colour"). Headless: all eight colours and back in both
+    games, the race in the chosen colour, whole games in strict modules without a missing block; two linked cabinets
+    with View 3 pressed keep their colours; switched off, picture and memory are the same as before the change. In
+    the hidden game program at 21:9: both games. **Not checked:** a real button; the texts that name a car by its colour ("... car wins")
+    go by the cabinet's; tournament mode; replacement textures. Rush 2049 has the choice itself on View 1 ("PAINT",
+    View 3 is "HANDLING"; linked cabinets can use it too) and was left as it is.
   - **Lamps by name:** `outputs/lamp_names.h` - Rush / The Rock ABORT, RADIO, VIEW 1-3, LEADER, WINNER; Rush 2049
     ABORT, RADIO, VIEW 1-3, LEADER; California Speed and Exotica START, VIEW 1-3 (Exotica MARQUEE 1-2) - sent
     beside MAME's `lampN`, which stay, so existing lamp files keep working. The user's MameHooker files in

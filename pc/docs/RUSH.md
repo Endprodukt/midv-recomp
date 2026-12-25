@@ -104,6 +104,23 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   (`RushAddrs::hud_blit`, `Seattle::rush_hud`), not by `demo_game`: that is also set behind the attract mode's tables
   and text screens, and the high score table was torn at 21:9. The first track's map reaches below the others' -
   narrow things in the map's columns from line 100 up go with it.
+- **Whole cars in rays of light** (`Seattle::rush_solid_first`, `hook_rush_sort`; `[game] rush_solid_first` /
+  `rock_solid_first`): on the first track the rays of light at the tunnel's openings cut the cars away for a few
+  pictures where one lies between the camera and a car; only the rear window stayed. The game draws objects with
+  see-through parts after the world, the farthest middle first, and the cars are among them. A ray's middle lies
+  beside the road and further away than the car's, so the ray comes first, writes its depth, and the car behind it
+  fails the depth test. **MAME 0.289 shows the same** (25 December, a run driven to the same place; the keys in its
+  RAM are ours to the digit, the depth bias is 0 for ray and car), so it is the game's order, not a fault of this
+  board; a real cabinet was not looked at. With the switch on (AddSortObject) cars that are not see-through
+  themselves are drawn before the other sorted objects, and the ray is laid over them.
+- **The car's colour with View 3** (`Seattle::colour_pick`, `hook_rush_car_sel`, `hook_rush_model`; `[game]
+  rush_colour_pick` / `rock_colour_pick`; the user: "mit View drei in der Autoauswahl die Autofarbe ... nur fuer
+  Singleplayer"): a cabinet's colour is its place among linked ones, and the place cannot be changed once a game has
+  begun. So the car files' names are changed: the chosen colour and the cabinet's own swap, no two cars of a race get
+  the same. Each press takes the next of the eight, the cars on the pads are loaded again over themselves (no new
+  picture for 5 refreshes, The Rock 7), the next game begins with the cabinet's colour. Off while cabinets are
+  linked. With the music button held View 3 sets the wheel's force, as before. With the switch on the selection's
+  cars are loaded with room behind each (a car's eight files differ in size): the memory's layout is another one.
 - Internal resolution, supersampling, no dither, texture filter, bezel, smooth output, texture export and replacement
   (`textures/rush`, `textures/rock`): the Voodoo renderer's, as in California Speed.
 

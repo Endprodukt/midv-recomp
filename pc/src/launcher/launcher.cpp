@@ -2399,6 +2399,15 @@ void page_game_rush(Launcher &L, bool rock)
 		     "new picture for every frame, 60 a second; the race itself runs by the game's clock and is as fast as before. "
 		     "Takes effect at the next start.");
 	}
+	ui::SeparatorText("Car selection");
+	edited(L, ui::Checkbox("View 3 changes the car's colour", rock ? &L.s.rock_colour_pick : &L.s.rush_colour_pick));
+	help("On the car selection each press of View 3 takes the next of the eight colours, for this game. In a linked game every "
+	     "cabinet keeps its own colour. Off: as the cabinet, whose colour is its place's. Takes effect at the next start.");
+	ui::SeparatorText("Picture");
+	edited(L, ui::Checkbox("Whole cars in rays of light", rock ? &L.s.rock_solid_first : &L.s.rush_solid_first));
+	help("The game draws the rays of light in the first track's tunnel before the cars and lets them hide what lies behind "
+	     "them: where a ray passes between you and a car, the car's body is cut away for a few pictures and only its rear "
+	     "window is left (in MAME too). On: the cars are drawn first and the rays are laid over them. Off: as the game does it.");
 	ui::SeparatorText("Game options");
 	ImGui::TextWrapped("The game's Game Options and Coin Options, so you never need the service menu. They are written into the save "
 	                   "at the next start and then stay; a change made later in the service menu is replaced by them at the start after. "

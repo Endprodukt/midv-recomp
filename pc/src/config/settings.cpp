@@ -249,6 +249,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(s.calspeed_full_rate, modern);
 	field(s.rush_full_rate, modern); field(s.rock_full_rate, modern); field(s.rush2049_full_rate, modern);
 	field(s.rush_colour_pick, modern); field(s.rock_colour_pick, modern);
+	field(s.rush_solid_first, modern); field(s.rock_solid_first, modern);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -459,6 +460,8 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.boolean("game", "rush2049_full_rate", rush2049_full_rate);
 		r.boolean("game", "rush_colour_pick", rush_colour_pick);
 		r.boolean("game", "rock_colour_pick", rock_colour_pick);
+		r.boolean("game", "rush_solid_first", rush_solid_first);
+		r.boolean("game", "rock_solid_first", rock_solid_first);
 		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
 
@@ -816,6 +819,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; California Speed: a game picture every frame in the race (the board runs four times as fast between two refreshes;\n; the game's clock stays its own). false = as the board: a picture every second frame, every third in busy scenes\ncalspeed_full_rate = " << b(calspeed_full_rate)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock, San Francisco Rush 2049: likewise a game picture every frame (false: every second, as the board)\nrush_full_rate = " << b(rush_full_rate) << "\nrock_full_rate = " << b(rock_full_rate) << "\nrush2049_full_rate = " << b(rush2049_full_rate)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: View 3 on the car selection steps through the car's colours, in a\n; game alone (a linked cabinet keeps the colour of its place). false = as the cabinet: the colour of its place\nrush_colour_pick = " << b(rush_colour_pick) << "\nrock_colour_pick = " << b(rock_colour_pick)
+	  << "\n; San Francisco Rush, San Francisco Rush The Rock: a car stays whole where a ray of light lies between it and the\n; camera (the first track's tunnel). false = as the game does it: the car is cut away there for a few pictures\nrush_solid_first = " << b(rush_solid_first) << "\nrock_solid_first = " << b(rock_solid_first)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"

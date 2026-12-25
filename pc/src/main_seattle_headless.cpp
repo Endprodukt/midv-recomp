@@ -77,7 +77,7 @@ int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
 	std::string raw_audio, peek_arg, frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
-	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true;
+	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
@@ -119,6 +119,7 @@ int main(int argc, char **argv)
 		else if (a == "--pace") pace = true;
 		else if (a == "--wide") wide_columns = std::atoi(next());   // (Seattle::set_wide_columns; the GPU's margin --gpu-margin)
 		else if (a == "--draw-distance") draw_distance = float(std::atof(next()));   // (Seattle::draw_distance, times the game's)
+		else if (a == "--solid-first") solid_first = true;   // (Seattle::rush_solid_first: Rush's cars before the other sorted objects)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
 		else if (a == "--autopilot") autopilot = 1;          // (machine/calspeed_pilot.h: the car follows the opponents; START outside a race)
@@ -126,6 +127,7 @@ int main(int argc, char **argv)
 		else if (a == "--pilot-log") pilot_log = std::atoi(next());   // (every N frames: the autopilot's state)
 		else if (a == "--no-fast-copy") fast_copy = false;   // (Seattle::fast_copy off: the copy loop as the game's code)
 		else if (a == "--full-rate") full_rate = true;   // (Seattle::full_rate: a picture every frame, the race at four times the board's speed)
+		else if (a == "--colour-pick") colour_pick = true;   // (Seattle::colour_pick: View 3 on Rush's car selection takes the next car colour)
 		else if (a == "--ether-unpaced") ether_unpaced = true;   // (Seattle::ether_paced off)
 		else if (a == "--serial") serial_offset = uint32_t(std::atoi(next()));   // (Seattle::serial_offset)
 		else if (a == "--ether-log") m_ether_log = next();   // (every frame on the cable into that file)               // (in real time, as the game program: for linked tests)   // ("<frame> SYSTEM|IN1 <mask hex> 0|1", "<frame> ANALOG0|1|2 <value>", as the game program's)
@@ -175,10 +177,12 @@ int main(int argc, char **argv)
 	std::string err;
 	m.serial_offset = serial_offset;
 	m.no_lod = no_lod;
+	m.rush_solid_first = solid_first;
 	m.draw_distance = draw_distance;
 	m.set_wide_columns(wide_columns);
 	m.full_rate = full_rate;
 	m.fast_copy = fast_copy;
+	m.colour_pick = colour_pick;
 	m.ether_paced = !ether_unpaced;
 	if (!m.load(zip, chd, version, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
 	if (m.flagstaff())

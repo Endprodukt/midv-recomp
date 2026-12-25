@@ -19,6 +19,10 @@ const RushAddrs kRush = {
 	{0x80027C88, 0x80027DBC}, 0x80124732, 0x800D5134, 0x8002964C,
 	0x800E9914, 0x800906C4,
 	0x800D6B50,
+	0x801247AE, 0x80124668, 0x8012472C, 0x80124748, 0x80124938,
+	0x8004A574, 0x80024ED0, 0x80024E58, 0x80076F98,
+	0x80124A58, 0x80124A60, 0x80124B04, 0x801B0720, {0x80124AF4, 0x80124AFC, 0x80124AF8, 0x80124AE0, 0x80124B0C},
+	0x80070150,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -30,6 +34,10 @@ const RushAddrs kRock = {
 	{0x8002ACC4, 0x8002AE08}, 0x8011FC9E, 0x800E2A40, 0x8002D8C4,
 	0x80114B24, 0x8008CFF4,
 	0x800E6340,
+	0x8011FD7E, 0x8011FBC0, 0x8011FC98, 0x8011FCB8, 0x8011FF4D,
+	0x8004F91C, 0x80028074, 0x80027FFC, 0x8007C144,
+	0x80120030, 0x80120038, 0x801200DC, 0x801AFB90, {0x801200CC, 0x801200D4, 0x801200D0, 0x801200B8, 0x801200E4},
+	0x80076DE0,
 };
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
@@ -40,6 +48,7 @@ uint32_t w_of(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
 const RushAddrs &rush_addrs(bool rock) { return rock ? kRock : kRush; }
 
 int Seattle::ram16(uint32_t va) const { return int16_t(ram32(va & ~3u) >> (8 * (va & 2))); }
+int Seattle::ram8(uint32_t va) const { return int(ram32(va & ~3u) >> (8 * (va & 3)) & 0xff); }
 
 // the game's program is in memory (the power-up's lies at the same place before it) and it is the one the table is for
 bool Seattle::rush_loaded() const
@@ -83,6 +92,7 @@ void Seattle::rush_install()
 	m_cpu->add_pc_hook(r.draw_list, [this](mips::Mips3 &) { hook_rush_windows(); });
 	m_cpu->add_pc_hook(r.clipped, [this](mips::Mips3 &) { hook_rush_clipped(); });
 	m_cpu->add_pc_hook(r.level, [this](mips::Mips3 &) { hook_rush_level(); });
+	m_cpu->add_pc_hook(r.add_sort, [this](mips::Mips3 &) { hook_rush_sort(); });
 	for (int i = 0; i < 2; i++)
 	{
 		m_cpu->add_pc_hook(r.section[i], [this, i](mips::Mips3 &c) { m_rush_sections = uint32_t(c.r[4]); m_rush_section_part = i ? uint32_t(c.r[5]) : 0; m_rush_section_at = m_vblanks; });
@@ -96,6 +106,106 @@ void Seattle::rush_install()
 	m_cpu->add_pc_hook(r.this_node_options, [this](mips::Mips3 &c) {
 		if (link_node >= 0 && rush_loaded()) c.r[2] = uint64_t(int64_t(int32_t((uint32_t(c.r[2]) & ~0x380u) | uint32_t(link_node & 7) << 7)));
 	});
+	// the car's colour (colour_pick, below)
+	m_cpu->add_pc_hook(r.car_sel, [this](mips::Mips3 &) { hook_rush_car_sel(); });
+	m_cpu->add_pc_hook(r.load_model, [this](mips::Mips3 &) { hook_rush_model(); });
+	// (the selection's cars are about to be loaded, in the cabinet's colour: where the models and the textures stand before
+	// them)
+	m_cpu->add_pc_hook(r.load_cars, [this, &r](mips::Mips3 &c) {
+		if (!colour_pick || !rush_loaded() || m_rush_reload || !(c.r[4] & 0xff)) return;
+		m_rush_cars[0] = ram32(r.model_count);
+		for (int i = 0; i < 5; i++) m_rush_cars[1 + i] = ram32(r.tex[i]);
+		m_rush_loading = true; m_rush_colour = -1;
+	});
+	// (a car loaded again: its textures are read into the free memory above every model, as when it was loaded first)
+	m_cpu->add_pc_hook(r.load_textures, [this, &r](mips::Mips3 &) { if (m_rush_reload) set_ram32(r.mem_count, m_rush_kept[0]); });
+}
+
+// The car's colour (colour_pick). The games have eight, and a cabinet's is its place among linked ones (gThisNode, from the
+// game options): the car selection loads every car in that colour (LoadCars: CARS/CAR<type>/COL<colour>, 1 to 8), a race
+// each car in its place's (Rush's computer cars outside a solo race: CARS/DRONES/DRONE<place>). The place itself cannot
+// be changed once a game has begun - the game's state hangs on it (written during the car selection the game stood at
+// "WAITING FOR OTHERS TO CHOOSE" for good) - so only the file is: with a colour chosen the cabinet's own becomes the
+// chosen one and the chosen one's the cabinet's, and no two cars of a race get the same.
+// Only when no other cabinet is in the race (gInThisGame, what the game itself has agreed with the others before the car
+// selection): linked cabinets keep their colours.
+// A car's eight colours are not files of one size: of those on the disks a model differs by up to 140h bytes from one
+// colour to another and all the cars' textures together by up to 1FE0h. So that any colour can be read over any other
+// (hook_rush_car_sel), the selection's cars are loaded with room behind each model and behind the textures of all, and
+// the texture memory they take is theirs alone (hook_rush_model, at "SELECT").
+namespace { constexpr uint32_t kCarRoom = 0x1000, kCarTexRoom = 0x10000; }
+
+bool Seattle::rush_alone() const
+{
+	const RushAddrs &r = rush_addrs(is_rock());
+	return !rush_demo() && ram32(r.in_this_game) == 1u << ram8(r.node);
+}
+
+void Seattle::hook_rush_model()
+{
+	if (!colour_pick || !rush_loaded()) return;
+	const RushAddrs &r = rush_addrs(is_rock());
+	const uint32_t name = uint32_t(m_cpu->r[4]);
+	char s[24] = {};
+	for (int i = 0; i < 23 && (s[i] = char(ram8(name + uint32_t(i)))) != 0; i++) {}
+	const size_t len = std::strlen(s);
+	// (the selection's own models follow its cars: the room behind the last, and none of their textures into a hole the
+	// cars have left at a border of the texture memory - another colour's cars leave another)
+	if (!std::strcmp(s, "SELECT"))
+	{
+		if (m_rush_loading)
+		{
+			set_ram32(r.mem_count, ram32(r.mem_count) + kCarRoom); set_ram32(r.tex[0], ram32(r.tex[0]) + kCarTexRoom);
+			for (int i = 1; i < 5; i++) set_ram32(r.tex[i], 0);
+		}
+		m_rush_loading = false;
+		return;
+	}
+	// (the colour is the name's last character)
+	const bool car = len >= 14 && !std::strncmp(s, "CARS/CAR", 8) && !std::strncmp(s + len - 5, "/COL", 4);
+	const bool drone = len == 18 && !std::strncmp(s, "CARS/DRONES/DRONE", 17);
+	if (!car && !drone) return;
+	// (loaded again: the model goes where it lies; loaded first: room behind the car before)
+	if (m_rush_reload) set_ram32(r.mem_count, ram32(r.model_addrs + 4 * ram32(r.model_count)) - ram32(r.mem_pool));
+	else if (m_rush_loading && ram32(r.model_count) != m_rush_cars[0]) set_ram32(r.mem_count, ram32(r.mem_count) + kCarRoom);
+	const int own = ram8(r.node), colour = s[len - 1] - '1';
+	if (m_rush_colour < 0 || !rush_alone() || colour < 0 || colour > 7) return;
+	const int to = colour == own ? m_rush_colour : colour == m_rush_colour ? own : colour;
+	const uint32_t at = name + uint32_t(len) - 1, shift = 8 * (at & 3);
+	set_ram32(at & ~3u, (ram32(at & ~3u) & ~(0xffu << shift)) | uint32_t('1' + to) << shift);
+}
+
+// CarSel, once a picture while the car selection is up. View 3 alone does nothing there in either game (with the music
+// button held it sets the wheel's force, View 2 the computer cars): pressed without the music button it takes the next
+// colour. The cars on the pads were loaded before the track selection, all in one colour, and the game has no way to
+// change a loaded car: LoadCars is called once more from here, as if CarSel's caller had done it first, with the count
+// of models and the textures' memory set back to where they stood before the cars, so that each car is read over itself
+// (its model at the same place, hook_rush_model) and the models after them and everything that refers to the cars -
+// by the model's number and the part's - stay good. The game shows no picture while it loads (a tenth of a second).
+void Seattle::hook_rush_car_sel()
+{
+	const RushAddrs &r = rush_addrs(is_rock());
+	mips::Mips3 &c = *m_cpu;
+	if (m_rush_reload)
+	{
+		// (LoadCars has come back: the memory as it was, and on into CarSel)
+		set_ram32(r.mem_count, m_rush_kept[0]); set_ram32(r.model_count, m_rush_kept[1]);
+		for (int i = 0; i < 5; i++) set_ram32(r.tex[i], m_rush_kept[2 + i]);
+		c.r[31] = m_rush_ra;
+		m_rush_reload = false;
+		return;
+	}
+	if (!colour_pick || !rush_loaded() || !m_rush_cars[0] || ram32(r.gstate) != rush_state::Car || ram8(r.car_locked) || !rush_alone()) return;
+	if (!(ram32(r.edges) & 4) || (ram32(r.levels) & 8)) return;
+	m_rush_colour = ((m_rush_colour < 0 ? ram8(r.node) : m_rush_colour) + 1) & 7;
+	m_rush_kept[0] = ram32(r.mem_count); m_rush_kept[1] = ram32(r.model_count);
+	for (int i = 0; i < 5; i++) { m_rush_kept[2 + i] = ram32(r.tex[i]); set_ram32(r.tex[i], m_rush_cars[1 + i]); }
+	set_ram32(r.model_count, m_rush_cars[0]);
+	m_rush_ra = c.r[31];
+	m_rush_reload = true;
+	c.r[4] = 1; c.r[5] = 0;
+	c.r[31] = uint64_t(int64_t(int32_t(r.car_sel)));
+	c.pc = r.load_cars;
 }
 
 // The selection screens (WheelChoice, input/wheel_steps.h): the track, the car and the gearbox are what the wheel's place
@@ -122,7 +232,10 @@ WheelChoice Seattle::rush_wheel_choice() const
 // (vid_fields 2); its race runs on a timer, not on the pictures.
 void Seattle::rush_frame()
 {
-	if (!rush_loaded()) return;
+	const bool loaded = rush_loaded();
+	// (the colour chosen is one game's: the next begins with the cabinet's own)
+	if (!loaded || rush_state() == rush_state::Attract) { m_rush_colour = -1; m_rush_cars[0] = 0; m_rush_loading = false; }
+	if (!loaded) { m_rush_reload = false; return; }
 	const uint32_t at = rush_addrs(is_rock()).vid_fields, now = ram32(at);
 	// (not in the count-down: its camera flight and its digits are animated by the picture, not by the timer - at one field
 	// a picture the flight was over early and the digits came and went several times: the user, 25 December 2026)
@@ -178,4 +291,26 @@ void Seattle::hook_rush_level()
 	if (!no_lod || !rush_loaded()) return;
 	const int32_t levels = int32_t(ram32(uint32_t(m_cpu->r[18]) + 8));
 	if (levels > 1 && levels < 16) m_cpu->r[5] = uint64_t(levels - 1);
+}
+
+// AddSortObject: the objects with see-through parts - trees, fences, the tunnel's rays of light, and the cars with their
+// wheels - are kept in a list and drawn after the rest of the world, the farthest first, by the distance of each one's
+// middle (a3, squared). A large see-through object's middle says little about where its polygons are: the rays of light
+// in the first track's tunnel come down from the openings at the side, their middles lie beside the road and always
+// further from the camera than the car's - so every ray is drawn before the car, writes its depth, and where it crosses
+// between the camera and the car the car's body is not drawn at all (only its rear window, drawn with the world, stands
+// in the air for a few pictures; MAME 0.289 shows the same, 25 December 2026). A car that is not see-through itself
+// (ZOID_SetObjectXlu: flag 2000h with FFh; less while it fades in after a crash) needs no place in that order: drawn
+// before all the others, what lies in front of it is laid over it and what lies behind it fails the depth test,
+// whatever the order of the middles says. Its key goes above all the others' (the comparison takes the difference of
+// two keys as a 32-bit integer: they stay below 2^31).
+void Seattle::hook_rush_sort()
+{
+	if (!rush_solid_first || !rush_loaded()) return;
+	mips::Mips3 &c = *m_cpu;
+	const uint32_t inst = uint32_t(c.r[6]), flags = ram32(inst + 4);
+	if ((flags & 0x6c00) != 0x2000 || (ram32(inst + 0x44) >> 16 & 0xff) != 0xff) return;
+	const float key = f_of(uint32_t(c.r[7]));
+	if (!(key >= 0.0f)) return;
+	c.r[7] = uint64_t(int64_t(int32_t(w_of(1.0e9f + std::min(key, 1.0e9f)))));
 }

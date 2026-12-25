@@ -35,6 +35,19 @@ struct RushAddrs
 	uint32_t wheel_test;
 	// ShowHUD's pointer to the race HUD's pictures (RemoveHUD clears it): not 0 while the HUD is drawn
 	uint32_t hud_blit;
+	// The car's colour (Seattle::colour_pick). gThisNode (a byte): the cabinet's place among linked ones, which is its
+	// colour; gInThisGame: the cabinets of this race, a bit each; the buttons as get_switches leaves them (edges: pressed
+	// since the last look, levels: held - 4 is View 3, 8 the music button); gCarLocked (a byte): the car is chosen
+	uint32_t node, in_this_game, edges, levels, car_locked;
+	// CarSel (once a picture while the car selection is up), LoadCars (a0 not 0: every car in the cabinet's colour, for the
+	// selection), LoadModel (a0 the file's name) and PageLoadTextures (a model's textures, once its file is in memory)
+	uint32_t car_sel, load_cars, load_model, load_textures;
+	// the models' memory: how much of it is used (mem_count) from where (mem_pool), the models loaded (model_count) and
+	// where each lies (model_addrs); the texture memory's: tex_base, tex_holes and the holes at its three 2 MB borders
+	uint32_t mem_count, mem_pool, model_count, model_addrs, tex[5];
+	// AddSortObject (a2 the object's instance: +4 its flags, +46h its translucency; a3 its distance squared, the key the
+	// sorted objects are drawn by, the farthest first)
+	uint32_t add_sort;
 };
 
 // gstate's values

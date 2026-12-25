@@ -154,6 +154,9 @@ public:
 	// own given back when off). Past the last level the game draws no car at all (3000 / 4300 units): with this on every
 	// car is drawn at any distance.
 	bool no_lod = false;
+	// San Francisco Rush, The Rock: the cars are drawn before the other sorted objects, so that a ray of light between
+	// the camera and a car does not cut the car away (hook_rush_sort)
+	bool rush_solid_first = false;
 	// The extra work of these changes (more cars, more detail, more of the world at the sides) takes the board's CPU longer
 	// than its frame: the race drew 40 % fewer pictures with no_lod at the board's clock. While a race runs with a change
 	// on, the CPU gets twice its instructions in the same time (Mips3::overclock_q4; 1.5 times was enough, measured
@@ -238,6 +241,10 @@ public:
 	float draw_distance = 1.0f;
 	// Rush's place among linked cabinets, 0 to 7 (its car's colour); -1: the one in its options
 	int link_node = -1;
+	// Rush and The Rock: View 3 on the car selection takes the next of the eight car colours, for this game, as long as no
+	// other cabinet is in the race (linked cabinets keep theirs: the colour is the cabinet's place among them). rush.cpp,
+	// hook_rush_car_sel.
+	bool colour_pick = false;
 	// (tests: the wheel calibration's stand-in, analog_port_w - its offset, whether it is over, what the game last read of each input)
 	int wheel_offset() const { return m_wheel_offset; }
 	bool wheel_calibrated() const { return m_wheel_calibrated; }
@@ -259,6 +266,9 @@ public:
 	void hook_rush_windows();
 	void hook_rush_clipped();
 	void hook_rush_level();
+	void hook_rush_sort();
+	void hook_rush_car_sel();
+	void hook_rush_model();
 	void hook_r49_windows();
 	void hook_r49_levels();
 	void hook_r49_wait(uint32_t at, const uint32_t *code, int words);
@@ -275,7 +285,13 @@ private:
 	uint32_t m_rush_sections = 0, m_rush_section_part = 0, m_rush_section_at = 0;   // (a menu's choices, RawWheelSection's second argument, the vblank they were asked for)
 	WheelChoice rush_wheel_choice() const;
 	bool m_rush_fields = false;                                     // (the game's fewest refreshes a picture set to 1)
+	bool rush_alone() const;
+	int m_rush_colour = -1;                                         // (the colour chosen for this game, 0 to 7; -1: the cabinet's)
+	bool m_rush_loading = false;                                    // (the selection's cars are being loaded, with room behind each)
+	bool m_rush_reload = false; uint64_t m_rush_ra = 0;             // (LoadCars runs once more for the cars on the pads; where CarSel returns to)
+	uint32_t m_rush_cars[6] = {}, m_rush_kept[7] = {};              // (the models loaded and the texture memory's use before the selection's cars; mem_count and the same before LoadCars ran again)
 	int ram16(uint32_t va) const;
+	int ram8(uint32_t va) const;
 	// ---- the physical bus (CPU side) ----
 	uint32_t bus_read(uint32_t pa, uint32_t mask);
 	void bus_write(uint32_t pa, uint32_t data, uint32_t mask);
