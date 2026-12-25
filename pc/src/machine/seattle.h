@@ -27,6 +27,7 @@ class PciIde;
 class voodoo1_device;
 struct SeattleSmc;
 struct SeattleVegas;
+namespace r49 { struct Table; }
 
 // what the host feeds in, as MAME's calspeed input ports read (active low unless said otherwise). San Francisco Rush:
 // DIPS 0x0002 the boot ROM test (The Rock: 0x0040, 0x0001 calibration at every start); SYSTEM 0x04 abort, 0x20 reverse;
@@ -76,6 +77,7 @@ public:
 	bool flagstaff() const { return m_board == SeattleBoard::Flagstaff; }
 	bool denver() const { return m_board == SeattleBoard::Denver; }
 	bool is_rock() const { return m_version.rfind("sfrushrk", 0) == 0; }
+	bool is_se() const { return m_version.rfind("sf2049se", 0) == 0; }   // (San Francisco Rush 2049: Special Edition)
 	const std::string &version() const { return m_version; }
 	~Seattle();
 
@@ -228,6 +230,7 @@ public:
 	bool r49_loaded() const;
 	uint32_t r49_state() const;
 	bool r49_racing() const;
+	const r49::Table &r49_table() const { return *m_r49; }   // (the running program's addresses; set once the game is loaded)
 	int rush_pedal_travel(int i) const;
 	bool skip_wheel_test = false;          // (the power-up's wheel test left out when the save has the calibration)
 	// Rush's objects, each with a draw distance of its own: drawn up to this many times it (1: the cabinet's)
@@ -265,6 +268,7 @@ private:
 	void r49_install();
 	void r49_frame();
 	WheelChoice r49_wheel_choice() const;
+	const r49::Table *m_r49 = nullptr;
 	bool m_r49_wide = false; int m_r49_sprite = 0; uint32_t m_r49_dust = 0;                                        // (Rush 2049's window has the widescreen's rectangles)
 	uint32_t m_rush_tan = 0, m_rush_cos = 0, m_rush_tan_set = 0;   // (the window's own slope and cosine, and the slope set)
 	uint32_t m_rush_sections = 0, m_rush_section_part = 0, m_rush_section_at = 0;   // (a menu's choices, RawWheelSection's second argument, the vblank they were asked for)

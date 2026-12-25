@@ -48,8 +48,8 @@
     },
     {
       "id": "rush2049",
-      "label": "Your San Francisco Rush 2049 ROM set (sf2049.zip, MAME) with its hard disk beside it (sf2049/sf2049.chd)",
-      "help": "The MAME set (1.04, not the Special or Tournament Edition) and its CHD in the folder sf2049 next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "label": "Your San Francisco Rush 2049 ROM set (sf2049.zip or sf2049se.zip, MAME) with its hard disk beside it (sf2049/sf2049.chd, sf2049se/sf2049se.chd)",
+      "help": "The MAME set 1.04 (sf2049) or the Special Edition (sf2049se), not the Tournament Edition, and its CHD in the folder of the same name next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],
@@ -116,7 +116,7 @@
       "name": "San Francisco Rush 2049",
       "args": ["--play", "rush2049", "--rom", "{input:rush2049}"],
       "inputs": ["rush2049"],
-      "saves": ["{install}/nvram/sf2049_*/*"]
+      "saves": ["{install}/nvram/sf2049_*/*", "{install}/nvram/sf2049se_*/*"]
     }
   ],
   "config": [

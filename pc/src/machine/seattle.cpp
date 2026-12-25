@@ -434,6 +434,10 @@ const Seattle::GameSet Seattle::kGameSets[] = {
 	{ "sf2049-1.04", "San Francisco Rush 2049", "sf2049.u27",
 	  { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf }, 336, 1999, 0x00,
 	  nullptr, {}, 0, {}, 80 },
+	// (Special Edition, MAME's sf2049se: The Rock's shuffle and its scrambling of what is written to the PIC, the PIC's type 352)
+	{ "sf2049se-1.00", "San Francisco Rush 2049: Special Edition", "sf2049se.u27",
+	  { 0x7, 0x4, 0x5, 0x6, 0x2, 0x0, 0x1, 0x3, 0x8, 0x9, 0xa, 0xb, 0xd, 0xc, 0xe, 0xf }, 352, 2003, 0x05,
+	  nullptr, {}, 0, {}, 80 },
 };
 
 Seattle::Seattle(SeattleBoard board)
@@ -608,6 +612,8 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	if (!m_ide->attach_disk(m_chd.get(), err)) return false;
 	m_version = version;
 	m_set = set;
+	// (MAME's default for sf2049se, whose switches lie elsewhere: 0xc000 the resolution, 0x8000 is 640x480)
+	if (denver() && version.rfind("sf2049se", 0) == 0 && inputs.dips == 0xfcff) inputs.dips = 0xbfff;
 	for (const auto &hs : set->hotspots)
 		if (hs.pc) m_cpu->add_hotspot(hs.pc, hs.op, 250);
 

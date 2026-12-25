@@ -306,9 +306,9 @@ void page_home(Launcher &L)
 		if (ImGui::Button("Browse..."))
 		{
 			std::string pth = exe_relative(L.s.rom_folder);
-			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
+			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip or sf2049se.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip (merged, non-merged or split sets; the last four also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd, sfrushrk\\sfrushrk.chd and sf2049\\sf2049.chd, in the same folder as MAME keeps them). "
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip or sf2049se.zip (merged, non-merged or split sets; the last four also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd, sfrushrk\\sfrushrk.chd and sf2049\\sf2049.chd, in the same folder as MAME keeps them). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
 		struct RomRow { int game; const char *name; const std::string *path; } const roms[] = {
 			{kGameUsa, "Cruis'n USA", &L.s.rom_usa}, {kGameWorld, "Cruis'n World", &L.s.rom_world},
@@ -319,10 +319,10 @@ void page_home(Launcher &L)
 		for (const RomRow &r : roms)
 		{
 			const bool there = GetFileAttributesA(exe_relative(*r.path).c_str()) != INVALID_FILE_ATTRIBUTES;
-			const char *zip = Settings::rom_zip_name(r.game);
+			const char *zip = L.s.zip_name(r.game);
 			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, zip);
 			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, zip);
-			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : r.game == kGame2049 ? "sf2049" : nullptr)
+			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : r.game == kGame2049 ? L.s.set_2049() : nullptr)
 			{
 				// (and its hard disk, a folder of the set's name beside the zip)
 				if (GetFileAttributesA(exe_relative(seattle_chd_path(*r.path, set)).c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -1600,7 +1600,7 @@ void page_controls(Launcher &L)
 // the game the Game and DIP pages show: its version, its saved adjustments and its switches
 const std::string &selected_version(const Launcher &L) { return L.settings_2049 ? L.s.version_2049 : L.settings_rock ? L.s.version_rock : L.settings_rush ? L.s.version_rush : L.settings_calspeed ? L.s.version_calspeed : L.settings_exotica ? L.s.version_exotica : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
 std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
-uint16_t &selected_dsw(Launcher &L) { return L.settings_2049 ? L.s.dsw_2049 : L.settings_rock ? L.s.dsw_rock : L.settings_rush ? L.s.dsw_rush : L.settings_calspeed ? L.s.dsw_calspeed : L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_2049 ? (is_2049se(L.s.version_2049) ? L.s.dsw_2049se : L.s.dsw_2049) : L.settings_rock ? L.s.dsw_rock : L.settings_rush ? L.s.dsw_rush : L.settings_calspeed ? L.s.dsw_calspeed : L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
 bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
 
 std::string selected_nv_path(const Launcher &L)
@@ -1940,12 +1940,20 @@ void page_game_rush(Launcher &L, bool rock)
 	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
 }
 
-// San Francisco Rush 2049 1.04: the Game, Track, Lap and Coin Options of its service menu, as above
-// (machine/rush2049_options.h; the save's memory is the board's timekeeper, 0x8000 bytes)
+// San Francisco Rush 2049, 1.04 or the Special Edition: the Game, Track, Lap and Coin Options of its service menu, as
+// above (machine/rush2049_options.h; the save's memory is the board's timekeeper, 0x8000 bytes)
 void page_game_rush2049(Launcher &L)
 {
 	ImGui::SeparatorText("ROM version");
-	ImGui::TextUnformatted("1.04, MAME's sf2049 set");
+	{
+		static const char *const versions[] = {"1.04 (sf2049)", "Special Edition 1.00 (sf2049se)"};
+		static const char *const ids[] = {"sf2049-1.04", "sf2049se-1.00"};
+		int vi = is_2049se(L.s.version_2049) ? 1 : 0;
+		if (combo(L, "Version", vi, versions)) { L.s.version_2049 = ids[vi]; L.s.resolve_roms(); }
+		help("Which San Francisco Rush 2049 is run: 1.04 (MAME's sf2049: sf2049.zip and the disk sf2049\\sf2049.chd) or the Special Edition "
+		     "of 2003 with two more tracks (MAME's sf2049se: sf2049se.zip and the disk sf2049se\\sf2049se.chd). Each has its own save.");
+	}
+	const bool se = is_2049se(L.s.version_2049);
 	std::map<std::string, int> &own = L.s.adjustments_2049;
 	bool &full_rate = L.s.rush2049_full_rate;
 	std::string dir = default_nvram_for_version(selected_version(L));
@@ -1955,9 +1963,9 @@ void page_game_rush2049(Launcher &L)
 	if (FILE *f = std::fopen(exe_relative(dir + "/nvram").c_str(), "rb")) { have = std::fread(cmos.data(), 4, cmos.size(), f) == cmos.size(); std::fclose(f); }
 	uint8_t rec[rush2049_options::kBytes] = {};
 	uint32_t word[rush2049_options::kWords] = {};
-	const bool saved = have && rush2049_options::read(cmos.data(), rec, word);
-	if (!saved) rush2049_nvram::fill_default(cmos.data());   // (what the first start begins with)
-	const bool valid = saved || rush2049_options::read(cmos.data(), rec, word);
+	const bool saved = have && rush2049_options::read(cmos.data(), se, rec, word);
+	if (!saved) rush2049_nvram::fill_default(cmos.data(), se);   // (what the first start begins with)
+	const bool valid = saved || rush2049_options::read(cmos.data(), se, rec, word);
 	{
 		ImGui::SeparatorText("Timing");
 		static const char *const names[] = {"Arcade (as the board)", "Full (a picture every frame)"};
@@ -1972,7 +1980,7 @@ void page_game_rush2049(Launcher &L)
 	if (!saved) ImGui::TextDisabled("No save yet: the first start begins with these values.");
 	ImGui::Spacing();
 	int n = 0;
-	const rush2049_options::Option *t = rush2049_options::options(n);
+	const rush2049_options::Option *t = rush2049_options::options(se, n);
 	for (int i = 0; i < n; i++)
 	{
 		const rush2049_options::Option &o = t[i];
@@ -2366,7 +2374,8 @@ std::string room_version(const Launcher &L, int game)
 	return game == 7 ? L.s.version_2049 : game == 6 ? L.s.version_rock : game == 5 ? L.s.version_rush : game == 4 ? L.s.version_calspeed : game == 3 ? L.s.version_exotica : game == 2 ? L.s.version_offroad : game == 1 ? L.s.version_world : L.s.version_usa;
 }
 // ("world-1.3" as the page says it: "1.3")
-std::string revision_text(const std::string &v) { return v.rfind("world-", 0) == 0 ? v.substr(6) : v; }
+// (and Rush 2049's two: "1.04", "the Special Edition")
+std::string revision_text(const std::string &v) { return v.rfind("world-", 0) == 0 ? v.substr(6) : is_2049se(v) ? "the Special Edition" : v.rfind("sf2049-", 0) == 0 ? v.substr(7) : v; }
 
 // Back from a game of the room (launcher.h's g_room_return): a guest's launcher looks for the host's room, every three
 // seconds for up to ten minutes, until the host is back in it too. g_room_say: what the Online page says about the
@@ -2443,9 +2452,13 @@ void room_tick(Launcher &L, HWND hwnd)
 	// not race each other - 24 December 2026, a host on 2.4 and a guest on 1.3: the host's game started anew)
 	const std::string own_world = L.s.version_world, host_version = g_room.version();
 	if (game == 1 && (host_version == "world-2.5" || host_version == "world-2.4" || host_version == "world-1.3")) L.s.version_world = host_version;
+	// (San Francisco Rush 2049 likewise: 1.04 and the Special Edition are two programs, and two sets)
+	const std::string own_2049 = L.s.version_2049;
+	if (game == 7 && (host_version == "sf2049-1.04" || host_version == "sf2049se-1.00") && host_version != own_2049) { L.s.version_2049 = host_version; L.s.resolve_roms(); }
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
 	choose_game(L, game == 7 ? kGame2049 : game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
 	L.s.version_world = own_world;
+	if (L.s.version_2049 != own_2049) { L.s.version_2049 = own_2049; L.s.resolve_roms(); }
 	if (!L.play) { n.room_mode = 0; L.page = P_ONLINE; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
@@ -2652,6 +2665,8 @@ void page_online(Launcher &L)
 		// (two revisions of a game do not race each other, and neither do two releases of this program)
 		if (!g_room.hosting() && room_game == 1 && !g_room.version().empty() && g_room.version() != L.s.version_world)
 			ImGui::TextDisabled("The host plays revision %s: for this room your game starts in it too (your own setting stays %s).", revision_text(g_room.version()).c_str(), revision_text(L.s.version_world).c_str());
+		if (!g_room.hosting() && room_game == 7 && !g_room.version().empty() && g_room.version() != L.s.version_2049)
+			ImGui::TextDisabled("The host plays %s: for this room your game starts in it too (your own setting stays %s). It needs that set in your ROM folder.", revision_text(g_room.version()).c_str(), revision_text(L.s.version_2049).c_str());
 		if (!g_room.hosting() && !g_room.other_release().empty())
 			ImGui::TextColored(orange, "The host uses MidV Recomp %s, this PC %s. Linked play needs the same release on every PC.", g_room.other_release().c_str(), MIDV_VERSION_TEXT);
 		for (const WaitRoom::Member &m : g_room.members())
@@ -2928,12 +2943,12 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 	{
 		// (the game's set is not in the ROM folder: another folder, or back to the Home page)
 		std::string pth = exe_relative(L.s.rom_folder);
-		const std::string title = std::string("Choose the folder with ") + Settings::rom_zip_name(game);
+		const std::string title = std::string("Choose the folder with ") + L.s.zip_name(game);
 		if (browse_folder(hwnd, pth, title.c_str())) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		if (GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 		{
 			L.page = P_HOME;
-			L.status = std::string(Settings::rom_zip_name(game)) + " is not in the ROM folder.";
+			L.status = std::string(L.s.zip_name(game)) + " is not in the ROM folder.";
 			return;
 		}
 	}

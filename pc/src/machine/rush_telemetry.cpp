@@ -140,6 +140,8 @@ bool RushTelemetry::read(Seattle &m, Telemetry &t)
 //   +3A4        gear (16 bits), +3D8 engine speed, radians a second (1125 the limiter)
 //   +7A0 + 2 * i  the ground under each tyre (16 bits): 0 the road, 1 earth and grass, 6 none, in the air
 //   +8B4        -1; 0 and more (16 bits) while a car that was wrecked is put back on the road
+// The Special Edition's record has some of them elsewhere (r49::Table: +2B0 upright, +3C8 gear, +3FC engine speed, +7A4
+// the ground, +150 the body's force, +8B0 the wrecked car's word); found by the code that uses them, and read over a race.
 bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 {
 	constexpr float kRevsTop49 = 1125.0f, kWeight49 = 5288.0f, kLoad49 = kLoad * kWeight49 / kWeight;
@@ -147,11 +149,12 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 	if (!m.racing() || m.race_over()) { m_have = false; return false; }
 	auto u16 = [&](uint32_t va) { return uint16_t(m.peek32(phys(va) & ~3u) >> (8 * (va & 2))); };
 	auto f = [&](uint32_t va) { const uint32_t w = m.peek32(phys(va)); float v; std::memcpy(&v, &w, 4); return v; };
-	const uint32_t md = r49::kModel + (m.peek32(phys(r49::kNode) & ~3u) >> (8 * (r49::kNode & 3)) & 7) * r49::kModelSize;
+	const r49::Table &a = m.r49_table();
+	const uint32_t md = a.kModel + (m.peek32(phys(a.kNode) & ~3u) >> (8 * (a.kNode & 3)) & 7) * a.kModelSize;
 	float vel[3];
 	bool sane = true;
 	for (int i = 0; i < 3; i++) { vel[i] = f(md + 0x3c + 4 * uint32_t(i)); sane = sane && std::isfinite(vel[i]) && std::fabs(vel[i]) < 1000.0f; }
-	const float turning = f(md + 0x38), upright = f(md + 0x35c);
+	const float turning = f(md + 0x38), upright = f(md + a.kUpright);
 	if (!sane || !std::isfinite(turning) || !std::isfinite(upright)) { m_have = false; return false; }
 
 	t.valid = true;
@@ -161,8 +164,8 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 	t.speed = speed * kMph * kSpeedScale;
 	t.throttle = float(m.inputs.analog[2]) / 255.0f;
 	t.brake = float(m.inputs.analog[6]) / 255.0f;
-	t.gear = int(int16_t(u16(md + 0x3a4)));
-	const float revs = f(md + 0x3d8);
+	t.gear = int(int16_t(u16(md + a.kGear)));
+	const float revs = f(md + a.kRevs);
 	t.rpm = std::isfinite(revs) ? std::clamp(revs * 47.0f / kRevsTop49, 0.0f, 60.0f) : 0.0f;
 	// (the heading: the turning rate summed up, a frame's part of it each time. The direction of travel is given as the
 	// heading: the aligning torque is the game's own)
@@ -178,7 +181,7 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 	for (int k = 1; k <= 4; k++)
 	{
 		const uint32_t i = uint32_t(kOrder[k]);
-		const uint16_t kind = u16(md + 0x7a0 + 2 * i);
+		const uint16_t kind = u16(md + a.kGround + 2 * i);
 		const float load = -f(md + 0x54 + 12 * i + 8);
 		ground[k] = kind;
 		t.susp_dy[k] = std::isfinite(load) && kind != 6 ? std::clamp((kWeight49 * 0.25f - load) / kLoad49, -30.0f, 30.0f) : 0.0f;
@@ -215,8 +218,8 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 	}
 
 	// what the body touches (as Rush's, by the car's weight)
-	const float bx = f(md + 0x15c), by = f(md + 0x160);
-	const bool away = int16_t(u16(md + 0x8b4)) >= 0;
+	const float bx = f(md + a.kBody), by = f(md + a.kBody + 4);
+	const bool away = int16_t(u16(md + a.kAway)) >= 0;
 	if (!away && std::isfinite(bx) && std::isfinite(by))
 	{
 		t.lat_acc = std::clamp(by / kWeight49, -40.0f, 40.0f);

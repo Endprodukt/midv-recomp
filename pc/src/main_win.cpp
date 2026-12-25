@@ -719,6 +719,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const int selected = game_of_version(S.version);
 		if (!arg_value(a, "--rom").empty()) S.game_rom(selected) = S.rom;
 		if (!arg_value(a, "--version").empty()) S.game_version(selected) = S.version;
+		// (San Francisco Rush 2049: a set named on the command line says which edition it is - sf2049se.zip the Special Edition)
+		if (selected == kGame2049 && !arg_value(a, "--rom").empty() && arg_value(a, "--version").empty())
+		{
+			std::string name = S.rom.substr(S.rom.find_last_of("\\/") + 1);
+			for (char &c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+			S.version = S.game_version(selected) = name.rfind("sf2049se", 0) == 0 ? "sf2049se-1.00" : "sf2049-1.04";
+		}
 	}
 	if (std::string v = arg_value(a, "--nvram"); !v.empty()) S.nvram = v;
 	// the command line's switches of the settings: once here, and again over a game's own settings (below)
@@ -763,7 +770,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		// both exist and point there, and ask for the one thing that cannot be shipped: the game's ROM set.
 		// (a set lying beside the programs instead of in the ROM folder is found too: then that is the folder)
 		if (GetFileAttributesA(exe_relative(S.rom).c_str()) == INVALID_FILE_ATTRIBUTES &&
-		    GetFileAttributesA(exe_relative(Settings::rom_zip_name(game_of_version(S.version))).c_str()) != INVALID_FILE_ATTRIBUTES)
+		    GetFileAttributesA(exe_relative(S.zip_name(game_of_version(S.version))).c_str()) != INVALID_FILE_ATTRIBUTES)
 		{
 			S.rom_folder = ".";
 			S.resolve_roms();
@@ -777,10 +784,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		if (!rom_ok && !want_launcher)
 		{
 			const int need = game_of_version(S.version);
-			const std::string zip = Settings::rom_zip_name(need);
+			const std::string zip = S.zip_name(need);
 			const std::string text = std::string(game_title(need)) + " needs the " + zip +
 			    " ROM set, and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
-			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip). The folder can also be set in the launcher.";
+			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip or sf2049se.zip). The folder can also be set in the launcher.";
 			const int r = MessageBoxA(nullptr, text.c_str(),
 			    (std::string(game_title(need)) + " - ROM set needed").c_str(),
 			    MB_OKCANCEL | MB_ICONINFORMATION);

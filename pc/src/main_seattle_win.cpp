@@ -90,7 +90,9 @@ SGame s_game(int game, Settings &S)
 		return {game, "San Francisco Rush", "sfrush", "rush", "SFRush", 8, S.version_rush, S.rom_rush, S.dsw_rush, S.adjustments_rush,
 		        S.rush_full_rate, S.video.replace_textures_rush, S.video.bezel_rush};
 	if (game == kGame2049)
-		return {game, "San Francisco Rush 2049", "sf2049", "rush2049", "SFRush2049", 10, S.version_2049, S.rom_2049, S.dsw_2049, S.adjustments_2049,
+		// (the version and the set as the start chose them - S.version, S.rom: in a launcher room they are the host's,
+		// whatever this PC's own setting)
+		return {game, "San Francisco Rush 2049", is_2049se(S.version) ? "sf2049se" : "sf2049", "rush2049", "SFRush2049", 10, S.version, S.rom, is_2049se(S.version) ? S.dsw_2049se : S.dsw_2049, S.adjustments_2049,
 		        S.rush2049_full_rate, S.video.replace_textures_2049, S.video.bezel_2049};
 	if (game == kGameRock)
 		return {game, "San Francisco Rush The Rock", "sfrushrk", "rock", "SFRushRock", 9, S.version_rock, S.rom_rock, S.dsw_rock, S.adjustments_rock,
@@ -697,7 +699,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// the clean, calibrated save goes in before the start, default_rush_nvram.h, and the wheel test is left out).
 	m.inputs.dips = G.dsw;
 	m.load_nvram(nv_dir);
-	if (G.r2049()) rush2049_nvram::prepare(m.cmos_words());
+	if (G.r2049()) rush2049_nvram::prepare(m.cmos_words(), m.is_se());
 	else if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
 	auto apply_options = [&]() {
 		auto get = [&](const char *key, int &v) {
@@ -708,7 +710,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			v = it->second;
 			return true;
 		};
-		if (G.r2049()) return rush2049_options::apply(m.cmos_words(), get);
+		if (G.r2049()) return rush2049_options::apply(m.cmos_words(), m.is_se(), get);
 		return G.rush() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 	};
 	// (Rush: the cabinet's place is its car's colour, given to the game when it asks: Seattle::link_node)

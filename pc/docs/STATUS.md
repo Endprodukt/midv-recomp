@@ -4,6 +4,21 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **San Francisco Rush 2049: Special Edition** (MAME `sf2049se`, the user: "Geh sicher dass wir special edition bei
+  2049 Unterstuetzen"): the game's second version, chosen on the Game page ("Version"), module `sf2049se-1.00`, its
+  own save, options, DIP value and address table; all of 1.04's features, tested as listed in RUSH2049.md ("The
+  Special Edition"). The strict module no longer stops at an address without a mapping (the interpreter takes the
+  exception; the Special Edition starts its game that way). **Open:** its 512x256 and 512x384 switches give a wrong
+  picture in the game program (not offered in the launcher), no real wheel, no texture export run. The Tournament
+  Edition (`sf2049te`) is not supported.
+- **Count-down of the Rush games** (the user: "Das Einzaehlen bei San Francisco Rush ist nicht sauber"): with a picture
+  every frame the count-down ran at twice its speed and the digits flashed twice as often; it is left at the game's
+  rate now, in Rush, The Rock and both Rush 2049 (RUSH.md, "A picture every frame"). Checked by digit timelines in the
+  headless tool and by the frame counts of the game programs; **not seen on the user's screen yet**.
+- **Force feedback of the Rush games, the user's report** ("Ich konnte keinen Untergrund oder Motor oder schalten
+  spueren"): the effects are made in all three games at about California Speed's size (headless, the force logged over
+  races); the user's ini has `strength_rush = 50`, which halves them with the game's force, and engine and road are a
+  trace by design. Nothing changed. **Open, the user's call: stronger effects by default in the Rush games.**
 - **The Rush games after the user's first evening** (25 December, the user's five points). **Slow from "4x" on:**
   Supersampling renders "4x" at 8x on the user's 1440 rows, and the Voodoo games' pixels are the dearest (RUSH.md,
   "Supersampling at the user's screen", with the figures): nothing capped, the Video page now shows the real scale, Rush
@@ -26,8 +41,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   replacement. Addresses, figures and tests: docs/RUSH2049.md. With a picture every frame the game's waits for the
   vertical blank took nearly all of the processor's time; they are taken as one step now (same frame hashes).
   **Open:** no autopilot for this game (tests drive by input scripts: one track, one car), no real wheel, no screen, no
-  picture comparison against MAME, the texture export covers one race. `sf2049se` (Special Edition) and `sf2049te` are
-  other programs and not supported. The texture replacement's messages say "California Speed:" for every Seattle game
+  picture comparison against MAME, the texture export covers one race. The Special Edition: above; `sf2049te` is
+  another program and not supported. The texture replacement's messages say "California Speed:" for every Seattle game
   (`voodoo_texrepl.cpp`).
 - **Two new games: San Francisco Rush (1.06) and San Francisco Rush The Rock (1.2)** (the user: "Vollstaendiger
   decomp. Alle Funktionen von MidV unterstuetzen, Optionen nicht vergessen, Link, Texture Export", "verbessertes FFB, das auf
@@ -52,7 +67,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **In main and packaged, not pushed and not released** (the user, 25 December: "auf jeden Fall muss das auf Main und
   dann neu bauen"): the three Rush games are in main (4847b9f), `F:\cruisin-usa-pc\RELEASE` was rebuilt on 25 December
   11:18 with all ten modules (the main build's `CRUISN_MODULES` now names
-  `4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04`).
+  `4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00`).
   Checked from a copy of the package: each of the eight games started hidden and ran with its module, no block missing.
   origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` still holds v0.6.0's programs.
   `RELEASE\roms` holds the three V-Unit sets only: the Rush games need their zips and CHD folders there, or the ROM

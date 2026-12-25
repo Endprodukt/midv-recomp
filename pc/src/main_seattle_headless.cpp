@@ -160,7 +160,7 @@ int main(int argc, char **argv)
 	if (rom_given && !chd_given)
 	{
 		const size_t slash = zip.find_last_of("/\\");
-		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sf2049", 0) == 0 ? "/sf2049/sf2049.chd" : version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
+		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sf2049se", 0) == 0 ? "/sf2049se/sf2049se.chd" : version.rfind("sf2049", 0) == 0 ? "/sf2049/sf2049.chd" : version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
 	}
 	const char *recomp_out = std::getenv("RECOMP_OUT");
 	const char *recomp_dll = std::getenv("RECOMP_DLL");
@@ -231,7 +231,7 @@ int main(int argc, char **argv)
 	}
 	if (!nvram_dir.empty()) m.load_nvram(nvram_dir);
 	if (pc_save && m.flagstaff()) { std::printf("save: %s\n", rush_nvram::prepare(m.cmos_words(), m.is_rock()) ? "the clean one" : "the given one"); m.skip_wheel_test = true; }
-	if (pc_save && m.denver()) std::printf("save: %s\n", rush2049_nvram::prepare(m.cmos_words()) ? "the clean one" : "the given one");
+	if (pc_save && m.denver()) std::printf("save: %s\n", rush2049_nvram::prepare(m.cmos_words(), m.is_se()) ? "the clean one" : "the given one");
 	if (!options_arg.empty())
 	{
 		std::map<std::string, int> o;
@@ -239,7 +239,7 @@ int main(int argc, char **argv)
 		for (std::string kv; std::getline(ls, kv, ',');)
 			if (const size_t eq = kv.find('='); eq != std::string::npos) o[kv.substr(0, eq)] = std::atoi(kv.c_str() + eq + 1);
 		auto get = [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; };
-		const bool ok = m.denver() ? rush2049_options::apply(m.cmos_words(), get) : m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
+		const bool ok = m.denver() ? rush2049_options::apply(m.cmos_words(), m.is_se(), get) : m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 		std::printf("options: %s\n", ok ? "written into the save" : "the save has no record yet");
 	}
 	if (!link_arg.empty())

@@ -1135,6 +1135,9 @@ void SeattleVegas::clock_to_ram()
 		{
 			std::memset(&t, 0, sizeof(t));
 			t.tm_year = 100; t.tm_mon = 0; t.tm_mday = 1; t.tm_wday = 6; t.tm_hour = 12;
+			// (the Special Edition of 2003 takes a clock before its own time for one that was never set, and waits a minute
+			// on its calibration screen: "INVALID CLOCK SETTING")
+			if (b.is_se()) { t.tm_year = 104; t.tm_wday = 4; }
 		}
 		else
 		{

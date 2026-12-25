@@ -348,6 +348,9 @@ the game's program only:** the sound board's ADSP-2181 is interpreted (`adsp21xx
 translator and recompiler were never run with a 2181 program). 71 MB. Interpreter against module, 2700 frames into a
 race: the same frame hashes; no block missing in races of 3300 to 7000 frames.
 
+`sf2049se-1.00` (MAME `sf2049se`, the Special Edition, `sf2049se/sf2049se.chd`): the same, with 9000 frames (it waits a
+minute on the calibration screen when the save has no calibration). 82 MB.
+
 ## Files
 
 | File | |

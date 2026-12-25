@@ -12,7 +12,8 @@ What you need
   * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
   * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them.
   * San Francisco Rush: sfrush.zip with sfrush\sfrush.chd; San Francisco Rush The Rock: sfrushrk.zip with sfrushrk\sfrushrk.chd.
-  * San Francisco Rush 2049: sf2049.zip (version 1.04, not the Special or Tournament Edition) with sf2049\sf2049.chd.
+  * San Francisco Rush 2049: sf2049.zip (version 1.04) with sf2049\sf2049.chd, or the Special Edition, sf2049se.zip with
+    sf2049se\sf2049se.chd (chosen under Game settings, "Version"); not the Tournament Edition.
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
     launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
@@ -25,7 +26,7 @@ Start
   California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them);
-  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush, The Rock and Rush 2049, nvram\sfrush_1_06, nvram\sfrushrk_1_2 and nvram\sf2049_1_04.
+  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush, The Rock and Rush 2049, nvram\sfrush_1_06, nvram\sfrushrk_1_2 and nvram\sf2049_1_04 (the Special Edition: nvram\sf2049se_1_00).
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 

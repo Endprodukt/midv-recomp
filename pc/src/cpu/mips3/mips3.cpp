@@ -717,6 +717,10 @@ block_fn Mips3::find_block(uint32_t bpc)
 	auto it = m_blocks.find(bpc);
 	if (it == m_blocks.end())
 	{
+		// (an address with no mapping holds no code to recompile: the interpreter takes the exception there. Rush 2049's
+		// Special Edition starts its game with a jump to address 0 - the TLB exception's vector holds the jump to the program)
+		uint32_t pa;
+		if (!translate_fetch(bpc, pa)) return nullptr;
 		blocks_missing++;
 		if (strict && stopped_reason.empty())
 		{

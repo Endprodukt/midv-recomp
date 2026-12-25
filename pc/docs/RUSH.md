@@ -89,7 +89,11 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
 - **Full detail** (`hook_rush_level`): do_obj_level's choice is always the nearest level.
 - **A picture every frame** (`full_rate`, `rush_frame`): the games show each picture for two refreshes at least
   (`vid_fields`); in the race it is one, and the processor runs at four times its speed so that they keep it. Outside
-  the race the rate is the game's.
+  the race the rate is the game's. **The count-down is left at the game's rate** (25 December, the user: "Das
+  Einzählen ... ist kein richtiges 3-to-1 Go"): its camera flight and the digits' flashes are counted in pictures, so
+  with a picture every frame they ran twice as fast - each digit flashed 4 frames on, 4 off, six times in place of
+  three, and the flight ended about 40 frames early. Now the digits are 8 on, 8 off three times, as at the board's
+  rate (headless, digit timelines of both rates; Rush 2049 and its Special Edition likewise, `r49_frame`).
 - Internal resolution, supersampling, no dither, texture filter, bezel, smooth output, texture export and replacement
   (`textures/rush`, `textures/rock`): the Voodoo renderer's, as in California Speed.
 

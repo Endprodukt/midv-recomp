@@ -204,10 +204,13 @@ struct Settings
 	// (San Francisco Rush and San Francisco Rush The Rock, the Flagstaff board: the same program as California Speed's;
 	// their hard disks in the folders sfrush and sfrushrk beside the zips)
 	std::string rom_rush = "roms/sfrush.zip", rom_rock = "roms/sfrushrk.zip";
-	// (San Francisco Rush 2049, the Vegas board: the same program again; its hard disk in the folder sf2049 beside the zip)
+	// (San Francisco Rush 2049, the Vegas board: the same program again; its hard disk in the folder sf2049 beside the zip.
+	// The Special Edition, version_2049 "sf2049se-1.00", is a set of its own: sf2049se.zip, the disk in the folder sf2049se)
 	std::string rom_2049 = "roms/sf2049.zip";
 	void resolve_roms();
 	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica ... -> the MAME set's file name
+	const char *zip_name(int game) const;        // (the same for the chosen versions: Rush 2049's Special Edition has its own)
+	const char *set_2049() const;                // (Rush 2049's MAME set by the chosen version: "sf2049" or "sf2049se")
 	std::string &game_rom(int game);             // (a game's rom_... and version_...)
 	std::string &game_version(int game);
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
@@ -267,6 +270,7 @@ struct Settings
 	uint16_t dsw_calspeed = 0xffff;
 	uint16_t dsw_rush = 0xffff, dsw_rock = 0xffff;   // (San Francisco Rush, The Rock: likewise)
 	uint16_t dsw_2049 = 0xfcff;   // (San Francisco Rush 2049's DIPS port)
+	uint16_t dsw_2049se = 0xbfff; // (its Special Edition's: the switches lie elsewhere there, MAME's sf2049se - the 640x480 picture)
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
 	// California Speed's GAME OPTIONS and COIN OPTIONS by the names of machine/calspeed_options.h (the choice's number);
@@ -324,7 +328,8 @@ inline std::string seattle_chd_path(const std::string &zip, const char *set)
 }
 inline std::string calspeed_chd_path(const std::string &zip) { return seattle_chd_path(zip, "calspeed"); }
 
-// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a", "sfrush-1.06", "sfrushrk-1.2", "sf2049-1.04")
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a", "sfrush-1.06", "sfrushrk-1.2", "sf2049-1.04",
+// "sf2049se-1.00")
 // (3 was War Gods, now a project of its own: the number stays free so that Exotica's stays 4)
 enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5, kGameRush = 6, kGameRock = 7, kGame2049 = 8 };
 inline int game_of_version(const std::string &version)
@@ -332,8 +337,10 @@ inline int game_of_version(const std::string &version)
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
 	       version.rfind("exotica-", 0) == 0 ? kGameExotica : version.rfind("calspeed-", 0) == 0 ? kGameCalspeed :
 	       version.rfind("sfrush-", 0) == 0 ? kGameRush : version.rfind("sfrushrk-", 0) == 0 ? kGameRock :
-	       version.rfind("sf2049-", 0) == 0 ? kGame2049 : kGameUsa;
+	       version.rfind("sf2049", 0) == 0 ? kGame2049 : kGameUsa;
 }
+// (San Francisco Rush 2049: Special Edition, MAME's sf2049se)
+inline bool is_2049se(const std::string &version) { return version.rfind("sf2049se", 0) == 0; }
 
 // a game's short name (its ini, the rooms, --app and --play, the texture folders) and its title
 inline const char *game_key(int game)

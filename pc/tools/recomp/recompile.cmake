@@ -11,7 +11,7 @@
 # belongs to one build of the program. Without ROMs or without Zig nothing is made, and a program without its module
 # translates the code when the ROMs are loaded.
 set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroadc.zip / crusnexo.zip / calspeed.zip (+ calspeed/calspeed.chd) / sfrush.zip, sfrushrk.zip (likewise): the modules that come with the programs are recompiled from them")
-set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04" CACHE STRING "versions a recompiled module is made for")
+set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00" CACHE STRING "versions a recompiled module is made for")
 set(CRUISN_ZIG "${CMAKE_SOURCE_DIR}/third_party/zig/zig.exe")
 set(CRUISN_MODULE_FILES "")
 
@@ -36,8 +36,12 @@ if(CRUISN_ROMS AND EXISTS "${CRUISN_ZIG}")
                             src/cpu/mips3/mips3.cpp src/cpu/mips3/mips3_recomp.cpp)
       set(extra_depends src/cpu/mips3/mips3.h src/cpu/mips3/mips3_ops.h src/cpu/mips3/mips3_recomp_registry.h src/cpu/mips3/mips3_rc_bridge.h)
     elseif(v MATCHES "^sf2049")
-      # (San Francisco Rush 2049, the Vegas board's Denver form: the same tool; sf2049.zip with sf2049/sf2049.chd)
+      # (San Francisco Rush 2049, the Vegas board's Denver form: the same tool; sf2049.zip with sf2049/sf2049.chd, the
+      #  Special Edition's sf2049se.zip with sf2049se/sf2049se.chd)
       set(zip "${CRUISN_ROMS}/sf2049.zip")
+      if(v MATCHES "^sf2049se")
+        set(zip "${CRUISN_ROMS}/sf2049se.zip")
+      endif()
       if(NOT EXISTS "${zip}")
         message(STATUS "No ${zip}: no recompiled module of ${v}")
         continue()

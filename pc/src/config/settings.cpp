@@ -256,6 +256,9 @@ const char *Settings::rom_zip_name(int game)
 	return game == kGame2049 ? "sf2049.zip" : game == kGameRock ? "sfrushrk.zip" : game == kGameRush ? "sfrush.zip" : game == kGameCalspeed ? "calspeed.zip" : game == kGameExotica ? "crusnexo.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
 }
 
+const char *Settings::zip_name(int game) const { return game == kGame2049 && is_2049se(version_2049) ? "sf2049se.zip" : rom_zip_name(game); }
+const char *Settings::set_2049() const { return is_2049se(version_2049) ? "sf2049se" : "sf2049"; }
+
 std::string &Settings::game_rom(int game)
 {
 	return game == kGame2049 ? rom_2049 : game == kGameRock ? rom_rock : game == kGameRush ? rom_rush : game == kGameCalspeed ? rom_calspeed : game == kGameExotica ? rom_exotica :
@@ -279,7 +282,7 @@ void Settings::resolve_roms()
 	rom_calspeed = folder + sep + rom_zip_name(kGameCalspeed);
 	rom_rush = folder + sep + rom_zip_name(kGameRush);
 	rom_rock = folder + sep + rom_zip_name(kGameRock);
-	rom_2049 = folder + sep + rom_zip_name(kGame2049);
+	rom_2049 = folder + sep + zip_name(kGame2049);
 }
 
 // The sections a game may have of its own ("Save for this game" in the pause menu): the picture, the sound, the controls,
@@ -323,6 +326,8 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		r.str("game", "rom_world", old_world);
 		r.str("game", "version_usa", version_usa);
 		r.str("game", "version_world", version_world);
+		r.str("game", "version_rush2049", version_2049);
+		if (version_2049 != "sf2049se-1.00") version_2049 = "sf2049-1.04";   // (San Francisco Rush 2049: MAME's parent set, or its Special Edition)
 		r.str("game", "rom_offroad", old_offroad);
 		if (old_usa.empty() && old_world.empty() && old_offroad.empty() && !rom.empty()) old_usa = rom;
 		if (!r.get("game", "rom_folder"))
@@ -338,7 +343,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		else r.str("game", "rom_folder", rom_folder);
 		if (rom_folder.empty()) rom_folder = "roms";
 		resolve_roms();
-		if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0 || version.rfind("calspeed-", 0) == 0 || version.rfind("sfrush", 0) == 0 || version.rfind("sf2049-", 0) == 0) {}
+		if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0 || version.rfind("calspeed-", 0) == 0 || version.rfind("sfrush", 0) == 0 || version.rfind("sf2049", 0) == 0) {}
 		else if (version.rfind("world-", 0) == 0)
 		{
 			if (!r.get("game", "version_world")) version_world = version;
@@ -356,7 +361,6 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		version_calspeed = "calspeed-2.1a";   // (California Speed: MAME's parent set, version 2.1a of 17 April 1998)
 		version_rush = "sfrush-1.06";   // (San Francisco Rush, San Francisco Rush The Rock: MAME's parent sets)
 		version_rock = "sfrushrk-1.2";
-		version_2049 = "sf2049-1.04";   // (San Francisco Rush 2049: MAME's parent set)
 		switch (game_of_version(version))
 		{
 		case kGameWorld: version = version_world; rom = rom_world; break;
@@ -595,6 +599,9 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		int d49 = dsw_2049;
 		r.integer("dip", "switches_rush2049", d49, 0, 0xffff);
 		dsw_2049 = uint16_t(d49);
+		int d49se = dsw_2049se;
+		r.integer("dip", "switches_rush2049se", d49se, 0, 0xffff);
+		dsw_2049se = uint16_t(d49se);
 		adjustments_exotica.clear();
 		for (int i = 1; i < 0x40; ++i)
 		{
@@ -628,11 +635,15 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		adjustments_2049.clear();
 		{
 			int n = 0;
-			const rush2049_options::Option *t = rush2049_options::options(n);
-			for (int i = 0; i < n; ++i)
+			// (both editions' options: the Special Edition has two tracks more and two options fewer)
+			for (const bool se : {false, true})
 			{
-				int v = 0;
-				if (r.get("adjustments_rush2049", t[i].key)) { r.integer("adjustments_rush2049", t[i].key, v, 0, t[i].count - 1); adjustments_2049[t[i].key] = v; }
+				const rush2049_options::Option *t = rush2049_options::options(se, n);
+				for (int i = 0; i < n; ++i)
+				{
+					int v = 0;
+					if (r.get("adjustments_rush2049", t[i].key)) { r.integer("adjustments_rush2049", t[i].key, v, 0, t[i].count - 1); adjustments_2049[t[i].key] = v; }
+				}
 			}
 		}
 		adjustments_offroad.clear();
@@ -693,9 +704,11 @@ std::string Settings::ini_text() const
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
 	o << "; MidV Recomp -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
+	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip or sf2049se.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
 	  << "\nversion = " << version
-	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
+	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world
+	  << "\n; San Francisco Rush 2049: sf2049-1.04 | sf2049se-1.00 (the Special Edition: sf2049se.zip, its disk in the folder sf2049se)\nversion_rush2049 = " << version_2049
+	  << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
@@ -816,7 +829,8 @@ std::string Settings::ini_text() const
 
 	char dsw_hex[16];
 	std::snprintf(dsw_hex, sizeof(dsw_hex), "0x%04X", dsw);
-	char usa_hex[16], world_hex[16], offroad_hex[16], exotica_hex[16], calspeed_hex[16], rush_hex[16], rock_hex[16], rush2049_hex[16];
+	char usa_hex[16], world_hex[16], offroad_hex[16], exotica_hex[16], calspeed_hex[16], rush_hex[16], rock_hex[16], rush2049_hex[16], rush2049se_hex[16];
+	std::snprintf(rush2049se_hex, sizeof(rush2049se_hex), "0x%04X", dsw_2049se);
 	std::snprintf(rush_hex, sizeof(rush_hex), "0x%04X", dsw_rush);
 	std::snprintf(rock_hex, sizeof(rock_hex), "0x%04X", dsw_rock);
 	std::snprintf(rush2049_hex, sizeof(rush2049_hex), "0x%04X", dsw_2049);
@@ -830,7 +844,8 @@ std::string Settings::ini_text() const
 	  << "; California Speed: MAME's calspeed DIPS (bit 4 Obsidian manufacturing test, 6 boot ROM test; a bit set = switch off;\n; default 0xFFFF)\nswitches_calspeed = " << calspeed_hex << "\n"
 	  << "; San Francisco Rush, The Rock: MAME's sfrush and sfrushrk DIPS (a bit set = switch off; default 0xFFFF)\nswitches_rush = " << rush_hex
 	  << "\nswitches_rock = " << rock_hex << "\n"
-	  << "; San Francisco Rush 2049 (default 0xFCFF)\nswitches_rush2049 = " << rush2049_hex << "\n";
+	  << "; San Francisco Rush 2049 (default 0xFCFF), its Special Edition (default 0xBFFF)\nswitches_rush2049 = " << rush2049_hex
+	  << "\nswitches_rush2049se = " << rush2049se_hex << "\n";
 	o << "\n[adjustments_usa]\n";
 	for (const auto &[index, value] : adjustments_usa) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_world]\nschema = 2\n";

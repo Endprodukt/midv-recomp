@@ -15,9 +15,9 @@ uint32_t w_of(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
 }
 
 // the game's program is in memory (the boot ROM loads it from the disk) and it is the one the table is for
-bool Seattle::r49_loaded() const { return ram32(r49::kGame) == r49::kGameWord; }
+bool Seattle::r49_loaded() const { return m_r49 && ram32(m_r49->kGame) == m_r49->kGameWord; }
 
-uint32_t Seattle::r49_state() const { return r49_loaded() ? ram32(r49::kState) : ~0u; }
+uint32_t Seattle::r49_state() const { return r49_loaded() ? ram32(m_r49->kState) : ~0u; }
 
 bool Seattle::r49_racing() const
 {
@@ -27,17 +27,18 @@ bool Seattle::r49_racing() const
 
 void Seattle::r49_install()
 {
-	m_cpu->add_pc_hook(r49::kDrawWindows, [this](mips::Mips3 &) { hook_r49_windows(); });
-	m_cpu->add_pc_hook(r49::kLevels, [this](mips::Mips3 &) { hook_r49_levels(); });
+	m_r49 = &r49::table(is_se());
+	m_cpu->add_pc_hook(m_r49->kDrawWindows, [this](mips::Mips3 &) { hook_r49_windows(); });
+	m_cpu->add_pc_hook(m_r49->kLevels, [this](mips::Mips3 &) { hook_r49_levels(); });
 	// (the waits for the vertical blank: see hook_r49_wait)
-	m_cpu->add_pc_hook(r49::kWaitNext, [this](mips::Mips3 &c) {
-		if (ram32(r49::kVblanks) == uint32_t(c.r[16])) hook_r49_wait(r49::kWaitNext, r49::kWaitNextWords, 3);
+	m_cpu->add_pc_hook(m_r49->kWaitNext, [this](mips::Mips3 &c) {
+		if (ram32(m_r49->kVblanks) == uint32_t(c.r[16])) hook_r49_wait(m_r49->kWaitNext, m_r49->kWaitNextWords, 3);
 	});
-	m_cpu->add_pc_hook(r49::kWaitFields, [this](mips::Mips3 &c) {
-		if (ram32(r49::kVblanks) - uint32_t(c.r[16]) < uint32_t(c.r[3]) && int32_t(c.r[3]) > 0) hook_r49_wait(r49::kWaitFields, r49::kWaitFieldsWords, 5);
+	m_cpu->add_pc_hook(m_r49->kWaitFields, [this](mips::Mips3 &c) {
+		if (ram32(m_r49->kVblanks) - uint32_t(c.r[16]) < uint32_t(c.r[3]) && int32_t(c.r[3]) > 0) hook_r49_wait(m_r49->kWaitFields, m_r49->kWaitFieldsWords, 5);
 	});
-	m_cpu->add_pc_hook(r49::kWaitOne, [this](mips::Mips3 &c) {
-		if (ram32(r49::kVblanks) == uint32_t(c.r[3])) hook_r49_wait(r49::kWaitOne, r49::kWaitOneWords, 3);
+	m_cpu->add_pc_hook(m_r49->kWaitOne, [this](mips::Mips3 &c) {
+		if (ram32(m_r49->kVblanks) == uint32_t(c.r[3])) hook_r49_wait(m_r49->kWaitOne, m_r49->kWaitOneWords, 3);
 	});
 	// Widescreen: the dust and smoke are neither left out nor cut at the 4:3 screen's sides, but at the widened picture's
 	// (they ended there with a hard edge). The sprite function: the width counts the strip more while the left side is
@@ -45,26 +46,26 @@ void Seattle::r49_install()
 	// the whole widened picture, does that) and the right side is cut at the widened picture's side.
 	auto f = [](uint64_t r) { return f_of(uint32_t(r)); };
 	auto set_f = [](uint64_t &r, float v) { r = (r & 0xffffffff00000000ull) | w_of(v); };
-	m_cpu->add_pc_hook(r49::kSprite, [this](mips::Mips3 &) {
+	m_cpu->add_pc_hook(m_r49->kSprite, [this](mips::Mips3 &) {
 		m_r49_sprite = 0;
-		if (!m_r49_wide || ram32(r49::kSprite) != r49::kSpriteWord || ram32(r49::kScreenWidth) != 640) return;
-		set_ram32(r49::kScreenWidth, 640 + uint32_t(m_wide_columns));
+		if (!m_r49_wide || ram32(m_r49->kSprite) != m_r49->kSpriteWord || ram32(m_r49->kScreenWidth) != 640) return;
+		set_ram32(m_r49->kScreenWidth, 640 + uint32_t(m_wide_columns));
 		m_r49_sprite = 1;
 	});
-	m_cpu->add_pc_hook(r49::kSpriteRight, [this, f, set_f](mips::Mips3 &c) {
+	m_cpu->add_pc_hook(m_r49->kSpriteRight, [this, f, set_f](mips::Mips3 &c) {
 		if (m_r49_sprite != 1) return;
-		set_ram32(r49::kScreenWidth, 640);
+		set_ram32(m_r49->kScreenWidth, 640);
 		set_f(c.cpr1[12], f(c.cpr1[12]) + float(m_wide_columns));
 		m_r49_sprite = 2;
 	});
-	m_cpu->add_pc_hook(r49::kSpriteLeft, [this, f, set_f](mips::Mips3 &c) {
+	m_cpu->add_pc_hook(m_r49->kSpriteLeft, [this, f, set_f](mips::Mips3 &c) {
 		if (m_r49_sprite != 2) return;
 		set_f(c.cpr1[12], f_of(ram32(uint32_t(c.r[29]) + 0x18)));
 		if (f(c.cpr1[3]) < 0.0f) set_f(c.cpr1[3], 0.0f);
 		m_r49_sprite = 0;
 	});
-	m_cpu->add_pc_hook(r49::kSpriteEnd, [this](mips::Mips3 &) {
-		if (m_r49_sprite == 1) set_ram32(r49::kScreenWidth, 640);
+	m_cpu->add_pc_hook(m_r49->kSpriteEnd, [this](mips::Mips3 &) {
+		if (m_r49_sprite == 1) set_ram32(m_r49->kScreenWidth, 640);
 		m_r49_sprite = 0;
 	});
 	// (the dust's own test: the window's middle a strip further right while the right side is tested, the place put back
@@ -74,20 +75,21 @@ void Seattle::r49_install()
 		set_ram32(m_r49_dust + 8, w_of(f_of(ram32(m_r49_dust + 8)) - float(m_wide_columns)));
 		m_r49_dust = 0;
 	};
-	m_cpu->add_pc_hook(r49::kDustLeft, [this, dust_back](mips::Mips3 &c) {
+	m_cpu->add_pc_hook(m_r49->kDustLeft, [this, dust_back](mips::Mips3 &c) {
 		dust_back(c);
-		if (!m_r49_wide || ram32(r49::kDustLeft) != r49::kDustLeftWord) return;
+		if (!m_r49_wide || ram32(m_r49->kDustLeft) != m_r49->kDustLeftWord) return;
 		m_r49_dust = uint32_t(c.r[5]);
 		set_ram32(m_r49_dust + 8, w_of(f_of(ram32(m_r49_dust + 8)) + float(m_wide_columns)));
 	});
-	m_cpu->add_pc_hook(r49::kDustRight, [this, f, set_f, dust_back](mips::Mips3 &c) {
+	m_cpu->add_pc_hook(m_r49->kDustRight, [this, f, set_f, dust_back](mips::Mips3 &c) {
 		if (!m_r49_dust) return;
 		dust_back(c);
 		const uint32_t sp = uint32_t(c.r[29]);
-		set_ram32(sp + 0x48, w_of(f_of(ram32(sp + 0x48)) - float(m_wide_columns)));
-		set_f(c.cpr1[3], f(c.cpr1[3]) - 2.0f * float(m_wide_columns));
+		const uint32_t at = sp + m_r49->kDustXStack;
+		set_ram32(at, w_of(f_of(ram32(at)) - float(m_wide_columns)));
+		set_f(c.cpr1[m_r49->kDustX], f(c.cpr1[m_r49->kDustX]) - 2.0f * float(m_wide_columns));
 	});
-	m_cpu->add_pc_hook(r49::kDustOut, dust_back);
+	m_cpu->add_pc_hook(m_r49->kDustOut, dust_back);
 }
 
 // Before a turn of one of the game's waits for the vertical blank (the run loop is about to run the block at `at`: cycles
@@ -118,7 +120,7 @@ void Seattle::hook_r49_wait(uint32_t at, const uint32_t *code, int words)
 // an object that is drawn has its nearest level.
 void Seattle::hook_r49_levels()
 {
-	if ((!no_lod && draw_distance <= 1.0f) || ram32(r49::kLevels) != r49::kLevelsWord || !r49_loaded()) return;
+	if ((!no_lod && draw_distance <= 1.0f) || ram32(m_r49->kLevels) != m_r49->kLevelsWord || !r49_loaded()) return;
 	mips::Mips3 &c = *m_cpu;
 	const uint32_t model = uint32_t(c.r[18]);
 	const int32_t levels = int32_t(c.r[5]);
@@ -144,12 +146,12 @@ void Seattle::hook_r49_levels()
 void Seattle::hook_r49_windows()
 {
 	if (!r49_loaded()) return;
-	const uint32_t w = r49::kWindow;
-	const float width = float(int32_t(ram32(r49::kScreenWidth)));
+	const uint32_t w = m_r49->kWindow;
+	const float width = float(int32_t(ram32(m_r49->kScreenWidth)));
 	if (!ram32(w + 0xE0) || width != 640.0f || f_of(ram32(w + 0x14)) != width) return;
 	const uint32_t tan = ram32(w + 0x24);
 	if (tan != m_rush_tan_set) m_rush_tan = tan;
-	const uint32_t s = ram32(r49::kState);
+	const uint32_t s = ram32(m_r49->kState);
 	const bool world = m_wide_columns > 0 && (r49_racing() || s == r49::state::Attract || s == r49::state::GameOver || s == r49::state::Load || s == r49::state::Begin);
 	const float side = world ? float(m_wide_columns) : 0.0f;
 	const uint32_t t = world ? w_of(f_of(m_rush_tan) * (width + 2.0f * side) / width) : m_rush_tan;
@@ -170,9 +172,9 @@ WheelChoice Seattle::r49_wheel_choice() const
 	WheelChoice w;
 	const uint32_t s = r49_state();
 	if (s != r49::state::Track && s != r49::state::Car) return w;
-	const uint32_t screen = ram32(r49::kSelectScreen);
-	if (screen > 8 || screen == 3 || screen == 4) return w;
-	w.up = true; w.screen = screen + 1; w.chosen = ram32(r49::kSelectEntry) & 0xff;
+	const uint32_t screen = ram32(m_r49->kSelectScreen);
+	if (screen > 8 || (m_r49->kSelectIdle >> screen & 1)) return w;
+	w.up = true; w.screen = screen + 1; w.chosen = ram32(m_r49->kSelectEntry) & 0xff;
 	return w;
 }
 
@@ -182,9 +184,9 @@ void Seattle::r49_frame()
 {
 	if (!r49_loaded()) return;
 	// (the power-up's wheel calibration, vegas.cpp analog_port_w, is over at the latest when a game begins)
-	if (!m_wheel_calibrated && ram32(r49::kState) != r49::state::Attract) m_wheel_calibrated = true;
-	const uint32_t now = ram32(r49::kFields);
-	const bool every = full_rate && racing();
-	if (every && now == 2) { set_ram32(r49::kFields, 1); m_rush_fields = true; }
-	else if (!every && m_rush_fields) { if (now == 1) set_ram32(r49::kFields, 2); m_rush_fields = false; }
+	if (!m_wheel_calibrated && ram32(m_r49->kState) != r49::state::Attract) m_wheel_calibrated = true;
+	const uint32_t now = ram32(m_r49->kFields);
+	const bool every = full_rate && racing() && r49_state() != r49::state::Countdown;   // (the count-down's digits flash by the picture: rush_frame)
+	if (every && now == 2) { set_ram32(m_r49->kFields, 1); m_rush_fields = true; }
+	else if (!every && m_rush_fields) { if (now == 1) set_ram32(m_r49->kFields, 2); m_rush_fields = false; }
 }
