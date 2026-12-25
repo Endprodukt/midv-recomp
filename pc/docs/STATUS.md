@@ -7,6 +7,42 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **Package:** main 341c68e (the launcher entry below), RELEASE rebuilt 25 December 17:15 with all eleven modules; from
   a copy all seven game programs started hidden (0 blocks missing), the launcher's Games page and Big Picture pictured;
   `RELEASE\roms` untouched. Not pushed, no GitHub release, not copied to `D:\Recomps\MidwayVUnit`.
+- **Bindings per family, Big Picture with versions and its own pages, Rush 2049 as the Special Edition** (the user,
+  25 December evening; and: "unsere Aenderungen duerfen vorhandene Setups NICHT ueberschreiben"):
+  - **Two sets of key and button bindings** (settings.h, "Two sets"): the Rush games' (San Francisco Rush, The Rock,
+    Rush 2049) and the others' (the three Cruis'n games, Off Road Challenge, California Speed). What is bound in one
+    game holds in its family at once. The common file has `[digital]` / `[gamepad]` (the Cruis'n family, as before) and
+    `[digital_rush]` / `[gamepad_rush]`; `Settings::use_bindings_of(game)` makes `controls.key` / `.pad` the family's
+    (launcher: `enter_own`; game: main_win.cpp before `load_game`). SAVE FOR THIS GAME keeps bindings in the game's
+    own file only where they differ from the family's (`[own] bindings = true`); the Bindings tab says whose they are
+    and offers a game's own to its family.
+  - **What is set up stays**: a common file without a Rush set takes it from the first Rush game's own file (the only
+    place a Rush game could be bound before - the user's `midvunit.rush.ini`: radio on 1, abort on A), else from the
+    Cruis'n set; an own file from before, which carried a copy of all bindings, keeps them for its game where they
+    differ from the family's (the user's `midvunit.usa.ini` and `midvunit.calspeed.ini` do: the Bindings tab shows
+    "... has keys and buttons of its own"). Checked against copies of the user's four files: opening the launcher
+    changes no file; a save adds the two Rush sections and `version_rush2049_chosen` to the common file and nothing
+    else, the Rush own file loses only its copy of the bindings, the USA and California Speed files stay byte for byte.
+  - **No start button in the Rush games** (the user: "sf rush hat in keinem der spiele einen start button"): the row is
+    gone from their Bindings tab and nothing is bound to "start" in the Rush set (`rush_has_no_start`); the gas starts
+    a game. Big Picture's "Game settings" is a pad's Start (whatever is bound to it) or the "pause" binding now.
+  - **Rush 2049 starts as the Special Edition** (the user: "Standard sollte SE waehlen"): `version_2049` defaults to
+    `sf2049se-1.00`; with no version chosen yet (`version_rush2049_chosen = false`) `resolve_roms` takes 1.04 where
+    only `sf2049.zip` is there. A settings file from before names its version without that mark: it keeps it (the
+    user's stays on 1.04 until the Special Edition is chosen).
+  - **Big Picture: a game's versions under it** (`revisions_of`, Cruis'n World 2.5 / 2.4 / 1.3, Rush 2049 Special
+    Edition / 1.04): up and down go through them, the marked one is the one accept starts - and the one the Game
+    page's "Version" shows (`choose_revision`, used by both).
+  - **Big Picture: the chosen game's settings inside it** (`draw_big_settings`; before, Start left the mode for the
+    1120 x 760 window): the pages fill the screen on Big Picture's backdrop above its bar (move / select / back),
+    without the Games and About pages. Everything in them goes by the window's height, not by the screen's scaling
+    (`big_scale`: 600 lines of the menu's measure top to bottom, at least 960 across - a handheld's 1280 x 800 gets
+    letters a third larger than the window's, 1080 lines nearly twice), in Segoe UI Semibold; fonts and style are
+    made anew when the measure changes (`set_ui_scale`). A game started with Big Picture on has its pause menu in
+    the same measure. The bar's hints shrink where the window is narrower than they are.
+  - Checked hidden only: pictures at 1280 x 800, 1920 x 1080 (row with versions, a scripted "down" changes World's
+    version; Start opens the pages), the pause menu of Rush at 1280 x 800. **Not checked: a real pad, a real screen,
+    a handheld.**
 - **The launcher for eight games, Big Picture, two ways to save** (the user, 25 December: "Pass mal den Launcher so an,
   wie du's fuer sinnvoll haeltst", "nur die Optionen", "umstellen zwischen unserem Menue und Big Picture Mode", then
   "icons deutlich groesser", "settings sollten auf start sein ... nur die game settings", "zwei knoepfe. Save und Save

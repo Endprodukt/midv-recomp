@@ -207,14 +207,18 @@ struct Settings
 	// (San Francisco Rush 2049, the Vegas board: the same program again; its hard disk in the folder sf2049 beside the zip.
 	// The Special Edition, version_2049 "sf2049se-1.00", is a set of its own: sf2049se.zip, the disk in the folder sf2049se)
 	std::string rom_2049 = "roms/sf2049.zip";
-	void resolve_roms();
+	void resolve_roms(bool pick_2049 = true);   // (pick_2049: Rush 2049's version where none was chosen, see version_2049_chosen)
 	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica ... -> the MAME set's file name
 	const char *zip_name(int game) const;        // (the same for the chosen versions: Rush 2049's Special Edition has its own)
 	const char *set_2049() const;                // (Rush 2049's MAME set by the chosen version: "sf2049" or "sf2049se")
 	std::string &game_rom(int game);             // (a game's rom_... and version_...)
 	std::string &game_version(int game);
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
-	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2", version_2049 = "sf2049-1.04";
+	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2", version_2049 = "sf2049se-1.00";
+	// (Rush 2049 starts as its Special Edition - the user, 25 December 2026: "Standard sollte SE waehlen" - until a
+	// version is chosen in the launcher; without the Special Edition's set in the ROM folder and with sf2049.zip there,
+	// 1.04. A settings file from before, which names its version without this mark, keeps that version: chosen.)
+	bool version_2049_chosen = false;
 	std::string nvram = "cruisn_usa.nv";
 	bool big_picture = false;     // the launcher opens as Big Picture (the row of games, for a pad), not as the menu
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
@@ -297,15 +301,34 @@ struct Settings
 	static std::string game_ini_path(const std::string &ini_path, int game);
 	bool load_game(const std::string &path);
 	bool save_game(const std::string &path) const;
-	// (the launcher, whose pages show the chosen game's own settings in place of the common ones: the settings as the
-	// common file's text, and such a text's own sections laid over these - the way back to the common ones)
-	std::string text() const { return ini_text(); }
+	// (the launcher, whose pages show the chosen game's own settings in place of the common ones: the own sections as
+	// text, key and button bindings always with them, and such a text laid over these - the way back to the common ones)
+	std::string text() const { return ini_text(true, true); }
 	bool load_own_text(const std::string &text) { return load_text(text, true); }
+
+	// Two sets of key and button bindings (the user, 25 December 2026: what is bound in one Rush game holds in all
+	// three, likewise among the Cruis'n games, Off Road Challenge and California Speed, "ausser man speichert nur fuer
+	// dieses Spiel"): the Rush games' (San Francisco Rush, The Rock, Rush 2049: no start button, a clutch, abort) and
+	// the others'. controls.key / controls.pad are the set of the family in use (use_bindings_of); the other family's
+	// waits in other_key / other_pad. The common file has both: [digital] / [gamepad] the Cruis'n family's,
+	// [digital_rush] / [gamepad_rush] the Rush games'. A game's own file has bindings ([digital] / [gamepad], its game's)
+	// only when they were saved for that game alone and differed: `[own] bindings = true`, own_bindings here.
+	// What is set up already stays (the user, 25 December 2026: "duerfen vorhandene Setups NICHT ueberschreiben"): an own
+	// file from before carried a copy of all bindings without that mark - they still hold for its game where they differ
+	// from its family's (the Bindings tab says so and offers them to the family); and where the common file has no Rush
+	// set yet, the first Rush game's own file gives it, since that was the only place to bind a Rush game then.
+	std::map<std::string, std::string> other_key, other_pad;
+	bool rush_bindings = false;
+	bool own_bindings = false;
+	bool rush_set_read = false;       // (the common file had a Rush set)
+	void use_bindings_of(int game);
+	void rush_has_no_start();                      // (the Rush cabinets have no start button: nothing is bound to it in their set)
+	bool same_bindings(const Settings &o) const;   // (the sets in use, "NONE" and nothing the same)
 
 private:
 	bool load_file(const std::string &path, bool own_only);
 	bool load_text(const std::string &text, bool own_only);
-	std::string ini_text() const;
+	std::string ini_text(bool own = false, bool with_bindings = false) const;
 	static bool write_file(const std::string &path, const std::string &text);
 };
 

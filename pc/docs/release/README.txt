@@ -12,8 +12,9 @@ What you need
   * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
   * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them.
   * San Francisco Rush: sfrush.zip with sfrush\sfrush.chd; San Francisco Rush The Rock: sfrushrk.zip with sfrushrk\sfrushrk.chd.
-  * San Francisco Rush 2049: sf2049.zip (version 1.04) with sf2049\sf2049.chd, or the Special Edition, sf2049se.zip with
-    sf2049se\sf2049se.chd (chosen under Game settings, "Version"); not the Tournament Edition.
+  * San Francisco Rush 2049: the Special Edition, sf2049se.zip with sf2049se\sf2049se.chd (what a new installation
+    starts), or version 1.04, sf2049.zip with sf2049\sf2049.chd (chosen under Game settings, "Version", or in Big
+    Picture under the game); not the Tournament Edition.
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
     launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
@@ -24,8 +25,12 @@ What you need
 Start
   Run MidV Recomp Launcher.exe to choose the game: the Games page shows all eight, the pages on the left are the chosen
   game's settings (only what that game has), PLAY starts it. BIG PICTURE shows the games as a row over the whole screen,
-  made for a pad: left / right choose, A or Enter plays, Start or Tab opens the game's settings, B or Esc quits.
+  made for a pad: left / right choose, up / down a game's version (Cruis'n World, Rush 2049), A or Enter plays,
+  Start or Tab opens the game's settings - large, over the whole screen - and B or Esc goes back or quits.
   SAVE keeps the settings for all games, SAVE FOR THIS GAME for the chosen game alone (also in a game's pause menu).
+  Keys and buttons are bound per family: what you bind in San Francisco Rush holds in The Rock and Rush 2049 too, what
+  you bind in a Cruis'n game also in the other Cruis'n games, Off Road Challenge and California Speed - unless you
+  save them for one game alone.
   Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
   California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
@@ -43,8 +48,8 @@ Keys in the game (defaults)
   d-pad up / right / down views 1-3, d-pad left radio.
   Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME. On its
   transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
-  San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice; 1 does it too while no
-  game runs, in a race it is the cabinet's Abort button, which has a binding of its own as well ("Abort (Rush)": End).
+  San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice: their cabinets
+  have no start button, so nothing is bound to one. The cabinet's Abort button is "Abort (Rush)" (End).
   Space is the clutch (or a pedal, bound under Controls), N reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go

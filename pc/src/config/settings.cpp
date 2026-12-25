@@ -174,7 +174,41 @@ const std::vector<ActionInfo> &action_table()
 	return t;
 }
 
-Settings::Settings() { reset_controls_to_defaults(); }
+Settings::Settings() { reset_controls_to_defaults(); other_key = controls.key; other_pad = controls.pad; rush_has_no_start(); }
+
+void Settings::rush_has_no_start()
+{
+	(rush_bindings ? controls.key : other_key)["start"] = "NONE";
+	(rush_bindings ? controls.pad : other_pad)["start"].clear();
+}
+
+// (two sets of bindings the same: "NONE" and nothing are)
+static bool same_binding_map(const std::map<std::string, std::string> &a, const std::map<std::string, std::string> &b)
+{
+	for (const ActionInfo &act : action_table())
+	{
+		auto i = a.find(act.id), j = b.find(act.id);
+		std::string x = i == a.end() ? std::string() : i->second, y = j == b.end() ? std::string() : j->second;
+		if (x == "NONE") x.clear();
+		if (y == "NONE") y.clear();
+		if (x != y) return false;
+	}
+	return true;
+}
+
+void Settings::use_bindings_of(int game)
+{
+	const bool rush = game == kGameRush || game == kGameRock || game == kGame2049;
+	if (rush == rush_bindings) return;
+	std::swap(controls.key, other_key);
+	std::swap(controls.pad, other_pad);
+	rush_bindings = rush;
+}
+
+bool Settings::same_bindings(const Settings &o) const
+{
+	return same_binding_map(controls.key, o.controls.key) && same_binding_map(controls.pad, o.controls.pad);
+}
 
 // The two presets. One list for setting and for telling whether a configuration is the preset (the launcher marks it).
 namespace {
@@ -252,6 +286,7 @@ void Settings::reset_controls_to_defaults()
 		controls.key[a.id] = a.def_key;
 		controls.pad[a.id] = a.def_pad;
 	}
+	if (rush_bindings) rush_has_no_start();
 }
 
 const char *Settings::rom_zip_name(int game)
@@ -273,7 +308,7 @@ std::string &Settings::game_version(int game)
 	       game == kGameOffroad ? version_offroad : game == kGameWorld ? version_world : version_usa;
 }
 
-void Settings::resolve_roms()
+void Settings::resolve_roms(bool pick_2049)
 {
 	std::string folder = rom_folder.empty() ? std::string("roms") : rom_folder;
 	while (folder.size() > 1 && (folder.back() == '/' || folder.back() == '\\') && !(folder.size() == 3 && folder[1] == ':')) folder.pop_back();
@@ -285,6 +320,12 @@ void Settings::resolve_roms()
 	rom_calspeed = folder + sep + rom_zip_name(kGameCalspeed);
 	rom_rush = folder + sep + rom_zip_name(kGameRush);
 	rom_rock = folder + sep + rom_zip_name(kGameRock);
+	// (Rush 2049 with no version chosen yet: the Special Edition, or 1.04 where only that set is there - settings.h)
+	if (pick_2049 && !version_2049_chosen)
+	{
+		auto there = [&](const char *zip) { return GetFileAttributesA(exe_relative(folder + sep + zip).c_str()) != INVALID_FILE_ATTRIBUTES; };
+		version_2049 = there("sf2049se.zip") || !there("sf2049.zip") ? "sf2049se-1.00" : "sf2049-1.04";
+	}
 	rom_2049 = folder + sep + zip_name(kGame2049);
 }
 
@@ -292,7 +333,7 @@ void Settings::resolve_roms()
 // the force feedback and the outputs. The ROM folder, the versions, the DIP switches, the adjustments and the link stay common.
 static bool own_section(const std::string &sec)
 {
-	static const char *const own[] = {"video", "audio", "controls", "digital", "gamepad", "analog", "keyboard_analog", "ffb", "ffb_modern", "outputs"};
+	static const char *const own[] = {"video", "audio", "controls", "digital", "gamepad", "analog", "keyboard_analog", "ffb", "ffb_modern", "outputs", "own"};
 	for (const char *o : own) if (sec == o) return true;
 	return false;
 }
@@ -314,7 +355,24 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	if (!f) return false;
 	std::stringstream ss;
 	ss << f.rdbuf();
-	return load_text(ss.str(), own_only);
+	if (!load_text(ss.str(), own_only)) return false;
+	// (the common file without a Rush set: the first Rush game's own file of before gives it - settings.h)
+	if (!own_only && !rush_set_read)
+		for (int game : {kGameRush, kGameRock, kGame2049})
+		{
+			std::ifstream g(game_ini_path(path, game), std::ios::binary);
+			if (!g) continue;
+			std::stringstream gs;
+			gs << g.rdbuf();
+			const Ini own = parse_ini(gs.str());
+			if (!own.count("digital") && !own.count("gamepad")) continue;
+			Reader r{own};
+			std::map<std::string, std::string> &rkey = rush_bindings ? controls.key : other_key, &rpad = rush_bindings ? controls.pad : other_pad;
+			for (const ActionInfo &a : action_table()) { r.str("digital", a.id, rkey[a.id]); r.str("gamepad", a.id, rpad[a.id]); }
+			rush_has_no_start();
+			break;
+		}
+	return true;
 }
 
 bool Settings::load_text(const std::string &text, bool own_only)
@@ -335,6 +393,8 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.str("game", "version_usa", version_usa);
 		r.str("game", "version_world", version_world);
 		r.str("game", "version_rush2049", version_2049);
+		version_2049_chosen = r.get("game", "version_rush2049") != nullptr;   // (a file from before: its version stays)
+		r.boolean("game", "version_rush2049_chosen", version_2049_chosen);
 		if (version_2049 != "sf2049se-1.00") version_2049 = "sf2049-1.04";   // (San Francisco Rush 2049: MAME's parent set, or its Special Edition)
 		r.str("game", "rom_offroad", old_offroad);
 		if (old_usa.empty() && old_world.empty() && old_offroad.empty() && !rom.empty()) old_usa = rom;
@@ -462,12 +522,35 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.integer("audio", "volume", audio.volume, 0, 200);
 	r.integer("audio", "latency_ms", audio.latency_ms, 20, 400);
 
-	for (const ActionInfo &a : action_table())
+	// the bindings (settings.h, "Two sets"): the common file's [digital] / [gamepad] are the Cruis'n family's, a game's
+	// own file's are its game's - with its mark, or, in a file from before, where they are not its family's anyway
+	own_bindings = false;
+	if (own_only && (ini.count("digital") || ini.count("gamepad")))
 	{
-		r.str("digital", a.id, controls.key[a.id]);
-		r.str("gamepad", a.id, controls.pad[a.id]);
-		// (a file from before the menu had its own actions: its empty "pause" button gets the default, the pad's Home)
-		if (std::string(a.id) == "pause" && controls.pad[a.id].empty() && !r.get("gamepad", "menu_accept")) controls.pad[a.id] = a.def_pad;
+		r.boolean("own", "bindings", own_bindings);
+		std::map<std::string, std::string> key = controls.key, pad = controls.pad;
+		for (const ActionInfo &a : action_table()) { r.str("digital", a.id, key[a.id]); r.str("gamepad", a.id, pad[a.id]); }
+		if (rush_bindings) { key["start"] = "NONE"; pad["start"].clear(); }
+		if (!own_bindings) own_bindings = !same_binding_map(key, controls.key) || !same_binding_map(pad, controls.pad);
+		if (own_bindings) { controls.key = key; controls.pad = pad; }
+	}
+	if (!own_only)
+	{
+		std::map<std::string, std::string> &key = !own_only && rush_bindings ? other_key : controls.key, &pad = !own_only && rush_bindings ? other_pad : controls.pad;
+		for (const ActionInfo &a : action_table())
+		{
+			r.str("digital", a.id, key[a.id]);
+			r.str("gamepad", a.id, pad[a.id]);
+			// (a file from before the menu had its own actions: its empty "pause" button gets the default, the pad's Home)
+			if (std::string(a.id) == "pause" && pad[a.id].empty() && !r.get("gamepad", "menu_accept")) pad[a.id] = a.def_pad;
+		}
+		// the Rush games' set; a file from before there were two has none: the same as the others' then
+		std::map<std::string, std::string> &rkey = rush_bindings ? controls.key : other_key, &rpad = rush_bindings ? controls.pad : other_pad;
+		rush_set_read = ini.count("digital_rush") || ini.count("gamepad_rush");
+		if (!rush_set_read) { rkey = key; rpad = pad; }
+		else for (const ActionInfo &a : action_table()) { r.str("digital_rush", a.id, rkey[a.id]); r.str("gamepad_rush", a.id, rpad[a.id]); }
+		// (the Rush cabinets have no start button - the user, 25 December 2026: nothing is bound to it there, the gas starts a game)
+		rush_has_no_start();
 	}
 	if (auto v = r.get("analog", "steer_axis")) controls.steer = parse_axis(*v);
 	if (auto v = r.get("analog", "accel_axis")) controls.accel = parse_axis(*v);
@@ -691,8 +774,8 @@ bool Settings::save(const std::string &path) const { return write_file(path, ini
 
 bool Settings::save_game(const std::string &path) const
 {
-	// the common file's text, of it only the game's own sections
-	std::istringstream in(ini_text());
+	// the text with the game's bindings as [digital] / [gamepad], of it only the game's own sections
+	std::istringstream in(ini_text(true, own_bindings));
 	std::string line, out = "; MidV Recomp -- this game's own settings (SAVE FOR THIS GAME in the launcher or the pause menu), laid over midvunit.ini.\n"
 	                        "; Delete the file (or press SAVE there: these settings for all games) and the game takes the common settings again.\n\n";
 	bool keep = false;
@@ -708,7 +791,7 @@ bool Settings::save_game(const std::string &path) const
 	return write_file(path, out);
 }
 
-std::string Settings::ini_text() const
+std::string Settings::ini_text(bool own, bool with_bindings) const
 {
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
@@ -717,6 +800,7 @@ std::string Settings::ini_text() const
 	  << "\nversion = " << version
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world
 	  << "\n; San Francisco Rush 2049: sf2049-1.04 | sf2049se-1.00 (the Special Edition: sf2049se.zip, its disk in the folder sf2049se)\nversion_rush2049 = " << version_2049
+	  << "\n; true: that version was chosen in the launcher; false: the Special Edition where its set is there, else 1.04\nversion_rush2049_chosen = " << b(version_2049_chosen)
 	  << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
@@ -765,17 +849,42 @@ std::string Settings::ini_text() const
 	  << "\n; Switch, PlayStation and other HID pads through SDL3 (SDL3.dll), as Xbox pads with rumble\nsdl_gamepads = " << b(controls.sdl_gamepads)
 	  << "\n; a pad from SDL's list of known pads (and gamecontrollerdb.txt beside the program) laid out as an Xbox pad\nknown_pads = " << b(controls.known_pads) << "\n\n";
 
-	o << "[digital]\n; MAME key names (LEFT, LCONTROL, SPACE, F2, ...); NONE = unbound\n";
-	for (const ActionInfo &a : action_table())
+	// the bindings (settings.h, "Two sets"): the common file has both families', a game's own file its game's and only
+	// when they are its own
+	auto keys = [&](const char *section, const std::map<std::string, std::string> &key) {
+		o << "[" << section << "]\n; MAME key names (LEFT, LCONTROL, SPACE, F2, ...); NONE = unbound\n";
+		for (const ActionInfo &a : action_table())
+		{
+			auto it = key.find(a.id);
+			o << a.id << " = " << (it != key.end() && !it->second.empty() ? it->second : "NONE") << "\n";
+		}
+	};
+	auto buttons = [&](const char *section, const std::map<std::string, std::string> &pad) {
+		o << "\n[" << section << "]\n; <device> | <button n>   or   <device> | pov up|right|down|left   (device = product name, XInput = any Xbox pad)\n";
+		for (const ActionInfo &a : action_table())
+		{
+			auto it = pad.find(a.id);
+			o << a.id << " = " << (it != pad.end() ? it->second : "") << "\n";
+		}
+	};
+	if (own)
 	{
-		auto it = controls.key.find(a.id);
-		o << a.id << " = " << (it != controls.key.end() && !it->second.empty() ? it->second : "NONE") << "\n";
+		if (with_bindings)
+		{
+			o << "[own]\n; this game has key and button bindings of its own (below); without this they are its family's, from midvunit.ini\nbindings = true\n\n";
+			keys("digital", controls.key);
+			buttons("gamepad", controls.pad);
+		}
 	}
-	o << "\n[gamepad]\n; <device> | <button n>   or   <device> | pov up|right|down|left   (device = product name, XInput = any Xbox pad)\n";
-	for (const ActionInfo &a : action_table())
+	else
 	{
-		auto it = controls.pad.find(a.id);
-		o << a.id << " = " << (it != controls.pad.end() ? it->second : "") << "\n";
+		o << "; [digital] and [gamepad]: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed.\n"
+		     "; [digital_rush] and [gamepad_rush]: San Francisco Rush, The Rock and Rush 2049.\n";
+		keys("digital", rush_bindings ? other_key : controls.key);
+		buttons("gamepad", rush_bindings ? other_pad : controls.pad);
+		o << "\n";
+		keys("digital_rush", rush_bindings ? controls.key : other_key);
+		buttons("gamepad_rush", rush_bindings ? controls.pad : other_pad);
 	}
 	o << "\n[analog]\n; <device> | <axis>[ inverted][ half]   written by the launcher's Bind\n"
 	  << "steer_axis = " << format_axis(controls.steer) << "\naccel_axis = " << format_axis(controls.accel)

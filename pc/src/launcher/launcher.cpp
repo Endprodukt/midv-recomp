@@ -197,11 +197,17 @@ void set_in_game(Launcher &L)
 std::string own_ini(const Launcher &L) { return L.in_game ? L.game_ini : Settings::game_ini_path(L.ini_path, L.settings_game()); }
 bool file_there(const std::string &path) { return !path.empty() && GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// The launcher shows the chosen game's settings: its own where it has a file of them, the common ones else.
+// The launcher shows the chosen game's settings: its own where it has a file of them, the common ones else. Key and
+// button bindings are the game's family's (settings.h, "Two sets") unless they were saved for the game alone: what is
+// bound while a game's own settings are shown still belongs to its family then.
 void leave_own(Launcher &L)
 {
 	if (!L.own_shown) return;
+	const bool family = !L.s.own_bindings;
+	const auto key = L.s.controls.key, pad = L.s.controls.pad;
 	L.s.load_own_text(L.common_text);
+	if (family) { L.s.controls.key = key; L.s.controls.pad = pad; }
+	L.s.own_bindings = false;
 	L.own_shown = false;
 	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
 }
@@ -209,27 +215,33 @@ void enter_own(Launcher &L)
 {
 	if (L.in_game) return;
 	leave_own(L);
+	L.s.use_bindings_of(L.settings_game());
 	const std::string common = L.s.text();
 	if (!L.s.load_game(own_ini(L))) return;
 	L.common_text = common;
 	L.own_shown = true;
 	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
 }
-// (the common file: while a game's own settings are shown, its own sections are the ones that wait in common_text)
-bool save_common(Launcher &L)
+// (the common settings as they are to be saved: while a game's own are shown, its own sections are the ones that wait in
+// common_text - with the bindings of now, where those are not the game's own)
+Settings common_settings(Launcher &L)
 {
-	if (!L.own_shown) return L.s.save(L.ini_path);
 	Settings common = L.s;
-	common.load_own_text(L.common_text);
-	return common.save(L.ini_path);
+	if (L.in_game) common.load(L.ini_path);
+	else if (L.own_shown) common.load_own_text(L.common_text);
+	else return common;
+	if (!L.s.own_bindings) { common.controls.key = L.s.controls.key; common.controls.pad = L.s.controls.pad; }
+	common.own_bindings = false;
+	return common;
 }
+bool save_common(Launcher &L) { return common_settings(L).save(L.ini_path); }
 
 // saves the settings where they are from (leaving the launcher or the pause menu with changes, starting a game): a game
-// with settings of its own gets them into its file, everything else goes into the common file
+// with settings of its own gets them into its file, everything else - the family's bindings too - goes into the common file
 bool save_settings(Launcher &L)
 {
 	L.saved = true;
-	if (L.in_game) return file_there(L.game_ini) ? L.s.save_game(L.game_ini) : L.s.save(L.ini_path);
+	if (L.in_game) return file_there(L.game_ini) ? L.s.save_game(L.game_ini) && save_common(L) : L.s.save(L.ini_path);
 	if (L.own_shown && !L.s.save_game(own_ini(L))) return false;
 	return save_common(L);
 }
@@ -237,25 +249,25 @@ bool save_settings(Launcher &L)
 bool save_all(Launcher &L)
 {
 	L.saved = true;
+	L.s.own_bindings = false;
 	if (!L.s.save(L.ini_path)) return false;
 	if (const std::string own = own_ini(L); file_there(own)) DeleteFileA(own.c_str());
 	L.own_shown = false;
 	return true;
 }
-// SAVE FOR THIS GAME: picture, sound, controls, force feedback and outputs into the shown game's own file. In the launcher
-// the rest (ROM folder, game options, network) goes into the common file as ever, whose own sections stay what they were.
+// SAVE FOR THIS GAME: picture, sound, controls, force feedback and outputs into the shown game's own file - key and
+// button bindings only where they differ from its family's (they are the game's own from then on). In the launcher the
+// rest (ROM folder, game options, network) goes into the common file as ever, whose own sections stay what they were.
 bool save_for_game(Launcher &L)
 {
 	const std::string own = own_ini(L);
 	if (own.empty()) return save_all(L);
 	L.saved = true;
-	if (!L.in_game && !L.own_shown)
-	{
-		// (the common settings are what the file holds: what was changed here since belongs to the game now)
-		Settings common = L.s;
-		L.common_text = common.load(L.ini_path) ? common.text() : L.s.text();
-		L.own_shown = true;
-	}
+	Settings common = L.s;
+	if (!L.in_game && L.own_shown) common.load_own_text(L.common_text);
+	else common.load(L.ini_path);   // (what the file holds: what was changed here since belongs to the game now)
+	L.s.own_bindings = !L.s.same_bindings(common);
+	if (!L.in_game && !L.own_shown) { L.common_text = common.text(); L.own_shown = true; }
 	if (!L.s.save_game(own)) return false;
 	return L.in_game || save_common(L);
 }
@@ -297,7 +309,7 @@ void select_game(Launcher &L, int game)
 	if (L.in_game || game == L.settings_game()) return;
 	// (changes to a game's own settings stay with it, as the common ones' changes stay until the launcher is left)
 	if (L.own_shown && L.dirty) L.s.save_game(own_ini(L));
-	nv_save(L); L.show_settings_of(game); enter_own(L); L.nv_loaded = false; prepare_selected_nvram(L);
+	nv_save(L); leave_own(L); L.show_settings_of(game); enter_own(L); L.nv_loaded = false; prepare_selected_nvram(L);
 }
 
 // A game with settings of its own (SAVE FOR THIS GAME): the pages show those. Said for the chosen game, with the way
@@ -307,8 +319,26 @@ void own_settings_note(Launcher &L)
 	if (L.in_game || !L.own_shown) return;
 	ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has its own settings: these pages show them.", game_title(L.settings_game()));
 	ImGui::SameLine();
-	if (ImGui::SmallButton("Use the common settings")) { DeleteFileA(own_ini(L).c_str()); leave_own(L); }
+	if (ImGui::SmallButton("Use the common settings")) { DeleteFileA(own_ini(L).c_str()); L.s.own_bindings = true; leave_own(L); }
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Removes this game's own settings: it takes the ones of all games again.");
+}
+
+// (the Bindings tab) whose bindings these are: the game's family's, or - saved for it alone - its own, with the way back
+void bindings_note(Launcher &L)
+{
+	const int game = L.in_game ? game_of_version(L.s.version) : L.settings_game();
+	const bool rush = game == kGameRush || game == kGameRock || game == kGame2049;
+	const char *const family = rush ? "San Francisco Rush, The Rock and Rush 2049" : "Cruis'n USA, World, Exotica, Off Road Challenge and California Speed";
+	if (!L.s.own_bindings) { ImGui::TextDisabled("These keys and buttons hold in %s.", family); return; }
+	ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has keys and buttons of its own.", game_title(game));
+	ImGui::SameLine();
+	if (ImGui::SmallButton(rush ? "Use them in all Rush games" : "Use them in all these games"))
+	{
+		L.s.own_bindings = false;
+		L.dirty = false;
+		L.status = save_settings(L) ? "Saved." : "Saving failed.";
+	}
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("These keys and buttons for %s; this game keeps none of its own.", family);
 }
 
 GLuint load_picture(const char *name, int &w, int &h);
@@ -1208,6 +1238,7 @@ void controls_bindings(Launcher &L)
 	}
 
 	ImGui::SeparatorText("Keys and buttons");
+	bindings_note(L);
 	ImGui::TextWrapped("Bind a keyboard key and/or a controller button per action. Controller buttons are tied to the device that "
 	                   "pressed them (name + button), so a button on the wheel and the same number on a shifter never mix.");
 	static const char *const shifters[] = {"Buttons (sticky)", "Buttons (toggling)", "Sequential", "H-Pattern"};
@@ -1230,6 +1261,7 @@ void controls_bindings(Launcher &L)
 		// (the keypad: Cruis'n Exotica's and Rush 2049's; the clutch, the reverse gear and the Abort button: the Rush games')
 		if (id.rfind("keypad", 0) == 0) return g.exotica || g.r2049;
 		if (id == "clutch" || id == "reverse" || id == "abort") return g.rushes;
+		if (id == "start") return !g.rushes;   // (the Rush cabinets have no start button: the gas starts a game - the user, 25 December 2026)
 		return true;
 	};
 	const char *group = "";
@@ -1329,6 +1361,7 @@ void controls_bindings(Launcher &L)
 				const std::string g = a.group;
 				if (g == "Cabinet" || g == "Shifter" || g == "Driving" || g == "Operator" || g == "Menu") c.pad[a.id] = a.def_pad;
 			}
+			if (L.s.rush_bindings) L.s.rush_has_no_start();
 			L.dirty = true;
 		}
 		help("An Xbox pad (PlayStation pad: square, cross, triangle, circle, L1 / R1, L2 / R2): left stick steers, RT accelerates, LT brakes, "
@@ -1762,6 +1795,35 @@ std::string selected_nv_path(const Launcher &L)
 	return exe_relative(default_nvram_for_version(version));
 }
 
+// The versions a game is offered in (the Game page's "Version", and Big Picture's list under the game), the chosen
+// one's place among them, and choosing one. Games with one version have none here.
+struct Revisions { int count; const char *const *ids, *const *labels; };
+Revisions revisions_of(int game)
+{
+	static const char *const world_ids[] = {"world-2.5", "world-2.4", "world-1.3"};
+	static const char *const world_labels[] = {"2.5 (automatic)", "2.4 (manual)", "1.3"};
+	static const char *const ids_2049[] = {"sf2049se-1.00", "sf2049-1.04"};
+	static const char *const labels_2049[] = {"Special Edition 1.00 (sf2049se)", "1.04 (sf2049)"};
+	if (game == kGameWorld) return {3, world_ids, world_labels};
+	if (game == kGame2049) return {2, ids_2049, labels_2049};
+	return {0, nullptr, nullptr};
+}
+int revision_index(const Launcher &L, int game)
+{
+	const Revisions r = revisions_of(game);
+	const std::string &now = game == kGame2049 ? L.s.version_2049 : L.s.version_world;
+	for (int i = 0; i < r.count; i++) if (now == r.ids[i]) return i;
+	return game == kGameWorld ? 1 : 0;
+}
+void choose_revision(Launcher &L, int game, int index)
+{
+	const Revisions r = revisions_of(game);
+	if (index < 0 || index >= r.count) return;
+	if (game == kGameWorld) { nv_save(L); L.s.version_world = r.ids[index]; L.nv_loaded = false; prepare_selected_nvram(L); }
+	else if (game == kGame2049) { L.s.version_2049 = r.ids[index]; L.s.version_2049_chosen = true; L.s.resolve_roms(); }
+	L.dirty = true;
+}
+
 void prepare_selected_nvram(Launcher &L)
 {
 	if (L.settings_exotica || L.settings_calspeed || L.settings_rush || L.settings_rock || L.settings_2049) return;   // (Exotica's, California Speed's and Rush's saves are their own, written by the game: nothing to prepare)
@@ -2099,10 +2161,9 @@ void page_game_rush2049(Launcher &L)
 {
 	ImGui::SeparatorText("ROM version");
 	{
-		static const char *const versions[] = {"1.04 (sf2049)", "Special Edition 1.00 (sf2049se)"};
-		static const char *const ids[] = {"sf2049-1.04", "sf2049se-1.00"};
-		int vi = is_2049se(L.s.version_2049) ? 1 : 0;
-		if (combo(L, "Version", vi, versions)) { L.s.version_2049 = ids[vi]; L.s.resolve_roms(); }
+		static const char *const versions[] = {"Special Edition 1.00 (sf2049se)", "1.04 (sf2049)"};   // (revisions_of's order)
+		int vi = revision_index(L, kGame2049);
+		if (combo(L, "Version", vi, versions)) choose_revision(L, kGame2049, vi);
 		help("Which San Francisco Rush 2049 is run: 1.04 (MAME's sf2049: sf2049.zip and the disk sf2049\\sf2049.chd) or the Special Edition "
 		     "of 2003 with two more tracks (MAME's sf2049se: sf2049se.zip and the disk sf2049se\\sf2049se.chd). Each has its own save.");
 	}
@@ -2179,11 +2240,10 @@ void page_game(Launcher &L)
 	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
 	if (L.settings_world)
 	{
-		static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "1.3"};
-		static const char *const world_ids[] = {"world-2.5", "world-2.4", "world-1.3"};
+		static const char *const world_versions[] = {"2.5 (automatic)", "2.4 (manual)", "1.3"};   // (revisions_of's order)
 		ImGui::SeparatorText("ROM version");
-		int vi = L.s.version_world == world_ids[0] ? 0 : L.s.version_world == world_ids[2] ? 2 : 1;
-		if (combo(L, "Version", vi, world_versions)) { nv_save(L); L.s.version_world = world_ids[vi]; L.nv_loaded = false; prepare_selected_nvram(L); }
+		int vi = revision_index(L, kGameWorld);
+		if (combo(L, "Version", vi, world_versions)) choose_revision(L, kGameWorld, vi);
 		help("Which program of the Cruis'n World ROM set is run: 2.5 (the last one), 2.4 or 1.3 (the first one). Each has its own save file.");
 	}
 	else ImGui::TextDisabled(L.settings_offroad ? "ROM version 1.63" : "ROM version 4.5");
@@ -2622,11 +2682,11 @@ void room_tick(Launcher &L, HWND hwnd)
 	if (game == 1 && (host_version == "world-2.5" || host_version == "world-2.4" || host_version == "world-1.3")) L.s.version_world = host_version;
 	// (San Francisco Rush 2049 likewise: 1.04 and the Special Edition are two programs, and two sets)
 	const std::string own_2049 = L.s.version_2049;
-	if (game == 7 && (host_version == "sf2049-1.04" || host_version == "sf2049se-1.00") && host_version != own_2049) { L.s.version_2049 = host_version; L.s.resolve_roms(); }
+	if (game == 7 && (host_version == "sf2049-1.04" || host_version == "sf2049se-1.00") && host_version != own_2049) { L.s.version_2049 = host_version; L.s.resolve_roms(false); }
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
 	choose_game(L, game == 7 ? kGame2049 : game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
 	L.s.version_world = own_world;
-	if (L.s.version_2049 != own_2049) { L.s.version_2049 = own_2049; L.s.resolve_roms(); }
+	if (L.s.version_2049 != own_2049) { L.s.version_2049 = own_2049; L.s.resolve_roms(false); }
 	if (!L.play) { n.room_mode = 0; L.page = P_ONLINE; }   // (the game's ROM set is missing here: choose_game has said so)
 }
 
@@ -3106,17 +3166,45 @@ bool feed_nav(Launcher &L)
 }
 
 ImFont *g_big_font = nullptr;   // (Big Picture's game title)
-void load_font(float scale, bool big = false)
+void load_font(float scale, bool big = false, bool clear = false)
 {
 	ImGuiIO &io = ImGui::GetIO();
 	io.IniFilename = nullptr;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
 	io.BackendFlags |= ImGuiBackendFlags_HasGamepad;            // (fed by feed_nav, not by the backend's own XInput code)
-	if (FILE *f = std::fopen("C:/Windows/Fonts/segoeui.ttf", "rb")) { std::fclose(f); io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 16.0f * scale); }
+	// (Big Picture's pages, `clear`: the semibold cut, which stays plain from a couch and on a handheld's small screen)
+	const char *const face = clear && file_there("C:/Windows/Fonts/seguisb.ttf") ? "C:/Windows/Fonts/seguisb.ttf" : "C:/Windows/Fonts/segoeui.ttf";
+	if (file_there(face)) io.Fonts->AddFontFromFileTTF(face, 16.0f * scale);
 	else { ImFontConfig fc; fc.SizePixels = 15.0f * scale; io.Fonts->AddFontDefault(&fc); }
 	g_big_font = nullptr;
 	if (big)
 		if (FILE *f = std::fopen("C:/Windows/Fonts/segoeuib.ttf", "rb")) { std::fclose(f); g_big_font = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 40.0f * scale); }
+}
+
+// Big Picture's measure for the menu's pages: by the window's height, not by the screen's scaling - 600 lines of the
+// menu's measure from top to bottom (the launcher's window has 760) and never less than 960 across. A handheld's
+// 1280 x 800 gets letters a third larger than the window's, a television's 1080 lines nearly twice.
+float big_scale(HWND hwnd, float otherwise)
+{
+	RECT cr{};
+	GetClientRect(hwnd, &cr);
+	if (cr.bottom <= 0 || cr.right <= 0) return otherwise;
+	return std::clamp(std::round(std::min(float(cr.bottom) / 600.0f, float(cr.right) / 960.0f) * 20.0f) / 20.0f, 1.0f, 5.0f);
+}
+
+// The size of everything in the menu, anew (between two frames): the fonts and the style's measures. The launcher's
+// window has the screen's scaling; Big Picture goes by the window's height (big_scale).
+void set_ui_scale(float scale, bool big, bool clear)
+{
+	ImGuiIO &io = ImGui::GetIO();
+	io.Fonts->Clear();
+	load_font(scale, big, clear);
+	io.Fonts->Build();
+	ImGui_ImplOpenGL3_DestroyFontsTexture();
+	ImGui_ImplOpenGL3_CreateFontsTexture();
+	ImGui::GetStyle() = ImGuiStyle();
+	apply_style();
+	ImGui::GetStyle().ScaleAllSizes(scale);
 }
 
 void choose_game(Launcher &L, int game, HWND hwnd)
@@ -3157,7 +3245,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	// The launcher's logo stands above the list of pages, on the backdrop itself (a picture with transparency: no panel
 	// behind it). In the game's menu the game's logo is inside the list's panel - and in the launcher the chosen game's,
 	// so that it is plain whose settings the pages show (a game's starter opens the launcher with its game: no logo above then).
-	const bool logo_above = logo && !L.in_game && g_app_kind == 0;
+	// (not above Big Picture's pages either: their list needs the height, and Big Picture has it in its corner)
+	const bool logo_above = logo && !L.in_game && g_app_kind == 0 && !L.big_return;
 	ImGui::BeginGroup();
 	if (logo_above)
 	{
@@ -3303,6 +3392,99 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 // bottom that says what to press, on a pad and on the keyboard - the launcher for a couch or a handheld (the user,
 // 25 December 2026). Everything is laid out from the window's height, so it holds on any screen. Start (or Tab) opens
 // the chosen game's settings: the menu without its Games page, from which "back" returns here.
+// Big Picture's backdrop: the launcher's picture, covering the window (cropped, never stretched), darker where the row
+// and the bar stand - or, behind the chosen game's settings (`pages`), darker all over.
+void big_backdrop(ImDrawList *dl, GLuint backdrop, int bg_w, int bg_h, bool pages)
+{
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const ImVec2 o = vp->Pos;
+	const float W = vp->Size.x, H = vp->Size.y, u = H / 760.0f;
+	dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 255));
+	if (backdrop)
+	{
+		const float wa = W / H, pa = float(bg_w) / float(bg_h);
+		ImVec2 uv0(0, 0), uv1(1, 1);
+		if (wa > pa) { const float k = pa / wa; uv0.y = (1 - k) * 0.5f; uv1.y = 1 - uv0.y; }
+		else { const float k = wa / pa; uv0.x = (1 - k) * 0.5f; uv1.x = 1 - uv0.x; }
+		dl->AddImage(ImTextureID(intptr_t(backdrop)), o, ImVec2(o.x + W, o.y + H), uv0, uv1);
+	}
+	if (pages) { dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 205)); return; }
+	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.22f), ImVec2(o.x + W, o.y + H * 0.44f), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200));
+	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.44f), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 240), IM_COL32(6, 8, 12, 240));
+	dl->AddRectFilledMultiColor(o, ImVec2(o.x + W, o.y + 120 * u), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0));
+}
+
+// Big Picture's bar along the lower edge: what to press, a pad's button and the keyboard's key each, and each a button
+// for the mouse (`does`). pad: 'A' / 'B' the face buttons, 'S' Start (a pill with its name), '<' the d-pad's left and
+// right, '^' its up and down, '+' all four. Narrower than its hints the window makes them smaller.
+struct BigHint { char pad; const char *key, *key2, *label; bool *does; };
+const float kBigBar = 58.0f;   // (its height, of the window's height / 760)
+void big_bar(ImDrawList *dl, const BigHint *hints, int count, bool clicked)
+{
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const ImVec2 o = vp->Pos, mouse = ImGui::GetIO().MousePos;
+	const float W = vp->Size.x, H = vp->Size.y, u0 = H / 760.0f;
+	ImFont *font = g_big_font ? g_big_font : ImGui::GetFont();
+	auto text_w = [&](const char *t, float size) { return font->CalcTextSizeA(size, FLT_MAX, 0, t).x; };
+	auto text = [&](float x, float y, float size, ImU32 colour, const char *t) { dl->AddText(font, size, ImVec2(x, y), colour, t); };
+	const float bar = kBigBar * u0, y0 = o.y + H - bar;
+	dl->AddRectFilled(ImVec2(o.x, y0), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 215));
+	float u = u0;
+	for (int fit = 0; fit < 2; fit++)
+	{
+		const float r = 14 * u, pad = 8 * u, between = 38 * u, fs = 17 * u, ks = 15 * u;
+		auto cap_w = [&](const char *t) { return t ? text_w(t, ks) + 2 * pad + 6 * u : 0.0f; };
+		auto glyph_w = [&](const BigHint &h) { return h.pad == 'S' ? text_w("START", 13 * u) + 2 * pad : 2 * r; };
+		auto width = [&](const BigHint &h) { return glyph_w(h) + 8 * u + cap_w(h.key) + cap_w(h.key2) + text_w(h.label, fs) + 4 * u; };
+		float total = -between;
+		for (int i = 0; i < count; i++) total += width(hints[i]) + between;
+		if (fit == 0 && total > W - 32 * u0) { u *= (W - 32 * u0) / total; continue; }
+		float x = o.x + (W - total) * 0.5f;
+		const float cyb = y0 + bar * 0.5f;
+		for (int i = 0; i < count; i++)
+		{
+			const BigHint &h = hints[i];
+			const float w = width(h), gw = glyph_w(h);
+			const bool over = mouse.x >= x - 8 * u && mouse.x < x + w + 8 * u && mouse.y >= y0 && h.does;
+			if (over) dl->AddRectFilled(ImVec2(x - 8 * u, y0 + 6 * u0), ImVec2(x + w + 8 * u, o.y + H - 6 * u0), IM_COL32(70, 100, 150, 120), 6 * u);
+			if (over && clicked) *h.does = true;
+			// the pad's button: A green, B red, the d-pad as a disc with its arrows, Start as a pill
+			const ImVec2 c(x + gw * 0.5f, cyb);
+			const ImU32 disc = h.pad == 'A' ? IM_COL32(60, 160, 80, 255) : h.pad == 'B' ? IM_COL32(190, 60, 60, 255) : IM_COL32(70, 78, 96, 255);
+			if (h.pad == 'S')
+			{
+				dl->AddRectFilled(ImVec2(x, cyb - r * 0.8f), ImVec2(x + gw, cyb + r * 0.8f), disc, r * 0.8f);
+				text(x + pad, cyb - 6.5f * u, 13 * u, IM_COL32_WHITE, "START");
+			}
+			else dl->AddCircleFilled(c, r, disc, 24);
+			if (h.pad == 'A' || h.pad == 'B') { const char t[2] = {h.pad, 0}; text(c.x - text_w(t, fs) * 0.5f, c.y - fs * 0.5f, fs, IM_COL32_WHITE, t); }
+			if (h.pad == '<' || h.pad == '+')
+			{
+				dl->AddTriangleFilled(ImVec2(c.x - r * 0.72f, c.y), ImVec2(c.x - r * 0.18f, c.y - r * 0.42f), ImVec2(c.x - r * 0.18f, c.y + r * 0.42f), IM_COL32_WHITE);
+				dl->AddTriangleFilled(ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x + r * 0.18f, c.y + r * 0.42f), ImVec2(c.x + r * 0.18f, c.y - r * 0.42f), IM_COL32_WHITE);
+			}
+			if (h.pad == '^' || h.pad == '+')
+			{
+				dl->AddTriangleFilled(ImVec2(c.x, c.y - r * 0.72f), ImVec2(c.x + r * 0.42f, c.y - r * 0.18f), ImVec2(c.x - r * 0.42f, c.y - r * 0.18f), IM_COL32_WHITE);
+				dl->AddTriangleFilled(ImVec2(c.x, c.y + r * 0.72f), ImVec2(c.x - r * 0.42f, c.y + r * 0.18f), ImVec2(c.x + r * 0.42f, c.y + r * 0.18f), IM_COL32_WHITE);
+			}
+			float kx = x + gw + 8 * u;
+			for (const char *k : {h.key, h.key2})
+			{
+				if (!k) continue;
+				const float kw = text_w(k, ks) + 2 * pad;
+				dl->AddRectFilled(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(38, 44, 58, 255), 4 * u);
+				dl->AddRect(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(120, 135, 165, 200), 4 * u);
+				text(kx + pad, cyb - ks * 0.5f, ks, IM_COL32(225, 230, 240, 255), k);
+				kx += kw + 6 * u;
+			}
+			text(kx + 4 * u, cyb - fs * 0.5f, fs, IM_COL32_WHITE, h.label);
+			x += w + between;
+		}
+		break;
+	}
+}
+
 void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuint backdrop, int bg_w, int bg_h)
 {
 	room_tick(L, hwnd);
@@ -3314,8 +3496,8 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 	auto place = [](int i) { return ((i % 8) + 8) % 8; };
 	const bool ready = ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
 
-	// what was pressed: left / right (the wheel of the mouse too), accept, Start, back
-	int step = 0;
+	// what was pressed: left / right (the wheel of the mouse too), up / down (the game's versions), accept, Start, back
+	int step = 0, rev_step = 0;
 	bool play = false, settings = false, quit = false;
 	if (ready)
 	{
@@ -3325,25 +3507,15 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 		if (pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, true)) step--;
 		if (pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow, true)) step++;
 		if (ImGui::GetIO().MouseWheel != 0) step += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
+		if (pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_UpArrow, false)) rev_step--;
+		if (pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_DownArrow, false)) rev_step++;
 		play = pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
 		settings = L.menu_pressed;
 		quit = pressed(ImGuiKey_GamepadFaceRight, ImGuiKey_Escape, false);
 	}
 	L.menu_pressed = false;
 
-	// the backdrop: the launcher's picture, covering the window (cropped, never stretched), darker where the row and the bar stand
-	dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 255));
-	if (backdrop)
-	{
-		const float wa = W / H, pa = float(bg_w) / float(bg_h);
-		ImVec2 uv0(0, 0), uv1(1, 1);
-		if (wa > pa) { const float k = pa / wa; uv0.y = (1 - k) * 0.5f; uv1.y = 1 - uv0.y; }
-		else { const float k = wa / pa; uv0.x = (1 - k) * 0.5f; uv1.x = 1 - uv0.x; }
-		dl->AddImage(ImTextureID(intptr_t(backdrop)), o, ImVec2(o.x + W, o.y + H), uv0, uv1);
-	}
-	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.22f), ImVec2(o.x + W, o.y + H * 0.44f), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200));
-	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.44f), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 240), IM_COL32(6, 8, 12, 240));
-	dl->AddRectFilledMultiColor(o, ImVec2(o.x + W, o.y + 120 * u), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0));
+	big_backdrop(dl, backdrop, bg_w, bg_h, false);
 	// the project's logo in the left corner, its maker's in the right
 	if (logo) dl->AddImage(ImTextureID(intptr_t(logo)), ImVec2(o.x + 22 * u, o.y + 16 * u), ImVec2(o.x + 22 * u + 190 * u, o.y + 16 * u + 190 * u * float(logo_h) / float(logo_w)));
 	if (const Launcher::Logo &m = maker_logo(L); m.tex)
@@ -3356,7 +3528,8 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 	L.big_pos += (float(L.big_sel) - L.big_pos) * (1.0f - std::exp(-dt * 11.0f));
 	if (std::fabs(float(L.big_sel) - L.big_pos) < 0.002f) L.big_pos = float(L.big_sel);
 	const int game = kGameOrder[place(L.big_sel)];
-	const float bw = std::min(600 * u, W * 0.42f), bh = bw * 0.46f, gap = bw * 0.80f, cy = o.y + H * 0.585f;
+	// (a little higher than the middle of what is left: the game's name and its versions stand under it)
+	const float bw = std::min(600 * u, W * 0.42f), bh = bw * 0.46f, gap = bw * 0.80f, cy = o.y + H * 0.56f;
 	const ImVec2 mouse = ImGui::GetIO().MousePos;
 	const bool clicked = ready && ImGui::IsMouseClicked(0);
 	// (the texts: sized from the window's height as everything here, drawn from the large font where there is one)
@@ -3394,59 +3567,36 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 		if (!rom_ready(L, game))
 		{
 			const std::string missing = std::string(L.s.zip_name(game)) + " is not in the ROM folder: starting the game asks for it";
-			text(o.x + (W - text_w(missing.c_str(), 16 * u)) * 0.5f, y + size + 6 * u, 16 * u, IM_COL32(255, 204, 77, 255), missing.c_str());
+			text(o.x + (W - text_w(missing.c_str(), 16 * u)) * 0.5f, y + size + 4 * u, 16 * u, IM_COL32(255, 204, 77, 255), missing.c_str());
 		}
+		// its versions, where it has several (the user, 25 December 2026: "kann man bei dem Spiel noch runter gehen, um
+		// die andere Revision direkt zu starten"): up and down go through them, the marked one is the one that starts
+		const Revisions rv = revisions_of(game);
+		const int now = revision_index(L, game);
+		const float line = 23 * u, rs = 17 * u;
+		float ry = y + size + (rom_ready(L, game) ? 6 : 24) * u;
+		for (int i = 0; i < rv.count; i++, ry += line)
+		{
+			const std::string label = std::string("Version ") + rv.labels[i];
+			const float w = text_w(label.c_str(), rs), x0 = o.x + (W - w) * 0.5f - 14 * u, x1 = o.x + (W + w) * 0.5f + 14 * u;
+			if (i == now)
+			{
+				dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x1, ry + line - 2 * u), IM_COL32(52, 96, 168, 235), (line - 2 * u) * 0.5f);
+				dl->AddRect(ImVec2(x0, ry), ImVec2(x1, ry + line - 2 * u), IM_COL32(130, 175, 245, 255), (line - 2 * u) * 0.5f);
+			}
+			text(o.x + (W - w) * 0.5f, ry + (line - 2 * u - rs) * 0.5f, rs, i == now ? IM_COL32_WHITE : IM_COL32(190, 198, 214, 255), label.c_str());
+			if (clicked && i != now && mouse.x >= x0 && mouse.x < x1 && mouse.y >= ry && mouse.y < ry + line) rev_step = i - now;
+		}
+		if (rv.count && rev_step) choose_revision(L, game, ((now + rev_step) % rv.count + rv.count) % rv.count);
 	}
 
-	// the bar: what to press, a pad's button and the keyboard's key each, and each a button for the mouse
+	// the bar: what to press
 	{
-		struct Hint { char pad; const char *key, *key2, *label; bool *does; };
-		Hint hints[] = {{'<', "Left", "Right", "Choose game", nullptr}, {'A', "Enter", nullptr, "Play", &play},
-		                {'S', "Tab", nullptr, "Game settings", &settings}, {'B', "Esc", nullptr, "Quit", &quit}};
-		const float bar = 58 * u, y0 = o.y + H - bar, r = 14 * u, pad = 8 * u, between = 38 * u, fs = 17 * u, ks = 15 * u;
-		dl->AddRectFilled(ImVec2(o.x, y0), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 215));
-		auto cap_w = [&](const char *t) { return t ? text_w(t, ks) + 2 * pad + 6 * u : 0.0f; };
-		// (a pad's Start is a pill with its name, the others a disc)
-		auto glyph_w = [&](const Hint &h) { return h.pad == 'S' ? text_w("START", 13 * u) + 2 * pad : 2 * r; };
-		auto width = [&](const Hint &h) { return glyph_w(h) + 8 * u + cap_w(h.key) + cap_w(h.key2) + text_w(h.label, fs) + 4 * u; };
-		float total = -between;
-		for (const Hint &h : hints) total += width(h) + between;
-		float x = o.x + (W - total) * 0.5f;
-		const float cyb = y0 + bar * 0.5f;
-		for (const Hint &h : hints)
-		{
-			const float w = width(h), gw = glyph_w(h);
-			const bool over = mouse.x >= x - 8 * u && mouse.x < x + w + 8 * u && mouse.y >= y0 && h.does;
-			if (over) dl->AddRectFilled(ImVec2(x - 8 * u, y0 + 6 * u), ImVec2(x + w + 8 * u, o.y + H - 6 * u), IM_COL32(70, 100, 150, 120), 6 * u);
-			if (over && clicked) *h.does = true;
-			// the pad's button: A green, B red, the d-pad as a disc with its arrows, Start as a pill
-			const ImVec2 c(x + gw * 0.5f, cyb);
-			const ImU32 disc = h.pad == 'A' ? IM_COL32(60, 160, 80, 255) : h.pad == 'B' ? IM_COL32(190, 60, 60, 255) : IM_COL32(70, 78, 96, 255);
-			if (h.pad == 'S')
-			{
-				dl->AddRectFilled(ImVec2(x, cyb - r * 0.8f), ImVec2(x + gw, cyb + r * 0.8f), disc, r * 0.8f);
-				text(x + pad, cyb - 6.5f * u, 13 * u, IM_COL32_WHITE, "START");
-			}
-			else dl->AddCircleFilled(c, r, disc, 24);
-			if (h.pad == 'A' || h.pad == 'B') { const char t[2] = {h.pad, 0}; text(c.x - text_w(t, fs) * 0.5f, c.y - fs * 0.5f, fs, IM_COL32_WHITE, t); }
-			else if (h.pad == '<')
-			{
-				dl->AddTriangleFilled(ImVec2(c.x - r * 0.72f, c.y), ImVec2(c.x - r * 0.18f, c.y - r * 0.42f), ImVec2(c.x - r * 0.18f, c.y + r * 0.42f), IM_COL32_WHITE);
-				dl->AddTriangleFilled(ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x + r * 0.18f, c.y + r * 0.42f), ImVec2(c.x + r * 0.18f, c.y - r * 0.42f), IM_COL32_WHITE);
-			}
-			float kx = x + gw + 8 * u;
-			for (const char *k : {h.key, h.key2})
-			{
-				if (!k) continue;
-				const float kw = text_w(k, ks) + 2 * pad;
-				dl->AddRectFilled(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(38, 44, 58, 255), 4 * u);
-				dl->AddRect(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(120, 135, 165, 200), 4 * u);
-				text(kx + pad, cyb - ks * 0.5f, ks, IM_COL32(225, 230, 240, 255), k);
-				kx += kw + 6 * u;
-			}
-			text(kx + 4 * u, cyb - fs * 0.5f, fs, IM_COL32_WHITE, h.label);
-			x += w + between;
-		}
+		const bool versions = revisions_of(game).count > 0;
+		const BigHint hints[] = {{'<', "Left", "Right", "Choose game", nullptr}, {'^', "Up", "Down", "Version", nullptr}, {'A', "Enter", nullptr, "Play", &play},
+		                         {'S', "Tab", nullptr, "Game settings", &settings}, {'B', "Esc", nullptr, "Quit", &quit}};
+		if (versions) big_bar(dl, hints, 5, clicked);
+		else { const BigHint four[] = {hints[0], hints[2], hints[3], hints[4]}; big_bar(dl, four, 4, clicked); }
 	}
 
 	if (step)
@@ -3459,6 +3609,29 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 	if (settings) { L.big = false; L.big_return = true; L.page = P_VIDEO; L.focus_req = 1; }
 	if (quit) L.quit = true;
 	L.focus_next = 0;
+}
+
+// The chosen game's settings inside Big Picture (the user, 25 December 2026: "Optionen muessen richtig ins Big Picture
+// eingebaut sein", plain to read on a handheld): the menu's pages over the whole screen, on Big Picture's backdrop and
+// above its bar, everything in them as large as run_window's scale for Big Picture makes it.
+void draw_big_settings(Launcher &L, float scale, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuint backdrop, int bg_w, int bg_h)
+{
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const float W = vp->Size.x, H = vp->Size.y, bar = kBigBar * H / 760.0f;
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	big_backdrop(dl, backdrop, bg_w, bg_h, true);
+	bool back = false;
+	const BigHint hints[] = {{'+', "Arrows", nullptr, "Move", nullptr}, {'A', "Enter", nullptr, "Select", nullptr}, {'B', "Esc", nullptr, "Back", &back}};
+	big_bar(dl, hints, 3, ImGui::IsMouseClicked(0));
+	const ImVec2 size(std::min(W, 1240 * scale), H - bar);
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (W - size.x) * 0.5f, vp->Pos.y));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+	ImGui::Begin("##big_panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PopStyleColor();
+	draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+	ImGui::End();
+	if (back) L.big = true;
 }
 
 // Big Picture fills the screen: a borderless window over the monitor the launcher is on. The menu is the window it was.
@@ -3548,7 +3721,9 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	m_impl = new Impl(settings, ini_path, hub, controls);
 	m_impl->hwnd = hwnd;
 	m_impl->scale = float(dpi) / 96.0f;
-	load_font(m_impl->scale);
+	// (a game started with Big Picture on: its pause menu as large as Big Picture's own pages, in their clear letters)
+	if (settings.big_picture) m_impl->scale = big_scale(hwnd, m_impl->scale);
+	load_font(m_impl->scale, false, settings.big_picture);
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(m_impl->scale);
 	bool ok = ImGui_ImplWin32_Init(hwnd);
@@ -3823,6 +3998,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	load_font(scale, !in_game);
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(scale);
+	float ui_scale = scale;   // (what the fonts and the style are made for now: `scale`, or Big Picture's)
 	ImGui_ImplWin32_Init(hwnd);
 	if (!rc || !ImGui_ImplOpenGL3_Init("#version 130"))
 	{
@@ -3912,7 +4088,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	// and CRUISN_BIG_POS=<where the row stands> on its way there)
 	if (!in_game && !room_returned) L.big = settings.big_picture || std::getenv("CRUISN_BIG");
 	if (!in_game) enter_own(L);   // (the chosen game's own settings, where it has any)
-	bool big_shown = false;
+	bool big_shown = false, full_shown = false;
 	WINDOWPLACEMENT placement{};
 	if (!in_game && L.page == P_HOME) L.focus_req = 2;   // (the Games page's chosen tile: accept goes on to PLAY, accept again starts the game)
 	MachineInputs scratch;
@@ -3931,10 +4107,21 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		controls.update(scratch, GetForegroundWindow() == hwnd);
 		hub.tick();
 		if (feed_nav(L) && !in_game && L.big_return && !L.big) L.big = true;   // (back on the list of a menu opened from Big Picture)
+		// (Big Picture - the row of games and the chosen game's settings opened from it - fills the screen)
+		if (const bool full = !in_game && (L.big || L.big_return); full != full_shown)
+		{
+			full_shown = full;
+			if (!page_shot) set_big_window(hwnd, full, placement);
+		}
+		// (its texts go by the window's height: big_scale - the pause menu's too, of a game started with Big Picture on)
+		{
+			const bool large = in_game ? settings.big_picture : L.big || L.big_return;
+			const float want = large ? big_scale(hwnd, scale) : scale;
+			if (want != ui_scale) { ui_scale = want; set_ui_scale(ui_scale, !in_game, large); }
+		}
 		if (!in_game && L.big != big_shown)
 		{
 			big_shown = L.big;
-			if (!page_shot) set_big_window(hwnd, L.big, placement);
 			if (L.big)
 			{
 				L.big_since = ImGui::GetTime();
@@ -3951,9 +4138,10 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		ImGuiViewport *vp = ImGui::GetMainViewport();
 		ImGui::SetNextWindowPos(vp->Pos);
 		ImGui::SetNextWindowSize(vp->Size);
-		ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+		// (the root stays behind the panel a mode puts over it - the pause menu's, Big Picture's settings - when it is clicked)
+		ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-		if (backdrop && !L.big)
+		if (backdrop && !L.big && !L.big_return)
 		{
 			// the picture covers the window (cropped, never stretched)
 			const float wa = vp->Size.x / vp->Size.y, pa = float(bg_w) / float(bg_h);
@@ -3974,15 +4162,16 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 				ImGui::GetBackgroundDrawList()->AddImage(ImTextureID(intptr_t(game_tex)), a, ImVec2(a.x + shown_w, a.y + shown_h));
 			}
 			ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, 150));
-			const ImVec2 size(std::min(vp->Size.x, 1120.0f * scale), std::min(vp->Size.y, 760.0f * scale));
+			const ImVec2 size(std::min(vp->Size.x, 1120.0f * ui_scale), std::min(vp->Size.y, 760.0f * ui_scale));
 			ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + (vp->Size.y - size.y) * 0.5f));
 			ImGui::SetNextWindowSize(size);
 			ImGui::Begin("##pause_panel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-			draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+			draw_ui(L, ui_scale, logo, logo_w, logo_h, hwnd);
 			ImGui::End();
 		}
 		else if (L.big) draw_big(L, hwnd, logo, logo_w, logo_h, backdrop, bg_w, bg_h);
-		else draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
+		else if (L.big_return) draw_big_settings(L, ui_scale, hwnd, logo, logo_w, logo_h, backdrop, bg_w, bg_h);
+		else draw_ui(L, ui_scale, logo, logo_w, logo_h, hwnd);
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;

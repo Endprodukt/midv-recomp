@@ -888,6 +888,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	}
 	// The game's own settings ("Save for this game" in the pause menu) over the common ones, and the command line over both.
 	// (Only now: the launcher and the first start's saves above work with the common file alone.)
+	S.use_bindings_of(game_of_version(S.version));   // (the Rush games' bindings or the others': settings.h, "Two sets")
 	if (S.load_game(Settings::game_ini_path(ini, game_of_version(S.version)))) apply_setting_args();
 	// Cruis'n Exotica is another board (Zeus 2): its own program from here on
 	if (game_of_version(S.version) == kGameExotica) { S.ffb.game = kGameExotica; return exotica_run(hi, a, S, ini, hub, controls); }
