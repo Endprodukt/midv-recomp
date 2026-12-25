@@ -3921,11 +3921,14 @@ bool con_entry(const char *label, bool opens)
 // the left; the bar along the lower edge says what to press. Drawn into the window that covers the screen.
 void draw_console(Launcher &L, float scale, HWND hwnd, GLuint logo, int logo_w, int logo_h)
 {
+	// (the movements' time: a picture's, but at most a thirtieth of a second. The first picture after the menu opens counts
+	// the whole time since the last one, the race before the pause: the panel stood there at once)
+	const float dt = std::min(ImGui::GetIO().DeltaTime, 1.0f / 30.0f);
 	if (!L.in_game) room_tick(L, hwnd);
 	if (L.want_play) { L.want_play = false; choose_game(L, L.settings_game(), hwnd); }
 	const ImGuiViewport *vp = ImGui::GetMainViewport();
 	const ImVec2 o = vp->Pos;
-	const float W = vp->Size.x, H = vp->Size.y, bar = kBigBar * H / 760.0f, dt = ImGui::GetIO().DeltaTime;
+	const float W = vp->Size.x, H = vp->Size.y, bar = kBigBar * H / 760.0f;
 	ImDrawList *under = ImGui::GetWindowDrawList();   // (the window behind the panel)
 	console_sounds(L);
 	g_console_help.clear();
@@ -3939,7 +3942,7 @@ void draw_console(Launcher &L, float scale, HWND hwnd, GLuint logo, int logo_w, 
 	if (L.con_w <= 0) { L.con_w = w_list; L.con_quiet = 3; }
 	L.con_w += (want - L.con_w) * std::min(1.0f, dt * 16.0f);
 	if (std::fabs(want - L.con_w) < 1.0f) L.con_w = want;
-	L.con_in = std::min(1.0f, L.con_in + dt / 0.22f);
+	L.con_in = std::min(1.0f, L.con_in + dt / 0.32f);
 	L.con_t = std::min(1.0f, L.con_t + dt / 0.16f);
 	const float in = 1.0f - std::pow(1.0f - L.con_in, 3.0f), pw = L.con_w, px = o.x + W - pw * in, ph = H - bar;
 	under->AddRectFilledMultiColor(ImVec2(px - 60 * scale, o.y), ImVec2(px, o.y + ph), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 0));
@@ -4873,6 +4876,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			BOOL off = FALSE;
 			DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &off, sizeof(off));
 			SetForegroundWindow(hwnd);
+			L.con_in = 0;   // (the menu slides in from now on, where it can be seen)
 		}
 		Sleep(8);
 	}

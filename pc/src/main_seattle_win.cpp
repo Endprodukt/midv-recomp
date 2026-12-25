@@ -1027,6 +1027,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 					SetCursor(LoadCursor(nullptr, IDC_ARROW));
 					static const std::string pause_do = s_arg(a, "--pause-do");
 					static const int pause_for = s_arg(a, "--pause-for").empty() ? 120 : std::atoi(s_arg(a, "--pause-for").c_str());   // (menu frames)
+					static const int shot_for = s_arg(a, "--pause-shot-for").empty() ? 60 : std::atoi(s_arg(a, "--pause-shot-for").c_str());   // (the menu's picture number --pause-shot saves)
 					bool held = true;
 					for (int n = 1; !s_quit; n++)
 					{
@@ -1039,7 +1040,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 						if (!pause_do.empty() && n == pause_for) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 						held = p2;
 						apply_live();
-						if (n == 60 && !s_arg(a, "--pause-shot").empty())
+						if (n == shot_for && !s_arg(a, "--pause-shot").empty())
 						{
 							// (the window as presented, with the menu, where the backend can read it: Vulkan)
 							std::vector<uint32_t> wpx;

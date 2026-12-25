@@ -12,7 +12,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   sounds" beside it. Its letters follow the window's height when that changes (`GameMenu::Impl::fit`: Alt+Enter; before,
   the size at the start stayed). Checked hidden: pictures of the menu in USA, World, Off Road, Exotica, California Speed, Rush, The
   Rock (CPU picture) and Rush 2049; the switch on; a window made larger and smaller before the pause (Vulkan pictures,
-  OpenGL without a picture).
+  OpenGL without a picture). It stood there at once instead of sliding in (the user, the same night): the first picture
+  counted the whole time since the menu's last one, the race. A picture's step is now 1/30 s at most, the way in takes
+  0.32 s (0.22 before); checked with pictures 1 to 22 of the menu in Rush (`--pause-shot-for <n>`, Seattle games).
 - **Draw distance in the Rush games has no limit at 200 %** (the user: "du sagtest das rush nicht ueber 200% zeichnen
   kann?"): that was the wrong first measurement (RUSH2049.md). Counted again, the distances of the objects in the attract
   mode: every step up to 600 % brings more in all four programs (table in RUSH.md). Nothing is greyed out.
