@@ -50,7 +50,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     beside MAME's `lampN`, which stay, so existing lamp files keep working. The user's MameHooker files in
     `D:\Mamehooker\ini\MAME` (sfrush, sfrushrk, sf2049, sf2049se, calspeed, crusnexo) got the named lines with the
     commands of the matching lampN lines; backups `*.bak-2026-12-25` beside them; sf2049se.ini, which had nothing
-    mapped, is sf2049.ini's copy. **Not checked:** the names on the wire with a lamp tool.
+    mapped, is sf2049.ini's copy. Read from the game's network output in a hidden race (Rush): the named lines come
+    beside lampN, ABORT and RADIO change with lamp3 and lamp4. **Not checked:** with MameHooker itself.
 - **Bindings per family, Big Picture with versions and its own pages, Rush 2049 as the Special Edition** (the user,
   25 December evening; and: "unsere Aenderungen duerfen vorhandene Setups NICHT ueberschreiben"):
   - **Two sets of key and button bindings** (settings.h, "Two sets"): the Rush games' (San Francisco Rush, The Rock,
