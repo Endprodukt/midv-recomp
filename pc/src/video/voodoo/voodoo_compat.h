@@ -44,6 +44,10 @@
 #define DEFINE_DEVICE_TYPE(Type, Class, ShortName, FullName)
 #define ACCESSING_BITS_0_15 ((mem_mask & 0x0000ffffU) != 0)
 #define ACCESSING_BITS_16_31 ((mem_mask & 0xffff0000U) != 0)
+#define ACCESSING_BITS_0_7 ((mem_mask & 0x000000ffU) != 0)
+#define ACCESSING_BITS_8_15 ((mem_mask & 0x0000ff00U) != 0)
+#define ACCESSING_BITS_16_23 ((mem_mask & 0x00ff0000U) != 0)
+#define ACCESSING_BITS_24_31 ((mem_mask & 0xff000000U) != 0)
 #define BYTE4_XOR_LE(a) (a)
 #define BYTE_XOR_LE(a) (a)
 #define COMBINE_DATA(varptr) (*(varptr) = (*(varptr) & ~mem_mask) | (data & mem_mask))
@@ -100,6 +104,18 @@ template <typename T, typename U> constexpr std::make_signed_t<T> sext(T value, 
 	return std::make_signed_t<T>(value << (8 * sizeof(value) - width)) >> (8 * sizeof(value) - width);
 }
 }
+constexpr u32 little_endianize_int32(u32 val) noexcept { return val; }
+// a crystal's frequency, as the Banshee's video clock is worked out (MAME's XTAL: the value as a double)
+class XTAL
+{
+public:
+	constexpr XTAL(double v) : m_v(v) {}
+	constexpr double dvalue() const { return m_v; }
+	friend constexpr XTAL operator*(XTAL a, u32 b) { return XTAL(a.m_v * b); }
+	friend constexpr XTAL operator/(XTAL a, u32 b) { return XTAL(a.m_v / b); }
+private:
+	double m_v;
+};
 constexpr u32 swapendian_int32(u32 val) noexcept { return (val << 24) | ((val << 8) & 0x00ff0000) | ((val >> 8) & 0x0000ff00) | (val >> 24); }
 
 // printf-style formatting as MAME's string_format / logerror take it (std::string arguments become C strings)

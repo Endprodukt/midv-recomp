@@ -56,6 +56,9 @@ public:
 	// device_start: allocates the timers (in s; their callbacks point into this object, so s must not run timers after
 	// this object is gone), sets up the BARs
 	explicit PciIde(msched::scheduler &s);
+	// another controller of MAME's IDE_PCI: its id, revision and where the legacy ports lie (the Vegas board's CMD PCI0646:
+	// 0x10950646, 0x05, 0x000 - with its interrupt status in configuration register 0x50, as MAME's ide_pci_device has it)
+	PciIde(msched::scheduler &s, uint32_t main_id, uint8_t revision, uint32_t legacy_top);
 	~PciIde();
 	PciIde(const PciIde &) = delete;
 	PciIde &operator=(const PciIde &) = delete;

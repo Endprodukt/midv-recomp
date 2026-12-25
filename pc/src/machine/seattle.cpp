@@ -2,6 +2,7 @@
 // williams/seattle.cpp, devices/machine/gt64xxx.cpp, devices/machine/pci.cpp, williams/midwayic.cpp and
 // devices/video/voodoo_pci.cpp (BSD-3-Clause, copyright-holders: Aaron Giles, Ted Green, Olivier Galibert).
 #include "seattle.h"
+#include "vegas.h"
 
 #include "chd_reader.h"
 #include "pci_ide.h"
@@ -415,6 +416,7 @@ struct Seattle::GameSet
 	const char *sound_boot, *sound[4];     // CAGE: the boot ROM, then the ROMs of 0x400000 low / high, 0x800000 low / high
 	uint32_t cage_speedup;
 	struct { uint32_t pc, op; } hotspots[4];
+	int pic_yearoffs = PIC_YEAROFFS;       // (the year the PIC's clock counts from, after 1900)
 };
 const Seattle::GameSet Seattle::kGameSets[] = {
 	{ "calspeed-2.1a", "California Speed", "caspd1_2.u32",
@@ -428,16 +430,24 @@ const Seattle::GameSet Seattle::kGameSets[] = {
 	  { 0x7, 0x4, 0x5, 0x6, 0x2, 0x0, 0x1, 0x3, 0x8, 0x9, 0xa, 0xb, 0xd, 0xc, 0xe, 0xf }, 331, 1997, 0x05,
 	  "audboot.bin", { "audio.u62", "audio.u61", "audio.u53", "audio.u49" }, 0x5329,
 	  { { 0x800343E8, 0x3C028012 }, { 0x8008F4F0, 0x3C028012 }, { 0x800A365C, 0x8E300014 }, { 0x80051DAC, 0x3C028012 } } },
+	// (Denver: the sound board has no ROM, its program comes from the disk)
+	{ "sf2049-1.0", "San Francisco Rush 2049", "sf2049.u27",
+	  { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf }, 336, 1999, 0x00,
+	  nullptr, {}, 0, {}, 80 },
 };
 
 Seattle::Seattle(SeattleBoard board)
-	: m_board(board), m_ram(0x800000, 0), m_update(0x100000, 0xff), m_cmos(0x8000, 0xffffffffu),
+	: m_board(board), m_ram(board == SeattleBoard::Denver ? 0x2000000 : 0x800000, 0), m_update(0x100000, 0xff),
+	  m_cmos(board == SeattleBoard::Denver ? 0x8000 / 4 : 0x8000, 0xffffffffu),
 	  m_frame(size_t(FRAME_STRIDE) * 1024, 0)
 {
 	m_sched = std::make_unique<msched::scheduler>();
 	m_cpu = std::make_unique<mips::Mips3>();
 	m_cpu->clock = SYSTEM_CLOCK * (flagstaff() ? 4 : 3);
 	m_cpu->system_clock = SYSTEM_CLOCK;
+	// (Denver: an RM7000 at 250 MHz on a 100 MHz system clock)
+	if (denver()) { m_cpu->clock = 250000000; m_cpu->system_clock = 100000000; m_cpu->prid = 0x2700; }
+	if (denver()) inputs.dips = 0xfcff;   // (MAME's default for sf2049: the 640x480 picture)
 	m_cpu->icache_size = m_cpu->dcache_size = 16384;
 	// MAME's device tree order: the main CPU first, then the sound board's ADSP (added in load)
 	m_exec = &m_sched->add_device(m_cpu->clock, 1);
@@ -455,7 +465,9 @@ Seattle::Seattle(SeattleBoard board)
 	std::memset(m_pic_nvram, 0xff, sizeof(m_pic_nvram));
 
 	// the Voodoo 1: fbmem 2 MB, TMU 4 MB (Flagstaff: two of them), status_cycles 1000
-	m_voodoo = std::make_unique<voodoo1_device>(2, 4, flagstaff() ? 4 : 0);
+	// (Denver: a Voodoo 3 with 16 MB, which keeps its textures there)
+	if (denver()) m_voodoo = std::make_unique<voodoo1_device>(16, 0, 0, voodoo1_device::NOMINAL_CLOCK_VOODOO3, voodoo_chip::Voodoo3);
+	else m_voodoo = std::make_unique<voodoo1_device>(2, 4, flagstaff() ? 4 : 0);
 	m_voodoo->set_scheduler(m_sched.get(), m_exec);
 	m_voodoo->set_status_cycles(1000);
 	// A read of vRetrace (the beam's line) takes its time on the board: R5000, GT-64010, PCI, the Voodoo - about 0.7 us
@@ -466,7 +478,7 @@ Seattle::Seattle(SeattleBoard board)
 	m_voodoo->set_vretrace_cycles(100);
 	m_voodoo->set_screen_defaults(640, 480, 57);
 	m_voodoo->vblank_cb = [this](int s) { vblank_assert(s); };
-	m_voodoo->stall_cb = [this](int s) { pci_stall(s); };
+	if (!denver()) m_voodoo->stall_cb = [this](int s) { pci_stall(s); };   // (Denver: the chip holds the CPU itself)
 	m_voodoo->frame_cb = [this]() {
 		int w = 0, h = 0;
 		if (m_voodoo->screen_update(m_frame.data(), FRAME_STRIDE, w, h))
@@ -481,10 +493,22 @@ Seattle::Seattle(SeattleBoard board)
 	m_voodoo->device_start();
 
 	// the IDE controller
+	if (denver())
+	{
+		// the Denver's own parts; its IDE controller is a CMD PCI0646 on the Nile's INTD#
+		m_vegas = std::make_unique<SeattleVegas>(*this);
+		m_ide = std::make_unique<PciIde>(*m_sched, 0x10950646, 0x05, 0x000);
+		m_ide->irq_cb = [this](int s) { if (trace_io) std::fprintf(stderr, "IDEIRQ %d t=%.6f\n", s, m_sched->time().as_double()); m_vegas->pci_intr(3, s); };
+		m_ide->dma_read32 = [this](uint32_t a) { return m_vegas->pci_mem_read(a & ~3u, 0xffffffffu); };
+		m_ide->dma_write32 = [this](uint32_t a, uint32_t d, uint32_t m) { m_vegas->pci_mem_write(a & ~3u, d, m); };
+	}
+	else
+	{
 	m_ide = std::make_unique<PciIde>(*m_sched);
 	m_ide->irq_cb = [this](int s) { if (trace_io) std::fprintf(stderr, "IDEIRQ %d t=%.6f\n", s, m_sched->time().as_double()); set_irq(IDE_IRQ_NUM, s); };
 	m_ide->dma_read32 = [this](uint32_t a) { return pci_mem_read(a & ~3u, 0xffffffffu); };
 	m_ide->dma_write32 = [this](uint32_t a, uint32_t d, uint32_t m) { pci_mem_write(a & ~3u, d, m); };
+	}
 
 	m_smc = std::make_unique<SeattleSmc>();
 	m_smc->chip.start();
@@ -498,6 +522,10 @@ Seattle::Seattle(SeattleBoard board)
 }
 
 Seattle::~Seattle() = default;
+
+uint16_t Seattle::smc_read(int off, uint16_t mask) { return m_smc->chip.read(off & 7, mask); }
+void Seattle::smc_write(int off, uint16_t data, uint16_t mask) { m_smc->chip.write(off & 7, data, mask); }
+void Seattle::smc_reset() { m_smc->chip.reset(); }
 
 // ---- loading ---------------------------------------------------------------------------------------------------------
 
@@ -567,7 +595,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 				for (size_t k = 0; k < rom.size() / 2; k++) d[k] |= uint32_t(rom[2 * k] | (rom[2 * k + 1] << 8)) << sh;
 			}
 	}
-	else need("sound102.u95", 0);
+	else if (!denver()) need("sound102.u95", 0);
 	mz_zip_reader_end(&z);
 	if (!ok) return false;
 
@@ -592,6 +620,14 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 		return true;
 	}
 
+	if (denver())
+	{
+		// DCS2_AUDIO_DENVER_5CH: an ADSP-2181 with 8 MB of DRAM, no ROM (the game loads its program), polling offset 0x872
+		m_dcs = std::make_unique<Dcs2>(nullptr, 0, Dcs2::Variant::Denver2181);
+		m_dcs->on_fifo_reset = [this](int s) { ioasic_fifo_reset(s); };
+	}
+	else
+	{
 	// ROM_REGION16_LE 0x10000 "dcs", ROM_LOAD16_BYTE: the 32 KB file's bytes in the low halves of the words (the rest 0)
 	m_dcs_rom.assign(0x10000 / 2, 0);
 	for (size_t i = 0; i < rom.size() && i < m_dcs_rom.size(); i++) m_dcs_rom[i] = rom[i];
@@ -600,6 +636,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_dcs = std::make_unique<Dcs2>(m_dcs_rom.data(), m_dcs_rom.size(), Dcs2::Variant::Ram2115);
 	m_dcs->polling_offset = 0x39c0;
 	m_dcs->fifo_watchdog = true;
+	}
 	m_dcs->attach(*m_sched, *m_exec);
 	m_dcs->on_audio = [this](const int16_t *s, int n, double rate) { if (on_audio) on_audio(s, n, rate); };
 	m_dcs->on_output_full = [this](int s) { if (s) m_io_sound_irq |= 0x0040; else m_io_sound_irq &= ~0x0040; ioasic_update_irq(); };
@@ -615,6 +652,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 		return r;
 	};
 	m_dcs->fifo_data_r = [this]() { return ioasic_fifo_r(); };
+	if (denver()) return true;   // (the changes below are California Speed's)
 
 	// the PC version's changes (seattle.h): at the entries of set_projection and draw_car. Each checks the game's word
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
@@ -645,7 +683,9 @@ void Seattle::reset()
 	m_scene_moves.clear();
 	// the devices in MAME's order: CPU, GT64010, IDE, Voodoo, DCS, I/O ASIC; then the driver's machine_reset
 	m_exec->reset();
-
+	if (m_vegas) m_vegas->reset();   // (the Denver's system controller in the GT-64010's place)
+	else
+	{
 	// gt64xxx_device::device_reset
 	std::fill(std::begin(m_reg), std::end(m_reg), 0u);
 	m_reg[GREG_CPU_CONFIG] = 1 << 12;   // (little endian)
@@ -664,6 +704,7 @@ void Seattle::reset()
 	m_dma_active = 0; m_dma_timer->adjust(msched::attotime::never); m_last_dma = 0;
 	m_config_address = 0;
 	map_cpu_space();
+	}
 
 	// PCI devices: pci_device::device_reset leaves the config registers; the Voodoo's pcictrl cleared
 	m_gt_pci.command = 0; m_gt_pci.command_mask = 0x01bf;
@@ -691,6 +732,8 @@ void Seattle::reset()
 	m_link_rx.clear(); m_link_partial.clear(); m_link_answer.clear();
 	m_start_button = StartButton::Free; m_start_given = 0;
 	m_smc->chip.reset();
+	if (m_vegas) m_vegas->machine_reset();
+	m_reset_wanted = false;
 	m_frame_done = false;
 }
 
@@ -769,6 +812,7 @@ bool Seattle::run_frame()
 	while (!m_frame_done && m_cpu->stopped_reason.empty())
 	{
 		m_sched->timeslice();
+		if (m_reset_wanted) reset();   // (the Denver's watchdog)
 		if (m_sched->time() > limit) break;   // (the Voodoo's video timing not programmed yet: no VBLANK)
 	}
 	if (m_frame_done) outputs.wheel_force = m_wheel_force;
@@ -797,6 +841,7 @@ std::vector<uint8_t> Seattle::cmos_image() const
 void Seattle::set_cmos_image(const std::vector<uint8_t> &d)
 {
 	if (d.size() == m_cmos.size() * 4) std::memcpy(m_cmos.data(), d.data(), d.size());
+	if (m_vegas) m_vegas->clock_to_ram();
 }
 
 // ---- the PC version's changes to the game (seattle.h) ------------------------------------------------------------------
@@ -1115,6 +1160,7 @@ bool Seattle::load_nvram(const std::string &dir)
 		std::fclose(f);
 	};
 	rd("nvram", m_cmos.data(), m_cmos.size() * 4);
+	if (m_vegas) m_vegas->clock_to_ram();   // (the timekeeper's clock lies in its memory)
 	rd("ioasic", m_pic_nvram, sizeof(m_pic_nvram));
 	pciide::SectorMap disk;
 	if (FILE *f = std::fopen((dir + "/disk.dif").c_str(), "rb"))
@@ -1216,6 +1262,7 @@ void Seattle::map_cpu_space()
 
 uint32_t Seattle::bus_read(uint32_t pa, uint32_t mask)
 {
+	if (m_vegas) return m_vegas->bus_read(pa, mask);
 	pa &= ~3u;
 	// later installs win in MAME: PCI windows, then CS, then RAS, then the registers; the ROM outside them all
 	if (m_win_mem1.contains(pa)) return pci_mem_read(pa, mask);
@@ -1235,6 +1282,7 @@ uint32_t Seattle::bus_read(uint32_t pa, uint32_t mask)
 
 void Seattle::bus_write(uint32_t pa, uint32_t data, uint32_t mask)
 {
+	if (m_vegas) { m_vegas->bus_write(pa, data, mask); return; }
 	pa &= ~3u;
 	if (m_win_mem1.contains(pa)) { pci_mem_write(pa, data, mask); return; }
 	if (m_win_mem0.contains(pa))
@@ -1852,6 +1900,7 @@ void Seattle::vblank_assert(int state)
 {
 	m_vblank_state = uint8_t(state);
 	if (state) { m_vblanks++; ether_deliver(); link_start_button(); }
+	if (m_vegas) { m_vegas->vblank_assert(state); return; }
 	if ((state && !(m_interrupt_enable & 0x100)) || (!state && (m_interrupt_enable & 0x100)))
 	{
 		m_vblank_latch = 1;
@@ -2105,6 +2154,7 @@ void Seattle::ether_deliver()
 
 void Seattle::update_ethernet_irq()   // (ethernet_interrupt)
 {
+	if (m_vegas) { m_vegas->ethernet_interrupt(m_ethernet_irq_state); return; }
 	if (!flagstaff()) { update_widget_irq(); return; }
 	const bool assert_ = m_ethernet_irq_state && (m_interrupt_enable & (1u << FLAGSTAFF_ETHERNET_SHIFT));
 	if (m_ethernet_irq_num != 0) set_irq(m_ethernet_irq_num, assert_ ? 1 : 0);
@@ -2272,7 +2322,8 @@ void Seattle::ioasic_update_irq()
 	if (st != m_io_irq_state)
 	{
 		m_io_irq_state = st;
-		set_irq(IOASIC_IRQ_NUM, st);
+		if (m_vegas) m_vegas->ioasic_irq(st);
+		else set_irq(IOASIC_IRQ_NUM, st);
 	}
 }
 
@@ -2286,6 +2337,7 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 	case IOASIC_PORT1: result = link_start_input(inputs.system); break;
 	case IOASIC_PORT2:
 	{
+		if (m_vegas) { result = m_vegas->in1(); break; }
 		// Flagstaff's IN1: the gears in bits 8-11, active low
 		if (flagstaff()) { result = (inputs.in1 & 0xf0ffu) | (0x0f00u & ~(inputs.gear > 0 ? 0x0100u << (std::clamp(inputs.gear, 1, 4) - 1) : 0u)); break; }
 		// IN1: bits 12-15 the shifter (hshift_helper_device::gears_r, active high), the rest active low
@@ -2347,7 +2399,7 @@ void Seattle::ioasic_w(uint32_t off, uint32_t data, uint32_t mask)
 		break;
 	case IOASIC_SOUNDIN: if (m_dcs) m_dcs->ack_w(); break;
 	case IOASIC_PICOUT: pic_write(uint8_t(newreg) ^ m_set->pic_xor); break;
-	case IOASIC_PICIN: if (flagstaff()) wheel_board_w(data); break;   // (the auxiliary output)
+	case IOASIC_PICIN: if (flagstaff()) wheel_board_w(data); else if (m_vegas) m_vegas->wheel_board_w(data); break;   // (the auxiliary output)
 	case IOASIC_INTCTL: ioasic_update_irq(); break;
 	default: break;
 	}
@@ -2444,7 +2496,7 @@ void Seattle::pic_write(uint8_t data)
 			m_pic_buffer[m_pic_total++] = make_bcd(t.tm_wday + 1);
 			m_pic_buffer[m_pic_total++] = make_bcd(t.tm_mday);
 			m_pic_buffer[m_pic_total++] = make_bcd(t.tm_mon + 1);
-			m_pic_buffer[m_pic_total++] = make_bcd(t.tm_year - PIC_YEAROFFS);
+			m_pic_buffer[m_pic_total++] = make_bcd(t.tm_year - m_set->pic_yearoffs);
 		}
 		else
 			for (int i = 0; i < 7; i++) m_pic_buffer[m_pic_total++] = m_pic_time_buf[i];

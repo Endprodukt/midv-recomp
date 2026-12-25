@@ -2061,7 +2061,10 @@ using namespace pciide;
 //  ide_pci_device (+ pci_device)
 // ============================================================================================================
 
-PciIde::PciIde(msched::scheduler &s) : m_sched(s)
+PciIde::PciIde(msched::scheduler &s) : PciIde(s, 0x100b0002, 0x01, 0x0a0) {}
+
+PciIde::PciIde(msched::scheduler &s, uint32_t main_id, uint8_t revision, uint32_t legacy_top)
+	: m_sched(s), m_main_id(main_id), m_revision(revision), m_legacy_top(legacy_top)
 {
 	// device_add_mconfig: two bus master channels, each with an IDE hard disk in slot 0 (seattle's hdd_config sets the
 	// 15 us DMA transfer time for the hard disk of channel 1; channel 2's keeps MAME's default of zero)
@@ -2157,7 +2160,9 @@ void PciIde::reset()
 	m_pclass = 0x010100 | m_pif;
 	// (remap_cb: the decoding below reads the banks directly)
 
-	// (PCI0646U only: main_id 0x10950646)
+	// PCI0646U allow BAR
+	if (m_main_id == 0x10950646)
+		m_config_data[0x10 / 4] |= 0x0C40;
 	m_hdd->reset();
 	m_hdd2->reset();
 }
@@ -2166,6 +2171,15 @@ void PciIde::ide_interrupt(int state)
 {
 	if (irq_cb)
 		irq_cb(state);
+
+	// PCI646U2 Offset 0x50 is interrupt status
+	if (m_main_id == 0x10950646)
+	{
+		if (state)
+			m_config_data[0x10 / 4] |= 0x4;
+		else
+			m_config_data[0x10 / 4] &= ~0x4u;
+	}
 }
 
 // ---- pci_device config handlers
@@ -2350,7 +2364,12 @@ void PciIde::config_write(int reg, uint32_t data, uint32_t mask)
 		break;
 	default:
 		if (reg >= 0x40 / 4 && reg <= 0x5c / 4)
+		{
 			m_config_data[reg - 0x40 / 4] = (m_config_data[reg - 0x40 / 4] & ~mask) | (data & mask);   // pcictrl_w
+			// PCI646U2 Offset 0x50 is interrupt status
+			if (m_main_id == 0x10950646 && reg == 0x50 / 4 && (data & 0x4))
+				m_config_data[0x10 / 4] &= ~0x4u;
+		}
 		break;
 	}
 }

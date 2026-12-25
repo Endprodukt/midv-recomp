@@ -1,6 +1,6 @@
 // voodoo1_device (voodoo1.h): MAME's voodoo_1_device with its screen and the owner's hooks, and the draw sink's calls.
 #include "voodoo1.h"
-#include "voodoo.h"
+#include "voodoo_banshee.h"
 
 namespace mvd {
 
@@ -135,43 +135,41 @@ void voodoo_1_device::sink_swap()
 //  voodoo1_device
 //-------------------------------------------------
 
-struct voodoo1_device::impl : public mvd::voodoo_1_device
+// the device: MAME's voodoo_1_device, or its voodoo_3_device (a Banshee with two texture units) behind the same calls
+struct voodoo1_device::impl
 {
-	impl(uint32_t clock) : voodoo_1_device(m_config, "voodoo", nullptr, clock) {}
-
 	static inline mvd::machine_config m_config;
-
-	using voodoo_1_device::device_start;
-	using voodoo_1_device::device_reset;
-	using voodoo_1_device::m_draw_sink;
-	using voodoo_1_device::renderer;
-	using voodoo_1_device::sink_state;
-	using voodoo_1_device::m_fbram;
-	using voodoo_1_device::m_fbmem_in_mb;
-	using voodoo_1_device::m_tmumem0_in_mb;
-	using voodoo_1_device::m_tmumem1_in_mb;
-	using voodoo_1_device::m_chipmask;
+	std::unique_ptr<mvd::voodoo_1_device> d;
+	mvd::voodoo_banshee_device *banshee = nullptr;   // (d, when it is one)
 };
 
-voodoo1_device::voodoo1_device(int fbmem_mb, int tmu0_mb, int tmu1_mb, uint32_t clock)
-	: m(std::make_unique<impl>(clock))
+voodoo1_device::voodoo1_device(int fbmem_mb, int tmu0_mb, int tmu1_mb, uint32_t clock, voodoo_chip chip)
+	: m(std::make_unique<impl>())
 {
-	m->set_fbmem(fbmem_mb);
-	m->set_tmumem(tmu0_mb, tmu1_mb);
+	if (chip == voodoo_chip::Voodoo3)
+	{
+		auto v3 = std::make_unique<mvd::voodoo_3_device>(impl::m_config, "voodoo", nullptr, clock);
+		m->banshee = v3.get();
+		m->d = std::move(v3);
+	}
+	else
+		m->d = std::make_unique<mvd::voodoo_1_device>(impl::m_config, "voodoo", nullptr, clock);
+	m->d->set_fbmem(fbmem_mb);
+	m->d->set_tmumem(tmu0_mb, tmu1_mb);
 }
 
 voodoo1_device::~voodoo1_device() = default;
 
 void voodoo1_device::set_scheduler(msched::scheduler *sched, msched::exec_device *cpu)
 {
-	m->machine().sched = sched;
-	m->machine().cpu = cpu;
+	m->d->machine().sched = sched;
+	m->d->machine().cpu = cpu;
 }
 
-void voodoo1_device::set_status_cycles(uint32_t cycles) { m->set_status_cycles(cycles); }
-void voodoo1_device::set_vretrace_cycles(uint32_t cycles) { m->set_vretrace_cycles(cycles); }
-void voodoo1_device::set_pixel_time(uint32_t num, uint32_t den) { m->set_pixel_time(num, den); }
-void voodoo1_device::set_work_time(uint32_t num, uint32_t den) { m->set_work_time(num, den); }
+void voodoo1_device::set_status_cycles(uint32_t cycles) { m->d->set_status_cycles(cycles); }
+void voodoo1_device::set_vretrace_cycles(uint32_t cycles) { m->d->set_vretrace_cycles(cycles); }
+void voodoo1_device::set_pixel_time(uint32_t num, uint32_t den) { m->d->set_pixel_time(num, den); }
+void voodoo1_device::set_work_time(uint32_t num, uint32_t den) { m->d->set_work_time(num, den); }
 
 void voodoo1_device::set_screen_defaults(int width, int height, uint32_t refresh_hz)
 {
@@ -182,38 +180,42 @@ void voodoo1_device::set_screen_defaults(int width, int height, uint32_t refresh
 
 void voodoo1_device::device_start()
 {
-	auto &machine = m->machine();
+	auto &machine = m->d->machine();
 	machine.log = [this](const char *text) { if (log_cb) log_cb(text); };
 
 	// the hooks: forwarders, so the owner's functions can change later
-	m->vblank_callback().set([this](int state) { if (vblank_cb) vblank_cb(state); });
-	m->pciint_callback().set([this](int state) { if (pciint_cb) pciint_cb(state); });
+	m->d->vblank_callback().set([this](int state) { if (vblank_cb) vblank_cb(state); });
+	m->d->pciint_callback().set([this](int state) { if (pciint_cb) pciint_cb(state); });
 	if (stall_cb)
-		m->stall_callback().set([this](int state) { if (stall_cb) stall_cb(state); });
+		m->d->stall_callback().set([this](int state) { if (stall_cb) stall_cb(state); });
 
 	// the screen first (MAME: SCREEN with set_refresh_hz / set_size / set_visarea), then the device
-	auto &screen = m->screen();
+	auto &screen = m->d->screen();
 	screen.configure_cb = [this]() { if (screen_changed_cb) screen_changed_cb(); };
 	screen.frame_cb = [this]() { if (frame_cb) frame_cb(); };
 	screen.update_fn = [this](mvd::bitmap_rgb32 &bitmap, const mvd::rectangle &cliprect) -> uint32_t
 	{
 		// voodoo_pci_device::screen_update
-		return m->update(bitmap, cliprect) ? 0 : mvd::UPDATE_HAS_NOT_CHANGED;
+		return m->d->update(bitmap, cliprect) ? 0 : mvd::UPDATE_HAS_NOT_CHANGED;
 	};
 	screen.start(m_scr_w, m_scr_h, mvd::rectangle(0, m_scr_w - 1, 0, m_scr_h - 1), msched::attotime(0, msched::HZ_TO_ATTOSECONDS(m_scr_hz)));
 
-	m->device_start();
+	m->d->device_start();
 }
 
-void voodoo1_device::device_reset() { m->device_reset(); }
+void voodoo1_device::device_reset() { m->d->device_reset(); }
 
-uint32_t voodoo1_device::read(uint32_t offset, uint32_t mem_mask) { return m->read(offset, mem_mask); }
-void voodoo1_device::write(uint32_t offset, uint32_t data, uint32_t mem_mask) { m->write(offset, data, mem_mask); }
-void voodoo1_device::set_init_enable(uint32_t value) { m->set_init_enable(value); }
+uint32_t voodoo1_device::read(uint32_t offset, uint32_t mem_mask) { return m->d->read(offset, mem_mask); }
+void voodoo1_device::write(uint32_t offset, uint32_t data, uint32_t mem_mask) { m->d->write(offset, data, mem_mask); }
+void voodoo1_device::set_init_enable(uint32_t value) { m->d->set_init_enable(value); }
+uint32_t voodoo1_device::read_lfb(uint32_t offset, uint32_t mem_mask) { return m->banshee ? m->banshee->read_lfb(offset, mem_mask) : 0xffffffffu; }
+void voodoo1_device::write_lfb(uint32_t offset, uint32_t data, uint32_t mem_mask) { if (m->banshee) m->banshee->write_lfb(offset, data, mem_mask); }
+uint32_t voodoo1_device::read_io(uint32_t offset, uint32_t mem_mask) { return m->banshee ? m->banshee->read_io(offset, mem_mask) : 0xffffffffu; }
+void voodoo1_device::write_io(uint32_t offset, uint32_t data, uint32_t mem_mask) { if (m->banshee) m->banshee->write_io(offset, data, mem_mask); }
 
 bool voodoo1_device::screen_update(uint32_t *dst, int stride, int &w, int &h) const
 {
-	auto const &screen = m->screen();
+	auto const &screen = m->d->screen();
 	if (!screen.frame_valid())
 		return false;
 	auto const &frame = screen.frame();
@@ -232,10 +234,10 @@ bool voodoo1_device::screen_update(uint32_t *dst, int stride, int &w, int &h) co
 
 bool voodoo1_device::screen_update_now(uint32_t *dst, int stride, int &w, int &h)
 {
-	auto const &vis = m->screen().visible_area();
+	auto const &vis = m->d->screen().visible_area();
 	mvd::bitmap_rgb32 bitmap;
 	bitmap.allocate(vis.right() + 1, vis.bottom() + 1);
-	m->update(bitmap, vis);
+	m->d->update(bitmap, vis);
 	w = vis.width();
 	h = vis.height();
 	for (int y = 0; y < h; y++)
@@ -248,11 +250,11 @@ bool voodoo1_device::screen_update_now(uint32_t *dst, int stride, int &w, int &h
 	return true;
 }
 
-bool voodoo1_device::frame_changed() const { return m->screen().frame_changed(); }
+bool voodoo1_device::frame_changed() const { return m->d->screen().frame_changed(); }
 
 voodoo_screen_timing voodoo1_device::screen_timing() const
 {
-	auto const &screen = m->screen();
+	auto const &screen = m->d->screen();
 	auto const &vis = screen.visible_area();
 	voodoo_screen_timing t;
 	t.width = screen.width();
@@ -266,22 +268,22 @@ voodoo_screen_timing voodoo1_device::screen_timing() const
 	return t;
 }
 
-int voodoo1_device::vpos() const { return m->screen().vpos(); }
-uint64_t voodoo1_device::frame_number() const { return m->screen().frame_number(); }
+int voodoo1_device::vpos() const { return m->d->screen().vpos(); }
+uint64_t voodoo1_device::frame_number() const { return m->d->screen().frame_number(); }
 
-void voodoo1_device::set_draw_sink(voodoo_draw_sink *sink) { m->m_draw_sink = sink; }
-void voodoo1_device::draw_state(voodoo_draw_state &state) { m->sink_state(state); }
-void voodoo1_device::set_software_raster(bool on) { m->renderer().draw_pixels = on; m->screen().copy_frame = on; }
+void voodoo1_device::set_draw_sink(voodoo_draw_sink *sink) { m->d->m_draw_sink = sink; }
+void voodoo1_device::draw_state(voodoo_draw_state &state) { m->d->sink_state(state); }
+void voodoo1_device::set_software_raster(bool on) { m->d->renderer().draw_pixels = on; m->d->screen().copy_frame = on; }
 
-const uint8_t *voodoo1_device::fbram() const { return m->m_fbram; }
-uint32_t voodoo1_device::fbram_size() const { return uint32_t(m->m_fbmem_in_mb) * 1024 * 1024; }
+const uint8_t *voodoo1_device::fbram() const { return m->d->m_fbram; }
+uint32_t voodoo1_device::fbram_size() const { return uint32_t(m->d->m_fbmem_in_mb) * 1024 * 1024; }
 const uint8_t *voodoo1_device::tmuram(int tmu) const
 {
-	if (!mvd::BIT(uint32_t(m->m_chipmask), 1 + tmu))
+	if (!mvd::BIT(uint32_t(m->d->m_chipmask), 1 + tmu))
 		return nullptr;
-	return m->m_fbram + (m->m_fbmem_in_mb + (tmu ? m->m_tmumem0_in_mb : 0)) * 1024 * 1024;
+	return m->d->m_fbram + (m->d->m_fbmem_in_mb + (tmu ? m->d->m_tmumem0_in_mb : 0)) * 1024 * 1024;
 }
 uint32_t voodoo1_device::tmuram_size(int tmu) const
 {
-	return uint32_t(tmu ? m->m_tmumem1_in_mb : m->m_tmumem0_in_mb) * 1024 * 1024;
+	return uint32_t(tmu ? m->d->m_tmumem1_in_mb : m->d->m_tmumem0_in_mb) * 1024 * 1024;
 }

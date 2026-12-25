@@ -159,7 +159,7 @@ int main(int argc, char **argv)
 	if (rom_given && !chd_given)
 	{
 		const size_t slash = zip.find_last_of("/\\");
-		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
+		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sf2049", 0) == 0 ? "/sf2049/sf2049.chd" : version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
 	}
 	const char *recomp_out = std::getenv("RECOMP_OUT");
 	const char *recomp_dll = std::getenv("RECOMP_DLL");

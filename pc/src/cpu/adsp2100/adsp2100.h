@@ -55,6 +55,11 @@ public:
 		uint32_t *ppage[PAGE_COUNT] = {};    // fast program RAM pages (read+write), or null
 		uint16_t *drpage[PAGE_COUNT] = {};   // fast data read pages
 		uint16_t *dwpage[PAGE_COUNT] = {};   // fast data write pages
+		// The ADSP-2181's own (unset on the other chips). They come last: a recompiled sound program's module has its copy of
+		// the core, made with the members above at these places.
+		uint16_t (*io_read)(void *ctx, uint32_t addr) = nullptr;                  // the I/O space: 11-bit address, 16-bit data
+		void     (*io_write)(void *ctx, uint32_t addr, uint16_t data) = nullptr;
+		void     (*dmovlay)(void *ctx, uint32_t value) = nullptr;                 // MAME's dmovlay callback: DMOVLAY was written, or reset
 	};
 
 	adsp21xx_device(bus_t *bus, uint32_t chiptype = CHIP_TYPE_ADSP2105);
@@ -67,6 +72,14 @@ public:
 	int *icount_ptr() { return &m_icount; }   // (for a scheduler that ends the slice from outside, as MAME's)
 	uint32_t *jit_break_ptr() { return &m_jit_break; }   // (the scheduler's abort: 2, see m_jit_break)
 	void load_boot_data(uint8_t *srcdata, uint32_t *dstdata);
+
+	// The ADSP-2181's IDMA port (MAME's adsp2181_device::idma_*): the host loads and reads the internal memory through it.
+	// Bit 14 of the address: data memory, a word per access; clear: program memory, a 24-bit word in two accesses (the
+	// upper 16 bits, then the lower 8). The address counts up by itself.
+	void     idma_addr_w(uint16_t data);
+	uint16_t idma_addr_r();
+	void     idma_data_w(uint16_t data);
+	uint16_t idma_data_r();
 
 	uint32_t get_ibase(int index) const { return m_base[index]; }
 	uint32_t ireg(int i) const { return m_i[i]; }
@@ -226,6 +239,8 @@ protected:
 	// interrupts
 	bool generate_irq(int which, int indx);
 	void check_irqs();
+	bool generate_irq_2181(int which, int indx);   // (MAME's adsp2181_device::generate_irq / check_irqs: ten sources)
+	void check_irqs_2181();
 
 	// internal state
 	static const int PC_STACK_DEPTH     = 16;

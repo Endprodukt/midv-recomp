@@ -14,6 +14,9 @@ constexpr int ADSP2115_IRQ0 = 0, ADSP2115_IRQ1 = 1, ADSP2115_IRQ2 = 2, ADSP2115_
 // MAME's timers in ADSP cycles at 16 MHz: 1 us (the HLE replies), 10 us (the first SPORT0 tick), 1 ms (the SPORT0 tick)
 constexpr int64_t CYC_1US = 16, CYC_10US = 160, CYC_1MS = 16000;
 
+// the Denver ASIC pages the sound DRAM in this many steps (MAME's DENV_NUM_BANK)
+constexpr uint32_t DENV_NUM_BANK = 0x800;
+
 enum
 {
 	IDMA_CONTROL_REG = 0,
@@ -51,10 +54,17 @@ enum
 #define SDRC_DM_PG      ((m_sdrc_reg[2] >> 0) & 0x7ff)
 #define SDRC_EPM_PG     ((m_sdrc_reg[2] >> 0) & 0x1fff)
 
+// the Denver ASIC's registers' fields (MAME's DENV_* macros)
+#define DENV_RES_TFS    ((m_dsio_reg[1] >> 10) & 1)
+#define DENV_CHANNELS   ((m_dsio_reg[1] >> 11) & 3)   // 0=2ch, 1=4ch, 2=6ch
+#define DENV_MUTE       ((m_dsio_reg[1] >> 14) & 1)
+#define DENV_DM_PG      ((m_dsio_reg[2] >> 0) & 0x1fff)
+
 Dcs2::Dcs2(const uint16_t *rom, size_t rom_words) : Dcs2(rom, rom_words, Variant::Ram2115) {}
 
 Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
-	: m_rom(rom), m_rom_words(rom_words), m_rom_based(variant == Variant::Rom2104), m_dram(DRAM_WORDS, 0), m_sram_data(0x4000, 0), m_sram_pgm(0x3800, 0)
+	: m_rom(rom), m_rom_words(rom_words), m_rom_based(variant == Variant::Rom2104), m_denver(variant == Variant::Denver2181),
+	  m_dram(variant == Variant::Denver2181 ? DENVER_DRAM_WORDS : DRAM_WORDS, 0), m_sram_data(0x4000, 0), m_sram_pgm(0x3800, 0)
 {
 	m_bus = std::make_unique<adsp21xx_device::bus_t>();
 	m_bus->ctx = this;
@@ -76,9 +86,28 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 	}
 	m_rpage[0x3f].kind = m_wpage[0x3f].kind = PG_CTRL;
 
-	m_cpu = std::make_unique<adsp21xx_device>(m_bus.get(), m_rom_based ? adsp21xx_device::CHIP_TYPE_ADSP2104 : adsp21xx_device::CHIP_TYPE_ADSP2115);
+	// The Denver board has none of the above: its program and data memory are the ADSP-2181's own (denver_program_map,
+	// denver_data_map - denver_update_fast_pages replaces what was set up above), the latches and the ASIC are in the
+	// 2181's I/O space (denver_io_map), and DMOVLAY switches the lower data memory.
+	if (m_denver)
+	{
+		m_adsp_clock = uint32_t(DENVER_ADSP_CLOCK);
+		m_denver_pgm.assign(0x4000, 0);
+		m_denver_data.assign(0x4000, 0);
+		m_bus->io_read = &Dcs2::io_read_thunk;
+		m_bus->io_write = &Dcs2::io_write_thunk;
+		m_bus->dmovlay = &Dcs2::dmovlay_thunk;
+		polling_offset = DENVER_POLLING_OFFSET;
+		denver_update_fast_pages();
+	}
+
+	m_cpu = std::make_unique<adsp21xx_device>(m_bus.get(), m_denver ? adsp21xx_device::CHIP_TYPE_ADSP2181 :
+		m_rom_based ? adsp21xx_device::CHIP_TYPE_ADSP2104 : adsp21xx_device::CHIP_TYPE_ADSP2115);
 	// MAME transfers uploads itself only for a RAM-based board (m_dram_in_mb != 0)
 	if (m_rom_based)
+		hle_transfers = false;
+	// ...and not for the 2181 boards (m_rev < REV_DSIO): their host loads program and data through the IDMA port
+	if (m_denver)
 		hle_transfers = false;
 	// (the polling speedup is the RAM-based board's: MAME's crusnexo sets no polling offset)
 	if (m_rom_based)
@@ -86,6 +115,7 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 	m_cpu->on_sport_tx = [this](int port, uint32_t d) { sound_tx(port, d); };
 	m_cpu->on_timer_enable = [this](int s) { timer_enable(s); };
 	// the recompiled sound programs are the V-Unit games' (Dcs1); this board's program is translated as it runs
+	// (the Denver board's is interpreted: the core does not translate an ADSP-2181's program, see adsp21xx_device::run)
 	m_cpu->recomp_enabled = false;
 
 	// power on: MAME's device_start and device_reset reset the board, then the CPU; the board runs from then on (the I/O ASIC
@@ -100,13 +130,19 @@ Dcs2::~Dcs2() = default;
 
 // ---- the data and program spaces -------------------------------------------------------------
 
-uint32_t Dcs2::pgm_read(uint32_t)
+uint32_t Dcs2::pgm_read(uint32_t a)
 {
+	if (m_denver)
+		return denver_pgm_read(a);
 	// unmapped program memory reads as all ones (map.unmap_value_high(), a 32-bit space)
 	return 0xffffffffu;
 }
 
-void Dcs2::pgm_write(uint32_t, uint32_t) {}
+void Dcs2::pgm_write(uint32_t a, uint32_t d)
+{
+	if (m_denver)
+		denver_pgm_write(a, d);
+}
 
 void Dcs2::space_pgm_write(uint32_t a, uint32_t d)
 {
@@ -165,6 +201,8 @@ void Dcs2::page_write(const Page &p, uint32_t a, uint16_t d)
 uint16_t Dcs2::data_read(uint32_t a)
 {
 	a &= 0x3fff;
+	if (m_denver)
+		return denver_data_read(a);
 	if (m_polling_on && a == polling_offset)
 	{
 		// (MAME installs it again after every SDRC remap: it is always over what else is there)
@@ -180,6 +218,11 @@ uint16_t Dcs2::data_read(uint32_t a)
 void Dcs2::data_write(uint32_t a, uint16_t d)
 {
 	a &= 0x3fff;
+	if (m_denver)
+	{
+		denver_data_write(a, d);
+		return;
+	}
 	if (m_polling_on && a == polling_offset)
 	{
 		m_polling_count = 0;
@@ -194,6 +237,11 @@ void Dcs2::space_write(uint32_t a, uint16_t d) { data_write(a, d); }
 
 void Dcs2::update_fast_pages()
 {
+	if (m_denver)
+	{
+		denver_update_fast_pages();
+		return;
+	}
 	// memory pages go straight to the core; the latches, the SDRC, the control registers and unmapped pages through the
 	// bus callbacks
 	for (int p = 0; p < 64; p++)
@@ -221,6 +269,256 @@ void Dcs2::update_fast_pages()
 	}
 	for (int p = 8; p < 64; p++)
 		m_bus->ppage[p] = m_sram_pgm_mapped ? &m_sram_pgm[size_t(p - 8) * 256] : nullptr;
+}
+
+// ---- the Denver board: memory, the Denver ASIC, DMOVLAY, IDMA (MAME's REV_DENV) ----------------
+
+uint32_t Dcs2::denver_pgm_read(uint32_t a)
+{
+	a &= 0x3fff;
+	// MAME's dcs_polling32_r (install_speedup: the 2181 boards poll program memory, in two places, and the two share the
+	// one word). Every read eats 1000 cycles of the ADSP's time slice - the program's reads only: the host's, through the
+	// IDMA port, come while the ADSP is not the executing device.
+	if (m_polling_on && polling_offset && (a == polling_offset || a == polling_offset + 9))
+	{
+		if (m_exec) m_exec->eat_cycles(1000);
+		return m_polling32_value;
+	}
+	// denver_program_map: the internal RAM
+	return m_denver_pgm[a];
+}
+
+void Dcs2::denver_pgm_write(uint32_t a, uint32_t d)
+{
+	a &= 0x3fff;
+	// dcs_polling32_w
+	if (m_polling_on && polling_offset && (a == polling_offset || a == polling_offset + 9))
+	{
+		m_polling_count = 0;
+		m_polling32_value = d;
+		return;
+	}
+	m_denver_pgm[a] = d;
+}
+
+uint16_t Dcs2::denver_data_read(uint32_t a)
+{
+	// denver_data_map
+	if (a < 0x2000)
+	{
+		// the RAM bank map (denver_rambank_map): bank 0 is the internal data RAM, bank 1 the sound DRAM from its page on.
+		// (A page near the DRAM's end reaches past it; MAME reads beyond its buffer there, here it wraps.)
+		if (m_ram_bank == 0)
+			return m_denver_data[a];
+		return m_dram[(m_dram_base + a) % m_dram.size()];
+	}
+	if (a < 0x3fe0)
+		return m_denver_data[a];
+	return adsp_control_r(a - 0x3fe0);
+}
+
+void Dcs2::denver_data_write(uint32_t a, uint16_t d)
+{
+	if (a < 0x2000)
+	{
+		if (m_ram_bank == 0)
+			m_denver_data[a] = d;
+		else
+			m_dram[(m_dram_base + a) % m_dram.size()] = d;
+	}
+	else if (a < 0x3fe0)
+		m_denver_data[a] = d;
+	else
+		adsp_control_w(a - 0x3fe0, d);
+}
+
+uint16_t Dcs2::denver_io_read(uint32_t a)
+{
+	// denver_io_map
+	if (a == 0x0400) return input_latch_r();
+	if (a == 0x0402) return output_control_r();
+	if (a == 0x0403) return latch_status_r();
+	if (a >= 0x0404 && a <= 0x0407) return fifo_data_r ? fifo_data_r() : 0;   // fifo_input_r, the I/O ASIC's fifo_r
+	if (a >= 0x0480 && a <= 0x0483) return denver_r(a - 0x0480);
+	return 0xffff;   // (map.unmap_value_high())
+}
+
+void Dcs2::denver_io_write(uint32_t a, uint16_t d)
+{
+	if (a == 0x0400) input_latch_ack_w();
+	else if (a == 0x0401) output_latch_w(d);
+	else if (a == 0x0402) output_control_w(d);
+	else if (a >= 0x0480 && a <= 0x0483) denver_w(a - 0x0480, d);
+}
+
+void Dcs2::denver_update_fast_pages()
+{
+	// program memory goes straight to the core, but the pages of the two polled words: those through pgm_read / pgm_write
+	for (int p = 0; p < 64; p++)
+		m_bus->ppage[p] = &m_denver_pgm[size_t(p) * 256];
+	if (m_polling_on && polling_offset)
+	{
+		m_bus->ppage[(polling_offset >> 8) & 63] = nullptr;
+		m_bus->ppage[((polling_offset + 9) >> 8) & 63] = nullptr;
+	}
+	// data memory: the bank at 0x0000-0x1fff, the RAM above it; the page with the control registers (0x3fe0-0x3fff)
+	// through data_read / data_write
+	for (int p = 0; p < 64; p++)
+	{
+		uint16_t *mem = nullptr;
+		if (p < 0x20 && m_ram_bank != 0)
+		{
+			// (a page that reaches past the DRAM's end wraps: through data_read / data_write)
+			const size_t at = m_dram_base + size_t(p) * 256;
+			if (at + 256 <= m_dram.size())
+				mem = &m_dram[at];
+		}
+		else if (p < 0x3f)
+			mem = &m_denver_data[size_t(p) * 256];
+		m_bus->drpage[p] = m_bus->dwpage[p] = mem;
+	}
+}
+
+void Dcs2::denver_set_bank(int bank)
+{
+	// MAME's m_ram_map->set_bank
+	bank = bank ? 1 : 0;
+	if (bank == m_ram_bank)
+		return;
+	m_ram_bank = bank;
+	denver_update_fast_pages();
+}
+
+void Dcs2::dmovlay_remap_memory()
+{
+	// internal RAM is bank 0, the external data RAM (the sound DRAM's page) bank 1
+	denver_set_bank(m_dmovlay_val == 0 ? 0 : 1);
+}
+
+void Dcs2::dmovlay_callback(uint32_t data)
+{
+	// (MAME takes 0 and 1 and reports anything else as an error, leaving the mapping)
+	if (data > 1)
+		return;
+	m_dmovlay_val = int32_t(data);
+	dmovlay_remap_memory();
+}
+
+void Dcs2::denver_reset()
+{
+	// (the DRAM page stays where it is: MAME clears the register, not the bank's entry)
+	std::memset(m_dsio_reg, 0, sizeof(m_dsio_reg));
+	m_start_on_next_write = 0;
+	m_dmovlay_val = 0;
+	dmovlay_remap_memory();
+	set_dac_enabled(false);
+	m_reg_active = false;
+	if (m_reg_timer) m_reg_timer->reset();
+	if (m_sport0_timer) m_sport0_timer->reset();
+}
+
+void Dcs2::denver_alloc_dmadac()
+{
+	// MAME enables the DACs of the channels in use as the /MUTE bit says and switches the others off. All the channels in
+	// use are always switched together, so the one "DAC enabled" state stands for them (see denver_transfer).
+	set_dac_enabled(DENV_MUTE != 0);
+}
+
+uint16_t Dcs2::denver_r(uint32_t off)
+{
+	// offset 3: the SDRC revision (returns 1 for DRAM, 2 for EPROM-based)
+	if (off == 3)
+		return 0x0003;
+	return m_dsio_reg[off];
+}
+
+void Dcs2::denver_w(uint32_t off, uint16_t data)
+{
+	const uint16_t data_change = m_dsio_reg[off] ^ data;
+
+	switch (off)
+	{
+	case 1:   // I/O (the LED bit, 13, is ignored)
+	{
+		m_dsio_reg[1] = data;
+		// /MUTE and the number of channels (the value 3 would be eight channels: MAME has six DACs and none for the last
+		// two; here they are frames of eight samples whose last three are not heard)
+		const int channels = 2 + 2 * DENV_CHANNELS;
+		if (channels != m_channels)
+		{
+			m_channels = channels;
+			denver_alloc_dmadac();
+		}
+		if (data_change & (1 << 14))
+			set_dac_enabled(DENV_MUTE != 0);
+		// the timer is disabled after DENV_RES_TFS
+		if (!m_timer_ignore && DENV_RES_TFS && DENV_MUTE)
+			m_timer_ignore = true;
+		break;
+	}
+
+	case 2:   // RAM pages: DENV_NUM_BANK of them over the DRAM (m_sounddata_banks, soundbank_words in MAME's device_start)
+	{
+		m_dsio_reg[2] = data;
+		const size_t soundbank_words = m_dram.size() / DENV_NUM_BANK;
+		const size_t sounddata_banks = m_dram.size() / soundbank_words;
+		const size_t base = (size_t(DENV_DM_PG) % sounddata_banks) * soundbank_words;
+		if (base != m_dram_base)
+		{
+			m_dram_base = base;
+			if (m_ram_bank != 0)
+				denver_update_fast_pages();
+		}
+		break;
+	}
+
+	case 3:   // FIFO reset
+		if (on_fifo_reset)
+			on_fifo_reset(1);
+		break;
+	}
+}
+
+void Dcs2::idma_addr_w(uint32_t data)
+{
+	if (!m_denver)
+		return;
+	m_cpu->idma_addr_w(uint16_t(data));
+	if (data == 0)
+		m_start_on_next_write = 2;
+}
+
+void Dcs2::idma_data_w(uint32_t data, uint32_t mem_mask)
+{
+	if (!m_denver)
+		return;
+	// IDMA is to internal memory only
+	if (m_dmovlay_val)
+		denver_set_bank(0);
+	if (mem_mask & 0x0000ffffu)   // ACCESSING_BITS_0_15
+		m_cpu->idma_data_w(uint16_t(data & 0xffff));
+	if (mem_mask & 0xffff0000u)   // ACCESSING_BITS_16_31
+		m_cpu->idma_data_w(uint16_t(data >> 16));
+	if (m_start_on_next_write && --m_start_on_next_write == 0)
+	{
+		// the program word at address 0 is in: the CPU starts
+		if (m_exec) m_exec->set_input_line(msched::LINE_HALT, msched::CLEAR);
+	}
+	// restore the internal / external mapping
+	if (m_dmovlay_val)
+		denver_set_bank(m_dmovlay_val);
+}
+
+uint32_t Dcs2::idma_data_r()
+{
+	if (!m_denver)
+		return 0;
+	// IDMA is to internal memory only
+	denver_set_bank(0);
+	const uint32_t result = m_cpu->idma_data_r();
+	// restore the internal / external mapping
+	denver_set_bank(m_dmovlay_val);
+	return result;
 }
 
 // ---- SDRC ASIC -------------------------------------------------------------------------------
@@ -452,7 +750,8 @@ void Dcs2::fifo_notify(int count, int max)
 void Dcs2::data_w(uint16_t data)
 {
 	stat_writes++;
-	if (preprocess_write(data))
+	// (the ADSP-2181 boards' host uses IDMA to transfer data: MAME does not look at their words, m_rev <= REV_DCS2)
+	if (!m_denver && preprocess_write(data))
 	{
 		stat_hle_words++;
 		return;
@@ -765,6 +1064,14 @@ int Dcs2::preprocess_write(uint16_t data)
 
 void Dcs2::boot()
 {
+	// rev 3/4 (MAME's dcs_boot): the ADSP-2181 is halted until the program is downloaded via IDMA. (Before attach() there is
+	// no device to halt: attach asserts the line for the reset the constructor made.)
+	if (m_denver)
+	{
+		if (m_exec) m_exec->set_input_line(msched::LINE_HALT, msched::ASSERT);
+		m_start_on_next_write = 0;
+		return;
+	}
 	// rev 2, RAM-based: boot from the ROM page the SDRC selects; ROM-based: from the memory page
 	const uint16_t *base = &m_rom[(size_t(m_rom_based ? SDRC_EPM_PG : SDRC_ROM_PG) * 0x1000) % m_rom_words];
 	uint8_t buffer[0x1000];
@@ -780,7 +1087,11 @@ void Dcs2::boot()
 
 void Dcs2::dcs_reset()
 {
-	sdrc_reset();
+	// rev 2: the SDRC ASIC is reset; rev 4: the Denver ASIC
+	if (m_denver)
+		denver_reset();
+	else
+		sdrc_reset();
 	m_size = m_incs = 0;
 	m_ireg = 0;
 
@@ -811,6 +1122,9 @@ void Dcs2::dcs_reset()
 
 void Dcs2::advance(double adsp_cycles)
 {
+	// (the Denver board runs only attached to a scheduler: its CPU is held and released by the scheduler's HALT line)
+	if (m_denver)
+		return;
 	m_carry += std::max(0.0, adsp_cycles);
 	const uint64_t whole = uint64_t(m_carry);
 	m_carry -= double(whole);
@@ -881,17 +1195,19 @@ void Dcs2::attach(msched::scheduler &sched, msched::exec_device &host)
 {
 	m_sched = &sched;
 	m_host = &host;
-	m_exec = &sched.add_device(uint32_t(ADSP_CLOCK), 1);
+	m_exec = &sched.add_device(m_adsp_clock, 1);
 	m_exec->icountptr = m_cpu->icount_ptr();
 	m_exec->breakptr = m_cpu->jit_break_ptr();
 	m_exec->run = [this](int cycles) { m_cpu->run(cycles); };
 	m_exec->set_input = [this](int line, int state) { m_cpu->set_input(line, state); };
 	m_exec->device_reset = [this]() { m_cpu->reset(); };
 	// the TIMER devices of add_mconfig_dcs2
+	// (dcs2_audio_denver_device::device_add_mconfig has the internal timer before the SPORT0 one, and no transfer watchdog)
 	m_reg_timer = sched.timer_alloc([this](int32_t) { dcs_irq(); });
+	if (m_denver) m_internal_timer = sched.timer_alloc([this](int32_t) { internal_timer_fire(); });
 	m_sport0_timer = sched.timer_alloc([this](int32_t) { sport0_irq(); });
-	m_internal_timer = sched.timer_alloc([this](int32_t) { internal_timer_fire(); });
-	m_transfer_watchdog = sched.timer_alloc([this](int32_t starting_writes_left) {
+	if (!m_denver) m_internal_timer = sched.timer_alloc([this](int32_t) { internal_timer_fire(); });
+	if (!m_denver) m_transfer_watchdog = sched.timer_alloc([this](int32_t starting_writes_left) {
 		if (m_t_fifo_entries && starting_writes_left == m_t_writes_left && fifo_data_r)
 			for (; m_t_fifo_entries; m_t_fifo_entries--)
 				preprocess_write(fifo_data_r());
@@ -904,6 +1220,24 @@ void Dcs2::attach(msched::scheduler &sched, msched::exec_device &host)
 	// what the legacy model had pending is MAME's timers' now
 	m_int_next = m_sp0_next = m_irq1_clear = NEVER;
 	m_reg_active = false;
+	if (m_denver)
+	{
+		// MAME's adsp21xx_device::execute_run: a halted CPU does nothing with its time slice. The HALT line also suspends the
+		// device in the scheduler, but a reset (the host's, through the I/O ASIC) lifts every suspension and leaves the line as
+		// it is: from then until the program is loaded only this keeps the CPU from running its empty memory.
+		m_exec->run = [this](int cycles) {
+			if (m_exec->input_state(msched::LINE_HALT))
+			{
+				*m_cpu->icount_ptr() = 0;
+				return;
+			}
+			m_cpu->run(cycles);
+		};
+		// power on: the HALT of the reset the constructor made (boot)
+		m_exec->set_input_line(msched::LINE_HALT, msched::ASSERT);
+		// (the polling offset may have been set since the constructor)
+		denver_update_fast_pages();
+	}
 }
 
 void Dcs2::abort_timeslice()
@@ -960,7 +1294,10 @@ void Dcs2::reset_timer()
 	// if the interrupt routine is only the DRAM refresh stub, it need not fire
 	if (!m_timer_ignore)
 	{
-		if (m_internal_program_ram[0x18] == 0x0c0030 &&   // ENA SEC_REG
+		// (not on the Denver board, m_rev < REV_DSIO: its program uses the timer as a scaler for another count, and the
+		// timer is disabled when the ASIC's register 1 is written, see denver_w)
+		if (!m_denver &&
+		    m_internal_program_ram[0x18] == 0x0c0030 &&   // ENA SEC_REG
 		    m_internal_program_ram[0x19] == 0x804828 &&   // SI = DM($0482)
 		    m_internal_program_ram[0x1a] == 0x904828 &&   // DM($0482) = SI
 		    m_internal_program_ram[0x1b] == 0x0c0020 &&   // DIS SEC_REG
@@ -1031,6 +1368,8 @@ uint16_t Dcs2::adsp_control_r(uint32_t off)
 		return r;
 	}
 	case IDMA_CONTROL_REG:
+		if (m_denver)
+			return m_cpu->idma_addr_r();
 		return 0xffff;   // (the IDMA address is the 2181's)
 	case TIMER_COUNT_REG:
 		update_timer_count();
@@ -1046,9 +1385,9 @@ void Dcs2::adsp_control_w(uint32_t off, uint16_t data)
 	switch (off)
 	{
 	case SYSCONTROL_REG:
-		if (data & 0x0200)
+		if ((data & 0x0200) && !m_denver)
 		{
-			// bit 9: software reboot from the ROM page (MAME pulses the RESET line: a synchronize)
+			// bit 9: software reboot from the ROM page (MAME pulses the RESET line: a synchronize); not on the 2181
 			if (m_exec)
 				m_exec->pulse_input_line(msched::LINE_RESET, msched::attotime::zero);
 			else
@@ -1115,6 +1454,12 @@ void Dcs2::adsp_control_w(uint32_t off, uint16_t data)
 			reset_timer();
 		}
 		break;
+
+	case IDMA_CONTROL_REG:
+		// (the 2181's program sets the IDMA address itself; address 0 arms the start here too, as in MAME)
+		if (m_denver)
+			idma_addr_w(data);
+		break;
 	}
 }
 
@@ -1163,11 +1508,12 @@ void Dcs2::recompute_sample_rate()
 	if (m_reg_timer)
 	{
 		// MAME's attotime arithmetic, to the attosecond
-		constexpr uint32_t channels = 2;
+		// (m_channels and the clock: 2 and 16 MHz, but on the Denver board - 2, 4 or 6 channels at 33.333 MHz)
+		const uint32_t channels = uint32_t(m_channels);
 		msched::attotime sample_period;
 		if (m_control_regs[S1_CONTROL_REG] & 0x4000)
 		{
-			sample_period = msched::attotime::from_hz(uint32_t(ADSP_CLOCK)) * uint32_t(2 * (m_control_regs[S1_SCLKDIV_REG] + 1));
+			sample_period = msched::attotime::from_hz(m_adsp_clock) * uint32_t(2 * (m_control_regs[S1_SCLKDIV_REG] + 1));
 			sample_period *= 16 * channels;
 		}
 		else
@@ -1213,8 +1559,10 @@ void Dcs2::dcs_irq()
 		buffer[i] = int16_t(space_read(uint32_t(reg)));
 		reg += m_incs;
 	}
+	if (m_denver)
+		denver_transfer(buffer, count);
 	const int frames = count / 2;
-	if (on_audio && frames > 0)
+	if (!m_denver && on_audio && frames > 0)
 	{
 		// DCS channel 0 is the right speaker, channel 1 the left one (midvplus' add_route)
 		int16_t lr[0x800];
@@ -1240,6 +1588,31 @@ void Dcs2::dcs_irq()
 		}
 	}
 	m_cpu->set_ireg_state(m_ireg, uint32_t(reg));
+}
+
+// The Denver board's dmadac_transfer: the autobuffer holds the channels' samples in turn, m_channels of them a frame, the
+// first for dac1. MAME's dcs2_audio_denver_5ch_device routes dac1..dac5 to the speaker's inputs 0..4, which sf2049 names front
+// left, front right, headrest left, headrest right and backrest; dac6 makes no sound. The stereo frame made of them: front
+// and headrest of a side into that side, the backrest into both at its full level, saturated.
+void Dcs2::denver_transfer(const int16_t *buffer, int count)
+{
+	// (a DAC that is muted or switched off takes nothing: dmadac's m_enabled)
+	if (!m_dac_enabled || !on_audio || m_channels <= 0)
+		return;
+	const int frames = count / m_channels;
+	if (frames <= 0)
+		return;
+	int16_t lr[0x800];
+	for (int f = 0; f < frames; f++)
+	{
+		const int16_t *s = buffer + f * m_channels;
+		int l = s[0], r = s[1];
+		if (m_channels >= 4) { l += s[2]; r += s[3]; }
+		if (m_channels >= 6) { l += s[4]; r += s[4]; }
+		lr[f * 2 + 0] = int16_t(std::clamp(l, -32768, 32767));
+		lr[f * 2 + 1] = int16_t(std::clamp(r, -32768, 32767));
+	}
+	on_audio(lr, frames, m_sample_rate);
 }
 
 void Dcs2::sport0_irq()

@@ -21,12 +21,22 @@ public:
 	// Cruis'n Exotica (Midway Zeus 2): MAME's dcs2_audio_2104_device - an ADSP-2104 (512 words of internal program RAM), no
 	// DRAM: the SDRC's memory page selects from the sound ROMs themselves ("EPROM case"), and the board boots from that page.
 	// The ROM's words are the region as MAME has it (ROM_REGION16_LE, the ROMs' bytes in pairs).
-	enum class Variant { Ram2115, Rom2104 };
+	// San Francisco Rush 2049 (Midway Vegas with the "Denver" SIO board): MAME's dcs2_audio_denver_5ch_device as vegas.cpp's
+	// sf2049 configures it - an ADSP-2181 @ 33.333 MHz with 16K words of internal program RAM and no boot ROM (rom may be
+	// nullptr with 0 words): the CPU is halted until the host has loaded the program through the IDMA port (idma_addr_w,
+	// idma_data_w). The Denver ASIC instead of the SDRC, its registers and the latches in the 2181's I/O space, 8 MB of sound
+	// DRAM paged into data memory 0x0000-0x1fff by DMOVLAY, two to six output channels. No HLE transfers. This variant runs
+	// only attached to a scheduler (attach); advance() does nothing for it.
+	enum class Variant { Ram2115, Rom2104, Denver2181 };
 	Dcs2(const uint16_t *rom, size_t rom_words, Variant variant);
 	~Dcs2();
 
 	static constexpr double ADSP_CLOCK = 16000000.0;   // XTAL(16'000'000) in add_mconfig_dcs2
 	static constexpr uint32_t DRAM_WORDS = (2u << 20) / 2;   // set_dram_in_mb(2)
+	// (Variant::Denver2181)
+	static constexpr double DENVER_ADSP_CLOCK = 33333000.0;            // XTAL(33'333'000) in dcs2_audio_denver_device::device_add_mconfig
+	static constexpr uint32_t DENVER_DRAM_WORDS = (8u << 20) / 2;      // set_dram_in_mb(8)
+	static constexpr uint32_t DENVER_POLLING_OFFSET = 0x872;           // set_polling_offset(0x872)
 
 	// ---- the host side (the I/O ASIC: SOUNDCTL bit 0, SOUNDOUT, SOUNDIN, SOUNDSTAT) ----
 	void reset_w(int state);          // 0: held in reset (and the board reset); 1: runs
@@ -41,6 +51,14 @@ public:
 	// SOUNDSTAT as MAME's I/O ASIC composes it from the board and its own FIFO status
 	uint16_t ioasic_soundstat() { return uint16_t((((control_r() >> 4) ^ 0x40) & 0x00c0) | (fifo_status() & 0x0038) | (data2_r() & 0xff00)); }
 
+	// ---- the host side of the Denver board: the ADSP-2181's IDMA port (MAME's dsio_idma_addr_w, dsio_idma_data_w / _r;
+	// vegas_cs7_map has the address at 0x5000 and the data at 0x7000). Writing address 0 arms the start: the CPU's halt is
+	// released by the second data write after it. mem_mask: which halves of the 32-bit bus access are written, the low 16
+	// bits first (MAME's ACCESSING_BITS_0_15 / _16_31). Nothing on the other variants.
+	void idma_addr_w(uint32_t data);
+	void idma_data_w(uint32_t data, uint32_t mem_mask);
+	uint32_t idma_data_r();
+
 	void advance(double adsp_cycles);   // run the DSP for this many ADSP cycles
 
 	// MAME's scheduling (Cruis'n Exotica): the ADSP becomes an executing device of the host's scheduler, added after the
@@ -52,6 +70,9 @@ public:
 
 	// Sound: stereo interleaved int16 frames (left, right) at 'rate' frames per second, in emulated-time order. MAME's midvplus
 	// routes DCS channel 0 to the speaker's right input and channel 1 to the left one; the frames are delivered that way.
+	// The Denver board has up to six channels, and MAME's sf2049 routes them in their order to the speaker's inputs: 0 front
+	// left, 1 front right, 2 headrest left, 3 headrest right, 4 backrest (the sixth makes no sound). They are mixed down
+	// here: front and headrest of a side into that side, the backrest into both at its full level, saturated to 16 bits.
 	std::function<void(const int16_t *, int frames, double rate)> on_audio;
 	std::function<void(bool)> on_audio_enable;
 
@@ -60,6 +81,8 @@ public:
 	// The I/O ASIC's sound FIFO (MAME's set_fifo_callbacks). Unset, they answer as the I/O
 	// ASIC does with an empty FIFO: status 0x08, data 0.
 	std::function<uint16_t()> fifo_data_r, fifo_status_r;
+	// ...and its reset line (MAME's m_fifo_reset_w): the Denver ASIC's register 3 pulls it (state 1) when it is written
+	std::function<void(int)> on_fifo_reset;
 
 	// MAME transfers the host's program and sound data uploads itself for a RAM-based DCS2 (ENABLE_HLE_TRANSFERS, on for
 	// a RAM-based board): the words are written into memory and the checksum replies are sent by the board, not by the DSP program.
@@ -74,6 +97,8 @@ public:
 	void set_polling_speedup(bool on) { m_polling_on = on; update_fast_pages(); }
 	static constexpr uint32_t POLLING_OFFSET = 0x3839;
 	// (California Speed's board: set_polling_offset(0x39c0); set before the board runs)
+	// The Denver board polls program memory: at this address and nine words on, every read eats 1000 cycles (MAME's
+	// dcs_polling32_r). The constructor sets DENVER_POLLING_OFFSET for it; another value is set before attach(), 0 is none.
 	uint32_t polling_offset = POLLING_OFFSET;
 
 	bool halted() const { return m_halted; }
@@ -115,6 +140,26 @@ private:
 	void     space_write(uint32_t a, uint16_t d);
 	void     space_pgm_write(uint32_t a, uint32_t d);
 	void     update_fast_pages();
+
+	// the Denver board (MAME's REV_DENV): its memory maps, the Denver ASIC, DMOVLAY
+	static uint16_t io_read_thunk(void *c, uint32_t a) { return static_cast<Dcs2 *>(c)->denver_io_read(a); }
+	static void     io_write_thunk(void *c, uint32_t a, uint16_t d) { static_cast<Dcs2 *>(c)->denver_io_write(a, d); }
+	static void     dmovlay_thunk(void *c, uint32_t v) { static_cast<Dcs2 *>(c)->dmovlay_callback(v); }
+	uint32_t denver_pgm_read(uint32_t a);
+	void     denver_pgm_write(uint32_t a, uint32_t d);
+	uint16_t denver_data_read(uint32_t a);
+	void     denver_data_write(uint32_t a, uint16_t d);
+	uint16_t denver_io_read(uint32_t a);
+	void     denver_io_write(uint32_t a, uint16_t d);
+	void     denver_update_fast_pages();
+	void     denver_set_bank(int bank);
+	void     denver_reset();
+	void     denver_alloc_dmadac();
+	uint16_t denver_r(uint32_t off);
+	void     denver_w(uint32_t off, uint16_t data);
+	void     dmovlay_remap_memory();
+	void     dmovlay_callback(uint32_t data);
+	void     denver_transfer(const int16_t *buffer, int count);
 
 	// SDRC ASIC
 	void     sdrc_reset();
@@ -171,7 +216,9 @@ private:
 	const uint16_t *m_rom;
 	size_t m_rom_words;
 	bool m_rom_based = false;   // Variant::Rom2104
-	std::vector<uint16_t> m_dram;   // the sound data the host uploads (MAME's m_sounddata)
+	bool m_denver = false;      // Variant::Denver2181
+	uint32_t m_adsp_clock = uint32_t(ADSP_CLOCK);   // (the Denver board's: DENVER_ADSP_CLOCK)
+	std::vector<uint16_t> m_dram;   // the sound data the host uploads (MAME's m_sounddata); DENVER_DRAM_WORDS on the Denver board
 
 	uint32_t m_internal_program_ram[0x400] = {};
 	// MAME's m_sram: 0x8000 x 32 bits. The data space uses its first 0x4000 16-bit words, the program space the 32-bit words
@@ -195,6 +242,19 @@ private:
 	// SDRC
 	uint16_t m_sdrc_reg[4] = {};
 	uint8_t  m_sdrc_seed = 0;
+
+	// The Denver board. Program memory 0x0000-0x3fff is the 2181's internal RAM (denver_program_map). Data memory
+	// (denver_data_map): 0x0000-0x1fff through the RAM bank map - bank 0 the internal data RAM, bank 1 the sound DRAM from
+	// the page register 2 selects (m_dram_base) -, 0x2000-0x3fdf RAM, 0x3fe0-0x3fff the control registers. m_denver_data
+	// holds the internal data RAM at 0x0000-0x1fff and the fixed RAM at its own addresses.
+	std::vector<uint32_t> m_denver_pgm;    // 0x4000 words (empty on the other variants)
+	std::vector<uint16_t> m_denver_data;   // 0x4000 words
+	uint16_t m_dsio_reg[4] = {};           // MAME's m_dsio.reg
+	uint8_t  m_start_on_next_write = 0;    // MAME's m_dsio.start_on_next_write
+	int32_t  m_dmovlay_val = 0;
+	int      m_ram_bank = 0;               // MAME's m_ram_map bank: follows DMOVLAY, 0 while the IDMA port is accessed
+	uint32_t m_polling32_value = 0;        // (MAME's dcs_polling32_r / _w: the one word both polled addresses share)
+	int      m_channels = 2;               // MAME's m_channels: the Denver ASIC changes it, 2 on the other boards
 
 	// host communication
 	bool     m_halted = false;

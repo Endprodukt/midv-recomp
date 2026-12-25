@@ -156,6 +156,9 @@ public:
 	bool use_blocks = true;            // (tests) false: interpret everything
 	bool strict = false;               // a static program: a missing block stops the machine (stopped_reason)
 	std::string stopped_reason;
+	// the processor's number in PRId and the FPU's (before reset): 0x2300 the R5000, 0x2700 the RM7000 of the Vegas board's
+	// Durango (MAME's compute_prid_register; nothing else differs between the two in MAME's core)
+	uint32_t prid = 0x2300;
 	uint64_t exc_counts[32] = {};      // exceptions taken, by code (statistics)
 	uint64_t insns_interpreted = 0, blocks_missing = 0;
 	uint64_t side_exits = 0;           // blocks whose end the interpreter ran (resume; statistics)

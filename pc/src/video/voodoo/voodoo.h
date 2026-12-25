@@ -18,6 +18,8 @@
 #include "rgbutil.h"
 #include "voodoo_sink.h"
 
+class voodoo1_device;
+
 namespace mvd {
 
 
@@ -718,7 +720,9 @@ protected:
 	std::vector<rgb_t> m_clut;               // clut gamma data
 	std::vector<rgb_t> m_pen;                // mapping from pixels to pens
 
-		// optional observer of what is drawn (voodoo_sink.h); nullptr: none
+		friend class ::voodoo1_device;   // (the owner's object, voodoo1.h: reaches the device through this class)
+
+	// optional observer of what is drawn (voodoo_sink.h); nullptr: none
 	::voodoo_draw_sink *m_draw_sink = nullptr;
 	float m_sink_w[2][3] = {};                 // each TMU's last startW, dWdX, dWdY written as floats, for the sink
 	void sink_state(::voodoo_draw_state &state);

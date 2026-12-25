@@ -343,7 +343,8 @@ inline void adsp21xx_device::update_l(int which)
 
 inline void adsp21xx_device::update_dmovlay()
 {
-	// dmovlay: not present on ADSP-2105
+	// dmovlay: not present on ADSP-2105; the ADSP-2181's board maps its data memory by it (MAME's m_dmovlay_cb)
+	if (m_bus->dmovlay) m_bus->dmovlay(m_bus->ctx, m_dmovlay);
 }
 
 void adsp21xx_device::write_reg0(int regnum, int32_t val)

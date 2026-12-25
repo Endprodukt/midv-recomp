@@ -3,6 +3,8 @@
 # framework it needs in voodoo_compat.*, the public class in voodoo1.*. The MAME scheduler port is in target machine.
 add_library(voodoo1 STATIC
   src/video/voodoo/voodoo.cpp
+  src/video/voodoo/voodoo_2.cpp
+  src/video/voodoo/voodoo_banshee.cpp
   src/video/voodoo/voodoo_render.cpp
   src/video/voodoo/rgbutil.cpp
   src/video/voodoo/voodoo_compat.cpp

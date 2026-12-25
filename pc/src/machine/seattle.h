@@ -26,6 +26,7 @@ class ChdReader;
 class PciIde;
 class voodoo1_device;
 struct SeattleSmc;
+struct SeattleVegas;
 
 // what the host feeds in, as MAME's calspeed input ports read (active low unless said otherwise). San Francisco Rush:
 // DIPS 0x0002 the boot ROM test (The Rock: 0x0040, 0x0001 calibration at every start); SYSTEM 0x04 abort, 0x20 reverse;
@@ -39,6 +40,11 @@ struct SeattleInputs
 	int      gear   = 0;        // 0 neutral, 1..4: the H shifter (IN1 bits 12-15, active high)
 	uint16_t in2    = 0xffff;
 	uint8_t  analog[8] = { 0x80, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80, 0x80 };   // AN0 wheel (0x10..0xf0), AN1 gas, AN2 brake
+	// San Francisco Rush 2049 (MAME's sf2049 ports): DIPS 0x0003 test mode, 0x0300 the resolution (0x0000: 640x480);
+	// SYSTEM 0x04 abort, 0x20 reverse; IN1 views 1-3 0x01/0x02/0x04, music 0x08, the gear as above in bits 8-11; AN2 gas,
+	// AN3 clutch, AN6 brake, AN7 the wheel; the keypad's twelve keys, active low: 0x200 1, 0x400 2, 0x800 3, 0x040 4,
+	// 0x080 5, 0x100 6, 0x008 7, 0x010 8, 0x020 9, 0x001 *, 0x002 0, 0x004 #
+	uint16_t keypad = 0x0fff;
 };
 
 // what the game writes to the cabinet
@@ -54,15 +60,21 @@ struct SeattleOutputs
 // the board's two forms here: the Seattle with the widget board (California Speed) and the Flagstaff (San Francisco Rush,
 // San Francisco Rush The Rock): R5000 at 200 MHz, a second texture unit with its own 4 MB, the analog inputs at CS2, the
 // Ethernet chip on the bus, Atari's CAGE for the sound, a wheel board on the I/O ASIC
-enum class SeattleBoard : uint8_t { Widget, Flagstaff };
+// and the Vegas board's Denver form (San Francisco Rush 2049, machine/vegas.h): another system controller, CPU, graphics
+// chip and sound board around the same I/O ASIC, Ethernet chip and disk
+enum class SeattleBoard : uint8_t { Widget, Flagstaff, Denver };
 
 class Seattle
 {
 public:
 	explicit Seattle(SeattleBoard board = SeattleBoard::Widget);
-	static SeattleBoard board_of(const std::string &version) { return version.rfind("sfrush", 0) == 0 ? SeattleBoard::Flagstaff : SeattleBoard::Widget; }
+	static SeattleBoard board_of(const std::string &version)
+	{
+		return version.rfind("sf2049", 0) == 0 ? SeattleBoard::Denver : version.rfind("sfrush", 0) == 0 ? SeattleBoard::Flagstaff : SeattleBoard::Widget;
+	}
 	SeattleBoard board() const { return m_board; }
 	bool flagstaff() const { return m_board == SeattleBoard::Flagstaff; }
+	bool denver() const { return m_board == SeattleBoard::Denver; }
 	bool is_rock() const { return m_version.rfind("sfrushrk", 0) == 0; }
 	const std::string &version() const { return m_version; }
 	~Seattle();
@@ -331,6 +343,13 @@ private:
 	const GameSet *m_set = nullptr;         // (what differs between the games: seattle.cpp)
 	static const GameSet kGameSets[];
 	std::unique_ptr<SeattleSmc> m_smc;
+	// the Denver board's own parts (machine/vegas.h); what it needs of the Ethernet chip, whose type seattle.cpp keeps
+	friend struct SeattleVegas;
+	std::unique_ptr<SeattleVegas> m_vegas;
+	uint16_t smc_read(int off, uint16_t mask);
+	void smc_write(int off, uint16_t data, uint16_t mask);
+	void smc_reset();
+	bool m_reset_wanted = false;   // (the timekeeper's watchdog: MAME's schedule_soft_reset, done between two time slices)
 	msched::timer *m_link_timer = nullptr;
 	void ether_send(const uint8_t *frame, int length);
 	void ether_poll();

@@ -190,8 +190,9 @@ inline void adsp21xx_device::data_write(uint32_t addr, uint16_t data)
 	else m_bus->data_write(m_bus->ctx, addr, data);
 }
 
-inline uint16_t adsp21xx_device::io_read(uint32_t) { return 0; }
-inline void adsp21xx_device::io_write(uint32_t, uint16_t) {}
+// (the ADSP-2181's I/O space: the board's, where it has one)
+inline uint16_t adsp21xx_device::io_read(uint32_t addr) { return m_bus->io_read ? m_bus->io_read(m_bus->ctx, addr) : 0; }
+inline void adsp21xx_device::io_write(uint32_t addr, uint16_t data) { if (m_bus->io_write) m_bus->io_write(m_bus->ctx, addr, data); }
 
 inline uint32_t adsp21xx_device::program_read(uint32_t addr)
 {
@@ -212,6 +213,72 @@ inline void adsp21xx_device::program_write(uint32_t addr, uint32_t data)
 inline uint32_t adsp21xx_device::opcode_read()
 {
 	return program_read(m_pc);
+}
+
+// ---- the ADSP-2181's IDMA port (MAME's adsp2181_device::idma_addr_w / _r, idma_data_w / _r) -----------
+void adsp21xx_device::idma_addr_w(uint16_t data)
+{
+	m_idma_addr = data;
+	m_idma_offs = 0;
+}
+
+uint16_t adsp21xx_device::idma_addr_r()
+{
+	return m_idma_addr;
+}
+
+void adsp21xx_device::idma_data_w(uint16_t data)
+{
+	// program memory?
+	if (!(m_idma_addr & 0x4000))
+	{
+		// upper 16 bits
+		if (m_idma_offs == 0)
+		{
+			m_idma_cache = data;
+			m_idma_offs = 1;
+		}
+
+		// lower 8 bits
+		else
+		{
+			program_write(m_idma_addr++ & 0x3fff, (m_idma_cache << 8) | (data & 0xff));
+			m_idma_offs = 0;
+		}
+	}
+
+	// data memory
+	else
+		data_write(m_idma_addr++ & 0x3fff, data);
+}
+
+uint16_t adsp21xx_device::idma_data_r()
+{
+	uint16_t result;
+
+	// program memory?
+	if (!(m_idma_addr & 0x4000))
+	{
+		// upper 16 bits
+		if (m_idma_offs == 0)
+		{
+			result = uint16_t(program_read(m_idma_addr & 0x3fff) >> 8);
+			m_idma_offs = 1;
+		}
+
+		// lower 8 bits
+		else
+		{
+			result = program_read(m_idma_addr++ & 0x3fff) & 0xff;
+			m_idma_offs = 0;
+		}
+	}
+
+	// data memory
+	else
+		result = data_read(m_idma_addr++ & 0x3fff);
+
+	return result;
 }
 
 #include "2100ops.hxx"
@@ -241,9 +308,97 @@ bool adsp21xx_device::generate_irq(int which, int indx)
 }
 
 
+bool adsp21xx_device::generate_irq_2181(int which, int indx)
+{
+	// skip if masked
+	if (!(m_imask & (0x200 >> indx)))
+		return false;
+
+	// clear the latch
+	m_irq_latch[which] = 0;
+
+	// push the PC and the status
+	pc_stack_push();
+	stat_stack_push();
+
+	// vector to location & stop idling
+	m_pc = 0x04 + indx * 4;
+	m_idle = 0;
+
+	// mask other interrupts based on the nesting bit
+	if (m_icntl & 0x10) m_imask &= ~(0x3ff >> indx);
+	else m_imask &= ~0x3ff;
+
+	return true;
+}
+
+
+void adsp21xx_device::check_irqs_2181()
+{
+	uint8_t check;
+
+	// check IRQ2
+	check = (m_icntl & 4) ? m_irq_latch[ADSP2181_IRQ2] : m_irq_state[ADSP2181_IRQ2];
+	if (check && generate_irq_2181(ADSP2181_IRQ2, 0))
+		return;
+
+	// check IRQL1
+	check = m_irq_state[ADSP2181_IRQL1];
+	if (check && generate_irq_2181(ADSP2181_IRQL1, 1))
+		return;
+
+	// check IRQL0
+	check = m_irq_state[ADSP2181_IRQL0];
+	if (check && generate_irq_2181(ADSP2181_IRQL0, 2))
+		return;
+
+	// check SPORT0 transmit
+	check = m_irq_latch[ADSP2181_SPORT0_TX];
+	if (check && generate_irq_2181(ADSP2181_SPORT0_TX, 3))
+		return;
+
+	// check SPORT0 receive
+	check = m_irq_latch[ADSP2181_SPORT0_RX];
+	if (check && generate_irq_2181(ADSP2181_SPORT0_RX, 4))
+		return;
+
+	// check IRQE
+	check = m_irq_latch[ADSP2181_IRQE];
+	if (check && generate_irq_2181(ADSP2181_IRQE, 5))
+		return;
+
+	// check BDMA interrupt
+	check = m_irq_latch[ADSP2181_BDMA];
+	if (check && generate_irq_2181(ADSP2181_BDMA, 6))
+		return;
+
+	// check IRQ1/SPORT1 transmit
+	check = (m_icntl & 2) ? m_irq_latch[ADSP2181_IRQ1] : m_irq_state[ADSP2181_IRQ1];
+	if (check && generate_irq_2181(ADSP2181_IRQ1, 7))
+		return;
+
+	// check IRQ0/SPORT1 receive
+	check = (m_icntl & 1) ? m_irq_latch[ADSP2181_IRQ0] : m_irq_state[ADSP2181_IRQ0];
+	if (check && generate_irq_2181(ADSP2181_IRQ0, 8))
+		return;
+
+	// check timer
+	check = m_irq_latch[ADSP2181_TIMER];
+	if (check && generate_irq_2181(ADSP2181_TIMER, 9))
+		return;
+}
+
+
 void adsp21xx_device::check_irqs()
 {
 	uint8_t check;
+
+	// (the ADSP-2181 has ten sources, in another order and with other vectors)
+	if (m_chip_type >= CHIP_TYPE_ADSP2181)
+	{
+		check_irqs_2181();
+		return;
+	}
 
 	// check IRQ2
 	check = (m_icntl & 4) ? m_irq_latch[ADSP2101_IRQ2] : m_irq_state[ADSP2101_IRQ2];
@@ -593,6 +748,15 @@ CRUISN_FORCEINLINE void adsp21xx_device::exec_op(uint32_t op)
 			break;
 		case 0x10:
 			// 00010000 0xxxxxxx xxxxxxxx  shift with internal data register move
+			// (the ADSP-2181: the move reads its source before the shift, as the ALU/MAC forms do - MAME's order since
+			// November 2026. The other chips keep the order their boards were checked with.)
+			if (m_chip_type >= CHIP_TYPE_ADSP2181)
+			{
+				temp = read_reg0(BIT(op, 0, 4));
+				shift_op(op);
+				write_reg0(BIT(op, 4, 4), temp);
+				break;
+			}
 			shift_op(op);
 			temp = read_reg0(BIT(op, 0, 4));
 			write_reg0(BIT(op, 4, 4), temp);
@@ -1146,10 +1310,21 @@ int adsp21xx_device::run(int cycles)
 {
 	m_icount = cycles;
 	check_irqs();
+	// The ADSP-2181, as MAME's execute_run has it (since October 2026, for every chip there): after IDLE the processor does
+	// nothing until an interrupt is taken, the time slice is used up. The other chips go on behind the IDLE instruction in
+	// the next slice, the order their boards were checked with.
+	if (m_chip_type >= CHIP_TYPE_ADSP2181 && m_idle)
+	{
+		m_icount = 0;
+		return cycles;
+	}
 	m_spin_from = ~0u;   // (what happened before this slice is no evidence: an interrupt or the host may have changed anything)
 
 	// the program as translated code (adsp2100_jit.hxx); the loop below is the reference, and what a profile is taken from
-	if (jit_enabled && !pc_hist) run_translated();
+	// (The ADSP-2181 is interpreted: the translator and the recompiler have the other chips' order of the shift with a
+	// register move, do not end a block at an I/O space write that ends the time slice, and were never run with a 2181
+	// program.)
+	if (jit_enabled && !pc_hist && m_chip_type < CHIP_TYPE_ADSP2181) run_translated();
 	else
 		do interpret_one(); while (m_icount > 0);
 	return cycles - m_icount;

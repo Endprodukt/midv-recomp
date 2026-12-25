@@ -4,6 +4,7 @@
 // so that a machine built on it runs its devices in the same order, for the same cycles, as MAME does.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -45,6 +46,7 @@ public:
 	static attotime from_usec(int64_t us) { return attotime(seconds_t(us / 1000000), (us % 1000000) * (ATTOSECONDS_PER_SECOND / 1000000)); }
 	static attotime from_nsec(int64_t ns) { return attotime(seconds_t(ns / 1000000000), (ns % 1000000000) * (ATTOSECONDS_PER_SECOND / 1000000000)); }
 	static attotime from_hz(uint32_t f) { return (f > 1) ? attotime(0, HZ_TO_ATTOSECONDS(f)) : (f == 1) ? attotime(1, 0) : never; }
+	static attotime from_double(double t) { const seconds_t secs = seconds_t(std::floor(t)); t -= double(secs); return attotime(secs, attoseconds_t(t * double(ATTOSECONDS_PER_SECOND))); }
 
 	attotime &operator+=(const attotime &r);
 	attotime &operator-=(const attotime &r);

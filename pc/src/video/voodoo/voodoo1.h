@@ -28,12 +28,19 @@ struct voodoo_screen_timing
 	double refresh_hz;
 };
 
+// the chip behind the class: the Voodoo 1, or the Voodoo 3 (MAME's voodoo_3_device, a Banshee with two texture units:
+// frame buffer and textures share fbmem_mb, tmu0_mb / tmu1_mb count for nothing; nominal clock 132 MHz). The Voodoo 3
+// has three PCI regions: read / write the registers' 32 MB, read_lfb / write_lfb the frame buffer's 32 MB, read_io /
+// write_io the 256 bytes of I/O (and the VGA ports through read / write at 0xb0 / 4, as MAME's voodoo_pci_device::vga_r)
+enum class voodoo_chip : uint8_t { Voodoo1, Voodoo3 };
+
 class voodoo1_device
 {
 public:
 	static constexpr uint32_t NOMINAL_CLOCK = 50'000'000;
+	static constexpr uint32_t NOMINAL_CLOCK_VOODOO3 = 132'000'000;
 
-	voodoo1_device(int fbmem_mb, int tmu0_mb, int tmu1_mb, uint32_t clock = NOMINAL_CLOCK);
+	voodoo1_device(int fbmem_mb, int tmu0_mb, int tmu1_mb, uint32_t clock = NOMINAL_CLOCK, voodoo_chip chip = voodoo_chip::Voodoo1);
 	~voodoo1_device();
 	voodoo1_device(const voodoo1_device &) = delete;
 	voodoo1_device &operator=(const voodoo1_device &) = delete;
@@ -65,6 +72,12 @@ public:
 	// the 16 MB memory BAR: dword offset (0x000000-0x0fffff: registers, 0x100000-0x1fffff: LFB, 0x200000-: texture)
 	uint32_t read(uint32_t offset, uint32_t mem_mask = ~0u);
 	void write(uint32_t offset, uint32_t data, uint32_t mem_mask = ~0u);
+
+	// the Voodoo 3's other two regions (dword offsets); on the Voodoo 1 nothing
+	uint32_t read_lfb(uint32_t offset, uint32_t mem_mask = ~0u);
+	void write_lfb(uint32_t offset, uint32_t data, uint32_t mem_mask = ~0u);
+	uint32_t read_io(uint32_t offset, uint32_t mem_mask = ~0u);
+	void write_io(uint32_t offset, uint32_t data, uint32_t mem_mask = ~0u);
 
 	// initEnable from the PCI configuration space (voodoo_pci's 0x40)
 	void set_init_enable(uint32_t value);

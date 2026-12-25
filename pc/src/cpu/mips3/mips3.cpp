@@ -153,13 +153,13 @@ void Mips3::reset()
 	cpr0[COP0_Compare] = 0xffffffff;
 	cpr0[COP0_Count] = 0;
 	cpr0[COP0_Config] = compute_config();
-	cpr0[COP0_PRId] = 0x2300;   // R5000
+	cpr0[COP0_PRId] = prid;   // (0x2300: the R5000)
 	cpr0[COP0_LLAddr] = 0;
 	llbit = 0;
 	count_zero_time = total_cycles();
 	compare_armed = 0;
 	if (compare_timer) compare_timer->enable(false);
-	ccr1[0] = 0x2300;
+	ccr1[0] = prid;
 	for (int i = 0; i < TLB_ENTRIES; i++)
 	{
 		tlb[i].page_mask = 0;
