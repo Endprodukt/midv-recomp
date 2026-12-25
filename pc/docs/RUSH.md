@@ -46,10 +46,16 @@ clearly past the next) and RawWheelSection are hooked at their entries; the choi
 tracks are ten sections of the wheel, several to a track: there the track number itself counts. One entry a press
 both ways through tracks, cars and gearbox in both games.
 
-**First start.** Without a save the power-up asks for every pedal once ("PRESS GAS TO CALIBRATE") and stood there behind
-the loading picture. Until the game has seen a pedal's whole travel the board gives it pedals that go down and up
-(`rush_pedal`), as its wheel follows the motor in the wheel test. A save that has the travel is not touched. As in
-California Speed the launcher's game options go in at the second start: the first one makes the save.
+**First start.** As in USA, World and Off Road the game program puts a clean save in when there is none, or when neither
+copy of its record adds up (`src/machine/default_rush_nvram.h`: the save the games make themselves, no records, no audits,
+with free play on), so the launcher's game options count from the first start on. The calibration is fixed: at every
+start the record gets pedals of 00 to FF and a wheel of 10 to F0, what the input layer delivers. (The games' own
+measurement gave 12 to F0: the wheel's middle was read as -19 of 2048 instead of 0.) The power-up's wheel test ("TESTING
+STEERING WHEEL", 180 pictures of motor to each side at every start, about 1,100 frames in Rush) measures nothing more; with "Hide the
+power-up tests" on it is left out (`skip_wheel_test`: a0 set at the routine's entry, the way the game itself calls it for
+a new calibration). Without a save's travel, as in the headless tool without `--pc-save`, the power-up asks for every
+pedal once ("PRESS GAS TO CALIBRATE"); the board then gives it pedals that go down and up (`rush_pedal`).
+Note: a CMOS of FFs has the right parity for The Rock's record; `rush_options::read` does not take it for a save.
 
 ## The modules (docs/RECOMPILATION.md, tools/recomp/README.md)
 

@@ -31,6 +31,8 @@ struct RushAddrs
 	// the power-up's pedal test: the largest value read of a pedal and, 6 bytes on, the smallest (16 bits; the brake, the
 	// accelerator, the clutch, 16 bytes apart)
 	uint32_t pots;
+	// the power-up's wheel and pedal test, called with the calibration of the save loaded (a0 not 0: return at once)
+	uint32_t wheel_test;
 };
 
 // gstate's values

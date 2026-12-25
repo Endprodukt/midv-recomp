@@ -210,6 +210,8 @@ public:
 	bool rush_demo() const;
 	bool rush_loaded() const;
 	uint8_t rush_pedal(int index) const;   // (while the power-up runs)
+	int rush_pedal_travel(int i) const;
+	bool skip_wheel_test = false;          // (the power-up's wheel test left out when the save has the calibration)
 	// Rush's objects, each with a draw distance of its own: drawn up to this many times it (1: the cabinet's)
 	float draw_distance = 1.0f;
 	// Rush's place among linked cabinets, 0 to 7 (its car's colour); -1: the one in its options

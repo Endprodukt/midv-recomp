@@ -15,6 +15,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETW
   everything off and (The Rock 21,300 frames) with everything on; links of two and four; both renderers.
   **Not tested: a screen, a real wheel, pad or pedals, two PCs, every track to the finish.** The launcher's pictures and
   icons of both games are made from their title pictures, placeholders until the user has some.
+  A first start needs no calibration and no second start (the user: "es muss mit einem sauberen NV-Run kommen"): a clean
+  save with fixed wheel and pedal ranges and free play goes in before it, the launcher's options count at once, the
+  power-up's wheel test is left out (RUSH.md, "First start"). Checked in both game programs without a save, and with
+  older saves, two linked cabinets and the tests shown.
 - **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
   Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
 - Not packaged and not released: both games are on the branch `claude/xenodochial-visvesvaraya-e99a2b`. **Before the next

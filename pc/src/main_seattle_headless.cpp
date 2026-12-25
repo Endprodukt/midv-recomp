@@ -26,6 +26,7 @@
 #include "seattle_gpu_headless.h"
 #include "machine/calspeed_options.h"
 #include "machine/rush_options.h"
+#include "machine/default_rush_nvram.h"
 #include "input/ffb_modern.h"
 #include "machine/seattle_telemetry.h"
 #include "machine/calspeed_pilot.h"
@@ -80,7 +81,7 @@ int main(int argc, char **argv)
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
 	int link_log = 0;
-	bool chd_given = false, rom_given = false;
+	bool chd_given = false, rom_given = false, pc_save = false;
 	int frames = 600, shot_every = 0, start_at = -1, snapshot_at = -1, peek_every = 1, gas_at = -1, test_at = -1, test_len = 30;
 	int step_held = 0; bool step_any = false;   // (the input script's STEP)
 	bool interp = false, trace = false, dump = false, vlog = false;
@@ -108,6 +109,7 @@ int main(int argc, char **argv)
 		else if (a == "--raw-audio") raw_audio = next();   // (the sound as 16-bit stereo samples, no header)
 		else if (a == "--ram-out") ram_out = next();
 		else if (a == "--nvram") nvram_dir = next();   // (a save folder to start from, as the game program's; not written back)
+		else if (a == "--pc-save") pc_save = true;   // (Rush: the save prepared and the wheel test left out, as the game program does)
 		else if (a == "--nvram-out") nvram_out = next();   // (the save as it is at the end, into that folder)
 		else if (a == "--inputs") inputs_file = next();
 		else if (a == "--link") link_arg = next();         // (host:<port> or join:<address>:<port>: linked cabinets, Seattle::link)
@@ -227,6 +229,7 @@ int main(int argc, char **argv)
 		m.cpu().strict = st && std::atoi(st) >= 2;
 	}
 	if (!nvram_dir.empty()) m.load_nvram(nvram_dir);
+	if (pc_save && m.flagstaff()) { std::printf("save: %s\n", rush_nvram::prepare(m.cmos_words(), m.is_rock()) ? "the clean one" : "the given one"); m.skip_wheel_test = true; }
 	if (!options_arg.empty())
 	{
 		std::map<std::string, int> o;

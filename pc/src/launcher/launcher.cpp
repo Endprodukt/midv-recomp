@@ -26,6 +26,7 @@
 
 #include "../machine/calspeed_options.h"
 #include "../machine/rush_options.h"
+#include "../machine/default_rush_nvram.h"
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
 #include "../machine/default_world_nvram.h"
@@ -1857,7 +1858,9 @@ void page_game_rush(Launcher &L, bool rock)
 	if (FILE *f = std::fopen(exe_relative(dir + "/nvram").c_str(), "rb")) { have = std::fread(cmos.data(), 4, cmos.size(), f) == cmos.size(); std::fclose(f); }
 	uint8_t rec[0x68] = {};
 	uint32_t word[rush_options::kWords] = {};
-	const bool valid = have && rush_options::read(cmos.data(), rock, rec, word);
+	const bool saved = have && rush_options::read(cmos.data(), rock, rec, word);
+	if (!saved) rush_nvram::fill_default(cmos.data(), rock);   // (what the first start begins with)
+	const bool valid = saved || rush_options::read(cmos.data(), rock, rec, word);
 	{
 		ImGui::SeparatorText("Timing");
 		static const char *const names[] = {"Arcade (a picture every second or third frame)", "Full (a picture every frame)"};
@@ -1871,8 +1874,8 @@ void page_game_rush(Launcher &L, bool rock)
 	ImGui::SeparatorText("Game options");
 	ImGui::TextWrapped("The game's Game Options and Coin Options, so you never need the service menu. They are written into the save "
 	                   "at the next start and then stay; a change made later in the service menu is replaced by them at the start after. "
-	                   "Volume and calibration stay in the game's own menu (TEST, F2 by default).");
-	if (!valid) ImGui::TextDisabled("No save yet: showing the factory values. The game makes its save at the first start; the options go in at the start after.");
+	                   "Volume stays in the game's own menu (TEST, F2 by default); the control calibration is fixed.");
+	if (!saved) ImGui::TextDisabled("No save yet: the first start begins with these values.");
 	ImGui::Spacing();
 	int n = 0;
 	const rush_options::Option *t = rush_options::options(rock, n);
@@ -2112,7 +2115,7 @@ void page_dip(Launcher &L)
 		// Rock's first, which MAME names the other way round
 		ImGui::TextWrapped("The Flagstaff board's DIP switches, as listed by the game's driver. Changes apply at the next start.");
 		ImGui::SeparatorText("DIPS");
-		if (L.settings_rock) dip_bit(L, "Calibrate at startup", 0x0001, "Off", "On", "On: the game asks for the wheel's and the pedals' ends when it starts, if its save has none.");
+		if (L.settings_rock) dip_bit(L, "Calibrate at startup", 0x0001, "Off", "On", "On: the game tests the wheel when it starts. Left out as long as the power-up tests are hidden: the calibration is fixed.");
 		dip_bit(L, "Boot ROM test", L.settings_rock ? 0x0040 : 0x0002, "On", "Off", "On: the boot ROM tests the board before the game starts.");
 		ImGui::Spacing();
 		ImGui::Text("DSW = 0x%04X", dsw);

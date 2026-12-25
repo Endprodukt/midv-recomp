@@ -28,6 +28,7 @@
 #include "machine/seattle.h"
 #include "machine/calspeed_options.h"
 #include "machine/rush_options.h"
+#include "machine/default_rush_nvram.h"
 #include "machine/rush_pilot.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
@@ -638,9 +639,11 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 
 	// the save; the launcher's DIP switches go in before each start, its game and coin options (Game page,
 	// [adjustments_calspeed]) into the save's CMOS - with a link the unit number is the cabinet's, without one the
-	// launcher's (or the save's). A first start has no record yet: the game makes it, the options go in at the next.
+	// launcher's (or the save's). A first start has no record yet: the game makes it, the options go in at the next (Rush:
+	// the clean, calibrated save goes in before the start, default_rush_nvram.h, and the wheel test is left out).
 	m.inputs.dips = G.dsw;
 	m.load_nvram(nv_dir);
+	if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
 	auto apply_options = [&]() {
 		auto get = [&](const char *key, int &v) {
 			if (link_unit && std::strcmp(key, "link_unit") == 0) { v = link_unit; return true; }

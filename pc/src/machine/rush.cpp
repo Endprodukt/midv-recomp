@@ -17,7 +17,7 @@ const RushAddrs kRush = {
 	0x800709F0, 0x3C038017,
 	0x8012EE00, 0x494, 0x801298D0, 0xA9C,
 	{0x80027C88, 0x80027DBC}, 0x80124732, 0x800D5134, 0x8002964C,
-	0x800E9914,
+	0x800E9914, 0x800906C4,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -27,7 +27,7 @@ const RushAddrs kRock = {
 	0x80077680, 0x3C038017,
 	0x8012E540, 0x40C, 0x801267E0, 0xA6C,
 	{0x8002ACC4, 0x8002AE08}, 0x8011FC9E, 0x800E2A40, 0x8002D8C4,
-	0x80114B24,
+	0x80114B24, 0x8008CFF4,
 };
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
@@ -48,6 +48,13 @@ bool Seattle::rush_loaded() const
 
 uint32_t Seattle::rush_state() const { return rush_loaded() ? ram32(rush_addrs(is_rock()).gstate) : ~0u; }
 
+// (the travel the game knows of a pedal: 0 the brake, 1 the accelerator, 2 the clutch)
+int Seattle::rush_pedal_travel(int i) const
+{
+	const RushAddrs &r = rush_addrs(is_rock());
+	return (ram16(r.pots + 16 * i) & 0xffff) - (ram16(r.pots + 16 * i + 6) & 0xffff);
+}
+
 bool Seattle::rush_demo() const { return rush_loaded() && ram16(rush_addrs(is_rock()).demo_game) != 0; }
 
 // The power-up's test wants each pedal pressed once ("PRESS GAS TO CALIBRATE") as long as the save has no travel for it: on
@@ -57,11 +64,9 @@ bool Seattle::rush_demo() const { return rush_loaded() && ram16(rush_addrs(is_ro
 // pedals are the player's alone.
 uint8_t Seattle::rush_pedal(int index) const
 {
-	const RushAddrs &r = rush_addrs(is_rock());
 	const int i = index == 5 ? 0 : index == 4 ? 1 : 2;
 	if (index < 4 || index > 6 || !rush_loaded()) return inputs.analog[index];
-	const int travel = (ram16(r.pots + 16 * i) & 0xffff) - (ram16(r.pots + 16 * i + 6) & 0xffff);
-	if (travel >= 0xe0) return inputs.analog[index];
+	if (rush_pedal_travel(i) >= 0xe0) return inputs.analog[index];
 	return m_vblanks % 60 >= 30 ? 0xff : 0x00;
 }
 
@@ -75,6 +80,11 @@ void Seattle::rush_install()
 	{
 		m_cpu->add_pc_hook(r.section[i], [this, i](mips::Mips3 &c) { m_rush_sections = uint32_t(c.r[4]); m_rush_section_part = i ? uint32_t(c.r[5]) : 0; m_rush_section_at = m_vblanks; });
 	}
+	// the wheel test drives the wheel to both ends, 180 pictures each, and measures nothing the save does not have:
+	// with the calibration known it is left as the game leaves it itself when it is called for a new calibration
+	m_cpu->add_pc_hook(r.wheel_test, [this](mips::Mips3 &c) {
+		if (skip_wheel_test && rush_loaded() && rush_pedal_travel(0) >= 0xe0 && rush_pedal_travel(1) >= 0xe0 && rush_pedal_travel(2) >= 0xe0) c.r[4] = 1;
+	});
 	// linked cabinets: the car's colour is the cabinet's place among them (0 to 7), each needs its own
 	m_cpu->add_pc_hook(r.this_node_options, [this](mips::Mips3 &c) {
 		if (link_node >= 0 && rush_loaded()) c.r[2] = uint64_t(int64_t(int32_t((uint32_t(c.r[2]) & ~0x380u) | uint32_t(link_node & 7) << 7)));

@@ -113,12 +113,17 @@ inline const Option *options(bool rock, int &n)
 	return rock ? the_rock : rush;
 }
 
-// the save's settings (the record, else its copy); false when neither holds (no save yet)
+// the save's settings (the record, else its copy); false when neither holds (no save yet: a CMOS that was never written
+// or is all zeros has the right parity in The Rock's record, but is none)
 inline bool read(const uint32_t *cmos, bool rock, uint8_t (&rec)[0x68], uint32_t (&word)[kWords])
 {
 	const Layout &l = layout(rock);
-	if (!calspeed_options::decode_bytes(cmos, 0, rec, l.bytes) &&
-	    !calspeed_options::decode_bytes(cmos, calspeed_options::record_words(l.bytes), rec, l.bytes)) return false;
+	auto holds = [&](int start) {
+		if (!calspeed_options::decode_bytes(cmos, start, rec, l.bytes)) return false;
+		for (int i = 1; i < l.bytes; i++) if (rec[i] != rec[0]) return true;
+		return false;
+	};
+	if (!holds(0) && !holds(calspeed_options::record_words(l.bytes))) return false;
 	for (int i = 0; i < kWords; i++) word[i] = l.nibble[i] ? calspeed_options::get_nibbles(rec, l.nibble[i]) : 0u;
 	return true;
 }
