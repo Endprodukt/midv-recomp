@@ -22,7 +22,11 @@ What you need
     each start.
 
 Start
-  Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
+  Run MidV Recomp Launcher.exe to choose the game: the Games page shows all eight, the pages on the left are the chosen
+  game's settings (only what that game has), PLAY starts it. BIG PICTURE shows the games as a row over the whole screen,
+  made for a pad: left / right choose, A or Enter plays, Start or Tab opens the game's settings, B or Esc quits.
+  SAVE keeps the settings for all games, SAVE FOR THIS GAME for the chosen game alone (also in a game's pause menu).
+  Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
   California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them);
@@ -62,12 +66,13 @@ Online play: OPEN FOR TESTING (launcher > Network / Link)
   Everyone needs the same version of MidV Recomp. Please tell us how it went, also when it worked: the page's button
   "Write feedback on GitHub" opens a prepared report in your browser.
 
-The picture (launcher > Video; all on by default, each can be turned off)
+The picture (launcher > Video; on by default except Supersampling, each can be turned off)
   Presets                         two buttons at the top of the Video page. "Original": the cabinet's picture and pace -
                                   4:3 at 512x400 from the software renderer, every enhancement and correction off,
-                                  57.9 pictures a second with the game's slowdowns. "Modern": every enhancement on.
+                                  57.9 pictures a second with the game's slowdowns. "Modern": every enhancement on
+                                  but Supersampling, which is in neither preset.
                                   Each switch can still be changed afterwards.
-  Supersampling                   with an internal resolution above 1x the picture is rendered at up to twice the window's
+  Supersampling                   off by default, costly: with an internal resolution above 1x the picture is rendered at up to twice the window's
                                   resolution and averaged down: smooth edges, no flicker of fine detail in the distance
   Perspective-correct textures    textures lie on roads, walls and signs as in the world instead of bending as on the
                                   arcade board

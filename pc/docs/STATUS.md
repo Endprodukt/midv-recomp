@@ -4,6 +4,46 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **The launcher for eight games, Big Picture, two ways to save** (the user, 25 December: "Pass mal den Launcher so an,
+  wie du's fuer sinnvoll haeltst", "nur die Optionen", "umstellen zwischen unserem Menue und Big Picture Mode", then
+  "icons deutlich groesser", "settings sollten auf start sein ... nur die game settings", "zwei knoepfe. Save und Save
+  for this game"). In `launcher.cpp`:
+  - **Games page** (was Home): the eight games as tiles with their logos and "ready" / "ROM set missing"; the chosen
+    game's logo stands over the list of pages, one PLAY button starts it (the eight "Play ..." buttons are gone), and
+    every page is that game's. A double click on a tile starts the game; with a pad, accept on a tile goes to PLAY.
+  - **Only the chosen game's options**, in the launcher and in each game's pause menu (`shown()`): Video (texture
+    filter, perspective, corners, display sync, cut-outs, scene depth, mouse: V-Unit games; fade-in: V-Unit and Exotica;
+    shadows: not the Voodoo games; no dithering: the Voodoo games; clean sky: World; car depth: USA and World; draw
+    distance: not California Speed, the Rush games from 100 % on; one bezel row, one replacement-texture switch, the
+    game's own picture size), bindings (keypad: Exotica and Rush 2049; clutch, reverse, abort: the Rush games), force
+    feedback (one strength; Roadside objects: USA and World; Kerb tug and Engine pulse at full revs: not Off Road;
+    Impact kick and Understeer lightness: not the Rush games, which give no slip angle), outputs (the game's own
+    names), Online (the chosen game, no combo). A hidden option keeps its value for the games that have it. The
+    picture-tube look was checked on the shown window in Rush and Exotica: it works there and stays.
+  - **Supersampling is off by default and in no preset** (the user: "absolut optional"): `supersampling = 1`, both
+    preset buttons switch it off. A settings file that has it on keeps it (the user's own does).
+  - **Big Picture** (`draw_big`): the games' logos as a row that slides left and right without an end over the
+    launcher's picture, the game's name under it, a bar at the bottom with the pad's buttons and the keyboard's keys
+    (left / right: choose, A / Enter: play, Start / Tab: the chosen game's settings, B / Esc: quit; each a button for
+    the mouse too, the wheel moves the row). Borderless over the monitor, laid out from the window's height. BIG
+    PICTURE in the menu opens it and makes it what the launcher opens as (`[game] big_picture`); Start opens the menu
+    as that game's settings alone (no Games and About page; BACK or "back" on the list returns, FULL MENU leaves the
+    mode). A game started from Big Picture opens the launcher again when it ends (main_win.cpp, the restart a room's
+    game uses). Start is `Controls::MenuNav::menu`: the "start" or the "pause" binding.
+  - **SAVE and SAVE FOR THIS GAME**, two buttons in the launcher and in the pause menu (the tick is gone). SAVE: these
+    settings for all games, the shown game's own file removed. SAVE FOR THIS GAME: picture, sound, controls, force
+    feedback and outputs into the game's own file (`midvunit.<game>.ini`). The launcher now shows a game's own settings
+    where it has them (`enter_own` / `leave_own`; the common ones wait as text) and says so; leaving with changes saves
+    each where it is from.
+  - **Artwork**: the launcher's background is the user's new picture with the Rush cars (assets/launcher-background.png),
+    the Endprodukt logo (assets/endprodukt-logo.png, made light for the dark ground from the user's black one) stands
+    in Big Picture's right corner and on the About page.
+  - Checked hidden only (pictures of every page for several games, the pause menus of Rush, USA and Exotica, scripted
+    pad presses through tile -> PLAY and Big Picture -> Start -> back, both save buttons against private files).
+    **Not checked: a real pad, the keyboard, Big Picture on the real screen, the return to Big Picture after a game.**
+  - Found on the way, not changed: Off Road Challenge's telemetry gives the car's heading as its slip angle
+    (`y_rot` absolute, `v_rot` 0), so the modern force feedback's aligning force there depends on the compass
+    direction - probably a fault; docs/RUSH2049.md names a `RushEffects` class that does not exist.
 - **San Francisco Rush 2049: Special Edition** (MAME `sf2049se`, the user: "Geh sicher dass wir special edition bei
   2049 Unterstuetzen"): the game's second version, chosen on the Game page ("Version"), module `sf2049se-1.00`, its
   own save, options, DIP value and address table; all of 1.04's features, tested as listed in RUSH2049.md ("The
@@ -22,8 +62,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **The Rush games after the user's first evening** (25 December, the user's five points). **Slow from "4x" on:**
   Supersampling renders "4x" at 8x on the user's 1440 rows, and the Voodoo games' pixels are the dearest (RUSH.md,
   "Supersampling at the user's screen", with the figures): nothing capped, the Video page now shows the real scale, Rush
-  2049's is counted with its own 480 rows (6x in place of 8x). **Open, the user's call: Supersampling off or limited by
-  default in the Voodoo-board games.** **Abort:** a binding of its own, "Abort (Rush)", End, no pad button; START still
+  2049's is counted with its own 480 rows (6x in place of 8x). Decided the same day: Supersampling is off by
+  default and in no preset, for all games (the entry above). **Abort:** a binding of its own, "Abort (Rush)", End, no pad button; START still
   presses it while a game runs. Checked by script on the board's input (the car is put back on the road), **not with a
   real key**. **"Cannot scroll to all keypad keys":** the list scrolls to its end in the launcher and in the games' menu
   (hidden pictures: mouse wheel, d-pad, at 1120 x 760, 1280 x 960 and 3440 x 1440, with a copy of the user's settings);

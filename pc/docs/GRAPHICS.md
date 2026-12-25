@@ -5,7 +5,7 @@ default except the picture tube. Two buttons at the top of the Video page set al
 
 | Option | ini key | What it does | Games |
 | --- | --- | --- | --- |
-| Supersampling | `supersampling = 2` | renders finer than the internal resolution asks for, up to twice the window's resolution, and averages down | all |
+| Supersampling | `supersampling = 2` (off, `1`, by default and in no preset since 25 December 2026) | renders finer than the internal resolution asks for, up to twice the window's resolution, and averages down | all |
 | Perspective-correct textures | `perspective` | the texture follows the polygon's depth | all |
 | Fade in at the draw distance | `distance_fade` | what comes into view beyond the set draw distance fades in | all, with a draw distance above 100 % |
 | Picture: Picture tube | `look = 2`, `look_strength` | the cabinet's monitor; off by default | all |
@@ -541,7 +541,7 @@ Video page (and of the game's options menu), `--preset original | modern` on a g
   models, shadows and textures, no perspective, fade, exact corners, depth test or corrections
   (clean sky, clean cut-outs, car parts by depth), no display sync, the cabinet's timing with its slowdowns
   (`steady_cadence = false`), rubber band 100 %.
-- **Modern**: all of those on, draw distance 400 % (600 % until 18 Dec 2026), full models, soft shadows, HUD at the edges, supersampling; 4x
+- **Modern**: all of those on, draw distance 400 % (600 % until 18 Dec 2026), full models, soft shadows, HUD at the edges (supersampling until 25 Dec 2026: it is in no preset now, both switch it off); 4x
   if the resolution was 1x, a graphics renderer if it was the software one. The aspect stays as it is (the widescreen
   content is on and shows with a wide aspect).
 

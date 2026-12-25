@@ -85,7 +85,7 @@ void free_picture(GLuint tex)
 }
 
 enum Page { P_HOME, P_VIDEO, P_AUDIO, P_CONTROLS, P_GAME, P_DIP, P_OUTPUTS, P_ONLINE, P_LAN, P_ABOUT, P_COUNT };
-const char *const kPageNames[P_COUNT] = {"Home", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Online", "Local network", "About"};
+const char *const kPageNames[P_COUNT] = {"Games", "Video", "Audio", "Controls", "Game settings", "DIP Switches", "Outputs", "Online", "Local network", "About"};
 
 struct Launcher
 {
@@ -97,16 +97,29 @@ struct Launcher
 	Page page = P_HOME;
 	bool in_game = false;         // the pause menu of the running game: no Home, Game settings, Network; other buttons
 	int game_action = 0;          // 1 continue, 2 return to attract, 3 exit game
-	// keyboard / pad operation: which of the two columns has the focus, a request to move it (1 the list, 2 the page), the
+	// keyboard / pad operation: which of the two columns has the focus, a request to move it (1 the list, 2 the page,
+	// 3 the PLAY button; focus_next: the same, asked for by the page for the next picture), the
 	// Tab key, and whether something is open that "back" belongs to (a popup, a field being edited)
 	bool nav_focused = false, page_focused = false, tab = false, busy = false, back_held = false;
-	int focus_req = 1;
+	int focus_req = 1, focus_next = 0;
+	bool want_play = false;       // (the Games page) a double click on a game: start it
+	// Big Picture (draw_big): shown instead of the menu; the game in the middle counted on without end (its place in
+	// kGameOrder is that modulo 8), where the row stands on its way there, and when the mode was entered (what is still
+	// held from before does not count). big_return: the menu is open as the chosen game's settings, from Big Picture -
+	// without the Games page, and "back" on its list goes there again. menu_pressed: Start (feed_nav).
+	bool big = false, mode_changed = false, big_return = false, menu_pressed = false, menu_held = false;
+	int big_sel = 0;
+	float big_pos = 0;
+	double big_since = 0;
+	// (the launcher) the games' logos, for the Games page and above the list of pages: loaded when first shown
+	struct Logo { unsigned tex = 0; int w = 0, h = 0; bool tried = false; } logos[9], maker;   // (maker: the Endprodukt logo)
 	bool dirty = false;
 	bool saved = false;           // (the pause menu) the settings were saved since the menu was opened: something was changed
-	// (the pause menu) "Save for this game": the settings go to the game's own file (Settings::game_ini_path), which the
-	// game program lays over the common one; ticked when the game already has one. Unticked, a save writes the common file
-	// and removes the game's own.
-	bool save_for_game = false;
+	// A game's own settings (SAVE FOR THIS GAME: its own file, Settings::game_ini_path, which the game program lays over
+	// the common one). The launcher's pages are the chosen game's: with such a file they show what is in it (own_shown),
+	// and the common settings' own sections wait as text (common_text) until another game is chosen.
+	bool own_shown = false;
+	std::string common_text;
 	std::string game_ini;
 	bool quit = false, play = false;
 	bool settings_world = false;
@@ -143,7 +156,7 @@ struct Launcher
 	float cap_live = 0;
 	double cap_started = 0;
 
-	// the game whose settings the Game and DIP pages show
+	// the game the launcher's pages are for (chosen on the Games page; PLAY starts it)
 	void show_settings_of(int game)
 	{
 		settings_world = game == kGameWorld;
@@ -162,7 +175,9 @@ struct Launcher
 
 	Launcher(Settings &st, const std::string &p, InputHub &h, Controls &c) : s(st), ini_path(p), hub(h), ctl(c)
 	{
-		show_settings_of(game_of_version(s.version));
+		// (the game last played; a game's starter - "Cruis'n World.exe" with Shift held - opens the launcher with its game)
+		static const int kinds[10] = {-1, kGameUsa, kGameWorld, kGameOffroad, -1, kGameExotica, kGameCalspeed, kGameRush, kGameRock, kGame2049};
+		show_settings_of(g_app_kind >= 1 && g_app_kind <= 9 && kinds[g_app_kind] >= 0 ? kinds[g_app_kind] : game_of_version(s.version));
 		pending_renderer = s.video.renderer;
 		std::snprintf(ignore_buf, sizeof(ignore_buf), "%s", s.controls.ignore_devices.c_str());
 	}
@@ -176,33 +191,139 @@ void set_in_game(Launcher &L)
 {
 	L.in_game = true;
 	L.game_ini = Settings::game_ini_path(L.ini_path, game_of_version(L.s.version));
-	L.save_for_game = GetFileAttributesA(L.game_ini.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-// saves the settings where they belong: the launcher's into the common file; in the pause menu into the game's own file
-// ("Save for this game") or into the common file, the game's own then removed (the game takes the common settings again)
+// (the file of the shown game's own settings, and whether there is one)
+std::string own_ini(const Launcher &L) { return L.in_game ? L.game_ini : Settings::game_ini_path(L.ini_path, L.settings_game()); }
+bool file_there(const std::string &path) { return !path.empty() && GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// The launcher shows the chosen game's settings: its own where it has a file of them, the common ones else.
+void leave_own(Launcher &L)
+{
+	if (!L.own_shown) return;
+	L.s.load_own_text(L.common_text);
+	L.own_shown = false;
+	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
+}
+void enter_own(Launcher &L)
+{
+	if (L.in_game) return;
+	leave_own(L);
+	const std::string common = L.s.text();
+	if (!L.s.load_game(own_ini(L))) return;
+	L.common_text = common;
+	L.own_shown = true;
+	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
+}
+// (the common file: while a game's own settings are shown, its own sections are the ones that wait in common_text)
+bool save_common(Launcher &L)
+{
+	if (!L.own_shown) return L.s.save(L.ini_path);
+	Settings common = L.s;
+	common.load_own_text(L.common_text);
+	return common.save(L.ini_path);
+}
+
+// saves the settings where they are from (leaving the launcher or the pause menu with changes, starting a game): a game
+// with settings of its own gets them into its file, everything else goes into the common file
 bool save_settings(Launcher &L)
 {
 	L.saved = true;
-	if (!L.in_game || L.game_ini.empty()) return L.s.save(L.ini_path);
-	if (L.save_for_game) return L.s.save_game(L.game_ini);
+	if (L.in_game) return file_there(L.game_ini) ? L.s.save_game(L.game_ini) : L.s.save(L.ini_path);
+	if (L.own_shown && !L.s.save_game(own_ini(L))) return false;
+	return save_common(L);
+}
+// SAVE: these settings for all games - the common file; the shown game's own file goes, so that it takes them too
+bool save_all(Launcher &L)
+{
+	L.saved = true;
 	if (!L.s.save(L.ini_path)) return false;
-	if (GetFileAttributesA(L.game_ini.c_str()) != INVALID_FILE_ATTRIBUTES) DeleteFileA(L.game_ini.c_str());
+	if (const std::string own = own_ini(L); file_there(own)) DeleteFileA(own.c_str());
+	L.own_shown = false;
 	return true;
 }
-
-void game_selector(Launcher &L)
+// SAVE FOR THIS GAME: picture, sound, controls, force feedback and outputs into the shown game's own file. In the launcher
+// the rest (ROM folder, game options, network) goes into the common file as ever, whose own sections stay what they were.
+bool save_for_game(Launcher &L)
 {
-	if (L.in_game) return;
-	for (const int game : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock), int(kGame2049)})
+	const std::string own = own_ini(L);
+	if (own.empty()) return save_all(L);
+	L.saved = true;
+	if (!L.in_game && !L.own_shown)
 	{
-		if (game != kGameUsa && game != kGameRush) ImGui::SameLine();   // (San Francisco Rush, The Rock and Rush 2049: a line of their own)
-		if (ImGui::RadioButton(game_title(game), L.settings_game() == game))
-		{
-			nv_save(L); L.show_settings_of(game); L.nv_loaded = false; prepare_selected_nvram(L);
-		}
+		// (the common settings are what the file holds: what was changed here since belongs to the game now)
+		Settings common = L.s;
+		L.common_text = common.load(L.ini_path) ? common.text() : L.s.text();
+		L.own_shown = true;
 	}
-	ImGui::TextDisabled("Applies to all ROM versions of the selected game.");
+	if (!L.s.save_game(own)) return false;
+	return L.in_game || save_common(L);
+}
+
+// The game the pages are for: in the launcher the one chosen on the Games page, in the pause menu the one that runs.
+// Every page lists what that game has - a setting that only other games use is not shown (the user, 25 December 2026:
+// only the options that game has, force feedback included). The settings themselves stay common to
+// all games (one file), so what is hidden keeps its value for the games that use it.
+struct Shown
+{
+	int game;
+	bool usa, world, offroad, exotica, calspeed, rush, rock, r2049;
+	bool vunit;     // Cruis'n USA, Cruis'n World, Off Road Challenge (the V-Unit board)
+	bool seattle;   // California Speed and the three Rush games (a Voodoo card's picture)
+	bool rushes;    // San Francisco Rush, The Rock, Rush 2049
+	int cols, rows; // the cabinet's picture
+};
+Shown shown(const Launcher &L)
+{
+	Shown g{};
+	g.game = L.in_game ? game_of_version(L.s.version) : L.settings_game();
+	g.usa = g.game == kGameUsa; g.world = g.game == kGameWorld; g.offroad = g.game == kGameOffroad; g.exotica = g.game == kGameExotica;
+	g.calspeed = g.game == kGameCalspeed; g.rush = g.game == kGameRush; g.rock = g.game == kGameRock; g.r2049 = g.game == kGame2049;
+	g.vunit = g.usa || g.world || g.offroad;
+	g.rushes = g.rush || g.rock || g.r2049;
+	g.seattle = g.calspeed || g.rushes;
+	g.cols = g.r2049 ? 640 : 512;
+	g.rows = g.r2049 ? 480 : g.seattle ? 384 : 400;
+	return g;
+}
+
+// the games in the order they are shown everywhere (the Games page, the rooms' list: kRoomGames)
+const int kGameOrder[8] = {kGameUsa, kGameWorld, kGameOffroad, kGameExotica, kGameCalspeed, kGameRush, kGameRock, kGame2049};
+int game_order_index(int game) { for (int i = 0; i < 8; i++) if (kGameOrder[i] == game) return i; return 0; }
+
+// another game chosen on the Games page: the last one's adjustments are written, the new one's are read when its page is shown
+void select_game(Launcher &L, int game)
+{
+	if (L.in_game || game == L.settings_game()) return;
+	// (changes to a game's own settings stay with it, as the common ones' changes stay until the launcher is left)
+	if (L.own_shown && L.dirty) L.s.save_game(own_ini(L));
+	nv_save(L); L.show_settings_of(game); enter_own(L); L.nv_loaded = false; prepare_selected_nvram(L);
+}
+
+// A game with settings of its own (SAVE FOR THIS GAME): the pages show those. Said for the chosen game, with the way
+// back to the common settings.
+void own_settings_note(Launcher &L)
+{
+	if (L.in_game || !L.own_shown) return;
+	ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has its own settings: these pages show them.", game_title(L.settings_game()));
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Use the common settings")) { DeleteFileA(own_ini(L).c_str()); leave_own(L); }
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Removes this game's own settings: it takes the ones of all games again.");
+}
+
+GLuint load_picture(const char *name, int &w, int &h);
+const char *game_logo(int game);
+// (the logo of the Windows version's maker, light for a dark ground: Big Picture's corner, the About page)
+const Launcher::Logo &maker_logo(Launcher &L)
+{
+	if (!L.maker.tried) { L.maker.tried = true; L.maker.tex = load_picture("ENDPRODUKT_LOGO", L.maker.w, L.maker.h); }
+	return L.maker;
+}
+const Launcher::Logo &logo_of(Launcher &L, int game)
+{
+	Launcher::Logo &p = L.logos[std::clamp(game, 0, 8)];
+	if (!p.tried) { p.tried = true; p.tex = load_picture(game_logo(game), p.w, p.h); }
+	return p;
 }
 
 // ---- helpers -------------------------------------------------------------------------------------------
@@ -290,10 +411,62 @@ bool vulkan_available()
 
 // ---- pages ------------------------------------------------------------------------------------------------
 
+// a game's ROM set is in the ROM folder (and its hard disk, where it has one)
+bool rom_ready(Launcher &L, int game)
+{
+	const std::string &zip = L.s.game_rom(game);
+	if (zip.empty() || GetFileAttributesA(exe_relative(zip).c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+	const char *set = game == kGameCalspeed ? "calspeed" : game == kGameRush ? "sfrush" : game == kGameRock ? "sfrushrk" : game == kGame2049 ? L.s.set_2049() : nullptr;
+	return !set || GetFileAttributesA(exe_relative(seattle_chd_path(zip, set)).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// The Games page's grid: a tile per game with its logo, its name and whether its ROM set is there. Choosing one makes it
+// the game the pages are for and PLAY starts; a double click starts it at once. Chosen with a key or a pad, the focus
+// goes on to PLAY: accept twice starts a game.
+void game_tiles(Launcher &L)
+{
+	static const char *const names[8] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica", "California Speed",
+	                                     "San Francisco Rush", "Rush The Rock", "Rush 2049"};
+	const float k = ImGui::GetFontSize() / 16.0f, gap = ImGui::GetStyle().ItemSpacing.x, line = ImGui::GetTextLineHeight();
+	const int cols = ImGui::GetContentRegionAvail().x < 620 * k ? 2 : 4;
+	const float tw = std::floor((ImGui::GetContentRegionAvail().x - gap * float(cols - 1)) / float(cols)), th = 136 * k;
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	for (int i = 0; i < 8; i++)
+	{
+		const int game = kGameOrder[i];
+		const bool chosen = L.settings_game() == game, ready = rom_ready(L, game);
+		if (i % cols) ImGui::SameLine();
+		ImGui::PushID(game);
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		if (L.focus_req == 2 && chosen) ImGui::SetKeyboardFocusHere();
+		if (ImGui::Selectable("##game", chosen, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tw, th)))
+		{
+			select_game(L, game);
+			if (ImGui::IsMouseDoubleClicked(0)) L.want_play = true;
+			else if (!ImGui::IsMouseReleased(0)) L.focus_next = 3;
+		}
+		dl->AddRect(p, ImVec2(p.x + tw, p.y + th), ImGui::GetColorU32(chosen ? ImVec4(0.45f, 0.75f, 1.0f, 1) : ImVec4(0.45f, 0.55f, 0.75f, 0.35f)), 4 * k, 0, chosen ? 2 * k : 1.0f);
+		const Launcher::Logo &logo = logo_of(L, game);
+		const float box_w = tw - 28 * k, box_h = th - 2 * line - 30 * k;
+		if (logo.tex)
+		{
+			const float s = std::min(box_w / float(logo.w), box_h / float(logo.h)), w = float(logo.w) * s, h = float(logo.h) * s;
+			const ImVec2 a(p.x + (tw - w) * 0.5f, p.y + 9 * k + (box_h - h) * 0.5f);
+			dl->AddImage(ImTextureID(intptr_t(logo.tex)), a, ImVec2(a.x + w, a.y + h), ImVec2(0, 0), ImVec2(1, 1), ready ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 110));
+		}
+		auto centred = [&](const char *text, float y, ImU32 colour) { dl->AddText(ImVec2(p.x + (tw - ImGui::CalcTextSize(text).x) * 0.5f, y), colour, text); };
+		centred(names[i], p.y + th - 2 * line - 13 * k, ImGui::GetColorU32(ImGuiCol_Text));
+		centred(ready ? "ready" : "ROM set missing", p.y + th - line - 8 * k, ready ? IM_COL32(140, 230, 140, 255) : IM_COL32(255, 204, 77, 255));
+		ImGui::PopID();
+	}
+}
+
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), Cruis'n Exotica and Atari's California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049, recompiled from the ROMs. "
-	                   "Everything configured here is written to midvunit.ini next to the program.");
+	game_tiles(L);
+	ImGui::Spacing();
+	ImGui::TextDisabled("%s is chosen: the pages on the left are its settings, PLAY starts it.", game_title(L.settings_game()));
+	own_settings_note(L);
 	ImGui::Spacing();
 	// One folder for the ROM sets of all games: "roms" beside the programs, or any other one.
 	ImGui::SeparatorText("ROMs");
@@ -318,6 +491,7 @@ void page_home(Launcher &L)
 			{kGame2049, "San Francisco Rush 2049", &L.s.rom_2049}};
 		for (const RomRow &r : roms)
 		{
+			if (r.game != L.settings_game()) continue;
 			const bool there = GetFileAttributesA(exe_relative(*r.path).c_str()) != INVALID_FILE_ATTRIBUTES;
 			const char *zip = L.s.zip_name(r.game);
 			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, zip);
@@ -402,10 +576,11 @@ void bezel_section(Launcher &L)
 		{"San Francisco Rush", &v.bezel_rush}, {"San Francisco Rush The Rock", &v.bezel_rock}, {"San Francisco Rush 2049", &v.bezel_2049}};
 	for (const Row &r : rows)
 	{
+		if (&r - rows != game_order_index(shown(L).game)) continue;
 		ImGui::PushID(r.game);
 		std::string &file = *r.file;
 		ImGui::SetNextItemWidth(300);
-		if (ImGui::BeginCombo(r.game, file.empty() ? "None" : file.c_str()))
+		if (ImGui::BeginCombo("Bezel", file.empty() ? "None" : file.c_str()))
 		{
 			if (ImGui::Selectable("None", file.empty())) { file.clear(); L.dirty = true; }
 			for (const std::string &f : L.bezel_list)
@@ -452,22 +627,8 @@ void bezel_section(Launcher &L)
 void page_video(Launcher &L)
 {
 	VideoSettings &v = L.s.video;
-	if (!L.in_game)
-	{
-		// games with settings of their own (saved in their pause menu): what is set here does not reach them
-		static const struct { int game; const char *name; } games[] = {{kGameUsa, "Cruis'n USA"}, {kGameWorld, "Cruis'n World"}, {kGameOffroad, "Off Road Challenge"}, {kGameExotica, "Cruis'n Exotica"}, {kGameCalspeed, "California Speed"},
-			{kGameRush, "San Francisco Rush"}, {kGameRock, "San Francisco Rush The Rock"}, {kGame2049, "San Francisco Rush 2049"}};
-		for (const auto &g : games)
-		{
-			const std::string own = Settings::game_ini_path(L.ini_path, g.game);
-			if (GetFileAttributesA(own.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-			ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has its own settings (saved in its pause menu); these pages do not change them.", g.name);
-			ImGui::SameLine();
-			ImGui::PushID(g.game);
-			if (ImGui::SmallButton("Use the common settings")) DeleteFileA(own.c_str());
-			ImGui::PopID();
-		}
-	}
+	const Shown g = shown(L);
+	own_settings_note(L);
 	ImGui::SeparatorText("Presets");
 	{
 		// (the one the configuration is at the moment is marked)
@@ -496,7 +657,8 @@ void page_video(Launcher &L)
 		     "Modern: every enhancement on - widescreen content on a wide aspect, the longest draw distance, full models, perspective-correct "
 		     "textures, exact polygon corners, depth-tested cars, soft shadows, the corrections. "
 		     "Both set the switches below (and game timing and rubber band on the Game page); each can still be changed afterwards. "
-		     "Window, monitor and the picture-tube look are left alone. Applies when the game is started.");
+		     "Window, monitor and the picture-tube look are left alone. Supersampling is in neither preset: both switch it off, "
+		     "and it can be switched on on top of either. Applies when the game is started.");
 	}
 	ImGui::SeparatorText("Renderer");
 	static const char *const rend[] = {"CPU (software rasterizer)", "OpenGL 4.5", "Vulkan 1.1"};
@@ -558,7 +720,7 @@ void page_video(Launcher &L)
 
 	edited(L, ImGui::Checkbox("Integer scaling", &v.integer_scale));
 	edited(L, ImGui::Checkbox("Smooth scaling to the window", &v.smooth_output));
-	edited(L, ImGui::Checkbox("Hide the mouse pointer over the game", &v.hide_mouse));
+	if (g.vunit) edited(L, ImGui::Checkbox("Hide the mouse pointer over the game", &v.hide_mouse));
 
 	ImGui::SeparatorText("Aspect ratio and widescreen");
 	bool gpu = Renderer(r) != Renderer::Cpu;
@@ -588,17 +750,18 @@ void page_video(Launcher &L)
 	ImGui::SetNextItemWidth(300);
 	if (edited(L, ImGui::SliderInt("Internal resolution", &sc, 1, 8, "%dx"))) v.internal_scale = sc;
 	ImGui::SameLine();
-	ImGui::TextDisabled("%d x %d", 512 * v.internal_scale, 400 * v.internal_scale);
-	help("Multiple of the arcade's 512x400. Geometry is rendered smoothly at this size; textures stay point-sampled unless filtering is on.");
-	edited(L, ImGui::Checkbox("Texture filtering (bilinear)", &v.texture_filter));
+	ImGui::TextDisabled("%d x %d", g.cols * v.internal_scale, g.rows * v.internal_scale);
+	help("Multiple of the cabinet's own picture. Geometry is rendered smoothly at this size; textures stay point-sampled unless filtering is on.");
+	if (g.vunit) edited(L, ImGui::Checkbox("Texture filtering (bilinear)", &v.texture_filter));
 	ImGui::EndDisabled();
-	help("The V-Unit board takes the nearest texel. Cruis'n Exotica's board filters its textures itself, always: there the setting changes nothing.");
+	if (g.vunit) help("The V-Unit board takes the nearest texel. Cruis'n Exotica's board filters its textures itself, always: there the setting changes nothing.");
 	bool ss = v.supersampling > 1;
 	ImGui::BeginDisabled(!gpu);
 	if (edited(L, ImGui::Checkbox("Supersampling", &ss))) v.supersampling = ss ? 2 : 1;
 	help("With an internal resolution above 1x the picture is rendered finer than set - up to twice the window's resolution - and averaged down. "
 	     "Smooths every edge and every texture, and stops the flicker of fine detail in the distance. Costs graphics memory and fill rate; "
-	     "at 1x (the arcade's own pixels) it does nothing.\n"
+	     "at 1x (the arcade's own pixels) it does nothing. Off by default and in no preset: up to four times the pixels of the "
+	     "internal resolution set, which is too much for many graphics cards.\n"
 	     "California Speed and the Rush games draw every pixel with the Voodoo card's whole pipeline: there the finer picture costs the "
 	     "graphics card the most. If one of them slows down, switch this off first - the internal resolution then is what is set.");
 	if (gpu && ss && v.internal_scale > 1)
@@ -606,24 +769,24 @@ void page_video(Launcher &L)
 		// what the game renders at (render_scale, main_win.cpp): the rows of its window decide, in fullscreen the monitor's
 		int rows = v.window_h;
 		if (v.window_mode == WindowMode::Fullscreen && !mons.empty()) rows = mons[size_t(find_monitor(mons, v.monitor_device, v.monitor))].height;
-		const int sc = std::clamp((2 * rows + 399) / 400, v.internal_scale, std::min(16, v.internal_scale * 2));
+		const int base = g.r2049 ? 480 : 400;   // (render_scale: the Seattle games' programs count 400 rows, Rush 2049's 480)
+		const int sc = std::clamp((2 * rows + base - 1) / base, v.internal_scale, std::min(16, v.internal_scale * 2));
 		if (sc > v.internal_scale)
-			ImGui::TextDisabled("      on %d rows: rendered at %dx, %g times the pixels of %dx (Rush 2049: %dx)", rows, sc,
-			                    double(sc * sc) / double(v.internal_scale * v.internal_scale), v.internal_scale,
-			                    std::clamp((2 * rows + 479) / 480, v.internal_scale, std::min(16, v.internal_scale * 2)));
+			ImGui::TextDisabled("      on %d rows: rendered at %dx, %g times the pixels of %dx", rows, sc,
+			                    double(sc * sc) / double(v.internal_scale * v.internal_scale), v.internal_scale);
 	}
-	edited(L, ImGui::Checkbox("Perspective-correct textures", &v.perspective));
-	help("The arcade board steps through a texture evenly along the screen, so the texture bends and swims on polygons that lead away from "
+	if (g.vunit) edited(L, ImGui::Checkbox("Perspective-correct textures", &v.perspective));
+	if (g.vunit) help("The arcade board steps through a texture evenly along the screen, so the texture bends and swims on polygons that lead away from "
 	     "the camera (road, walls, large signs). With the game's own depth of each polygon the texture is laid on it as it lies in the world. "
 	     "Applies when the game is started. Cruis'n Exotica's board lays its textures correctly itself: there the setting changes nothing.");
-	edited(L, ImGui::Checkbox("Exact polygon corners (no pixel grid)", &v.subpixel));
-	help("The cabinet puts every corner of a polygon on a whole pixel of its 512x400 picture. At a higher internal resolution each "
+	if (g.vunit) edited(L, ImGui::Checkbox("Exact polygon corners (no pixel grid)", &v.subpixel));
+	if (g.vunit) help("The cabinet puts every corner of a polygon on a whole pixel of its 512x400 picture. At a higher internal resolution each "
 	     "corner then still jumps by a whole arcade pixel - four or eight pixels of the picture: edges tremble, and what stands at the "
 	     "roadside wobbles as it comes nearer. On: the corners lie where the game computed them, before it rounded. All three games; "
 	     "at 1x and with the software renderer it does nothing. Applies when the game is started. Cruis'n Exotica's board keeps the exact "
 	     "corners itself: there the setting changes nothing.");
-	edited(L, ImGui::Checkbox("Fade in at the draw distance", &v.distance_fade));
-	help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started. "
+	if (g.vunit || g.exotica) edited(L, ImGui::Checkbox("Fade in at the draw distance", &v.distance_fade));
+	if (g.vunit || g.exotica) help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started. "
 	     "Cruis'n Exotica: what the game brings in at its draw distance fades in over half a second, with the game's own see-through "
 	     "drawing (as the game itself fades in a new stretch of track), at any draw distance and with every renderer.");
 	static const char *const looks[] = {"As rendered", "Picture tube (scanlines, mask)"};
@@ -637,14 +800,14 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 
 	ImGui::SeparatorText("Frame pacing");
-	pacing_help();
-	edited(L, ImGui::Checkbox("Display sync (smoothest, changes the game's speed)", &v.display_sync));
-	help("The arcade board draws 57.9 pictures per second, which fits no PC display: with VSync a picture is shown twice about twice a second, "
+	if (g.vunit) pacing_help();
+	if (g.vunit) edited(L, ImGui::Checkbox("Display sync (smoothest, changes the game's speed)", &v.display_sync));
+	if (g.vunit) help("The arcade board draws 57.9 pictures per second, which fits no PC display: with VSync a picture is shown twice about twice a second, "
 	     "without VSync the picture tears. Display sync computes exactly one game frame per display refresh instead, so every picture is "
 	     "shown equally long. The game then runs at the display's pace: 3.6 % faster on a 60 Hz display (the sound follows). Used when the "
 	     "display rate is within 6 % of a multiple of 57.9 Hz (60, 120, 175 Hz ...); otherwise the exact arcade speed is kept. Turns VSync on. "
 	     "Off by default and in both presets: the game then runs at its own speed.");
-	ImGui::BeginDisabled(v.display_sync);
+	ImGui::BeginDisabled(g.vunit && v.display_sync);
 	edited(L, ImGui::Checkbox("VSync", &v.vsync));
 	ImGui::EndDisabled();
 	edited(L, ImGui::Checkbox("Low input lag (driver at most one frame behind)", &v.frame_ahead_limit));
@@ -652,12 +815,20 @@ void page_video(Launcher &L)
 	     "resolutions single pictures are shown a refresh early or late.");
 
 	ImGui::SeparatorText("Detail in the distance");
+	if (!g.calspeed)
 	{
 		static const int steps[] = {25, 50, 75, 100, 150, 200, 300, 400, 500, 600};
 		static const char *const names[] = {"25% (fastest, objects vanish early)", "50%", "75%", "100% (original)", "150%", "200%", "300%", "400%", "500%", "600% (maximum)"};
 		int cur = 3;
-		for (int i = 0; i < 10; i++) if (steps[i] == v.draw_distance) cur = i;
-		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
+		// (San Francisco Rush, The Rock and Rush 2049 keep their own distances below 100 %: the steps from 100 % on)
+		const int first = g.rushes ? 3 : 0;
+		for (int i = first; i < 10; i++) if (steps[i] == v.draw_distance) cur = i;
+		if (ImGui::BeginCombo("Draw distance", names[cur]))
+		{
+			for (int i = first; i < 10; i++)
+				if (ImGui::Selectable(names[i], i == cur)) { v.draw_distance = steps[i]; L.dirty = true; }
+			ImGui::EndCombo();
+		}
 		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
 		     "active further out (slower on weak hardware). Cruis'n Exotica: more of the track is loaded ahead, its scenery is brought in "
 		     "and drawn that much further out, and the game's store of objects is made larger for it. San Francisco Rush, The Rock and "
@@ -672,6 +843,8 @@ void page_video(Launcher &L)
 	     "Cruis'n World. Takes effect at the next start of the game.");
 	ImGui::EndDisabled();
 
+	if (!g.seattle)
+	{
 	ImGui::SeparatorText("Shadows");
 	ImGui::BeginDisabled(!gpu);
 	static const char *const shadows[] = {"Original (dithered raster quads)", "Modern (soft shadows)", "Off"};
@@ -687,26 +860,27 @@ void page_video(Launcher &L)
 	ImGui::EndDisabled();
 	ImGui::EndDisabled();
 	if (!gpu) ImGui::TextDisabled("Modern shadows need the OpenGL or Vulkan renderer.");
+	}
 
-	ImGui::SeparatorText("Corrections to the original picture");
-	edited(L, ImGui::Checkbox("Clean sky pictures (Cruis'n World)", &v.clean_sky));
-	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
+	if (!g.exotica) ImGui::SeparatorText("Corrections to the original picture");
+	if (g.world) edited(L, ImGui::Checkbox("Clean sky pictures", &v.clean_sky));
+	if (g.world) help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
 	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
 	ImGui::BeginDisabled(!gpu);
-	edited(L, ImGui::Checkbox("Smooth colours, no dithering (California Speed, San Francisco Rush, The Rock, Rush 2049)", &v.no_dither));
-	help("These games' graphics chip (a 3dfx Voodoo) keeps only 16-bit colours and covers the steps with a fine pattern of "
+	if (g.seattle) edited(L, ImGui::Checkbox("Smooth colours, no dithering", &v.no_dither));
+	if (g.seattle) help("These games' graphics chip (a 3dfx Voodoo) keeps only 16-bit colours and covers the steps with a fine pattern of "
 	     "dots, which a high resolution makes plain to see: on smoke, dust, tyre trails, the sky and the scenery far away. On: the "
 	     "colours are mixed at full depth and the pattern is gone. Off: the pattern as on the cabinet. Not with the software renderer.");
-	edited(L, ImGui::Checkbox("Clean edges of car parts (wing mirrors)", &v.clean_cutouts));
-	help("A car's cut-out parts read a rectangle of the texture sheet that catches the edge of the parts next to them: a few dark dots "
+	if (g.vunit) edited(L, ImGui::Checkbox("Clean edges of car parts (wing mirrors)", &v.clean_cutouts));
+	if (g.vunit) help("A car's cut-out parts read a rectangle of the texture sheet that catches the edge of the parts next to them: a few dark dots "
 	     "in the air beside a wing mirror, on the cabinet as well. On: those texels are not drawn. Not with the software renderer.");
-	edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
-	help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
+	if (g.usa || g.world) edited(L, ImGui::Checkbox("Sort car parts by depth", &v.car_depth));
+	if (g.usa || g.world) help("The games paint a car's parts in a fixed order - far wheels, body, near wheels - so a wheel shows over the body when the car "
 	     "rolls on a kerb or spins (on the cabinet as well, a few pixels wide; at a high resolution it is a wide band). On: the parts "
 	     "hide each other by the depth the game itself computes. Cruis'n USA and Cruis'n World; not with the software renderer. "
 	     "(Cruis'n Exotica's board has a depth buffer of its own: nothing to correct there.)");
-	edited(L, ImGui::Checkbox("Hide cars behind ground and scenery (depth test)", &v.scene_depth));
-	help("The games paint the scene back to front, object by object, and a car goes in after the piece of ground it stands on: just "
+	if (g.vunit) edited(L, ImGui::Checkbox("Hide cars behind ground and scenery (depth test)", &v.scene_depth));
+	if (g.vunit) help("The games paint the scene back to front, object by object, and a car goes in after the piece of ground it stands on: just "
 	     "behind a crest its wheels show over the hill for a few pictures, and a car can show over a wall or a sign it is behind. On: every "
 	     "pixel of a car is compared with the depth of the ground and scenery painted before it, and is left out where those are nearer. "
 	     "Not the car right in front of the camera. All three games; not with the software renderer. Applies when the game is started. "
@@ -719,26 +893,16 @@ void page_video(Launcher &L)
 	     "where it belongs in pictures.txt. Only what you see gets exported: play every track, car and screen. Upscale the PNGs with any tool, "
 	     "keep their names and proportions. The export is switched here only (there is no key for it in the game). "
 	     "Cruis'n Exotica writes to textures/exotica/dump, a file per picture and palette.");
-	edited(L, ImGui::Checkbox("Export every palette variant (car colours etc.)", &v.export_variants));
-	help("On: a picture is one set of texels in one palette, so a car in five colours is five files, and a cliff that the game paints as rock "
+	if (g.vunit) edited(L, ImGui::Checkbox("Export every palette variant (car colours etc.)", &v.export_variants));
+	if (g.vunit) help("On: a picture is one set of texels in one palette, so a car in five colours is five files, and a cliff that the game paints as rock "
 	     "and as foliage is two; the replacement is chosen by the palette in use, which gives the right colours. Off: one file per set of "
 	     "texels in the first colours seen - fewer files, but a replacement then shows those colours everywhere the texels are drawn.");
 	ImGui::BeginDisabled(!gpu);
-	ImGui::TextUnformatted("Use replacement textures in:");
-	edited(L, ImGui::Checkbox("Cruis'n USA##rtex", &v.replace_textures_usa));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("Cruis'n World##rtex", &v.replace_textures_world));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("Off Road Challenge##rtex", &v.replace_textures_offroad));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("Cruis'n Exotica##rtex", &v.replace_textures_exotica));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("California Speed##rtex", &v.replace_textures_calspeed));
-	edited(L, ImGui::Checkbox("San Francisco Rush##rtex", &v.replace_textures_rush));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("San Francisco Rush The Rock##rtex", &v.replace_textures_rock));
-	ImGui::SameLine();
-	edited(L, ImGui::Checkbox("San Francisco Rush 2049##rtex", &v.replace_textures_2049));
+	{
+		bool &on = g.r2049 ? v.replace_textures_2049 : g.rock ? v.replace_textures_rock : g.rush ? v.replace_textures_rush : g.calspeed ? v.replace_textures_calspeed :
+		           g.exotica ? v.replace_textures_exotica : g.offroad ? v.replace_textures_offroad : g.world ? v.replace_textures_world : v.replace_textures_usa;
+		edited(L, ImGui::Checkbox("Use replacement textures", &on));
+	}
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py, for Cruis'n Exotica mkpack_exo.py) in textures/<game>/replace "
 	     "is drawn instead of the original textures. "
 	     "Takes effect at the next start of the game. See docs/TEXTURES.md.");
@@ -766,7 +930,7 @@ void page_video(Launcher &L)
 	if (ImGui::Button("Save settings##video", ImVec2(180, 34)))
 	{
 		L.dirty = false;
-		L.status = save_settings(L) ? (L.in_game && L.save_for_game ? "Saved for this game." : "Saved.") : "Saving failed.";
+		L.status = save_settings(L) ? "Saved." : "Saving failed.";
 	}
 	if (!L.status.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", L.status.c_str()); }
 }
@@ -1014,6 +1178,7 @@ void controls_devices(Launcher &L)
 void controls_bindings(Launcher &L)
 {
 	ControlSettings &c = L.s.controls;
+	const Shown g = shown(L);
 	{
 	ImGui::SeparatorText("Wheel, pedals and sticks");
 	ImGui::TextWrapped("Move the control when asked: the axis and its direction are learnt. A pedal also learns whether it rests at one end "
@@ -1025,6 +1190,7 @@ void controls_bindings(Launcher &L)
 	              {"clutch", "Clutch (Rush)", &c.clutch, L.ctl.clutch_value() * 2 - 1}};
 	for (Row &r : rows)
 	{
+		if (!g.rushes && std::string(r.id) == "clutch") continue;   // (the third pedal: the Rush games')
 		ImGui::PushID(r.id);
 		ImGui::Text("%-12s", r.label);
 		ImGui::SameLine(120);
@@ -1061,13 +1227,9 @@ void controls_bindings(Launcher &L)
 		if (id == "neutral") return c.shifter == ShifterMode::Sticky;
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
-		// Cruis'n Exotica's keypad: in a running V-Unit game's menu it is only clutter
-		// (San Francisco Rush has a clutch and a reverse gear that no other game has, and no keypad; Rush 2049 has the whole
-		// keypad, the clutch and the reverse gear)
-		const int running = L.in_game ? game_of_version(L.s.version) : -1;
-		const bool rush = running == kGameRush || running == kGameRock;
-		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || running == kGame2049;
-		if (id == "clutch" || id == "reverse" || id == "abort") return !L.in_game || rush || running == kGame2049;
+		// (the keypad: Cruis'n Exotica's and Rush 2049's; the clutch, the reverse gear and the Abort button: the Rush games')
+		if (id.rfind("keypad", 0) == 0) return g.exotica || g.r2049;
+		if (id == "clutch" || id == "reverse" || id == "abort") return g.rushes;
 		return true;
 	};
 	const char *group = "";
@@ -1408,7 +1570,7 @@ void controls_analog(Launcher &L)
 	analog_steering(L);
 	analog_pedal(L, "accel", "Accelerator", c.accel, c.accel_deadzone, c.accel_full, c.accel_linearity, L.ctl.accel_analog(), L.ctl.accel_raw(), "right trigger");
 	analog_pedal(L, "brake", "Brake", c.brake, c.brake_deadzone, c.brake_full, c.brake_linearity, L.ctl.brake_analog(), L.ctl.brake_raw(), "left trigger");
-	analog_pedal(L, "clutch", "Clutch (San Francisco Rush games, manual gearbox)", c.clutch, c.clutch_deadzone, c.clutch_full, c.clutch_linearity, L.ctl.clutch_analog(), L.ctl.clutch_raw(), "");
+	if (shown(L).rushes) analog_pedal(L, "clutch", "Clutch (San Francisco Rush games, manual gearbox)", c.clutch, c.clutch_deadzone, c.clutch_full, c.clutch_linearity, L.ctl.clutch_analog(), L.ctl.clutch_raw(), "");
 	ImGui::SeparatorText("Keyboard");
 	ImGui::TextWrapped("Keyboard steering and pedals use MAME's analog-input model: each frame a held key adds 'key delta' to an accumulator, "
 	                   "the reported value is the accumulator times 'sensitivity', and a released key returns by 'centre delta' per frame. "
@@ -1447,6 +1609,7 @@ void controls_analog(Launcher &L)
 void controls_ffb(Launcher &L)
 {
 	FfbSettings &f = L.s.ffb;
+	const Shown g = shown(L);
 	ImGui::TextWrapped("The game computes the force (a position servo with damping, up to +/-126) and the host carries it to the wheel as a "
 	                   "DirectInput constant force along the steering axis. The axis is taken from the steering binding, or the wheel's x axis.");
 	edited(L, ImGui::Checkbox("Force feedback", &f.enabled));
@@ -1469,23 +1632,13 @@ void controls_ffb(Launcher &L)
 	// (one strength per game: the games' forces are not equally strong. The overall strength that stood above
 	// them and the device gain were two more sliders for the same thing; both are fixed at 100 % now, settings.cpp)
 	ImGui::SeparatorText("Strength");
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Cruis'n USA", &f.strength_usa, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Cruis'n World", &f.strength_world, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Off Road Challenge", &f.strength_offroad, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("Cruis'n Exotica", &f.strength_exotica, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("California Speed", &f.strength_calspeed, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("San Francisco Rush", &f.strength_rush, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("San Francisco Rush The Rock", &f.strength_rock, 0, 300, "%d%%"));
-	ImGui::SetNextItemWidth(300);
-	edited(L, ImGui::SliderInt("San Francisco Rush 2049", &f.strength_2049, 0, 300, "%d%%"));
-	help("Strength of everything sent to the wheel in that game: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
+	{
+		int &strength = g.r2049 ? f.strength_2049 : g.rock ? f.strength_rock : g.rush ? f.strength_rush : g.calspeed ? f.strength_calspeed :
+		                g.exotica ? f.strength_exotica : g.offroad ? f.strength_offroad : g.world ? f.strength_world : f.strength_usa;
+		ImGui::SetNextItemWidth(300);
+		edited(L, ImGui::SliderInt("Strength", &strength, 0, 300, "%d%%"));
+	}
+	help("Strength of everything sent to the wheel in this game (each game has its own): the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
 	edited(L, ImGui::Checkbox("Invert direction", &f.invert));
 	ImGui::SameLine();
 	if (ImGui::Button("Detect direction"))
@@ -1522,17 +1675,21 @@ void controls_ffb(Launcher &L)
 				help("How long the effect lasts, in milliseconds: the time until it has faded to a tenth. Drag, or double-click to type.");
 				ImGui::PopID();
 			};
+			// What a game's car state cannot feed is not listed (ffb_modern.cpp against each game's telemetry): things at the
+			// roadside are counted by Cruis'n USA and Cruis'n World alone; Off Road Challenge's ground never changes between
+			// road and not road (no kerb) and its engine speed is not read; the Rush games give no slip angle (their own
+			// force steers the wheel), so no kick from a jump in it and no lightness from understeer.
 			fx("Self-aligning torque", f.fx_aligning, "The core of the model: the front tyres' force from the game's physics. Resists you in corners, "
 			                                       "gets light when the tyres give up, and throws the wheel into counter-steer in slides, spins and after hits. "
 			                                       "In Off Road Challenge: the game's own steering force, which centres the wheel there.");
 			fx("Self-centring", f.fx_centering, "A light centring force that grows with speed (the aligning torque already centres the wheel while the car grips).");
 			fx("Menu effects", f.fx_menu, "Strength of the arcade's own force outside a race (selection screens, results). In a race the force comes from the car state only; the attract mode has no force.");
-			fxl("Impact kick", f.fx_impact, f.ms_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
+			if (!g.rushes) fxl("Impact kick", f.fx_impact, f.ms_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
 			                                   "a car spinning right throws the wheel to the left.");
 			fx("Off-road surface", f.fx_offroad, "Grass, dirt and gravel beside the road: a coarse rumble that gets stronger and faster with speed.");
-			fxl("Roadside objects", f.fx_object, f.ms_object, "Running into signs, posts, lamps, bushes, barrels, barriers, cones and animals: a knock and a push from the side the object stood on.");
+			if (g.usa || g.world) fxl("Roadside objects", f.fx_object, f.ms_object, "Running into signs, posts, lamps, bushes, barrels, barriers, cones and animals: a knock and a push from the side the object stood on.");
 			fx("Standstill resistance", f.fx_standstill, "Weight of the wheel while the car stands or crawls: a smooth resistance against turning (the wheel's own damper effect) and a soft pull to the centre. Fades out by about 20 mph.");
-			fxl("Kerb tug", f.fx_kerb, f.ms_kerb, "A sideways tug when a wheel drops off the edge of the road.");
+			if (!g.offroad) fxl("Kerb tug", f.fx_kerb, f.ms_kerb, "A sideways tug when a wheel drops off the edge of the road.");
 			fxl("Bumps", f.fx_bump, f.ms_bump, "Bumps, road seams and rails.");
 			fxl("Collisions", f.fx_collision, f.ms_collision, "Other cars hitting the car from any side (also from behind), walls, trees and poles.");
 			fx("Spin-out", f.fx_spin, "The wheel goes with the car while it turns about itself on the road (a spin-out, or a slide that turns it round): "
@@ -1545,12 +1702,12 @@ void controls_ffb(Launcher &L)
 			ImGui::SetNextItemWidth(300);
 			edited(L, ImGui::SliderInt("Engine pulse at idle", &f.engine_ms_idle, 4, 200, "%d ms"));
 			help("Time between two engine pulses at idle. Larger = coarser, slower throb; smaller = finer buzz.");
-			ImGui::SetNextItemWidth(300);
-			edited(L, ImGui::SliderInt("Engine pulse at full revs", &f.engine_ms_max, 4, 200, "%d ms"));
-			help("Time between two engine pulses at the rev limit. The pulse moves between the two values with the revs.");
+			if (!g.offroad) ImGui::SetNextItemWidth(300);
+			if (!g.offroad) edited(L, ImGui::SliderInt("Engine pulse at full revs", &f.engine_ms_max, 4, 200, "%d ms"));
+			if (!g.offroad) help("Time between two engine pulses at the rev limit. The pulse moves between the two values with the revs.");
 			fx("Tyre rattle", f.fx_skid, "Vibration while the tyres slide.");
 			fx("Air time lightness", f.fx_air, "The wheel goes light while the car is airborne.");
-			fx("Understeer lightness", f.fx_understeer, "The wheel lightens when the tyres lose grip.");
+			if (!g.rushes) fx("Understeer lightness", f.fx_understeer, "The wheel lightens when the tyres lose grip.");
 			if (ImGui::Button("Reset effect strengths and lengths"))
 			{
 				f.reset_effects(); L.dirty = true;
@@ -2013,7 +2170,6 @@ void page_game_rush2049(Launcher &L)
 
 void page_game(Launcher &L)
 {
-	game_selector(L);
 	if (L.settings_exotica) { page_game_exotica(L); return; }
 	if (L.settings_calspeed) { page_game_calspeed(L); return; }
 	if (L.settings_rush || L.settings_rock) { page_game_rush(L, L.settings_rock); return; }
@@ -2193,7 +2349,6 @@ bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const
 
 void page_dip(Launcher &L)
 {
-	game_selector(L);
 	uint16_t &dsw = selected_dsw(L);
 	if (L.settings_calspeed)
 	{
@@ -2336,6 +2491,7 @@ void page_dip(Launcher &L)
 void page_outputs(Launcher &L)
 {
 	OutputSettings &o = L.s.outputs;
+	const Shown g = shown(L);
 	ImGui::TextWrapped("Cabinet lamps and the wheel motor for lamp tools, sent the way MAME sends them.");
 	static const char *const modes[] = {"Off", "Windows (MAMEOutput window - MameHooker)", "Network (TCP - Hook Of The Reaper)"};
 	int m = int(o.mode);
@@ -2349,11 +2505,27 @@ void page_outputs(Launcher &L)
 	std::snprintf(gn, sizeof(gn), "%s", o.game_name.c_str());
 	ImGui::SetNextItemWidth(260);
 	if (edited(L, ImGui::InputText("Game name", gn, sizeof(gn)))) o.game_name = gn;
-	help("What the tools see as the running game. MAME's name for this game is crusnusa.");
-	ImGui::SeparatorText("Outputs (named like the game's lamp test)");
-	size_t n = 0;
-	const char *const *names = Outputs::names(n);
-	for (size_t i = 0; i < n; i++) ImGui::BulletText("%s", names[i]);
+	{
+		std::string set = L.s.zip_name(g.game);
+		// (the V-Unit games send the name as it is set; the others send their own MAME name while it is crusnusa or empty)
+		if (g.vunit) help("What the tools see as the running game. MAME's name for Cruis'n USA is crusnusa.");
+		else help(("What the tools see as the running game. Left at crusnusa or empty: MAME's name for this game, " + set.substr(0, set.rfind('.')) + ".").c_str());
+	}
+	if (g.vunit)
+	{
+		ImGui::SeparatorText("Outputs (named like the game's lamp test)");
+		size_t n = 0;
+		const char *const *names = Outputs::names(n);
+		for (size_t i = 0; i < n; i++) ImGui::BulletText("%s", names[i]);
+	}
+	else
+	{
+		// (the lists of main_zeus2_win.cpp and main_seattle_win.cpp, as MAME names them)
+		ImGui::SeparatorText("Outputs (as MAME names them)");
+		ImGui::BulletText("lamp0 to lamp%d", g.rushes ? 15 : 7);
+		if (g.exotica) { ImGui::BulletText("digit0 to digit6 (the rev counter's digits)"); ImGui::BulletText("led0 to led31"); }
+		ImGui::BulletText("WHEEL MOTOR");
+	}
 	ImGui::TextDisabled("Lamps are 0/1. WHEEL MOTOR is the signed force byte the game sends (-126..126).");
 }
 
@@ -2574,7 +2746,7 @@ void page_online(Launcher &L)
 	network_notice();
 	static char name[32]; static bool name_init = false;
 	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
-	static int game = 0;
+	const int game = game_order_index(L.settings_game());   // (kRoomGames: the room is for the game chosen on the Games page)
 	static char code[128] = "";
 	static std::string room_error;
 	const ImVec4 green(0.55f, 0.9f, 0.55f, 1), orange(1, 0.7f, 0.2f, 1);
@@ -2617,8 +2789,8 @@ void page_online(Launcher &L)
 
 		// ---- a room of one's own
 		ImGui::SeparatorText("Open a room");
-		ImGui::SetNextItemWidth(300);
-		ImGui::Combo("Game", &game, kRoomGameNames, 8);
+		ImGui::Text("Game: %s", kRoomGameNames[game]);
+		help("The game chosen on the Games page.");
 		if (ImGui::Button("Open a room", ImVec2(220, 0)))
 		{
 			room_error.clear(); g_room_say.clear();
@@ -2768,7 +2940,7 @@ void page_lan(Launcher &L)
 	network_trouble(L);
 }
 
-void page_about(Launcher &)
+void page_about(Launcher &L)
 {
 	auto head = [](const char *t) { ImGui::Spacing(); ImGui::SeparatorText(t); };
 	auto line = [](const char *what, const char *text) {
@@ -2779,6 +2951,12 @@ void page_about(Launcher &)
 	};
 	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for Windows");
 	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
+	if (const Launcher::Logo &m = maker_logo(L); m.tex)
+	{
+		const float w = 230.0f * ImGui::GetFontSize() / 16.0f;
+		ImGui::Spacing();
+		ImGui::Image(ImTextureID(intptr_t(m.tex)), ImVec2(w, w * float(m.h) / float(m.w)));
+	}
 	ImGui::Spacing();
 	ImGui::TextWrapped("The original game programs are recompiled: the code of both processors of the arcade board (Midway V-Unit: "
 	                   "TMS320C31 CPU, ADSP-2105 of the DCS sound board) runs as x86 code made from the ROMs - with a GPU renderer, "
@@ -2893,7 +3071,7 @@ bool feed_nav(Launcher &L)
 	// (no stick on the Analog page: trying out a stick there must not move the menu - the d-pad still does)
 	if (L.cap == Launcher::Cap::None) n = L.ctl.menu_nav(!L.analog_shown);
 	L.analog_shown = false;      // (while a button is being learnt it belongs to that)
-	// (testing aid: CRUISN_NAV, a string of presses - d u l r, a accept, b back - one every eighth frame from the 16th on)
+	// (testing aid: CRUISN_NAV, a string of presses - d u l r, a accept, b back, s Start - one every eighth frame from the 16th on)
 	static const char *nav_script = std::getenv("CRUISN_NAV");
 	static int nav_tick = 0;
 	if (nav_script)
@@ -2902,7 +3080,7 @@ bool feed_nav(Launcher &L)
 		if (i >= 0 && size_t(i / 8) < std::strlen(nav_script) && i % 8 < 3)
 		{
 			const char k = nav_script[i / 8];
-			n.down |= k == 'd'; n.up |= k == 'u'; n.left |= k == 'l'; n.right |= k == 'r'; n.accept |= k == 'a'; n.back |= k == 'b';
+			n.down |= k == 'd'; n.up |= k == 'u'; n.left |= k == 'l'; n.right |= k == 'r'; n.accept |= k == 'a'; n.back |= k == 'b'; n.menu |= k == 's';
 		}
 	}
 	if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
@@ -2916,13 +3094,19 @@ bool feed_nav(Launcher &L)
 	const bool back = n.back || esc;
 	const bool edge = back && !L.back_held;
 	L.back_held = back;
+	// (Big Picture: Start - or the options menu's button, or Tab - opens the chosen game's settings)
+	if (n.menu && !L.menu_held) L.menu_pressed = true;
+	L.menu_held = n.menu;
+	if (L.tab && L.big) { L.tab = false; L.menu_pressed = true; }
+	if (!L.big) L.menu_pressed = false;
 	if (L.tab) { L.tab = false; if (L.cap == Launcher::Cap::None) L.focus_req = L.page_focused ? 1 : 2; }
 	if (!edge || L.busy || L.cap != Launcher::Cap::None) return false;
 	if (L.page_focused) { L.focus_req = 1; return false; }      // from the page back to the list
 	return true;                                                 // from the list: out of the menu
 }
 
-void load_font(float scale)
+ImFont *g_big_font = nullptr;   // (Big Picture's game title)
+void load_font(float scale, bool big = false)
 {
 	ImGuiIO &io = ImGui::GetIO();
 	io.IniFilename = nullptr;
@@ -2930,6 +3114,9 @@ void load_font(float scale)
 	io.BackendFlags |= ImGuiBackendFlags_HasGamepad;            // (fed by feed_nav, not by the backend's own XInput code)
 	if (FILE *f = std::fopen("C:/Windows/Fonts/segoeui.ttf", "rb")) { std::fclose(f); io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 16.0f * scale); }
 	else { ImFontConfig fc; fc.SizePixels = 15.0f * scale; io.Fonts->AddFontDefault(&fc); }
+	g_big_font = nullptr;
+	if (big)
+		if (FILE *f = std::fopen("C:/Windows/Fonts/segoeuib.ttf", "rb")) { std::fclose(f); g_big_font = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeuib.ttf", 40.0f * scale); }
 }
 
 void choose_game(Launcher &L, int game, HWND hwnd)
@@ -2966,9 +3153,11 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND hwnd)
 {
 	if (!L.in_game) room_tick(L, hwnd);
+	if (L.want_play) { L.want_play = false; choose_game(L, L.settings_game(), hwnd); }
 	// The launcher's logo stands above the list of pages, on the backdrop itself (a picture with transparency: no panel
-	// behind it). In the game's menu it stays inside the list's panel.
-	const bool logo_above = logo && !L.in_game;
+	// behind it). In the game's menu the game's logo is inside the list's panel - and in the launcher the chosen game's,
+	// so that it is plain whose settings the pages show (a game's starter opens the launcher with its game: no logo above then).
+	const bool logo_above = logo && !L.in_game && g_app_kind == 0;
 	ImGui::BeginGroup();
 	if (logo_above)
 	{
@@ -2976,9 +3165,26 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
 	ImGui::BeginChild("nav", ImVec2(250 * scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
-	if (L.focus_req == 1) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
+	if (L.focus_req == 1 || L.focus_req == 3) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
 	L.nav_focused = ImGui::IsWindowFocused();
-	if (logo_above) {}
+	if (!L.in_game)
+	{
+		// the chosen game's logo, in a box of one height for all of them; a click goes to the Games page
+		const Launcher::Logo &lg = logo_of(L, L.settings_game());
+		const float bw = ImGui::GetContentRegionAvail().x, bh = 78 * scale;
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+		if (lg.tex)
+		{
+			const float s = std::min(bw * 0.9f / float(lg.w), bh / float(lg.h)), w = float(lg.w) * s, h = float(lg.h) * s;
+			ImGui::GetWindowDrawList()->AddImage(ImTextureID(intptr_t(lg.tex)), ImVec2(p.x + (bw - w) * 0.5f, p.y + (bh - h) * 0.5f), ImVec2(p.x + (bw + w) * 0.5f, p.y + (bh + h) * 0.5f));
+		}
+		else ImGui::TextDisabled("%s", game_title(L.settings_game()));
+		ImGui::SetCursorScreenPos(p);
+		ImGui::Dummy(ImVec2(bw, bh));
+		if (ImGui::IsItemClicked()) L.page = P_HOME;
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s - another game: the Games page", game_title(L.settings_game()));
+		ImGui::Separator();
+	}
 	else if (logo)
 	{
 		const float lw = ImGui::GetContentRegionAvail().x * 0.86f, lh = lw * float(logo_h) / float(logo_w);
@@ -2986,10 +3192,11 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
 	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGame2049 ? "SAN FRANCISCO RUSH 2049" : game_of_version(L.s.version) == kGameRock ? "SAN FRANCISCO RUSH THE ROCK" : game_of_version(L.s.version) == kGameRush ? "SAN FRANCISCO RUSH" : game_of_version(L.s.version) == kGameCalspeed ? "CALIFORNIA SPEED" : game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
-	if (!logo_above) ImGui::Separator();
+	if (L.in_game) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
 		if (L.in_game && (i == P_HOME || i == P_GAME || i == P_ONLINE || i == P_LAN)) continue;
+		if (!L.in_game && L.big_return && (i == P_HOME || i == P_ABOUT)) continue;   // (from Big Picture: the chosen game's settings alone)
 		if (L.focus_req == 1 && L.page == i) ImGui::SetKeyboardFocusHere();
 		// (ten pages since Online and Local network are two, 24 Dec 2026: the list's lines and the buttons below a little
 		// lower, so that About and the line "unsaved changes" under it are not behind the first button)
@@ -2997,23 +3204,16 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
 		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
 	}
-	// the buttons at the bottom: the games (the two Rush in one line) / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
-	const int nb = L.in_game ? 4 : 8;
-	const float bh = (L.in_game ? 36 : 32) * scale, gap = ImGui::GetStyle().ItemSpacing.y;
-	// (in the game, one line more above the buttons: "Save for this game")
-	const float extra = L.in_game ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
+	// the buttons at the bottom: PLAY (the chosen game) / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
+	// (until 25 December 2026 a Play button per game stood here: eight of them covered the end of the list of pages)
+	const float bh = (L.in_game ? 36 : 32) * scale, gap = ImGui::GetStyle().ItemSpacing.y, play_h = 46 * scale;
+	const float nb = L.in_game ? 5.0f : 3.0f + (play_h + gap) / (bh + gap);
+	const float extra = 0.0f;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - extra - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
 	else if (!L.status.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", L.status.c_str()); ImGui::PopTextWrapPos(); }
 	else ImGui::TextUnformatted("");
 	ImGui::SetCursorPosY(ImGui::GetWindowHeight() - nb * (bh + gap) - extra - ImGui::GetStyle().WindowPadding.y);
-	if (L.in_game)
-	{
-		if (ImGui::Checkbox("Save for this game", &L.save_for_game)) L.dirty = true;
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			ImGui::SetTooltip("Ticked: SAVE keeps these settings (picture, sound, controls, force feedback, outputs) for this game alone.\n"
-			                  "Unticked: they are saved for all games, and this game's own settings are removed.");
-	}
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.45f, 0.26f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.58f, 0.33f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.70f, 0.40f, 1));
@@ -3023,30 +3223,53 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	else
 	{
-		if (ImGui::Button("Play USA", ImVec2(-1, bh))) choose_game(L, kGameUsa, hwnd);
-		if (ImGui::Button("Play World", ImVec2(-1, bh))) choose_game(L, kGameWorld, hwnd);
-		if (ImGui::Button("Play Off Road", ImVec2(-1, bh))) choose_game(L, kGameOffroad, hwnd);
-		if (ImGui::Button("Play Exotica", ImVec2(-1, bh))) choose_game(L, kGameExotica, hwnd);
-		if (ImGui::Button("Play California Speed", ImVec2(-1, bh))) choose_game(L, kGameCalspeed, hwnd);
-		const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-		if (ImGui::Button("Play Rush", ImVec2(half, bh))) choose_game(L, kGameRush, hwnd);
-		ImGui::SameLine();
-		if (ImGui::Button("Play The Rock", ImVec2(-1, bh))) choose_game(L, kGameRock, hwnd);
-		if (ImGui::Button("Play Rush 2049", ImVec2(-1, bh))) choose_game(L, kGame2049, hwnd);
+		if (L.focus_req == 3) ImGui::SetKeyboardFocusHere();
+		if (ImGui::Button("PLAY", ImVec2(-1, play_h))) choose_game(L, L.settings_game(), hwnd);
 	}
 	ImGui::PopStyleColor(3);
+	// two ways to save (until 25 December 2026 one SAVE with a tick "Save for this game" above it, in the pause menu only)
+	const char *const shown_game = game_title(L.in_game ? game_of_version(L.s.version) : L.settings_game());
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
 	{
 		L.dirty = false;
 		if (!L.in_game) nv_save(L);
-		L.status = save_settings(L) ? (L.in_game && L.save_for_game ? "Saved for this game." : "Saved.") : "Saving failed.";
+		L.status = save_all(L) ? "Saved for all games." : "Saving failed.";
 	}
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride))
+		ImGui::SetTooltip("These settings for all games.\n%s's own settings, if it has any, are removed: it takes these too.", shown_game);
+	if (ImGui::Button("SAVE FOR THIS GAME", ImVec2(-1, bh)))
+	{
+		L.dirty = false;
+		if (!L.in_game) nv_save(L);
+		L.status = save_for_game(L) ? std::string("Saved for ") + shown_game + " alone." : "Saving failed.";
+	}
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride))
+		ImGui::SetTooltip("Picture, sound, controls, force feedback and outputs for %s alone.\nThe other games keep theirs.", shown_game);
 	if (L.in_game)
 	{
 		if (ImGui::Button("RETURN TO ATTRACT", ImVec2(-1, bh))) L.game_action = 2;
 		if (ImGui::Button("EXIT GAME", ImVec2(-1, bh))) L.game_action = 3;
 	}
-	else if (ImGui::Button("QUIT", ImVec2(-1, bh))) L.quit = true;
+	else
+	{
+		// (side by side; the menu opened from Big Picture as a game's settings: back to it, or on to the whole menu)
+		const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+		if (L.big_return)
+		{
+			if (ImGui::Button("BACK", ImVec2(half, bh))) L.big = true;
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride)) ImGui::SetTooltip("Back to Big Picture.");
+			ImGui::SameLine();
+			if (ImGui::Button("FULL MENU", ImVec2(half, bh))) { L.big_return = false; L.s.big_picture = false; L.mode_changed = true; L.page = P_HOME; }
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride)) ImGui::SetTooltip("The launcher's whole menu, with the Games page. The launcher opens with it from now on.");
+		}
+		else
+		{
+			if (ImGui::Button("BIG PICTURE", ImVec2(half, bh))) { L.big = true; L.s.big_picture = true; L.mode_changed = true; }
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride)) ImGui::SetTooltip("The games as a row to choose from, over the whole screen: made for a pad.\nThe launcher opens with it from now on, and a game started there comes back to it.");
+			ImGui::SameLine();
+			if (ImGui::Button("QUIT", ImVec2(half, bh))) L.quit = true;
+		}
+	}
 	ImGui::EndChild();
 	ImGui::EndGroup();
 	ImGui::SameLine();
@@ -3071,8 +3294,192 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	if (std::getenv("CRUISN_SCROLL")) ImGui::SetScrollY(ImGui::GetScrollMaxY());   // (testing aid: CRUISN_SHOT's picture shows the page's end)
 	ImGui::EndChild();
-	L.focus_req = 0;
+	L.focus_req = L.focus_next;
+	L.focus_next = 0;
 	L.busy = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || ImGui::IsAnyItemActive();
+}
+
+// Big Picture: the games as a row of logos that slides left and right over the launcher's picture, with a bar at the
+// bottom that says what to press, on a pad and on the keyboard - the launcher for a couch or a handheld (the user,
+// 25 December 2026). Everything is laid out from the window's height, so it holds on any screen. Start (or Tab) opens
+// the chosen game's settings: the menu without its Games page, from which "back" returns here.
+void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuint backdrop, int bg_w, int bg_h)
+{
+	room_tick(L, hwnd);
+	if (L.want_play) { L.want_play = false; choose_game(L, L.settings_game(), hwnd); }
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const ImVec2 o = vp->Pos;
+	const float W = vp->Size.x, H = vp->Size.y, u = H / 760.0f, dt = ImGui::GetIO().DeltaTime;
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	auto place = [](int i) { return ((i % 8) + 8) % 8; };
+	const bool ready = ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
+
+	// what was pressed: left / right (the wheel of the mouse too), accept, Start, back
+	int step = 0;
+	bool play = false, settings = false, quit = false;
+	if (ready)
+	{
+		auto pressed = [](ImGuiKey a, ImGuiKey b, bool repeat) {
+			return repeat ? ImGui::GetKeyPressedAmount(a, 0.40f, 0.16f) + ImGui::GetKeyPressedAmount(b, 0.40f, 0.16f) > 0 : ImGui::IsKeyPressed(a, false) || ImGui::IsKeyPressed(b, false);
+		};
+		if (pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, true)) step--;
+		if (pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow, true)) step++;
+		if (ImGui::GetIO().MouseWheel != 0) step += ImGui::GetIO().MouseWheel > 0 ? -1 : 1;
+		play = pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+		settings = L.menu_pressed;
+		quit = pressed(ImGuiKey_GamepadFaceRight, ImGuiKey_Escape, false);
+	}
+	L.menu_pressed = false;
+
+	// the backdrop: the launcher's picture, covering the window (cropped, never stretched), darker where the row and the bar stand
+	dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 255));
+	if (backdrop)
+	{
+		const float wa = W / H, pa = float(bg_w) / float(bg_h);
+		ImVec2 uv0(0, 0), uv1(1, 1);
+		if (wa > pa) { const float k = pa / wa; uv0.y = (1 - k) * 0.5f; uv1.y = 1 - uv0.y; }
+		else { const float k = wa / pa; uv0.x = (1 - k) * 0.5f; uv1.x = 1 - uv0.x; }
+		dl->AddImage(ImTextureID(intptr_t(backdrop)), o, ImVec2(o.x + W, o.y + H), uv0, uv1);
+	}
+	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.22f), ImVec2(o.x + W, o.y + H * 0.44f), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200));
+	dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.44f), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 200), IM_COL32(6, 8, 12, 240), IM_COL32(6, 8, 12, 240));
+	dl->AddRectFilledMultiColor(o, ImVec2(o.x + W, o.y + 120 * u), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 190), IM_COL32(6, 8, 12, 0), IM_COL32(6, 8, 12, 0));
+	// the project's logo in the left corner, its maker's in the right
+	if (logo) dl->AddImage(ImTextureID(intptr_t(logo)), ImVec2(o.x + 22 * u, o.y + 16 * u), ImVec2(o.x + 22 * u + 190 * u, o.y + 16 * u + 190 * u * float(logo_h) / float(logo_w)));
+	if (const Launcher::Logo &m = maker_logo(L); m.tex)
+	{
+		const float w = 190 * u, h = w * float(m.h) / float(m.w);
+		dl->AddImage(ImTextureID(intptr_t(m.tex)), ImVec2(o.x + W - 24 * u - w, o.y + 26 * u), ImVec2(o.x + W - 24 * u, o.y + 26 * u + h));
+	}
+
+	// the row: the chosen game in the middle and large, the others half as large and paler to both sides, without an end
+	L.big_pos += (float(L.big_sel) - L.big_pos) * (1.0f - std::exp(-dt * 11.0f));
+	if (std::fabs(float(L.big_sel) - L.big_pos) < 0.002f) L.big_pos = float(L.big_sel);
+	const int game = kGameOrder[place(L.big_sel)];
+	const float bw = std::min(600 * u, W * 0.42f), bh = bw * 0.46f, gap = bw * 0.80f, cy = o.y + H * 0.585f;
+	const ImVec2 mouse = ImGui::GetIO().MousePos;
+	const bool clicked = ready && ImGui::IsMouseClicked(0);
+	// (the texts: sized from the window's height as everything here, drawn from the large font where there is one)
+	ImFont *font = g_big_font ? g_big_font : ImGui::GetFont();
+	auto text_w = [&](const char *t, float size) { return font->CalcTextSizeA(size, FLT_MAX, 0, t).x; };
+	auto text = [&](float x, float y, float size, ImU32 colour, const char *t) { dl->AddText(font, size, ImVec2(x, y), colour, t); };
+	for (int pass = 0; pass < 2; pass++)   // (the far ones first, the nearer ones over them)
+		for (int i = 0; i < 8; i++)
+		{
+			float d = float(i) - L.big_pos;
+			d -= 8.0f * std::floor((d + 4.0f) / 8.0f);
+			const float a = std::fabs(d);
+			if ((a >= 1.0f) != (pass == 0)) continue;
+			const float s = 1.0f - 0.5f * std::min(a, 1.0f), alpha = a < 1.0f ? 1.0f - 0.35f * a : std::max(0.0f, 0.65f - 0.2f * (a - 1.0f));
+			const float cx = o.x + W * 0.5f + d * gap;
+			if (cx < o.x - bw || cx > o.x + W + bw) continue;
+			const Launcher::Logo &p = logo_of(L, kGameOrder[i]);
+			const bool there = rom_ready(L, kGameOrder[i]);
+			float w = bw * s, h = bh * s;
+			if (p.tex) { const float k = std::min(w / float(p.w), h / float(p.h)); w = float(p.w) * k; h = float(p.h) * k; }
+			const ImVec2 p0(cx - w * 0.5f, cy - h * 0.5f), p1(cx + w * 0.5f, cy + h * 0.5f);
+			if (p.tex) dl->AddImage(ImTextureID(intptr_t(p.tex)), p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, int(255 * alpha * (there ? 1.0f : 0.45f))));
+			else text(cx - text_w(game_title(kGameOrder[i]), 20 * u) * 0.5f, cy - 10 * u, 20 * u, IM_COL32(255, 255, 255, int(255 * alpha)), game_title(kGameOrder[i]));
+			if (clicked && mouse.x >= p0.x && mouse.x < p1.x && mouse.y >= p0.y && mouse.y < p1.y)
+			{
+				if (a < 0.5f) play = true;
+				else step += int(std::lround(d));
+			}
+		}
+	// its name, and what is missing
+	{
+		const char *title = game_title(game);
+		const float size = 30 * u, y = cy + bh * 0.5f + 14 * u;
+		text(o.x + (W - text_w(title, size)) * 0.5f, y, size, IM_COL32_WHITE, title);
+		if (!rom_ready(L, game))
+		{
+			const std::string missing = std::string(L.s.zip_name(game)) + " is not in the ROM folder: starting the game asks for it";
+			text(o.x + (W - text_w(missing.c_str(), 16 * u)) * 0.5f, y + size + 6 * u, 16 * u, IM_COL32(255, 204, 77, 255), missing.c_str());
+		}
+	}
+
+	// the bar: what to press, a pad's button and the keyboard's key each, and each a button for the mouse
+	{
+		struct Hint { char pad; const char *key, *key2, *label; bool *does; };
+		Hint hints[] = {{'<', "Left", "Right", "Choose game", nullptr}, {'A', "Enter", nullptr, "Play", &play},
+		                {'S', "Tab", nullptr, "Game settings", &settings}, {'B', "Esc", nullptr, "Quit", &quit}};
+		const float bar = 58 * u, y0 = o.y + H - bar, r = 14 * u, pad = 8 * u, between = 38 * u, fs = 17 * u, ks = 15 * u;
+		dl->AddRectFilled(ImVec2(o.x, y0), ImVec2(o.x + W, o.y + H), IM_COL32(6, 8, 12, 215));
+		auto cap_w = [&](const char *t) { return t ? text_w(t, ks) + 2 * pad + 6 * u : 0.0f; };
+		// (a pad's Start is a pill with its name, the others a disc)
+		auto glyph_w = [&](const Hint &h) { return h.pad == 'S' ? text_w("START", 13 * u) + 2 * pad : 2 * r; };
+		auto width = [&](const Hint &h) { return glyph_w(h) + 8 * u + cap_w(h.key) + cap_w(h.key2) + text_w(h.label, fs) + 4 * u; };
+		float total = -between;
+		for (const Hint &h : hints) total += width(h) + between;
+		float x = o.x + (W - total) * 0.5f;
+		const float cyb = y0 + bar * 0.5f;
+		for (const Hint &h : hints)
+		{
+			const float w = width(h), gw = glyph_w(h);
+			const bool over = mouse.x >= x - 8 * u && mouse.x < x + w + 8 * u && mouse.y >= y0 && h.does;
+			if (over) dl->AddRectFilled(ImVec2(x - 8 * u, y0 + 6 * u), ImVec2(x + w + 8 * u, o.y + H - 6 * u), IM_COL32(70, 100, 150, 120), 6 * u);
+			if (over && clicked) *h.does = true;
+			// the pad's button: A green, B red, the d-pad as a disc with its arrows, Start as a pill
+			const ImVec2 c(x + gw * 0.5f, cyb);
+			const ImU32 disc = h.pad == 'A' ? IM_COL32(60, 160, 80, 255) : h.pad == 'B' ? IM_COL32(190, 60, 60, 255) : IM_COL32(70, 78, 96, 255);
+			if (h.pad == 'S')
+			{
+				dl->AddRectFilled(ImVec2(x, cyb - r * 0.8f), ImVec2(x + gw, cyb + r * 0.8f), disc, r * 0.8f);
+				text(x + pad, cyb - 6.5f * u, 13 * u, IM_COL32_WHITE, "START");
+			}
+			else dl->AddCircleFilled(c, r, disc, 24);
+			if (h.pad == 'A' || h.pad == 'B') { const char t[2] = {h.pad, 0}; text(c.x - text_w(t, fs) * 0.5f, c.y - fs * 0.5f, fs, IM_COL32_WHITE, t); }
+			else if (h.pad == '<')
+			{
+				dl->AddTriangleFilled(ImVec2(c.x - r * 0.72f, c.y), ImVec2(c.x - r * 0.18f, c.y - r * 0.42f), ImVec2(c.x - r * 0.18f, c.y + r * 0.42f), IM_COL32_WHITE);
+				dl->AddTriangleFilled(ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x + r * 0.18f, c.y + r * 0.42f), ImVec2(c.x + r * 0.18f, c.y - r * 0.42f), IM_COL32_WHITE);
+			}
+			float kx = x + gw + 8 * u;
+			for (const char *k : {h.key, h.key2})
+			{
+				if (!k) continue;
+				const float kw = text_w(k, ks) + 2 * pad;
+				dl->AddRectFilled(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(38, 44, 58, 255), 4 * u);
+				dl->AddRect(ImVec2(kx, cyb - ks * 0.5f - 5 * u), ImVec2(kx + kw, cyb + ks * 0.5f + 5 * u), IM_COL32(120, 135, 165, 200), 4 * u);
+				text(kx + pad, cyb - ks * 0.5f, ks, IM_COL32(225, 230, 240, 255), k);
+				kx += kw + 6 * u;
+			}
+			text(kx + 4 * u, cyb - fs * 0.5f, fs, IM_COL32_WHITE, h.label);
+			x += w + between;
+		}
+	}
+
+	if (step)
+	{
+		L.big_sel += step;
+		select_game(L, kGameOrder[place(L.big_sel)]);
+	}
+	if (play) choose_game(L, kGameOrder[place(L.big_sel)], hwnd);
+	// (the chosen game's settings: the menu without its Games page; Big Picture stays what the launcher opens as)
+	if (settings) { L.big = false; L.big_return = true; L.page = P_VIDEO; L.focus_req = 1; }
+	if (quit) L.quit = true;
+	L.focus_next = 0;
+}
+
+// Big Picture fills the screen: a borderless window over the monitor the launcher is on. The menu is the window it was.
+void set_big_window(HWND hwnd, bool big, WINDOWPLACEMENT &was)
+{
+	if (big)
+	{
+		was.length = sizeof(was);
+		GetWindowPlacement(hwnd, &was);
+		MONITORINFO mi{};
+		mi.cbSize = sizeof(mi);
+		if (!GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+		SetWindowLongPtrA(hwnd, GWL_STYLE, (GetWindowLongPtrA(hwnd, GWL_STYLE) & ~LONG_PTR(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+		SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+	}
+	else
+	{
+		SetWindowLongPtrA(hwnd, GWL_STYLE, (GetWindowLongPtrA(hwnd, GWL_STYLE) & ~LONG_PTR(WS_POPUP)) | WS_OVERLAPPEDWINDOW);
+		if (was.length) SetWindowPlacement(hwnd, &was);
+		SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+	}
 }
 
 } // namespace
@@ -3373,6 +3780,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	float scale = float(dpi) / 96.0f;
 	int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 	RECT r{0, 0, LONG(1120 * scale), LONG(760 * scale)};
+	// (testing aid: CRUISN_SIZE=<width>x<height>, the launcher's window for CRUISN_SHOT's picture)
+	if (const char *sz = in_game ? nullptr : std::getenv("CRUISN_SIZE")) { int w = 0, h = 0; if (std::sscanf(sz, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) r = {0, 0, LONG(w), LONG(h)}; }
 	const DWORD style = in_game ? WS_POPUP : WS_OVERLAPPEDWINDOW;
 	if (in_game && owner)
 	{
@@ -3411,7 +3820,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 
 	IMGUI_CHECKVERSION();
 	ImGui::CreateContext();
-	load_font(scale);
+	load_font(scale, !in_game);
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(scale);
 	ImGui_ImplWin32_Init(hwnd);
@@ -3498,6 +3907,14 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!in_game && std::getenv("CRUISN_DIRTY")) L.dirty = true;   // (testing aid: the line "unsaved changes" in CRUISN_SHOT's picture)
 	const int shot_at = room_returned && std::getenv("CRUISN_RETURN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_RETURN_SHOT_AT")))
 	                  : std::getenv("CRUISN_SHOT_AT") ? std::max(1, std::atoi(std::getenv("CRUISN_SHOT_AT"))) : 20;
+	// Big Picture (the settings' big_picture; not when a room's game has just ended: the Online page says what happened).
+	// (testing aids: CRUISN_BIG=1 opens it whatever the settings say, CRUISN_BIG_AT=<place> with that game in the middle
+	// and CRUISN_BIG_POS=<where the row stands> on its way there)
+	if (!in_game && !room_returned) L.big = settings.big_picture || std::getenv("CRUISN_BIG");
+	if (!in_game) enter_own(L);   // (the chosen game's own settings, where it has any)
+	bool big_shown = false;
+	WINDOWPLACEMENT placement{};
+	if (!in_game && L.page == P_HOME) L.focus_req = 2;   // (the Games page's chosen tile: accept goes on to PLAY, accept again starts the game)
 	MachineInputs scratch;
 	g_launcher_tab = &L.tab;
 	bool running = true;
@@ -3513,7 +3930,20 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		}
 		controls.update(scratch, GetForegroundWindow() == hwnd);
 		hub.tick();
-		feed_nav(L);
+		if (feed_nav(L) && !in_game && L.big_return && !L.big) L.big = true;   // (back on the list of a menu opened from Big Picture)
+		if (!in_game && L.big != big_shown)
+		{
+			big_shown = L.big;
+			if (!page_shot) set_big_window(hwnd, L.big, placement);
+			if (L.big)
+			{
+				L.big_since = ImGui::GetTime();
+				L.big_sel = game_order_index(L.settings_game());
+				if (const char *at = std::getenv("CRUISN_BIG_AT")) { L.big_sel = std::atoi(at); select_game(L, kGameOrder[((L.big_sel % 8) + 8) % 8]); }
+				L.big_pos = float(L.big_sel);
+				if (const char *pos = std::getenv("CRUISN_BIG_POS")) L.big_pos = float(std::atof(pos));
+			}
+		}
 
 		ImGui_ImplOpenGL3_NewFrame();
 		ImGui_ImplWin32_NewFrame();
@@ -3523,7 +3953,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		ImGui::SetNextWindowSize(vp->Size);
 		ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 
-		if (backdrop)
+		if (backdrop && !L.big)
 		{
 			// the picture covers the window (cropped, never stretched)
 			const float wa = vp->Size.x / vp->Size.y, pa = float(bg_w) / float(bg_h);
@@ -3551,6 +3981,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
 			ImGui::End();
 		}
+		else if (L.big) draw_big(L, hwnd, logo, logo_w, logo_h, backdrop, bg_w, bg_h);
 		else draw_ui(L, scale, logo, logo_w, logo_h, hwnd);
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
@@ -3591,7 +4022,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	controls.game_override = -1;   // (the Controls page's choice: the game that is started reads its own inputs)
 	if (!in_game) nv_save(L);
 	else settings.video.renderer = L.pending_renderer;
-	if (L.dirty || L.play) save_settings(L);
+	if (L.dirty || L.play || L.mode_changed) save_settings(L);
+	if (!in_game) leave_own(L);   // (the game that starts lays its own settings over the common ones itself)
 	g_window_saved = L.saved;
 	if (logo) glDeleteTextures(1, &logo);
 	bezel_free(L);

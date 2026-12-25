@@ -38,7 +38,7 @@ struct VideoSettings
 	                                          // its own switch below, chosen when it starts)
 	bool replace_textures_usa = true, replace_textures_world = true, replace_textures_offroad = true, replace_textures_exotica = true;   // per game (14 Dec 2026)
 	bool replace_textures_calspeed = true, replace_textures_rush = true, replace_textures_rock = true, replace_textures_2049 = true;
-	int supersampling = 2;                    // 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
+	int supersampling = 1;                    // (off by default and in no preset since 25 December 2026) 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
 	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
 	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)
 	int look = 0;                             // the finished picture: 0 as rendered, 2 picture tube (scanlines, mask). (1 was "modern", a glow: taken out)
@@ -216,6 +216,7 @@ struct Settings
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
 	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2", version_2049 = "sf2049-1.04";
 	std::string nvram = "cruisn_usa.nv";
+	bool big_picture = false;     // the launcher opens as Big Picture (the row of games, for a pad), not as the menu
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
@@ -296,9 +297,14 @@ struct Settings
 	static std::string game_ini_path(const std::string &ini_path, int game);
 	bool load_game(const std::string &path);
 	bool save_game(const std::string &path) const;
+	// (the launcher, whose pages show the chosen game's own settings in place of the common ones: the settings as the
+	// common file's text, and such a text's own sections laid over these - the way back to the common ones)
+	std::string text() const { return ini_text(); }
+	bool load_own_text(const std::string &text) { return load_text(text, true); }
 
 private:
 	bool load_file(const std::string &path, bool own_only);
+	bool load_text(const std::string &text, bool own_only);
 	std::string ini_text() const;
 	static bool write_file(const std::string &path, const std::string &text);
 };

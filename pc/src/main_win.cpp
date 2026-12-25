@@ -878,6 +878,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
 			if (!arg_value(a, "--ini").empty()) room_back.args += " --ini \"" + ini + "\"";
 		}
+		// Big Picture is a place to come back to: the game it started opens the launcher again when it ends (with a pad
+		// alone there is no other way to the next game). The same restart as a room's.
+		else if (S.big_picture)
+		{
+			room_back.args = "--launcher";
+			if (!arg_value(a, "--ini").empty()) room_back.args += " --ini \"" + ini + "\"";
+		}
 	}
 	// The game's own settings ("Save for this game" in the pause menu) over the common ones, and the command line over both.
 	// (Only now: the launcher and the first start's saves above work with the common file alone.)

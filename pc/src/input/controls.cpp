@@ -234,6 +234,7 @@ Controls::MenuNav Controls::menu_nav(bool sticks) const
 	}
 	n.accept = action_active("menu_accept");
 	n.back = action_active("menu_back");
+	n.menu = action_active("start") || action_active("pause");
 	return n;
 }
 

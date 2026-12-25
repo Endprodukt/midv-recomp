@@ -193,7 +193,6 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	}
 	field(v.hud, modern ? HudPlacement::Edges : HudPlacement::Centre);
 	field(v.widescreen_hack, modern);
-	field(v.supersampling, modern ? 2 : 1);
 	field(v.texture_filter, false);
 	field(v.perspective, modern);
 	field(v.distance_fade, modern);
@@ -231,6 +230,10 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 void Settings::apply_preset(int which)
 {
 	preset_fields(*this, which, [](auto &f, auto value) { f = value; });
+	// Supersampling is in no preset (the user, 25 December 2026: "absolut optional" - it renders up to four times the
+	// pixels of the internal resolution set, too much for most graphics cards in the Voodoo games): a preset switches it
+	// off, and switching it on afterwards leaves the preset marked (is_preset does not look at it).
+	video.supersampling = 1;
 }
 
 bool Settings::is_preset(int which) const
@@ -311,7 +314,12 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	if (!f) return false;
 	std::stringstream ss;
 	ss << f.rdbuf();
-	Ini ini = parse_ini(ss.str());
+	return load_text(ss.str(), own_only);
+}
+
+bool Settings::load_text(const std::string &text, bool own_only)
+{
+	Ini ini = parse_ini(text);
 	// (a game's own file: only its own sections, laid over what the common file gave)
 	if (own_only) for (auto it = ini.begin(); it != ini.end();) it = own_section(it->first) ? std::next(it) : ini.erase(it);
 	Reader r{ini};
@@ -374,6 +382,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		}
 		r.str("game", "nvram", nvram);
 		r.boolean("game", "show_launcher", show_launcher);
+		r.boolean("game", "big_picture", big_picture);
 		r.boolean("game", "fast_boot", fast_boot);
 		r.integer("game", "rubberband", rubberband, 0, 300);
 		rubberband_usa = rubberband_world = rubberband;
@@ -684,8 +693,8 @@ bool Settings::save_game(const std::string &path) const
 {
 	// the common file's text, of it only the game's own sections
 	std::istringstream in(ini_text());
-	std::string line, out = "; MidV Recomp -- this game's own settings (\"Save for this game\" in the pause menu), laid over midvunit.ini.\n"
-	                        "; Delete the file (or untick \"Save for this game\" and save) and the game takes the common settings again.\n\n";
+	std::string line, out = "; MidV Recomp -- this game's own settings (SAVE FOR THIS GAME in the launcher or the pause menu), laid over midvunit.ini.\n"
+	                        "; Delete the file (or press SAVE there: these settings for all games) and the game takes the common settings again.\n\n";
 	bool keep = false;
 	while (std::getline(in, line))
 	{
@@ -709,7 +718,7 @@ std::string Settings::ini_text() const
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world
 	  << "\n; San Francisco Rush 2049: sf2049-1.04 | sf2049se-1.00 (the Special Edition: sf2049se.zip, its disk in the folder sf2049se)\nversion_rush2049 = " << version_2049
 	  << "\nnvram = " << nvram
-	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
+	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
