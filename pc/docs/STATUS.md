@@ -65,13 +65,12 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
   Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
 - **In main and packaged, not pushed and not released** (the user, 25 December: "auf jeden Fall muss das auf Main und
-  dann neu bauen"): the three Rush games are in main (4847b9f), `F:\cruisin-usa-pc\RELEASE` was rebuilt on 25 December
-  11:18 with all ten modules (the main build's `CRUISN_MODULES` now names
+  dann neu bauen"): main is 02c0919 plus this note (Special Edition, count-down), `F:\cruisin-usa-pc\RELEASE` was rebuilt
+  on 25 December 14:36 with all eleven modules (the main build's `CRUISN_MODULES` names
   `4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00`).
-  Checked from a copy of the package: each of the eight games started hidden and ran with its module, no block missing.
-  origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` still holds v0.6.0's programs.
-  `RELEASE\roms` holds the three V-Unit sets only: the Rush games need their zips and CHD folders there, or the ROM
-  folder set under Home. `pc/assets/version.h` still says 0.6.1: raise it at the next release.
+  Checked from a copy of the package: the eight games and the Special Edition started hidden and ran with their modules,
+  no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
+  user's copy of the package of 25 December 11:18 (without the Abort binding, the count-down fix and the Special Edition).
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
   the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
   measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found
