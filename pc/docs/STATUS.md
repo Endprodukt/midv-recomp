@@ -19,6 +19,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETW
   save with fixed wheel and pedal ranges and free play goes in before it, the launcher's options count at once, the
   power-up's wheel test is left out (RUSH.md, "First start"). Checked in both game programs without a save, and with
   older saves, two linked cabinets and the tests shown.
+  Performance pass (25 December, the user: "damit sie auf lower end laufen"): the Voodoo's lookup rows, NCC tables,
+  unused picture copies and the blended triangles' test; 8 to 13 % less machine time on slow cores, pictures the same,
+  California Speed 5 %. The draw distance is what costs most, then the picture every frame (RUSH.md, "Performance").
 - **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
   Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
 - Not packaged and not released: both games are on the branch `claude/xenodochial-visvesvaraya-e99a2b`. **Before the next

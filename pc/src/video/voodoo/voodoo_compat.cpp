@@ -144,7 +144,7 @@ void screen_device::complete_frame()
 	int const w = m_visarea.width(), h = m_visarea.height();
 	if (m_frame.width() != w || m_frame.height() != h)
 		m_frame.allocate(w, h);
-	for (int y = 0; y < h; y++)
+	for (int y = 0; y < h && copy_frame; y++)
 		std::memcpy(&m_frame.pix(y), &m_bitmap.pix(m_visarea.min_y + y, m_visarea.min_x), size_t(w) * 4);
 	m_frame_changed = m_changed;
 	m_changed = false;

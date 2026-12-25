@@ -2711,7 +2711,9 @@ int voodoo_1_device::update_common(bitmap_rgb32 &bitmap, const rectangle &clipre
 	u32 rowpixels = m_renderer->rowpixels();
 	u16 *buffer_base = draw_buffer(drawbuf);
 	if (LOG_VBLANK_SWAP) logerror("--- update_common %d-%d @ %d from %08X\n", cliprect.min_y, cliprect.max_y, screen().vpos(), u32((u8 *)buffer_base - m_fbram));
-	for (s32 y = cliprect.min_y; y <= cliprect.max_y; y++)
+	// (PC port: not while the GPU renderer draws the picture - the rasteriser draws nothing into this buffer then,
+	// voodoo1_device::set_software_raster, and nobody looks at the copy)
+	for (s32 y = cliprect.min_y; y <= cliprect.max_y && m_renderer->draw_pixels; y++)
 	{
 		if (y < m_yoffs)
 			continue;

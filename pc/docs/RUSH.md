@@ -147,6 +147,69 @@ The interpreted instructions are the rest of a block after a store that goes to 
 had not seen (`Mips3::resume`; in The Rock one store into the Voodoo's registers at 80091B7C): of some ten thousand million,
 and with the same result. A recompiler's run with a race in it would take them into the module.
 
+## Performance (25 December 2026; the user: "Guck wo beide Spiele eventuell noch Performance bieten, damit sie auf lower end laufen")
+
+**Measured** with the game program hidden and unpaced, the autopilot's run of 5,000 frames (about 3,670 race frames in
+Rush, 3,420 in The Rock), force feedback and sound output off. The slower PC is this one's slow cores: the process held
+on the E cores of the i5-13600K by its affinity, where the machine takes about twice as long as on the fast ones.
+Figures are the machine's time for the 5,000 frames, four runs side by side, old and new program in the same batch.
+
+**Where a race frame's time goes** (`--profile`, a picture every frame, slow cores, before): the game's own code only a
+fifth; the Voodoo about 45 % (register writes through the FIFO, the triangle's set-up, the GPU renderer's part 15 %),
+the sound processor 8 % (Rush) to 11 % (The Rock), run loop and block search 9 %. Rush draws through Glide
+(`_grDrawTriangleNonAA`, `grSstConfigPipeline`), with a new NCC table for nearly every object.
+
+**Changed** (pictures, block counts and the headless tool's picture and RAM numbers the same as before, see below):
+
+1. **The key of a lookup row** (`row_key`, voodoo_gpu.cpp): the renderer looks each triangle's 256 lookup values up among
+   the rows the backend holds. The key was made byte by byte (FNV), some hundred times a frame: 6 % of the machine on
+   the slow cores. Now four sums side by side, eight bytes a step; rows are still compared value by value.
+2. **The NCC table** (`rasterizer_palette::compute_ncc`): the same 256 values, sixteen at a time (the pack with
+   unsigned saturation is MAME's clamp). 1.8 % to 0.4 %.
+3. **The chip's own picture is not copied out while the GPU renderer draws** (`screen_device::copy_frame`, set with
+   `set_software_raster`): three passes over the picture a frame (the pens, the screen's copy, the board's) for a
+   buffer nobody draws into or looks at. The power-up and the service mode (TEST) draw and copy as before.
+4. **Blended triangles of a batch** (`m_blend_boxes`): the box round each is kept and compared first; the sides are
+   tested only where the boxes meet. 2.5 % to 1.6 %.
+
+| slow cores, machine seconds for 5,000 frames (race frames over 16.6 ms) | Rush before | Rush now | The Rock before | The Rock now |
+| --- | --- | --- | --- | --- |
+| 4:3, draw distance 100 %, a picture every frame | 49.6 (527) | 44.4 (318) | 49.5 (19) | 45.5 (3) |
+| Modern: 21:9, 400 %, full detail, a picture every frame | 91.6 (3,570) | 79.6 (3,038) | 76.5 (2,679) | 69.4 (2,270) |
+
+On the fast cores Modern with Vulkan at 4x: 49.5 to 44.3 s and 42.7 to 39.3 s; race frames over 16.6 ms in Rush 55 to 10.
+California Speed has the same code: 10.8 to 10.2 s.
+
+**What the options cost** (slow cores, now; each beside 4:3, 100 %, a picture every frame = 44.5 s Rush, 45.7 s The Rock):
+
+| | Rush | over 16.6 ms | The Rock | over 16.6 ms |
+| --- | --- | --- | --- | --- |
+| the game's own rate (30 pictures) | 27.2 s | 0 | 27.8 s | 0 |
+| full detail | 47.6 s | 358 | 47.2 s | 10 |
+| 21:9 | 46.7 s | 380 | 45.6 s | 3 |
+| draw distance 200 % | 54.8 s | 712 | 52.1 s | 330 |
+| draw distance 600 % | 73.6 s | 2,233 | 56.6 s | 836 |
+| Modern (21:9, 400 %, full detail) | 82.8 s | 2,950 | 69.8 s | 2,292 |
+| Modern at the game's own rate | 45.3 s | - | 40.9 s | - |
+
+So the **draw distance** is what costs (Rush 600 %: 2,622 triangles a frame against 1,482, two thirds more time),
+then the **picture every frame** (it doubles the drawing); full detail and the wide picture are a few per cent. A PC
+half as fast as this one's fast cores holds 60 pictures with the draw distance at 100 %, or any draw distance at the
+game's own rate (a frame with a picture and one without share 33 ms there).
+
+**Tried and not kept:** the sound program's idle loop taken to the end of its time slice (MAME's speedup eats 100
+cycles a pass; 1,350 passes a frame): the loop counts its passes and does work every so many - the game then took
+another course (block counts and pictures differed).
+**Left:** the sound processor's real work (the mixing, about half of its cycles), the FIFO's path of a register write
+(MAME's, about 30 ns a write on the slow cores), the run loop's step from block to block. Not measured: the GPU's
+own time on a weak card (a run through the Intel UHD 770's Vulkan driver did not tell which card had drawn).
+
+**Checked:** old against new program, a picture every 250 frames - Rush and The Rock in OpenGL 1x and in Vulkan 4x at
+21:9 with 400 % and full detail, California Speed at 1x and at 21:9 2x: 120 pictures, none differs, the same block
+counts. The headless tool (the chip's own rasteriser): 3,000 frames of each of the three games, picture and RAM
+numbers of every frame equal. TEST pressed in a race: the service menu, pictures equal. A normal start behind the
+loading picture: attract mode as before.
+
 ## Open
 
 - Not played by hand: no real wheel, pad, pedals or screen; not over the internet or between two PCs.

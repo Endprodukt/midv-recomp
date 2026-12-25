@@ -104,6 +104,7 @@ private:
 	int m_page = -1;
 	int m_box[4] = {0, 0, 0, 0};                           // a blended batch: what its triangles cover (x0, y0, x1, y1)
 	std::vector<float> m_blend_tris;                       // ...and its triangles' corners (x, y three times), page pixels
+	std::vector<float> m_blend_boxes;                      // ...and the box round each of them (x0, y0, x1, y1)
 	uint32_t m_last_tex[2][IVideoBackend::kVoodooTexWords] = {};   // the last texture of each TMU in the batch, and its index + 1
 	uint32_t m_last_tex_index[2] = {0, 0};
 

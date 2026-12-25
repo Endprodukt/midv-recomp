@@ -52,12 +52,23 @@ static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kClamp
 
 uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 
-uint64_t fnv(const void *data, size_t n)
+// The key of a lookup row's 256 values. (Rows with the same key are compared value by value, so the key only has to
+// spread them. Four sums side by side, eight bytes a step: Rush changes its NCC table from object to object, some
+// hundred keys a frame, and a key made byte by byte was 6 % of the machine's time on a slow processor.)
+uint64_t row_key(const uint32_t *values)
 {
-	const uint8_t *p = static_cast<const uint8_t *>(data);
-	uint64_t h = 0xcbf29ce484222325ull;
-	for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ull; }
-	return h | 1;   // (0: no row)
+	uint64_t h[4] = {0x9e3779b97f4a7c15ull, 0xc2b2ae3d27d4eb4full, 0x165667b19e3779f9ull, 0x27d4eb2f165667c5ull};
+	for (int i = 0; i < 256; i += 8)
+		for (int k = 0; k < 4; k++)
+		{
+			uint64_t w;
+			std::memcpy(&w, values + i + 2 * k, 8);
+			h[k] = (h[k] ^ w) * 0xff51afd7ed558ccdull;
+			h[k] ^= h[k] >> 29;
+		}
+	uint64_t r = h[0];
+	for (int k = 1; k < 4; k++) { r = (r ^ h[k]) * 0x100000001b3ull; r ^= r >> 32; }
+	return r | 1;   // (0: no row)
 }
 
 // MAME's fast_log2 and compute_lodbase (voodoo_render.cpp)
@@ -97,6 +108,7 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_tris.clear();
 	m_tex.clear();
 	m_blend_tris.clear();
+	m_blend_boxes.clear();
 	m_page = -1;
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	m_tex_dirty = true;
@@ -159,6 +171,7 @@ void VoodooGpu::flush()
 	// after four minutes - each new one was compared with all of them, single frames took 30 to 80 ms, and a triangle
 	// over one of an earlier frame started a batch of its own)
 	m_blend_tris.clear();
+	m_blend_boxes.clear();
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	std::fill(m_lut_used.begin(), m_lut_used.end(), false);
 }
@@ -210,7 +223,7 @@ void VoodooGpu::sync_texram(const voodoo_draw_state &st)
 int VoodooGpu::lut_row(const uint32_t *values, int &last)
 {
 	if (last >= 0 && std::memcmp(&m_lut[size_t(last) * 256], values, 256 * 4) == 0) return last;
-	const uint64_t h = fnv(values, 256 * 4);
+	const uint64_t h = row_key(values);
 	const auto it = m_lut_rows.find(h);
 	if (it != m_lut_rows.end() && std::memcmp(&m_lut[size_t(it->second) * 256], values, 256 * 4) == 0) return last = it->second;
 	const int r = m_lut_next;
@@ -421,11 +434,24 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	// (the batch's own triangles: one over a pixel of another - not a quad's other half, beside it)
 	float corners[6];
 	for (int i = 0; i < 3; i++) { corners[2 * i] = vx[i] + float(m + dx); corners[2 * i + 1] = vy[i]; }
+	float cb[4] = {corners[0], corners[1], corners[0], corners[1]};   // (the box round them: x0, y0, x1, y1)
+	for (int i = 1; i < 3; i++)
+	{
+		cb[0] = corners[2 * i] < cb[0] ? corners[2 * i] : cb[0]; cb[1] = corners[2 * i + 1] < cb[1] ? corners[2 * i + 1] : cb[1];
+		cb[2] = corners[2 * i] > cb[2] ? corners[2 * i] : cb[2]; cb[3] = corners[2 * i + 1] > cb[3] ? corners[2 * i + 1] : cb[3];
+	}
 	bool overlap = b.blend && !m_tris.empty() && box[0] < m_box[2] && m_box[0] < box[2] && box[1] < m_box[3] && m_box[1] < box[3];
 	if (overlap && page == m_page && b == m_batch)
 	{
 		overlap = false;
-		for (size_t i = 0; i < m_blend_tris.size() && !overlap; i += 6) overlap = s_tris_overlap(corners, &m_blend_tris[i]);
+		// (first the boxes round the two: apart for most of a batch's triangles, and then no pixel is shared; the sides
+		// are looked at only for the few that are left - a slow processor spent 2.5 % of a race here)
+		for (size_t i = 0; i < m_blend_tris.size() && !overlap; i += 6)
+		{
+			const float *q = &m_blend_boxes[i / 6 * 4];
+			if (q[2] <= cb[0] || cb[2] <= q[0] || q[3] <= cb[1] || cb[3] <= q[1]) continue;
+			overlap = s_tris_overlap(corners, &m_blend_tris[i]);
+		}
 	}
 	if (page != m_page || !(b == m_batch) || overlap || m_tris.size() / kTriWords >= kMaxTris)
 	{
@@ -441,7 +467,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	}
 	for (int r : lut)
 		if (r >= 0) m_lut_used[r] = true;
-	if (b.blend) m_blend_tris.insert(m_blend_tris.end(), corners, corners + 6);
+	if (b.blend) { m_blend_tris.insert(m_blend_tris.end(), corners, corners + 6); m_blend_boxes.insert(m_blend_boxes.end(), cb, cb + 4); }
 
 	const size_t at = m_tris.size();
 	m_tris.resize(at + kTriWords, 0);

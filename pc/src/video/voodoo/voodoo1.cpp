@@ -219,7 +219,8 @@ bool voodoo1_device::screen_update(uint32_t *dst, int stride, int &w, int &h) co
 	auto const &frame = screen.frame();
 	w = frame.width();
 	h = frame.height();
-	for (int y = 0; y < h; y++)
+	// (not while the GPU renderer draws the picture, set_software_raster: the size is all the caller takes then)
+	for (int y = 0; y < h && screen.copy_frame; y++)
 	{
 		uint32_t const *src = &frame.pix(y);
 		uint32_t *d = dst + size_t(y) * size_t(stride);
@@ -270,7 +271,7 @@ uint64_t voodoo1_device::frame_number() const { return m->screen().frame_number(
 
 void voodoo1_device::set_draw_sink(voodoo_draw_sink *sink) { m->m_draw_sink = sink; }
 void voodoo1_device::draw_state(voodoo_draw_state &state) { m->sink_state(state); }
-void voodoo1_device::set_software_raster(bool on) { m->renderer().draw_pixels = on; }
+void voodoo1_device::set_software_raster(bool on) { m->renderer().draw_pixels = on; m->screen().copy_frame = on; }
 
 const uint8_t *voodoo1_device::fbram() const { return m->m_fbram; }
 uint32_t voodoo1_device::fbram_size() const { return uint32_t(m->m_fbmem_in_mb) * 1024 * 1024; }

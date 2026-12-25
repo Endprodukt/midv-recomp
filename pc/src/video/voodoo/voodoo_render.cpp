@@ -1203,23 +1203,46 @@ inline rgbaint_t ATTR_FORCE_INLINE rasterizer_texture::combine_texture(reg_textu
 void rasterizer_palette::compute_ncc(u32 const *regs)
 {
 	// generate all 256 possibilities
+	// (PC port: the same values as MAME's loop over the 256, made sixteen at a time - Rush sets a new table for nearly
+	// every object, some hundred a frame. The sixteen I/Q colourings are added up once; each intensity then takes them
+	// all, and the pack with unsigned saturation is the clamp to 0..255.)
 	u8 const *ybase = reinterpret_cast<u8 const *>(regs);
-	for (int index = 0; index < 256; index++)
+	s16 coloring[3][16];
+	for (int iq = 0; iq < 16; iq++)
+	{
+		// look up the I/Q values
+		s32 i = regs[4 + BIT(iq, 2, 2)];
+		s32 q = regs[8 + BIT(iq, 0, 2)];
+		coloring[0][iq] = s16(util::sext(i >> 18, 9) + util::sext(q >> 18, 9));
+		coloring[1][iq] = s16(util::sext(i >>  9, 9) + util::sext(q >>  9, 9));
+		coloring[2][iq] = s16(util::sext(i      , 9) + util::sext(q      , 9));
+	}
+	__m128i c[3][2];
+	for (int k = 0; k < 3; k++)
+		for (int half = 0; half < 2; half++)
+			c[k][half] = _mm_loadu_si128(reinterpret_cast<__m128i const *>(&coloring[k][8 * half]));
+	__m128i const alpha = _mm_set1_epi8(char(0xff));
+	for (int yindex = 0; yindex < 16; yindex++)
 	{
 		// start with the intensity
-		s32 y = ybase[BYTE4_XOR_LE(BIT(index, 4, 4))];
-
-		// look up the I/Q values
-		s32 i = regs[4 + BIT(index, 2, 2)];
-		s32 q = regs[8 + BIT(index, 0, 2)];
+		__m128i const y = _mm_set1_epi16(s16(ybase[BYTE4_XOR_LE(yindex)]));
 
 		// add the coloring
-		s32 r = std::clamp(y + util::sext(i >> 18, 9) + util::sext(q >> 18, 9), 0, 255);
-		s32 g = std::clamp(y + util::sext(i >>  9, 9) + util::sext(q >>  9, 9), 0, 255);
-		s32 b = std::clamp(y + util::sext(i      , 9) + util::sext(q      , 9), 0, 255);
+		__m128i const r = _mm_packus_epi16(_mm_add_epi16(y, c[0][0]), _mm_add_epi16(y, c[0][1]));
+		__m128i const g = _mm_packus_epi16(_mm_add_epi16(y, c[1][0]), _mm_add_epi16(y, c[1][1]));
+		__m128i const b = _mm_packus_epi16(_mm_add_epi16(y, c[2][0]), _mm_add_epi16(y, c[2][1]));
 
 		// fill in the table
-		m_texel[index] = rgb_t(0xff, r, g, b);
+		__m128i const bg[2] = { _mm_unpacklo_epi8(b, g), _mm_unpackhi_epi8(b, g) };
+		__m128i const ra[2] = { _mm_unpacklo_epi8(r, alpha), _mm_unpackhi_epi8(r, alpha) };
+		u32 argb[16];
+		for (int half = 0; half < 2; half++)
+		{
+			_mm_storeu_si128(reinterpret_cast<__m128i *>(&argb[8 * half]), _mm_unpacklo_epi16(bg[half], ra[half]));
+			_mm_storeu_si128(reinterpret_cast<__m128i *>(&argb[8 * half + 4]), _mm_unpackhi_epi16(bg[half], ra[half]));
+		}
+		for (int iq = 0; iq < 16; iq++)
+			m_texel[16 * yindex + iq] = rgb_t(argb[iq]);
 	}
 }
 

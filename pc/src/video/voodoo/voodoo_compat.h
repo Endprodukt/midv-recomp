@@ -417,6 +417,7 @@ public:
 	std::function<void()> frame_cb;                                      // after a frame was completed
 	const bitmap_rgb32 &frame() const { return m_frame; }                // the last complete frame (the visible area)
 	bool frame_valid() const { return m_frame_valid; }
+	bool copy_frame = true;                                              // false: the frame keeps its size, its pixels are not copied out (the GPU renderer draws the picture)
 	bool frame_changed() const { return m_frame_changed; }
 	void complete_frame();                                               // finish_screen_updates + copy out
 
