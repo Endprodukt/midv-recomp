@@ -97,6 +97,13 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   with a picture every frame they ran twice as fast - each digit flashed 4 frames on, 4 off, six times in place of
   three, and the flight ended about 40 frames early. Now the digits are 8 on, 8 off three times, as at the board's
   rate (headless, digit timelines of both rates; Rush 2049 and its Special Edition likewise, `r49_frame`).
+  **The attract mode's demo races** get the race's board speed where the picture is changed (wide, further, full
+  detail) - at the board's plain speed they gave a picture every 2 to 6 frames (the user, 25 December: "Attract ...
+  laeuft nicht besonders fluessig"); their rate stays the game's, a picture every second frame.
+- **The HUD at the screen's edges** (`set_blit_hud`, voodoo_gpu.cpp) goes by the game's own HUD word
+  (`RushAddrs::hud_blit`, `Seattle::rush_hud`), not by `demo_game`: that is also set behind the attract mode's tables
+  and text screens, and the high score table was torn at 21:9. The first track's map reaches below the others' -
+  narrow things in the map's columns from line 100 up go with it.
 - Internal resolution, supersampling, no dither, texture filter, bezel, smooth output, texture export and replacement
   (`textures/rush`, `textures/rock`): the Voodoo renderer's, as in California Speed.
 
@@ -111,6 +118,12 @@ its slider on the force feedback page.
 
 Seen in test drives by the values: road, earth and air in Rush, road, earth, water and air in The Rock. **Not felt on a
 real wheel yet.**
+
+Under the game's own force the common sizes of engine and road grain were far below feeling (25 December 2026, the user:
+"ich spuere in SF Rush keine Motor-Effekte oder Untergrund-Effekte"; by replay at the user's strengths 0.46 % and
+0.27 % of the wheel): in the Rush games they are six times as strong (ffb_modern.cpp, `t.game_force`), about 2.6 % and
+1.7 %. The gear change's jolt plays through neutral there - with an H-pattern shifter the stick passes neutral between
+two gears, and the jolt had waited for a gear and never came.
 
 ## Game options (`src/machine/rush_options.h`)
 

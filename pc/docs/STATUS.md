@@ -7,6 +7,50 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **Package:** main 341c68e (the launcher entry below), RELEASE rebuilt 25 December 17:15 with all eleven modules; from
   a copy all seven game programs started hidden (0 blocks missing), the launcher's Games page and Big Picture pictured;
   `RELEASE\roms` untouched. Not pushed, no GitHub release, not copied to `D:\Recomps\MidwayVUnit`.
+- **Big Picture's own menu, with sounds** (the user, 25 December night: "Die Menues im Big Picture Mode muessen
+  definitiv anders aussehen ... wie Menues in Videospielen, die fuer Konsole gemacht sind ... kommt von rechts ...
+  Menue-Sounds, die ein bisschen zu der Aera passen"). launcher.cpp `draw_console`: the chosen game's settings (Start
+  in the row of games) and the pause menu of a game started with Big Picture on are a panel that slides in from the
+  right edge - first a list in heavy slanted letters (the pages, SAVE, SAVE FOR THIS GAME, DESKTOP MENU; in a game
+  CONTINUE, RETURN TO ATTRACT, EXIT GAME), accept goes into a page, the panel grows to the left and shows one setting
+  to a line: name left, value right, the line under the cursor lit; left / right change a value (held: faster),
+  accept opens a list, back returns. The game's logo and the explanation of the line under the cursor (the launcher's
+  "(?)" texts) stand on the left, the bar of buttons below. The pages' code is the launcher's, unchanged: its switches,
+  sliders, lists, buttons and headings go through the small layer `ui::` (before `own_settings_note`), which draws
+  them as such lines while `g_console` is set. The Controls page's four tabs are a line "Part" there (left / right).
+  Both pause menus (the overlay `GameMenu::frame` and the window `pause_window_run`) use it when `big_picture` is set.
+  **Sounds:** `launcher/menu_sound.h` makes six (move, value, select, back, open, start) by two-operator FM, the way
+  the boards and consoles of the time made theirs - nothing from the games - and plays them with PlaySound; `[game]
+  menu_sounds` (line "Menu sounds" in the panel's list), never from a hidden window. **Letters:** Segoe UI Black
+  Italic for titles, Semibold for the lines; the games' own letters are game data and are not shipped (reading them
+  from the user's ROMs at run time would be possible, not done). Pictured hidden at 1280 x 800 and 1920 x 1080: list,
+  Video, Audio (a slider moved by the pad script, saved value checked), Controls' four parts, Game, DIP, Outputs,
+  Online, an opened list, the Rush pause menu; the launcher's window unchanged. **Not checked:** with a real pad, on a
+  real screen, the sounds by ear (the six were written to files and measured: 40 to 690 ms, peak 0.4 of full scale),
+  the overlay pause menu (the test's is the window one). Tables (bindings, devices) and text fields are still
+  ImGui's own inside the panel.
+- **The Rush games, the user's second list** (25 December evening):
+  - **High score table torn at 21:9:** the HUD's rule took effect behind the table (`demo_game` is set there too). It
+    now goes by the game's own HUD word (`RushAddrs::hud_blit`, `Seattle::rush_hud`). Pictured at 21:9: table whole,
+    demo race and real race (both tracks driven) with the HUD at the edges.
+  - **Attract "not smooth":** the game's clock is right; the demo races ran at the board's plain speed while the
+    picture was changed (wide, further, full detail) and gave a picture every 2 to 6 frames. `Seattle::run_frame`
+    gives the demo races the race's board speed then: headless at the user's options 2.06 frames a picture (plain
+    board), 2.02 with full rate set - a picture every second frame, as the board's attract mode.
+  - **A piece of the map in the middle of the picture on track 1:** that map reaches further down than the others';
+    its start straight and the cars' marks on it lay below the line the rule began at (voodoo_gpu.cpp, the HUD's
+    rule: narrow things in the map's columns from line 100 up go with it). Pictured on track 1.
+  - **Force feedback:** measured by replay at the user's strengths, engine was 0.46 % and road grain 0.27 % of the
+    wheel, and the gear jolt never played with an H-pattern shifter (it waited for a gear while the stick was in
+    neutral). ffb_modern.cpp, Rush games only: the jolt plays through neutral, engine and grain six times as strong
+    (about 2.6 % and 1.7 %). **Not felt on a wheel.** Without code: strength 100 % with "Self-aligning torque" 50 %
+    doubles every effect against the steering force.
+  - **Lamps by name:** `outputs/lamp_names.h` - Rush / The Rock ABORT, RADIO, VIEW 1-3, LEADER, WINNER; Rush 2049
+    ABORT, RADIO, VIEW 1-3, LEADER; California Speed and Exotica START, VIEW 1-3 (Exotica MARQUEE 1-2) - sent
+    beside MAME's `lampN`, which stay, so existing lamp files keep working. The user's MameHooker files in
+    `D:\Mamehooker\ini\MAME` (sfrush, sfrushrk, sf2049, sf2049se, calspeed, crusnexo) got the named lines with the
+    commands of the matching lampN lines; backups `*.bak-2026-12-25` beside them; sf2049se.ini, which had nothing
+    mapped, is sf2049.ini's copy. **Not checked:** the names on the wire with a lamp tool.
 - **Bindings per family, Big Picture with versions and its own pages, Rush 2049 as the Special Edition** (the user,
   25 December evening; and: "unsere Aenderungen duerfen vorhandene Setups NICHT ueberschreiben"):
   - **Two sets of key and button bindings** (settings.h, "Two sets"): the Rush games' (San Francisco Rush, The Rock,
@@ -97,7 +141,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **Force feedback of the Rush games, the user's report** ("Ich konnte keinen Untergrund oder Motor oder schalten
   spueren"): the effects are made in all three games at about California Speed's size (headless, the force logged over
   races); the user's ini has `strength_rush = 50`, which halves them with the game's force, and engine and road are a
-  trace by design. Nothing changed. **Open, the user's call: stronger effects by default in the Rush games.**
+  trace by design. Nothing changed. (Corrected the same evening, "The Rush games, the user's second list" above:
+  engine and grain were far below feeling, and the gear jolt did not play with an H-pattern shifter.)
 - **The Rush games after the user's first evening** (25 December, the user's five points). **Slow from "4x" on:**
   Supersampling renders "4x" at 8x on the user's 1440 rows, and the Voodoo games' pixels are the dearest (RUSH.md,
   "Supersampling at the user's screen", with the figures): nothing capped, the Video page now shows the real scale, Rush
