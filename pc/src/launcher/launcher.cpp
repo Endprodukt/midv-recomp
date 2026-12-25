@@ -804,7 +804,11 @@ void page_home(Launcher &L)
 	help("The arcade board tests its ROMs, RAM and sound board at every start. On: they run at full speed behind a loading picture until the first attract image. Both games start with pre-calibrated controls.");
 	edited(L, ui::Checkbox("Show this launcher at startup", &L.s.show_launcher));
 	help("Off by default: the game programs start their game. MidV Recomp Launcher always opens here. The game executables start directly when this is off; hold Shift to open the launcher.");
-
+	ui::SeparatorText("Pause menu");
+	edited(L, ui::Checkbox("Pause menu as a window (this launcher's pages)", &L.s.pause_window));
+	help("Off: Pause opens the game's menu, which comes in from the right edge over the picture and is made for a pad or the wheel.\nOn: Pause opens this launcher's pages in a window over the picture, for the mouse. The settings are the same in both.");
+	edited(L, ui::Checkbox("Menu sounds", &L.s.menu_sounds));
+	help("The sounds of Big Picture and of the games' pause menu.");
 }
 
 // when a file was last written, and its size (0: not there)
@@ -3529,7 +3533,7 @@ bool feed_nav(Launcher &L)
 	if (!L.big) L.menu_pressed = false;
 	if (L.tab) { L.tab = false; if (L.cap == Launcher::Cap::None) L.focus_req = L.page_focused ? 1 : 2; }
 	if (!edge || L.busy || L.cap != Launcher::Cap::None) return false;
-	if (L.big || L.big_return || (L.in_game && L.s.big_picture)) menu_sound::play(menu_sound::Back);   // (Big Picture and its menus)
+	if (L.big || L.big_return || (L.in_game && !L.s.pause_window)) menu_sound::play(menu_sound::Back);   // (Big Picture and its menus, the pause menu)
 	if (L.page_focused) { L.focus_req = 1; return false; }      // from the page back to the list
 	return true;                                                 // from the list: out of the menu
 }
@@ -3910,8 +3914,8 @@ bool con_entry(const char *label, bool opens)
 	return pressed;
 }
 
-// Big Picture's menu - the chosen game's settings from the row of games, and the pause menu of a game started with Big
-// Picture on: a panel that slides in from the right edge. First its list, in the titles' letters: the pages and what
+// Big Picture's menu - the chosen game's settings from the row of games, and the games' pause menu (unless
+// that is to be a window, the settings' pause_window): a panel that slides in from the right edge. First its list, in the titles' letters: the pages and what
 // the menu does. Accept goes into a page - the panel grows to the left and shows that page's settings, a line each
 // (`ui`) - and back returns to the list. The game's logo and the explanation of the line under the cursor stand on
 // the left; the bar along the lower edge says what to press. Drawn into the window that covers the screen.
@@ -4275,7 +4279,8 @@ struct GameMenu::Impl
 {
 	Launcher L;
 	HWND hwnd = nullptr;
-	float scale = 1.0f;
+	float scale = 1.0f;          // what the font and the style are made for now
+	float dpi_scale = 1.0f;      // the monitor's scaling
 	GLuint logo = 0;
 	int logo_w = 0, logo_h = 0;
 	// the menu drawn by the game's video backend instead of OpenGL: the backend, the font's picture, a frame's lists
@@ -4286,6 +4291,7 @@ struct GameMenu::Impl
 	std::vector<IVideoBackend::MenuCmd> cmds;
 	Impl(Settings &s, const std::string &ini, InputHub &hub, Controls &ctl) : L(s, ini, hub, ctl) {}
 	void to_backend();
+	void fit();
 };
 
 void GameMenu::Impl::to_backend()
@@ -4318,6 +4324,28 @@ void GameMenu::Impl::to_backend()
 	draw_by->set_menu(&d);
 }
 
+// The pause menu's letters go by the window's height (big_scale): made anew when the window has another size than when
+// they were made (window and full screen). Between two frames.
+void GameMenu::Impl::fit()
+{
+	const float want = L.s.pause_window ? dpi_scale : big_scale(hwnd, dpi_scale);
+	if (want == scale) return;
+	scale = want;
+	if (!draw_by) { set_ui_scale(scale, false, !L.s.pause_window); return; }
+	ImGuiIO &io = ImGui::GetIO();
+	io.Fonts->Clear();
+	load_font(scale, false, !L.s.pause_window);
+	unsigned char *px = nullptr;
+	int fw = 0, fh = 0;
+	io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+	free_picture(font);
+	font = GLuint(draw_by->menu_texture(px, fw, fh));
+	io.Fonts->SetTexID(ImTextureID(intptr_t(font)));
+	ImGui::GetStyle() = ImGuiStyle();
+	apply_style();
+	ImGui::GetStyle().ScaleAllSizes(scale);
+}
+
 bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, IVideoBackend *draw_by)
 {
 	if (m_impl) return true;
@@ -4332,10 +4360,10 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	ImGui::CreateContext();
 	m_impl = new Impl(settings, ini_path, hub, controls);
 	m_impl->hwnd = hwnd;
-	m_impl->scale = float(dpi) / 96.0f;
-	// (a game started with Big Picture on: its pause menu as large as Big Picture's own pages, in their clear letters)
-	if (settings.big_picture) m_impl->scale = big_scale(hwnd, m_impl->scale);
-	load_font(m_impl->scale, false, settings.big_picture);
+	m_impl->scale = m_impl->dpi_scale = float(dpi) / 96.0f;
+	// (the pause menu is as large as Big Picture's own pages, in their clear letters; as a window it is the launcher's)
+	if (!settings.pause_window) m_impl->scale = big_scale(hwnd, m_impl->scale);
+	load_font(m_impl->scale, false, !settings.pause_window);
 	apply_style();
 	ImGui::GetStyle().ScaleAllSizes(m_impl->scale);
 	bool ok = ImGui_ImplWin32_Init(hwnd);
@@ -4396,14 +4424,15 @@ void GameMenu::open()
 	if (!m_impl) return;
 	m_open = true;
 	m_notice = false;
+	m_impl->fit();
 	m_impl->L.game_action = 0;
 	m_impl->L.status.clear();
 	m_impl->L.saved = false;
 	m_impl->L.focus_req = 1;          // the list of pages has the focus: the menu can be worked without the mouse
 	m_impl->L.back_held = true;       // (a back button that is down while the menu opens has to come up first)
-	// (a game started with Big Picture on: Big Picture's menu, sliding in anew, with its sounds - not from a hidden window)
+	// (the menu slides in anew, with its sounds - not from a hidden window)
 	m_impl->L.con_page = false; m_impl->L.con_first = true; m_impl->L.con_in = 0; m_impl->L.con_w = 0;
-	menu_sound::set_on(m_impl->L.s.menu_sounds && m_impl->L.s.big_picture && IsWindowVisible(m_impl->hwnd));
+	menu_sound::set_on(m_impl->L.s.menu_sounds && !m_impl->L.s.pause_window && IsWindowVisible(m_impl->hwnd));
 	menu_sound::play(menu_sound::Open);
 	if (const char *pg = std::getenv("CRUISN_PAGE")) m_impl->L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));   // testing aids, as the launcher's
 	if (const char *tb = std::getenv("CRUISN_TAB")) m_impl->L.ctl_tab = std::atoi(tb);
@@ -4433,6 +4462,7 @@ bool GameMenu::message(void *hwnd, unsigned msg, unsigned long long wp, long lon
 GameMenu::Action GameMenu::frame()
 {
 	if (!m_impl || !m_open) return Action::None;
+	m_impl->fit();
 	Launcher &L = m_impl->L;
 	L.hub.tick();
 	if (feed_nav(L)) L.game_action = 1;        // back, with the focus on the list of pages: continue the game
@@ -4441,10 +4471,10 @@ GameMenu::Action GameMenu::frame()
 	ImGui::NewFrame();
 	ImGuiViewport *vp = ImGui::GetMainViewport();
 	// the game's picture stays behind the menu, darkened; the menu itself is as large as the launcher's window
-	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, L.s.big_picture ? 110 : 150));
-	if (L.s.big_picture)
+	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, L.s.pause_window ? 150 : 110));
+	if (!L.s.pause_window)
 	{
-		// (a game started with Big Picture on: Big Picture's menu, in a window that covers the game's)
+		// (the menu from the right edge, in a window that covers the game's)
 		ImGui::SetNextWindowPos(vp->Pos);
 		ImGui::SetNextWindowSize(vp->Size);
 		ImGui::Begin("##game_root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -4479,6 +4509,7 @@ void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
 		return;
 	}
 	m_notice = true;
+	m_impl->fit();
 	ImGuiIO &io = ImGui::GetIO();
 	const ImGuiConfigFlags flags = io.ConfigFlags;
 	io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
@@ -4669,8 +4700,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 
 	Launcher L(settings, ini_path, hub, controls);
 	if (in_game) { set_in_game(L); L.page = P_VIDEO; }
-	// (Big Picture's pause menu: "back" on its list continues the game - once a back button held while it opened is up)
-	if (in_game && settings.big_picture) { L.back_held = true; menu_sound::play(menu_sound::Open); }
+	// (the pause menu: "back" on its list continues the game - once a back button held while it opened is up)
+	if (in_game && !settings.pause_window) { L.back_held = true; menu_sound::play(menu_sound::Open); }
 	if (in_game && test_action == "controls") L.page = P_CONTROLS;   // (test: --pause-do controls shows that page, then exits)
 	if (const char *pg = std::getenv("CRUISN_PAGE")) L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));      // testing aid
 	if (const char *tb = std::getenv("CRUISN_TAB")) L.ctl_tab = std::atoi(tb);
@@ -4740,7 +4771,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		if (feed_nav(L))
 		{
 			if (!in_game && L.big_return && !L.big) L.big = true;   // (back on the list of a menu opened from Big Picture)
-			else if (in_game && settings.big_picture) L.game_action = 1;
+			else if (in_game && !settings.pause_window) L.game_action = 1;
 		}
 		// (Big Picture - the row of games and the chosen game's settings opened from it - fills the screen)
 		if (const bool full = !in_game && (L.big || L.big_return); full != full_shown)
@@ -4748,9 +4779,9 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			full_shown = full;
 			if (!page_shot) set_big_window(hwnd, full, placement);
 		}
-		// (its texts go by the window's height: big_scale - the pause menu's too, of a game started with Big Picture on)
+		// (its texts go by the window's height: big_scale - the pause menu's too)
 		{
-			const bool large = in_game ? settings.big_picture : L.big || L.big_return;
+			const bool large = in_game ? !settings.pause_window : L.big || L.big_return;
 			const float want = large ? big_scale(hwnd, scale) : scale;
 			if (want != ui_scale || large != large_shown) { ui_scale = want; large_shown = large; set_ui_scale(ui_scale, !in_game, large); }
 		}
@@ -4796,9 +4827,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 				const ImVec2 a(vp->Pos.x + (full_w - shown_w) * 0.5f, vp->Pos.y + (full_h - shown_h) * 0.5f);
 				ImGui::GetBackgroundDrawList()->AddImage(ImTextureID(intptr_t(game_tex)), a, ImVec2(a.x + shown_w, a.y + shown_h));
 			}
-			ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, settings.big_picture ? 110 : 150));
-			// (a game started with Big Picture on: Big Picture's menu over it)
-			if (settings.big_picture) draw_console(L, ui_scale, hwnd, logo, logo_w, logo_h);
+			ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 8, 12, settings.pause_window ? 150 : 110));
+			if (!settings.pause_window) draw_console(L, ui_scale, hwnd, logo, logo_w, logo_h);
 			else
 			{
 				const ImVec2 size(std::min(vp->Size.x, 1120.0f * ui_scale), std::min(vp->Size.y, 760.0f * ui_scale));

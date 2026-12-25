@@ -28,8 +28,9 @@ Start
   made for a pad: left / right choose, up / down a game's version (Cruis'n World, Rush 2049), A or Enter plays,
   Start or Tab opens the game's settings as a menu of its own that slides in from the right - a list of pages, each
   page one setting to a line: up / down move, left / right change the value, A or Enter selects or opens a list -
-  and B or Esc goes back or quits. The Controls page has tabs (LB / RB or Q / E). A game started from Big Picture
-  has the same menu as its pause menu. Its menu sounds can be switched off in that list ("Menu sounds").
+  and B or Esc goes back or quits. The Controls page has tabs (LB / RB or Q / E). Every game has
+  the same menu as its pause menu. The menu sounds can be switched off in that list ("Menu sounds").
+  To have the launcher's pages in a window as the pause menu instead: Games page, "Pause menu as a window".
   SAVE keeps the settings for all games, SAVE FOR THIS GAME for the chosen game alone (also in a game's pause menu).
   Keys and buttons are bound per family: what you bind in San Francisco Rush holds in The Rock and Rush 2049 too, what
   you bind in a Cruis'n game also in the other Cruis'n games, Off Road Challenge and California Speed - unless you
@@ -64,7 +65,7 @@ Keys in the game (defaults)
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go
   back to the game; RETURN TO ATTRACT and EXIT GAME are there too. The pause button can be bound to a wheel or pad button
-  (Controls). With the Vulkan or CPU renderer a small menu (continue, return to attract, exit game) is shown instead.
+  (Controls).
   The menu works without the mouse: arrow keys or any device's hat / d-pad move, Enter (pad: A) accepts, Esc or Backspace
   (pad: B) goes back, from the list of pages out of the menu; Tab jumps between the list of pages and the page. The Xbox
   pad's Home button opens the menu (Windows' Game Bar also listens to that button unless it is turned off in Windows).

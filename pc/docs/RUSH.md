@@ -247,6 +247,16 @@ California Speed has the same code: 10.8 to 10.2 s.
 | Modern (21:9, 400 %, full detail) | 82.8 s | 2,950 | 69.8 s | 2,292 |
 | Modern at the game's own rate | 45.3 s | - | 40.9 s | - |
 
+**Every step of the draw distance draws more** (25 December, the objects the game tests in 3,000 frames of the attract mode,
+by how far away they are as a multiple of their own distance; counted with a temporary log):
+
+| | within 1x (always drawn) | to 2x | to 3x | to 4x | to 5x | to 6x | beyond |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Rush | 178,948 | +122,559 | +138,639 | +157,216 | +54,454 | +47,020 | 361,164 |
+| The Rock | 224,672 | +194,896 | +149,296 | +160,508 | +67,240 | +39,463 | 83,925 |
+| Rush 2049 1.04 | 128,265 | +89,640 | +63,264 | +19,873 | +17,963 | +12,187 | 8,808 |
+| Rush 2049 SE | 24,901 | +14,693 | +23,188 | +12,031 | +3,062 | +1,210 | 915 |
+
 So the **draw distance** is what costs (Rush 600 %: 2,622 triangles a frame against 1,482, two thirds more time),
 then the **picture every frame** (it doubles the drawing); full detail and the wide picture are a few per cent. A PC
 half as fast as this one's fast cores nearly holds 60 pictures with the draw distance at 100 % (Rush: one race frame in

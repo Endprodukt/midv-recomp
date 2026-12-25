@@ -4,6 +4,18 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **Pause always opens the game's menu** (the user, 25 December night: "in game sollen spiele immer das richtige
+  spielmenue aufrufen, nicht unser fenster bitte (ausser man will das explizit, sollte eine option sein)"). The menu from
+  the right edge came only in games started with Big Picture on; everybody else got the launcher's pages in a window. Now
+  it is the pause menu of every game, all renderers, whatever `big_picture` says; the window is the switch "Pause menu as
+  a window" on the launcher's Games page (`[game] pause_window`, off by default, an ini without the line too), with "Menu
+  sounds" beside it. Its letters follow the window's height when that changes (`GameMenu::Impl::fit`: Alt+Enter; before,
+  the size at the start stayed). Checked hidden: pictures of the menu in USA, World, Off Road, Exotica, California Speed, Rush, The
+  Rock (CPU picture) and Rush 2049; the switch on; a window made larger and smaller before the pause (Vulkan pictures,
+  OpenGL without a picture).
+- **Draw distance in the Rush games has no limit at 200 %** (the user: "du sagtest das rush nicht ueber 200% zeichnen
+  kann?"): that was the wrong first measurement (RUSH2049.md). Counted again, the distances of the objects in the attract
+  mode: every step up to 600 % brings more in all four programs (table in RUSH.md). Nothing is greyed out.
 - **Fade in at the draw distance for San Francisco Rush, The Rock and Rush 2049** (both programs; the user, 25 December
   night: "haben wir das einfaden dort auch schon eingebaut in den rush spielen?" - "Ja, einbauen"). `distance_fade`,
   the switch the other games have (on in Modern, off in Original), now on the Rush games' Video page and in their pause

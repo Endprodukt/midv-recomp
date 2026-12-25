@@ -234,7 +234,8 @@ struct Settings
 	bool version_2049_chosen = false;
 	std::string nvram = "cruisn_usa.nv";
 	bool big_picture = false;     // the launcher opens as Big Picture (the row of games, for a pad), not as the menu
-	bool menu_sounds = true;      // Big Picture and its menus (the pause menu of a game started from it too) make sounds
+	bool menu_sounds = true;      // Big Picture and its menus and the games' pause menu make sounds
+	bool pause_window = false;    // the pause menu as the launcher's pages in a window, not as the game's own menu from the right edge
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing

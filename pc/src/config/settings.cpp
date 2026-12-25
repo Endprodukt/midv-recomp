@@ -446,6 +446,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.boolean("game", "show_launcher", show_launcher);
 		r.boolean("game", "big_picture", big_picture);
 		r.boolean("game", "menu_sounds", menu_sounds);
+		r.boolean("game", "pause_window", pause_window);
 		r.boolean("game", "fast_boot", fast_boot);
 		r.integer("game", "rubberband", rubberband, 0, 300);
 		rubberband_usa = rubberband_world = rubberband;
@@ -821,7 +822,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; San Francisco Rush 2049: sf2049-1.04 | sf2049se-1.00 (the Special Edition: sf2049se.zip, its disk in the folder sf2049se)\nversion_rush2049 = " << version_2049
 	  << "\n; true: that version was chosen in the launcher; false: the Special Edition where its set is there, else 1.04\nversion_rush2049_chosen = " << b(version_2049_chosen)
 	  << "\nnvram = " << nvram
-	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\n; Big Picture and its menus make sounds\nmenu_sounds = " << b(menu_sounds) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
+	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\n; Big Picture, its menus and the pause menu make sounds\nmenu_sounds = " << b(menu_sounds) << "\n; the pause menu in a game: false the game's menu from the right edge, true the launcher's pages in a window\npause_window = " << b(pause_window) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
