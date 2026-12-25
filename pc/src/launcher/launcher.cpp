@@ -1238,8 +1238,69 @@ void page_audio(Launcher &L)
 	ImGui::SetNextItemWidth(300);
 	edited(L, ui::SliderInt("Buffered audio (ms)", &a.latency_ms, 20, 300));
 	help("How much sound is kept queued. Lower = less delay but more risk of crackle on a slow system.");
+	const Shown g = shown(L);
+	if (g.rushes)
+	{
+		ui::SeparatorText("Speakers");
+		static const char *const outputs[] = {"Stereo", "Surround (5.1)"};
+		int out = a.surround ? 1 : 0;
+		ImGui::SetNextItemWidth(300);
+		if (combo(L, "Output", out, outputs)) a.surround = out != 0;
+		help(g.r2049 ? "The cabinet has five speakers: a pair above the monitor, a pair in the headrest and a woofer in the seat. Surround puts "
+		               "each on its own channel. Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo."
+		             : "The cabinet has a front pair, a rear pair and a speaker in the seat (4.1). Surround puts each on its own channel. "
+		               "Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo.");
+		if (a.surround)
+		{
+			edited(L, ui::Checkbox("Seat speaker on the subwoofer channel", &a.surround_lfe));
+			help(g.r2049 ? "On: the woofer's channel goes to the subwoofer. Off: it plays on the two front speakers."
+			             : "On: the low part of all four channels goes to the subwoofer, as the cabinet's amplifier feeds the seat's speaker. "
+			               "Off: the subwoofer channel stays empty, for a system that sends the bass there itself.");
+		}
+		if (g.r2049)
+		{
+			edited(L, ui::Checkbox("Woofer: bass only", &a.woofer_lowpass));
+			help("The game's woofer channel carries the whole sound and is far louder than the other four. On an ordinary pair of "
+			     "speakers it covers them and hardly any stereo is left. On: only its bass (below 120 Hz) is played, and left and "
+			     "right are heard again. Off: as the board gives it, and as MAME plays it.");
+		}
+		ui::SeparatorText("Mixer");
+		static const char *const rush_names[] = {"Front left", "Front right", "Rear left", "Rear right", "Seat"};
+		static const char *const r49_names[] = {"Front left", "Front right", "Headrest left", "Headrest right", "Woofer"};
+		const char *const *names = g.r2049 ? r49_names : rush_names;
+		for (int i = 0; i < AudioSettings::kSpeakers; i++)
+		{
+			const bool seat = i == AudioSettings::kSpeakers - 1;
+			if (seat && !g.r2049 && !(a.surround && a.surround_lfe)) continue;   // (Rush and The Rock have no channel for it: only surround makes one)
+			ImGui::PushID(i);
+			char label[64];
+			std::snprintf(label, sizeof(label), "%s: volume", names[i]);
+			ImGui::SetNextItemWidth(300);
+			edited(L, ui::SliderInt(label, &a.mix_level[i], 0, 200, "%d%%"));
+			if (!a.surround || (seat && g.r2049 && !a.surround_lfe))   // (surround has a channel for each; Rush 2049's woofer without one plays in front)
+			{
+				std::snprintf(label, sizeof(label), "%s: place in stereo", names[i]);
+				const int p = a.mix_position[i];
+				char place[16];
+				if (p) std::snprintf(place, sizeof(place), "%s %d", p < 0 ? "L" : "R", std::abs(p)); else std::snprintf(place, sizeof(place), "both");
+				ImGui::SetNextItemWidth(300);
+				edited(L, ui::SliderInt(label, &a.mix_position[i], -100, 100, place));
+				help("Where this speaker is heard: L 100 only on the left, both on the two sides alike, R 100 only on the right.");
+			}
+			ImGui::PopID();
+		}
+		if (ui::Button("As the game mixes it"))
+		{
+			const AudioSettings d;
+			for (int i = 0; i < AudioSettings::kSpeakers; i++) { a.mix_level[i] = d.mix_level[i]; a.mix_position[i] = d.mix_position[i]; }
+			a.woofer_lowpass = d.woofer_lowpass;
+			L.dirty = true;
+		}
+		help("Every speaker at 100 % and in its own place: the mix the game had before there was a mixer.");
+	}
 	ImGui::Spacing();
-	ImGui::TextWrapped("The DCS sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the Windows mixer.");
+	ImGui::TextWrapped(g.r2049 ? "The sound board's program is interpreted; its stream is resampled to 48 kHz for the Windows mixer."
+	                           : "The sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the Windows mixer.");
 }
 
 // ---- controls ------------------------------------------------------------------------------------------------

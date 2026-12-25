@@ -74,6 +74,9 @@ public:
 	// left, 1 front right, 2 headrest left, 3 headrest right, 4 backrest (the sixth makes no sound). They are mixed down
 	// here: front and headrest of a side into that side, the backrest into both at its full level, saturated to 16 bits.
 	std::function<void(const int16_t *, int frames, double rate)> on_audio;
+	// (the Denver board) the frames as the board has them, before that mix: `channels` samples each - 2, 4 or 6, as the
+	// program has set the Denver ASIC - in the order above (audio/surround.h: surround::DENVER). The other boards do not call it.
+	std::function<void(const int16_t *samples, int channels, int frames, double rate)> on_audio_n;
 	std::function<void(bool)> on_audio_enable;
 
 	// The I/O ASIC's line callbacks (MAME's set_io_callbacks): its sound status bits 6 (output full) and 7 (input empty)

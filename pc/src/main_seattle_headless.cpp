@@ -21,6 +21,7 @@
 #include "cpu/mips3/mips3_recomp.h"
 #include "audio/cage.h"
 #include "audio/dcs2.h"
+#include "audio/surround.h"
 #include "video/png_io.h"
 #include "video/voodoo/voodoo1.h"
 #include "seattle_gpu_headless.h"
@@ -73,10 +74,55 @@ static bool save_png(const Seattle &m, const std::string &path)
 	return png_write_rgba(path, w, h, rgba.data());
 }
 
+// A 16-bit WAV written as the sound comes (--audio-n, --mix-out); its sizes and rate are filled in when it is closed.
+// More than two channels: WAVE_FORMAT_EXTENSIBLE with the speakers' mask (0x3F for the mixer's 5.1, none for a board's own).
+struct WavOut
+{
+	FILE *f = nullptr;
+	int channels = 2;
+	uint32_t mask = 0, bytes = 0;
+	double rate = 0;
+	WavOut() = default;
+	WavOut(WavOut &&o) noexcept : f(o.f), channels(o.channels), mask(o.mask), bytes(o.bytes), rate(o.rate) { o.f = nullptr; }
+	~WavOut() { if (f) { std::fseek(f, 0, SEEK_SET); header(); std::fclose(f); } }
+	bool open(const std::string &path, int ch, uint32_t speakers)
+	{
+		channels = ch; mask = speakers;
+		f = std::fopen(path.c_str(), "wb");
+		if (f) header();
+		return f != nullptr;
+	}
+	void write(const int16_t *s, int frames, double r)
+	{
+		if (!f) return;
+		rate = r;
+		bytes += uint32_t(std::fwrite(s, 2, size_t(frames) * channels, f) * 2);
+	}
+	void header()
+	{
+		const bool ext = channels > 2;
+		const uint32_t fmt_size = ext ? 40 : 16, hz = uint32_t(std::lround(rate)), block = uint32_t(channels) * 2;
+		auto u32 = [this](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+		auto u16 = [this](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+		std::fwrite("RIFF", 4, 1, f); u32(20 + fmt_size + bytes); std::fwrite("WAVEfmt ", 8, 1, f); u32(fmt_size);
+		u16(ext ? 0xfffe : 1); u16(uint16_t(channels)); u32(hz); u32(hz * block); u16(uint16_t(block)); u16(16);
+		if (ext)
+		{
+			// (the size of what follows, the valid bits, the mask, the PCM subformat's GUID)
+			static const uint8_t pcm[16] = {1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+			u16(22); u16(16); u32(mask); std::fwrite(pcm, 16, 1, f);
+		}
+		std::fwrite("data", 4, 1, f); u32(bytes);
+	}
+};
+
 int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
 	std::string raw_audio, peek_arg, frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
+	std::string audio_n;
+	surround::Settings mix_settings;
+	std::vector<std::pair<std::string, surround::Settings>> mix_outs;
 	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
@@ -108,6 +154,29 @@ int main(int argc, char **argv)
 		else if (a == "--peek") peek_arg = next();   // (<address>[:f|d|h|b|x],...: those words of RAM every --peek-every frames on stderr)
 		else if (a == "--peek-every") peek_every = std::atoi(next());
 		else if (a == "--raw-audio") raw_audio = next();   // (the sound as 16-bit stereo samples, no header)
+		else if (a == "--audio-n") audio_n = next();       // (the board's channels as a WAV: four on Rush, five on Rush 2049, Seattle::on_audio_n)
+		// --mix surround=0|1,lfe=0|1,sub_lowpass=0|1,level=FL/FR/RL/RR/SUB,pos=FL/FR/RL/RR/SUB: the mixer's settings (audio/surround.h) for
+		// the --mix-out files named after it; --mix-out <file>: what the mixer makes of the board's channels, as a WAV
+		else if (a == "--mix")
+		{
+			mix_settings = surround::Settings();
+			std::istringstream ls(next());
+			for (std::string kv; std::getline(ls, kv, ',');)
+			{
+				const size_t eq = kv.find('=');
+				if (eq == std::string::npos) continue;
+				const std::string k = kv.substr(0, eq);
+				std::istringstream vs(kv.substr(eq + 1));
+				std::string v;
+				if (k == "surround") mix_settings.surround = std::atoi(kv.c_str() + eq + 1) != 0;
+				else if (k == "lfe") mix_settings.lfe = std::atoi(kv.c_str() + eq + 1) != 0;
+				else if (k == "sub_lowpass") mix_settings.sub_lowpass = std::atoi(kv.c_str() + eq + 1) != 0;
+				else if (k == "level" || k == "pos")
+					for (int r = 0; r < surround::ROLES && std::getline(vs, v, '/'); r++) (k == "level" ? mix_settings.level : mix_settings.position)[r] = std::atoi(v.c_str());
+				else { std::fprintf(stderr, "unknown mixer setting %s\n", k.c_str()); return 2; }
+			}
+		}
+		else if (a == "--mix-out") mix_outs.emplace_back(next(), mix_settings);
 		else if (a == "--ram-out") ram_out = next();
 		else if (a == "--nvram") nvram_dir = next();   // (a save folder to start from, as the game program's; not written back)
 		else if (a == "--pc-save") pc_save = true;   // (Rush: the save prepared and the wheel test left out, as the game program does)
@@ -201,6 +270,33 @@ int main(int argc, char **argv)
 	}
 	FILE *raw_file = raw_audio.empty() ? nullptr : std::fopen(raw_audio.c_str(), "wb");
 	if (raw_file) m.on_audio = [raw_file](const int16_t *lr, int frames, double) { std::fwrite(lr, 4, size_t(frames), raw_file); };
+	// the board's channels and the mixer's files: the mixer runs here as in the game program, on every block of the board
+	struct MixOut { surround::Mixer mixer; WavOut wav; };
+	std::vector<MixOut> mixes;
+	WavOut board_wav;
+	std::vector<int16_t> board_frames;
+	if (!audio_n.empty() || !mix_outs.empty())
+	{
+		const surround::Layout layout = m.audio_layout();
+		if (!audio_n.empty() && !board_wav.open(audio_n, layout.channels, 0)) { std::fprintf(stderr, "cannot write %s\n", audio_n.c_str()); return 1; }
+		for (const auto &mo : mix_outs)
+		{
+			mixes.emplace_back();
+			mixes.back().mixer.configure(layout, mo.second);
+			if (!mixes.back().wav.open(mo.first, mixes.back().mixer.out_channels(), mo.second.surround ? 0x3f : 0)) { std::fprintf(stderr, "cannot write %s\n", mo.first.c_str()); return 1; }
+		}
+		m.on_audio_n = [&mixes, &board_wav, &board_frames, layout](const int16_t *s, int channels, int frames, double rate) {
+			if (board_wav.f)
+			{
+				// (the file has the layout's channels: a frame's further ones left out, missing ones silent)
+				board_frames.assign(size_t(frames) * layout.channels, 0);
+				for (int i = 0; i < frames; i++)
+					for (int c = 0; c < layout.channels && c < channels; c++) board_frames[size_t(i) * layout.channels + c] = s[i * channels + c];
+				board_wav.write(board_frames.data(), frames, rate);
+			}
+			for (MixOut &mo : mixes) mo.wav.write(mo.mixer.mix(s, channels, frames, rate), frames, rate);
+		};
+	}
 	std::unique_ptr<mips::Mips3Recompiler> recomp;
 	if (recomp_out)
 	{

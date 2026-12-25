@@ -528,6 +528,15 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("audio", "enabled", audio.enabled);
 	r.integer("audio", "volume", audio.volume, 0, 200);
 	r.integer("audio", "latency_ms", audio.latency_ms, 20, 400);
+	r.boolean("audio", "surround", audio.surround);
+	r.boolean("audio", "surround_lfe", audio.surround_lfe);
+	r.boolean("audio", "woofer_lowpass", audio.woofer_lowpass);
+	for (int i = 0; i < AudioSettings::kSpeakers; i++)
+	{
+		const std::string k = AudioSettings::kSpeakerKey[i];
+		r.integer("audio", ("level_" + k).c_str(), audio.mix_level[i], 0, 200);
+		r.integer("audio", ("position_" + k).c_str(), audio.mix_position[i], -100, 100);
+	}
 
 	// the bindings (settings.h, "Two sets"): the common file's [digital] / [gamepad] are the Cruis'n family's, a game's
 	// own file's are its game's only with its mark - a file from before carries a copy without it, which is not read
@@ -851,7 +860,14 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; bezel_usa / bezel_world / bezel_offroad / bezel_exotica / bezel_calspeed / bezel_rush / bezel_rock / bezel_rush2049: a frame around the picture, a PNG in the folder \"bezels\" beside the programs with a\n; transparent screen in the middle (shown where the window is wider than the picture; empty = none)"
 	  << "\nbezel_usa = " << video.bezel_usa << "\nbezel_world = " << video.bezel_world << "\nbezel_offroad = " << video.bezel_offroad << "\nbezel_exotica = " << video.bezel_exotica << "\nbezel_calspeed = " << video.bezel_calspeed << "\nbezel_rush = " << video.bezel_rush << "\nbezel_rock = " << video.bezel_rock << "\nbezel_rush2049 = " << video.bezel_2049 << "\n\n";
 
-	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms << "\n\n";
+	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms
+	  << "\n; the San Francisco Rush games' speakers: surround = 5.1 where Windows' playback device has it (else stereo), surround_lfe = the seat's"
+	     "\n; speaker on the subwoofer channel, woofer_lowpass = only the bass of Rush 2049's woofer channel, level_* in percent (0 to 200),"
+	     "\n; position_* in stereo: -100 left, 0 both sides, 100 right"
+	  << "\nsurround = " << b(audio.surround) << "\nsurround_lfe = " << b(audio.surround_lfe) << "\nwoofer_lowpass = " << b(audio.woofer_lowpass);
+	for (int i = 0; i < AudioSettings::kSpeakers; i++)
+		o << "\nlevel_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_level[i] << "\nposition_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_position[i];
+	o << "\n\n";
 
 	o << "[controls]\n; shifter: sticky | toggling | sequential | h-pattern (MAME's shifter types)\nshifter = " << to_string(controls.shifter) << "\nbackground_input = " << b(controls.background_input)
 	  << "\n; menu_steps: at the selection screens (track, car, transmission) a steering key or a d-pad's left / right goes"

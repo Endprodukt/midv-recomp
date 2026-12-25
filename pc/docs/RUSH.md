@@ -104,6 +104,18 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   (`RushAddrs::hud_blit`, `Seattle::rush_hud`), not by `demo_game`: that is also set behind the attract mode's tables
   and text screens, and the high score table was torn at 21:9. The first track's map reaches below the others' -
   narrow things in the map's columns from line 100 up go with it.
+- **Speakers** (`src/audio/surround.h`; `Seattle::on_audio_n`, `audio_layout`; `[audio]`; Rush 2049 too). The CAGE has four
+  channels, in MAME's order front right, rear left, front left, rear right (MAME marks that order as taken from another
+  driver; left and right were not checked by ear). The seat's speaker has no channel: the game's speaker test plays it by
+  sending the same bass to all four (82 % of its energy below 120 Hz), so the cabinet's amplifier must make it of them.
+  Rush 2049 has five (its manual: a pair above the monitor, a pair in the headrest, a woofer in the seat's back on a line
+  of its own). **Stereo:** volume (0 to 200 %) and place (left, both, right) for each; the start values are the mix as it
+  always was (front and rear of a side at half each; Rush 2049: all summed) - and as MAME plays it on two speakers.
+  **Surround:** front and rear pair on their channels of a 5.1 stream, the centre silent, the subwoofer channel from
+  Rush 2049's woofer or from the four through a low-pass at 120 Hz (our choice; the amplifier's value is not known).
+  Rush 2049's woofer channel is no bass channel: 60 % of its energy lies above 120 Hz, about 12 dB louder than the front
+  pair in a race; "Woofer: bass only" puts it through the same low-pass and gives stereo its width back.
+  Tests: `--audio-n`, `--mix`, `--mix-out` of the headless tool.
 - **Whole cars in rays of light** (`Seattle::rush_solid_first`, `hook_rush_sort`; `[game] rush_solid_first` /
   `rock_solid_first`): on the first track the rays of light at the tunnel's openings cut the cars away for a few
   pictures where one lies between the camera and a car; only the rear window stayed. The game draws objects with

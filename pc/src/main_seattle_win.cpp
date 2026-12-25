@@ -838,7 +838,12 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	game_log::start(version, S, video ? video->name() : "CPU", s_hidden || !shot.empty());
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s force feedback: %s\n", version.c_str(), controls.ffb_status().c_str()); std::fclose(f); }
 	AudioOut audio;
-	const bool audio_ok = S.audio.enabled && audio.start();
+	bool surround_on = S.audio.surround && G.rush();
+	const bool audio_ok = S.audio.enabled && audio.start(surround_on);
+	auto log_surround = [&]() {
+		if (FILE *f = surround_on && audio_ok ? std::fopen(exe_relative("recomp.log").c_str(), "a") : nullptr) { std::fprintf(f, "%s surround: %s\n", version.c_str(), audio.surround_note()); std::fclose(f); }
+	};
+	log_surround();
 	audio.set_volume(float(S.audio.volume) / 100.0f);
 	audio.set_latency_ms(S.audio.latency_ms);
 	// The pace with VSync (18 Dec 2026, the user: "können wir das Spiel nicht auf 60 Hertz machen ... es ist so nah dran"):
@@ -883,7 +888,31 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		sync_on = on;
 		sync_speed = on ? speed : 1.0;
 	};
-	if (audio_ok) m.on_audio = [&audio, &sync_speed](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate * sync_speed); };
+	// The Rush games' four or five speakers go through the mixer (audio/surround.h; Audio page), California Speed's two as
+	// they come. mixer_settings: at the start and after the pause menu, whose other output opens the device anew.
+	surround::Mixer mixer;
+	static_assert(AudioSettings::kSpeakers == surround::ROLES);
+	auto mixer_settings = [&]() {
+		if (audio_ok && G.rush() && S.audio.surround != surround_on)
+		{
+			surround_on = S.audio.surround;
+			audio.stop();
+			audio.start(surround_on);
+			log_surround();
+		}
+		surround::Settings ms;
+		ms.surround = audio.channels() == 6;
+		ms.lfe = S.audio.surround_lfe;
+		ms.sub_lowpass = S.audio.woofer_lowpass;
+		for (int i = 0; i < surround::ROLES; i++) { ms.level[i] = S.audio.mix_level[i]; ms.position[i] = S.audio.mix_position[i]; }
+		mixer.configure(m.audio_layout(), ms);
+	};
+	mixer_settings();
+	if (audio_ok && G.rush())
+		m.on_audio_n = [&audio, &sync_speed, &mixer](const int16_t *s, int channels, int frames, double rate) {
+			audio.push_frames(mixer.mix(s, channels, frames, rate), mixer.out_channels(), frames, rate * sync_speed);
+		};
+	else if (audio_ok) m.on_audio = [&audio, &sync_speed](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate * sync_speed); };
 	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is MAME's (calspeed, sfrush, sfrushrk) unless one is set
 	const int lamps = G.rush() ? 16 : 8;
 	const int lamp_game = game_of_version(S.version);
@@ -1053,6 +1082,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				}
 				audio.set_volume(float(S.audio.volume) / 100.0f);
 				audio.set_latency_ms(S.audio.latency_ms);
+				mixer_settings();
 				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Not
 				// after a pause that changed nothing: the game goes on at once)
 				if (changed)
@@ -1366,6 +1396,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	outputs.stop();
 	audio.stop();
 	m.on_audio = nullptr;
+	m.on_audio_n = nullptr;
 	make_dirs(nv_dir);
 	m.save_nvram(nv_dir);
 	if (video)

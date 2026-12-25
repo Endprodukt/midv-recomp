@@ -621,6 +621,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	{
 		m_cage = std::make_unique<Cage>(m_cage_boot.data(), m_cage_boot.size(), m_cage_rom.data(), m_cage_rom.size(), set->cage_speedup);
 		m_cage->on_audio = [this](const int16_t *s, int n, double rate) { if (on_audio) on_audio(s, n, rate); };
+		m_cage->on_audio4 = [this](const int16_t *s, int n, double rate) { if (on_audio_n) on_audio_n(s, 4, n, rate); };
 		m_cage->on_irq = [this](int reason) {   // (cage_irq_handler)
 			m_io_sound_irq = uint16_t((reason & Cage::IRQ_DATA_READY ? 0x0040 : 0) | (reason & Cage::IRQ_BUFFER_EMPTY ? 0x0080 : 0));
 			ioasic_update_irq();
@@ -648,7 +649,11 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_dcs->fifo_watchdog = true;
 	}
 	m_dcs->attach(*m_sched, *m_exec);
-	m_dcs->on_audio = [this](const int16_t *s, int n, double rate) { if (on_audio) on_audio(s, n, rate); };
+	m_dcs->on_audio = [this](const int16_t *s, int n, double rate) {
+		if (on_audio) on_audio(s, n, rate);
+		if (on_audio_n && !denver()) on_audio_n(s, 2, n, rate);   // (a stereo board: its two channels are that mix)
+	};
+	if (denver()) m_dcs->on_audio_n = [this](const int16_t *s, int ch, int n, double rate) { if (on_audio_n) on_audio_n(s, ch, n, rate); };
 	m_dcs->on_output_full = [this](int s) { if (s) m_io_sound_irq |= 0x0040; else m_io_sound_irq &= ~0x0040; ioasic_update_irq(); };
 	m_dcs->on_input_empty = [this](int s) { if (s) m_io_sound_irq |= 0x0080; else m_io_sound_irq &= ~0x0080; ioasic_update_irq(); };
 	m_dcs->fifo_status_r = [this]() {

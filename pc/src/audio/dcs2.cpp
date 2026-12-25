@@ -1597,10 +1597,14 @@ void Dcs2::dcs_irq()
 void Dcs2::denver_transfer(const int16_t *buffer, int count)
 {
 	// (a DAC that is muted or switched off takes nothing: dmadac's m_enabled)
-	if (!m_dac_enabled || !on_audio || m_channels <= 0)
+	if (!m_dac_enabled || (!on_audio && !on_audio_n) || m_channels <= 0)
 		return;
 	const int frames = count / m_channels;
 	if (frames <= 0)
+		return;
+	if (on_audio_n)
+		on_audio_n(buffer, m_channels, frames, m_sample_rate);
+	if (!on_audio)
 		return;
 	int16_t lr[0x800];
 	for (int f = 0; f < frames; f++)

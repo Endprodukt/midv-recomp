@@ -18,6 +18,7 @@
 #include "../emu/mame_sched.h"
 #include "vunit_comm.h"
 #include "../input/wheel_steps.h"
+#include "../audio/surround.h"
 
 namespace mips { class Mips3; }
 class Dcs2;
@@ -102,6 +103,12 @@ public:
 	double emu_seconds() const { return m_sched->time().as_double(); }
 
 	std::function<void(const int16_t *, int frames, double rate)> on_audio;
+	// The same sound before the board's own stereo mix: the channels as the board has them, `channels` samples a frame
+	// (San Francisco Rush's CAGE four, Rush 2049's Denver board two, four or six as its program sets it, California Speed's
+	// two: left, right), and audio_layout() says which speaker of the cabinet each is - surround::Mixer makes stereo or 5.1
+	// of them. Both callbacks may be set; on_audio stays as it was.
+	std::function<void(const int16_t *samples, int channels, int frames, double rate)> on_audio_n;
+	const surround::Layout &audio_layout() const { return flagstaff() ? surround::CAGE : denver() ? surround::DENVER : surround::STEREO; }
 
 	// NVRAM: the CMOS (0x20000 bytes), the PIC's 256 bytes; the disk's written sectors are kept apart (disk_overlay)
 	std::vector<uint8_t> cmos_image() const;

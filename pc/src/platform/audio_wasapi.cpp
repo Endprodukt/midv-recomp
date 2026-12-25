@@ -3,11 +3,16 @@
 #include <windows.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <mmreg.h>
+#include <ks.h>
+#include <ksmedia.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -19,6 +24,8 @@ const IID IID_IMMDeviceEnumerator_ = __uuidof(IMMDeviceEnumerator);
 const IID IID_IAudioClient_ = __uuidof(IAudioClient);
 const IID IID_IAudioRenderClient_ = __uuidof(IAudioRenderClient);
 constexpr int OUT_RATE = 48000;
+constexpr int MAX_CH = 6;
+constexpr size_t RING_FRAMES = 1 << 16;
 }
 
 struct AudioOut::Impl
@@ -31,14 +38,26 @@ struct AudioOut::Impl
 	UINT32 buffer_frames = 0;
 
 	// source ring: frames of left and right (float); the V-Unit games' mono sound is put in as both. Cruis'n
-	// Exotica's sound board is stereo.
+	// Exotica's sound board is stereo. A 5.1 stream (the San Francisco Rush games): frames of six.
 	std::mutex mtx;
-	std::vector<float> ring = std::vector<float>(1 << 17);
+	int ch = 2;                // samples a frame, in the ring and in the stream
+	std::vector<float> ring = std::vector<float>(RING_FRAMES * 2);
 	size_t rd = 0, wr = 0;     // frames, monotonically increasing, index modulo the ring's frames
 	double src_rate = 31250.0;
 	double frac = 0;           // fractional read position between frame rd and rd+1
-	float last = 0, last_r = 0;
-	size_t frame_mask() const { return ring.size() / 2 - 1; }
+	float last[MAX_CH] = {};
+	std::string note;          // (surround_note)
+	size_t frame_mask() const { return RING_FRAMES - 1; }
+	// (before the stream runs)
+	void set_channels(int n)
+	{
+		std::lock_guard<std::mutex> lk(mtx);
+		ch = n;
+		ring.assign(RING_FRAMES * size_t(n), 0.0f);
+		rd = wr = 0;
+		frac = 0;
+		for (float &l : last) l = 0;
+	}
 	double ratio_adj = 1.0;
 	std::atomic<float> volume{1.0f};
 	std::atomic<float> target_s{0.06f};
@@ -79,30 +98,28 @@ struct AudioOut::Impl
 		float vol = volume;
 		const size_t mask = frame_mask();
 
+		const size_t n = size_t(ch);
 		for (UINT32 i = 0; i < frames; i++)
 		{
-			float s, sr;
 			if (available() >= 2)
 			{
-				const size_t p = (rd & mask) * 2, q = ((rd + 1) & mask) * 2;
-				s = ring[p] + (ring[q] - ring[p]) * float(frac);
-				sr = ring[p + 1] + (ring[q + 1] - ring[p + 1]) * float(frac);
+				const size_t p = (rd & mask) * n, q = ((rd + 1) & mask) * n;
+				for (size_t c = 0; c < n; c++)
+					last[c] = ring[p + c] + (ring[q + c] - ring[p + c]) * float(frac);
 				frac += step;
 				while (frac >= 1.0 && available() >= 2)
 				{
 					frac -= 1.0;
 					rd++;
 				}
-				last = s; last_r = sr;
 			}
 			else
 			{
 				// underrun: fade to silence
-				last *= 0.995f; last_r *= 0.995f;
-				s = last; sr = last_r;
+				for (size_t c = 0; c < n; c++) last[c] *= 0.995f;
 			}
-			out[i * 2] = int16_t(std::lround(std::clamp(s * vol, -1.0f, 1.0f) * 32767.0f));
-			out[i * 2 + 1] = int16_t(std::lround(std::clamp(sr * vol, -1.0f, 1.0f) * 32767.0f));
+			for (size_t c = 0; c < n; c++)
+				out[i * n + c] = int16_t(std::lround(std::clamp(last[c] * vol, -1.0f, 1.0f) * 32767.0f));
 		}
 	}
 };
@@ -110,7 +127,7 @@ struct AudioOut::Impl
 AudioOut::AudioOut() : m_impl(new Impl) {}
 AudioOut::~AudioOut() { stop(); }
 
-bool AudioOut::start()
+bool AudioOut::start(bool surround)
 {
 	Impl &d = *m_impl;
 	CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -122,22 +139,71 @@ bool AudioOut::start()
 	en->Release();
 	if (FAILED(hr)) return false;
 	hr = dev->Activate(IID_IAudioClient_, CLSCTX_ALL, nullptr, (void **)&d.client);
-	dev->Release();
-	if (FAILED(hr)) return false;
-
-	WAVEFORMATEX fmt{};
-	fmt.wFormatTag = WAVE_FORMAT_PCM;
-	fmt.nChannels = 2;
-	fmt.nSamplesPerSec = OUT_RATE;
-	fmt.wBitsPerSample = 16;
-	fmt.nBlockAlign = fmt.nChannels * fmt.wBitsPerSample / 8;
-	fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
+	if (FAILED(hr)) { dev->Release(); return false; }
 
 	const REFERENCE_TIME buf = 400000;    // 40 ms
-	hr = d.client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-	                          AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-	                          buf, 0, &fmt, nullptr);
-	if (FAILED(hr)) return false;
+	const DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+	if (d.ch != 2) d.set_channels(2);   // (a start after a 5.1 stream; else the ring stays as it is, as before)
+	d.note.clear();
+	if (surround)
+	{
+		// Six channels only when the device mixes six or more itself: Windows would take a 5.1 stream on a stereo device
+		// too and fold it down its own way, and the stereo mixer's levels and places would then count for nothing.
+		int device_channels = 0;
+		WAVEFORMATEX *mix = nullptr;
+		if (SUCCEEDED(d.client->GetMixFormat(&mix)) && mix)
+		{
+			device_channels = mix->nChannels;
+			CoTaskMemFree(mix);
+		}
+		char text[160];
+		if (device_channels >= 6)
+		{
+			WAVEFORMATEXTENSIBLE x{};
+			x.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+			x.Format.nChannels = 6;
+			x.Format.nSamplesPerSec = OUT_RATE;
+			x.Format.wBitsPerSample = 16;
+			x.Format.nBlockAlign = x.Format.nChannels * x.Format.wBitsPerSample / 8;
+			x.Format.nAvgBytesPerSec = x.Format.nSamplesPerSec * x.Format.nBlockAlign;
+			x.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+			x.Samples.wValidBitsPerSample = 16;
+			x.dwChannelMask = KSAUDIO_SPEAKER_5POINT1;   // front left, front right, centre, LFE, back left, back right
+			x.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+			hr = d.client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buf, 0, &x.Format, nullptr);
+			if (SUCCEEDED(hr))
+			{
+				d.set_channels(6);
+				std::snprintf(text, sizeof(text), "5.1 (the playback device has %d channels)", device_channels);
+			}
+			else
+			{
+				// (a client that refused a format is not asked again: a new one for the stereo stream)
+				std::snprintf(text, sizeof(text), "stereo: the playback device did not take a 5.1 stream (error %08lX)", static_cast<unsigned long>(hr));
+				d.client->Release();
+				d.client = nullptr;
+				hr = dev->Activate(IID_IAudioClient_, CLSCTX_ALL, nullptr, (void **)&d.client);
+				if (FAILED(hr)) { dev->Release(); return false; }
+			}
+		}
+		else
+			std::snprintf(text, sizeof(text), "stereo: the playback device has %d channels (surround needs it set to 5.1 or more in Windows' sound settings)", device_channels);
+		d.note = text;
+	}
+	dev->Release();
+
+	if (d.ch == 2)
+	{
+		WAVEFORMATEX fmt{};
+		fmt.wFormatTag = WAVE_FORMAT_PCM;
+		fmt.nChannels = 2;
+		fmt.nSamplesPerSec = OUT_RATE;
+		fmt.wBitsPerSample = 16;
+		fmt.nBlockAlign = fmt.nChannels * fmt.wBitsPerSample / 8;
+		fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
+		hr = d.client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buf, 0, &fmt, nullptr);
+		if (FAILED(hr)) return false;
+	}
 	d.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	d.client->SetEventHandle(d.event);
 	d.client->GetBufferSize(&d.buffer_frames);
@@ -178,14 +244,21 @@ void AudioOut::push(const int16_t *samples, int count, double rate)
 	// never let the ring overrun the reader: drop oldest samples instead
 	if (d.available() + size_t(count) >= mask + 1)
 		d.rd = d.wr + size_t(count) - (mask + 1) + 1024;
+	const size_t n = size_t(d.ch);
 	for (int i = 0; i < count; i++)
 	{
-		const size_t p = (d.wr++ & mask) * 2;
+		const size_t p = (d.wr++ & mask) * n;
 		d.ring[p] = d.ring[p + 1] = samples[i] * (1.0f / 32768.0f);
+		for (size_t c = 2; c < n; c++) d.ring[p + c] = 0.0f;
 	}
 }
 
 void AudioOut::push_stereo(const int16_t *samples, int frames, double rate)
+{
+	push_frames(samples, 2, frames, rate);
+}
+
+void AudioOut::push_frames(const int16_t *samples, int channels, int frames, double rate)
 {
 	Impl &d = *m_impl;
 	std::lock_guard<std::mutex> lk(d.mtx);
@@ -193,13 +266,17 @@ void AudioOut::push_stereo(const int16_t *samples, int frames, double rate)
 	const size_t mask = d.frame_mask();
 	if (d.available() + size_t(frames) >= mask + 1)
 		d.rd = d.wr + size_t(frames) - (mask + 1) + 1024;
-	for (int i = 0; i < frames; i++)
+	const size_t n = size_t(d.ch), given = size_t(std::clamp(channels, 0, d.ch));
+	for (int i = 0; i < frames; i++, samples += channels)
 	{
-		const size_t p = (d.wr++ & mask) * 2;
-		d.ring[p] = samples[i * 2] * (1.0f / 32768.0f);
-		d.ring[p + 1] = samples[i * 2 + 1] * (1.0f / 32768.0f);
+		const size_t p = (d.wr++ & mask) * n;
+		for (size_t c = 0; c < given; c++) d.ring[p + c] = samples[c] * (1.0f / 32768.0f);
+		for (size_t c = given; c < n; c++) d.ring[p + c] = 0.0f;
 	}
 }
+
+int AudioOut::channels() const { return m_impl->ch; }
+const char *AudioOut::surround_note() const { return m_impl->note.c_str(); }
 
 void AudioOut::clear()
 {

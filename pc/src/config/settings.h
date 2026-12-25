@@ -81,6 +81,16 @@ struct AudioSettings
 	bool enabled = true;
 	int volume = 100;       // percent
 	int latency_ms = 60;    // target buffered audio
+	// The San Francisco Rush games, whose cabinets have a front and a rear pair of speakers and one in the seat
+	// (audio/surround.h; the user, 25 December 2026: 4.1 as an option, and a stereo mixer to place the channels). The five
+	// in the order of surround::Role; as they start, stereo is what the boards' own mix was.
+	static constexpr int kSpeakers = 5;
+	static constexpr const char *kSpeakerKey[kSpeakers] = {"front_left", "front_right", "rear_left", "rear_right", "woofer"};
+	bool surround = false;        // 5.1 where the playback device has it, else stereo
+	bool surround_lfe = true;     // surround: the seat's speaker on the subwoofer channel
+	bool woofer_lowpass = false;  // Rush 2049: only the low part of the woofer's channel
+	int mix_level[kSpeakers] = {100, 100, 100, 100, 100};      // percent
+	int mix_position[kSpeakers] = {-100, 100, -100, 100, 0};   // stereo: -100 left .. 100 right
 };
 
 // <device> | <axis>[ inverted][ half]; empty device = unbound (fall back to every device's default)
