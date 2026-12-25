@@ -931,7 +931,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 					say("Starting Cruis'n Exotica...");
 					power_up();
 					splash.hide();
+					audio.clear();   // (the power-up ran ahead: its sound is not played after it)
 				}
+				if (video && act == GameMenu::Action::Continue) video->wake_gpu();
 				next = now_sec();
 				controls.update(mi, GetForegroundWindow() == hwnd);
 			}

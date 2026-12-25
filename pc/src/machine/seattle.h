@@ -222,6 +222,7 @@ public:
 	// The race's HUD is drawn: racing() and phase 10, which a linked race has before the start lights (it waits for the other
 	// cabinets there, the HUD already up - its first pictures had the HUD at the 4:3 places, the user, 20 Dec 2026). Alone the
 	// game goes from 9 to 11.
+	bool every_picture() const;
 	bool hud_up() const { if (denver()) return racing(); if (flagstaff()) return (racing() || rush_demo()) && rush_hud(); return racing() || phase() == 10; }
 	bool race_over() const { if (denver()) return r49_state() == 9; if (flagstaff()) return rush_state() == 4 && !rush_demo(); return racing() && (phase() == 15 || phase() == 13); }
 	// the attract mode is on (a coin and START begin a game): California Speed's phases below the track selection's, Rush's

@@ -319,6 +319,10 @@ public:
 	// moment (QueryPerformanceCounter seconds) that picture went up, 0 when not known.
 	virtual bool set_pace_by_display(bool on) { (void)on; return false; }
 	virtual double last_shown() const { return 0.0; }
+	// Before the game goes on after the pause menu: the menu is next to no work, the graphics card has gone down to its
+	// lowest clocks (an RTX 3060 from 2017 to 315 MHz) and the game's first pictures took 47 ms each. This gives it work
+	// that is not seen, until its clocks are back up; the picture stands still for that quarter of a second at the most.
+	virtual void wake_gpu() {}
 	virtual double last_gpu_ms() const { return -1.0; }
 	// ...and of that frame by render phase, where the backend measures it (OpenGL): the GPU's time for the phase's own calls
 	enum GpuPhase { GpuPolygons, GpuShadows, GpuOverlay, GpuLatch, GpuPresent, GpuUpload, kGpuPhases };

@@ -45,6 +45,10 @@ struct AudioOut::Impl
 	size_t rd = 0, wr = 0;     // frames, monotonically increasing, index modulo the ring's frames
 	double src_rate = 31250.0;
 	double frac = 0;           // fractional read position between frame rd and rd+1
+	// After clear() (a pause) the sound waits until the wanted amount is there again. It went on at once with what one
+	// frame of the game brought, near empty, and the 2 % of the rate control needed some eight seconds to fill it up: any
+	// frame a little late was a gap in the sound (25 December 2026, "wenn man ins Pausemenue geht und wieder raus, stottert").
+	bool filling = false;
 	float last[MAX_CH] = {};
 	std::string note;          // (surround_note)
 	size_t frame_mask() const { return RING_FRAMES - 1; }
@@ -62,6 +66,7 @@ struct AudioOut::Impl
 	std::atomic<float> volume{1.0f};
 	std::atomic<float> target_s{0.06f};
 	std::atomic<float> fill_ms{0};
+	std::atomic<uint64_t> dry{0};      // (samples a channel without a source)
 
 	size_t available() const { return wr - rd; }
 
@@ -98,10 +103,12 @@ struct AudioOut::Impl
 		float vol = volume;
 		const size_t mask = frame_mask();
 
+		if (filling && have >= target) filling = false;
+		const bool wait = filling;
 		const size_t n = size_t(ch);
 		for (UINT32 i = 0; i < frames; i++)
 		{
-			if (available() >= 2)
+			if (!wait && available() >= 2)
 			{
 				const size_t p = (rd & mask) * n, q = ((rd + 1) & mask) * n;
 				for (size_t c = 0; c < n; c++)
@@ -116,6 +123,7 @@ struct AudioOut::Impl
 			else
 			{
 				// underrun: fade to silence
+				if (!wait) dry++;
 				for (size_t c = 0; c < n; c++) last[c] *= 0.995f;
 			}
 			for (size_t c = 0; c < n; c++)
@@ -284,8 +292,10 @@ void AudioOut::clear()
 	std::lock_guard<std::mutex> lk(d.mtx);
 	d.rd = d.wr;
 	d.frac = 0;
+	d.filling = true;
 }
 
 void AudioOut::set_volume(float v) { m_impl->volume = std::clamp(v, 0.0f, 2.0f); }
 void AudioOut::set_latency_ms(int ms) { m_impl->target_s = std::clamp(ms, 20, 400) / 1000.0f; }
 float AudioOut::latency_ms() const { return m_impl->fill_ms; }
+double AudioOut::dry_ms() const { return double(m_impl->dry.load()) * 1000.0 / OUT_RATE; }

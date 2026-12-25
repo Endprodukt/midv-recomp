@@ -26,6 +26,7 @@ public:
 	// ("stereo: the playback device has 2 channels ..."); empty when surround was not asked for
 	const char *surround_note() const;
 	void clear();
+	double dry_ms() const;                          // how long the sound had nothing to play so far, for recomp.log
 	void set_volume(float v);                       // 0..2 (1 = unity)
 	void set_latency_ms(int ms);                    // target amount of queued audio
 	float latency_ms() const;

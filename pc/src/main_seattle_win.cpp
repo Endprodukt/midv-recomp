@@ -855,6 +855,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// off in the driver, variable refresh): then the clock paces again. Test pictures (--shot without --frames) stay unpaced.
 	// (the board's rate is the one the game sets in the Voodoo's video registers, 57 Hz before: decided at every frame,
 	// noted in recomp.log when it changes)
+	struct AfterPause { int frame = -1; double dry = 0, machine = 0, present = 0, t0 = 0, longest = 0; int late = 0; } after_pause;
 	double sync_speed = 1.0, display_hz = 0.0, sync_done = 0, span_t0 = 0;
 	bool sync_on = false, sync_clock = false;
 	int sync_fast = 0, span_n = 0;   // (the check that the swap waits, from the moment the swap paces)
@@ -1018,6 +1019,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 					menu.open();
 					SetCursor(LoadCursor(nullptr, IDC_ARROW));
 					static const std::string pause_do = s_arg(a, "--pause-do");
+					static const int pause_for = s_arg(a, "--pause-for").empty() ? 120 : std::atoi(s_arg(a, "--pause-for").c_str());   // (menu frames)
 					bool held = true;
 					for (int n = 1; !s_quit; n++)
 					{
@@ -1027,7 +1029,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 						const bool p2 = controls.action_active("pause");
 						act = menu.frame();
 						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) act = GameMenu::Action::Continue;
-						if (!pause_do.empty() && n == 120) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
+						if (!pause_do.empty() && n == pause_for) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 						held = p2;
 						apply_live();
 						if (n == 60 && !s_arg(a, "--pause-shot").empty())
@@ -1102,8 +1104,11 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 					m.reset();
 					power_up();
 					splash.hide();
+					audio.clear();   // (the power-up ran ahead behind the loading picture: its sound, seconds of it, is not played after it)
 				}
+				if (video && act == GameMenu::Action::Continue) video->wake_gpu();
 				next = now_sec();
+				after_pause = {frame, audio.dry_ms(), t_machine, t_present, next};
 				controls.update(mi, GetForegroundWindow() == hwnd);
 			}
 			pause_held = ph || controls.action_active("pause");
@@ -1293,6 +1298,22 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			const double tl = now_sec(), lms = (tl - t_loop) * 1000.0;
 			t_loop = tl;
 			if (in_race) { race_loop_ms[size_t(ms_bin(lms))]++; race_loop_max = std::max(race_loop_max, lms); }
+			// (recomp.log: how the game went on after the pause menu, three seconds of it)
+			if (after_pause.frame >= 0)
+			{
+				AfterPause &p = after_pause;
+				if (frame > p.frame) { p.longest = std::max(p.longest, lms); if (lms > 21.0) p.late++; }
+				if (frame == p.frame + 180)
+				{
+					if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
+					{
+						std::fprintf(f, "%s after the pause at frame %d: 180 frames in %.2f s (machine %.2f, present %.2f), %d over 21 ms, longest %.1f ms; sound without data %.0f ms, %.0f ms queued\n",
+						             version.c_str(), p.frame, tl - p.t0, t_machine - p.machine, t_present - p.present, p.late, p.longest, audio.dry_ms() - p.dry, audio.latency_ms());
+						std::fclose(f);
+					}
+					p.frame = -1;
+				}
+			}
 		}
 		const double pr_wait = prof.on ? perf_now_ms() : 0.0;
 		update_sync();

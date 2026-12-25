@@ -95,7 +95,7 @@ void Cage::boot_loader()
 	const int reads = (width & 0x20) ? 1 : (width & 0x10) ? 2 : 4, shift = 32 / reads;
 	uint32_t at = base + uint32_t(reads);
 	const uint32_t mask = shift == 32 ? 0xffffffffu : (1u << shift) - 1;
-	auto word = [&]() { uint32_t v = 0; for (int i = 0; i < reads; i++) v |= (bus_r(at++) & mask) << (i * shift); return v; };
+	auto word = [&]() { uint32_t v = 0; for (int i = 0; i < reads; i++) v |= (bus_r(at++ & 0xffffff) & mask) << (i * shift); return v; };
 	m_cpu->primary_bus_control_w(word());
 	m_io[BUS_CONTROL] = m_cpu->primary_bus_control_r();
 	uint32_t start = 0;
@@ -318,8 +318,10 @@ void Cage::control_w(uint16_t data)
 	m_control = data;
 	if (!(m_control & 3))
 	{
-		m_exec->set_input_line(msched::LINE_RESET, msched::ASSERT);
+		// (IRQ0 first: a word of the main board that still waited at the reset stayed latched through it, and the loader took
+		// that line for "the program lies at 0x1000" - a crash on Return to attract out of a race, 25 December 2026)
 		m_exec->set_input_line(LINE_IRQ0, msched::CLEAR);
+		m_exec->set_input_line(msched::LINE_RESET, msched::ASSERT);
 		m_exec->set_input_line(LINE_IRQ1, msched::ASSERT);
 		m_dma_enabled = m_dma_timer_enabled = false;
 		m_dma_timer->reset();

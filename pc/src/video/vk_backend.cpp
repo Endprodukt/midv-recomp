@@ -1232,6 +1232,34 @@ public:
 	void set_debug(int flags) override { m_debug = flags; }
 	bool set_pace_by_display(bool on) override { m_pace_display = on && m_has_present_wait; return m_pace_display; }
 	double last_shown() const override { return m_pace_display ? m_shown : 0.0; }
+	double m_wake_best = 0;      // (wake_gpu: the shortest portion so far, and whether a pause has measured it)
+	bool m_wake_known = false;
+	void wake_gpu() override
+	{
+		Buf b;
+		std::string err;
+		if (!make_buffer(b, size_t(64) << 20, VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, err)) { destroy_buf(b); return; }
+		LARGE_INTEGER q, f; QueryPerformanceFrequency(&f);
+		auto ms = [&] { QueryPerformanceCounter(&q); return double(q.QuadPart) * 1000.0 / double(f.QuadPart); };
+		// (portions of a few milliseconds, some 20 at the lowest clocks. Awake: five in a row near the best this card has
+		// shown, here or at a pause before; 300 ms at the most)
+		const double t0 = ms();
+		double first = 0;
+		for (int awake = 0; awake < 5;)
+		{
+			const double t = ms();
+			begin_cb();
+			for (int i = 0; i < 8; i++) vkCmdFillBuffer(m_cb, b.buf, 0, VK_WHOLE_SIZE, uint32_t(i));
+			submit_wait();
+			const double now = ms(), took = now - t;
+			if (first == 0) first = took;
+			if (m_wake_best == 0 || took < m_wake_best) m_wake_best = took;
+			awake = took < m_wake_best * 1.4 && (m_wake_known || took < first * 0.4) ? awake + 1 : 0;
+			if (now - t0 > 300.0) break;
+		}
+		m_wake_known = true;
+		destroy_buf(b);
+	}
 	bool m_has_present_wait = false, m_pace_display = false, m_sc_fifo = false;
 	uint64_t m_present_id = 0, m_last_paced_id = 0;
 	double m_shown = 0.0;

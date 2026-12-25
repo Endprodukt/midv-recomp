@@ -186,7 +186,7 @@ void Seattle::r49_frame()
 	// (the power-up's wheel calibration, vegas.cpp analog_port_w, is over at the latest when a game begins)
 	if (!m_wheel_calibrated && ram32(m_r49->kState) != r49::state::Attract) m_wheel_calibrated = true;
 	const uint32_t now = ram32(m_r49->kFields);
-	const bool every = full_rate && racing() && r49_state() != r49::state::Countdown;   // (the count-down's digits flash by the picture: rush_frame)
+	const bool every = every_picture();   // (not in the count-down: its digits flash by the picture, rush_frame)
 	if (every && now == 2) { set_ram32(m_r49->kFields, 1); m_rush_fields = true; }
 	else if (!every && m_rush_fields) { if (now == 1) set_ram32(m_r49->kFields, 2); m_rush_fields = false; }
 }

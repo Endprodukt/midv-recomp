@@ -1642,6 +1642,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				boot_to_attract();
 				hook_audio(true);
 			}
+			if (video && choice == 1) video->wake_gpu();
 			// back to the game: the pacing starts from now
 			next_frame = now_sec() - t_start;
 			sync_last = now_sec(); sync_done = 0; sync_fast = 0; sync_emu_t = 0;

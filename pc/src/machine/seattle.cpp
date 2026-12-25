@@ -3,6 +3,8 @@
 // devices/video/voodoo_pci.cpp (BSD-3-Clause, copyright-holders: Aaron Giles, Ted Green, Olivier Galibert).
 #include "seattle.h"
 #include "vegas.h"
+#include "rush.h"
+#include "rush2049.h"
 
 #include "chd_reader.h"
 #include "pci_ide.h"
@@ -810,6 +812,13 @@ double Seattle::refresh_hz() const { return m_voodoo->screen_timing().refresh_hz
 
 // ---- running -------------------------------------------------------------------------------------------------------------
 
+// full_rate has the game make a picture for every frame now: in the race, not in the Rush games' count-down
+bool Seattle::every_picture() const
+{
+	if (!full_rate || !racing()) return false;
+	return denver() ? r49_state() != r49::state::Countdown : !flagstaff() || rush_state() != rush_state::Countdown;
+}
+
 bool Seattle::run_frame()
 {
 	// the board's speed while a race runs: four times for a picture every frame, else twice with a change on (seattle.h
@@ -823,7 +832,10 @@ bool Seattle::run_frame()
 	const bool demo = enhancements_supported() && !race && (flagstaff() || denver()) && in_attract() && changed;
 	if (flagstaff()) rush_frame();
 	if (denver()) r49_frame();
-	m_cpu->overclock_q4 = (race || demo) && full_rate ? 16 : (race || demo) && auto_overclock && changed ? 8 : 4;
+	// (Four times only where every frame gets a picture. The demo races and the Rush games' count-down keep one picture in
+	// two frames: at four times the whole picture's work fell into the first of them - Rush 2049: 23 ms, then 2 -, that
+	// frame missed its refresh and the demo ran at two thirds of its speed in places. At twice it is spread over both.)
+	m_cpu->overclock_q4 = race && every_picture() ? 16 : (race && full_rate) || (demo && (full_rate || auto_overclock)) || (race && auto_overclock && changed) ? 8 : 4;
 	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
 	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
 	const uint32_t cols = denver() ? 640 : 512;

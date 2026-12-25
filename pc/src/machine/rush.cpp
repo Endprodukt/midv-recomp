@@ -239,7 +239,7 @@ void Seattle::rush_frame()
 	const uint32_t at = rush_addrs(is_rock()).vid_fields, now = ram32(at);
 	// (not in the count-down: its camera flight and its digits are animated by the picture, not by the timer - at one field
 	// a picture the flight was over early and the digits came and went several times: the user, 25 December 2026)
-	const bool every = full_rate && racing() && rush_state() != rush_state::Countdown;
+	const bool every = every_picture();
 	if (every && now == 2) { set_ram32(at, 1); m_rush_fields = true; }
 	else if (!every && m_rush_fields) { if (now == 1) set_ram32(at, 2); m_rush_fields = false; }
 }

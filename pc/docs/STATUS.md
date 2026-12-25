@@ -52,6 +52,22 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     picture was changed (wide, further, full detail) and gave a picture every 2 to 6 frames. `Seattle::run_frame`
     gives the demo races the race's board speed then: headless at the user's options 2.06 frames a picture (plain
     board), 2.02 with full rate set - a picture every second frame, as the board's attract mode.
+    **Not the whole of it** (the user asked again): full rate gave the demo races four times the board's speed, and with
+    one picture in two frames all of its work fell into the first - Rush 2049 23 ms, then 2 -, which missed its refresh:
+    parts of the demo at two thirds of their speed. Four times only where every frame gets a picture now
+    (`Seattle::every_picture`), twice in the demo races and the count-down. At the user's settings, 3440 x 1440, hidden:
+    2049's demo 187 late frames of 600 before, 6 now; Rush, The Rock and California Speed 16.67 ms a frame.
+  - **Stutter after the pause menu** (the user: "ins Pausemenue geht und dann wieder raus ... stottert"), two causes, both
+    in all games: the graphics card goes to its lowest clocks in the menu (2017 to 315 MHz) and the first pictures took
+    47 ms - `IVideoBackend::wake_gpu` gives it unseen work for up to 0.3 s before the game goes on (Vulkan only) -, and the
+    sound went on with an empty buffer, slowed for some eight seconds - it waits until the wanted amount is there now
+    (`AudioOut::clear`). After 18 s in the menu: 3 late frames, the longest 66 ms, before; none now. recomp.log says how the
+    game went on after every pause (Seattle-board games). Test switch `--pause-for <menu frames>`.
+    **Return to attract** out of a race ended Rush and The Rock with a crash in four of five tries: a word for the sound
+    board that waited at the reset sent its boot loader to a wrong address (`Cage::control_w`). And 2.5 s of the power-up's
+    sound were played after it (Seattle games, Exotica). Both corrected, both games run on into the next race.
+    **Known:** Rush at 4x, 400 % and full detail is near this card's limit: when the card lowers its clocks by itself, single
+    frames come late, pause or not.
   - **A piece of the map in the middle of the picture on track 1:** that map reaches further down than the others';
     its start straight and the cars' marks on it lay below the line the rule began at (voodoo_gpu.cpp, the HUD's
     rule: narrow things in the map's columns from line 100 up go with it). Pictured on track 1.
