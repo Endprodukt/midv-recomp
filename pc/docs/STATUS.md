@@ -71,6 +71,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Checked from a copy of the package: the eight games and the Special Edition started hidden and ran with their modules,
   no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
   user's copy of the package of 25 December 11:18 (without the Abort binding, the count-down fix and the Special Edition).
+  `RELEASE\roms` holds the three V-Unit sets only: the Rush games need their zips and CHD folders there, or the ROM
+  folder set under Home. `pc/assets/version.h` still says 0.6.1: raise it at the next release.
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
   the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
   measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found
