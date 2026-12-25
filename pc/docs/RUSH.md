@@ -194,8 +194,9 @@ California Speed has the same code: 10.8 to 10.2 s.
 
 So the **draw distance** is what costs (Rush 600 %: 2,622 triangles a frame against 1,482, two thirds more time),
 then the **picture every frame** (it doubles the drawing); full detail and the wide picture are a few per cent. A PC
-half as fast as this one's fast cores holds 60 pictures with the draw distance at 100 %, or any draw distance at the
-game's own rate (a frame with a picture and one without share 33 ms there).
+half as fast as this one's fast cores nearly holds 60 pictures with the draw distance at 100 % (Rush: one race frame in
+eleven longer than 16.6 ms, The Rock none to speak of), and any draw distance at the game's own rate (a frame with a
+picture and one without share 33 ms there).
 
 **Tried and not kept:** the sound program's idle loop taken to the end of its time slice (MAME's speedup eats 100
 cycles a pass; 1,350 passes a frame): the loop counts its passes and does work every so many - the game then took
