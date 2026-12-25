@@ -343,11 +343,15 @@ public:
 	float m_shadow_strength = 0.55f, m_shadow_soft = 3.0f;
 	bool m_full2d = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
 	// the sky band's repeat (sky_period_update): its tiles since the last vblank (render-window columns and rows, the
-	// texture), the repeat found and the tiles' width
+	// texture), the repeat found and the tiles' width, that band's first tile and its ends, how long none was found
 	struct SkyTile { float x0, x1, y0, y1; uint32_t tex; };
 	std::vector<SkyTile> m_sky_tiles;
-	float m_sky_period = 0.0f, m_sky_tile_w = 0.0f;
+	static constexpr float kSkySlack = 5.0f;   // columns the tiles' widths and places may differ (Tibet)
+	float m_sky_period = 0.0f, m_sky_tile_w = 0.0f, m_sky_lo = 0.0f, m_sky_hi = 0.0f;
+	SkyTile m_sky_first{};
+	int m_sky_misses = 0;
 	void sky_period_update();
+	static float sky_period_of(const std::vector<SkyTile> &t);
 	bool m_hud_shown = false;    // the machine says a race is on (so the 2D polygons are the HUD)
 	// The board's rasteriser (a switch of the PC version): off, the polygons go to the GPU renderer only (m_gpu), and the
 	// frame buffer keeps the clears and the host's writes - three quarters of the machine's time in a race was MAME's
