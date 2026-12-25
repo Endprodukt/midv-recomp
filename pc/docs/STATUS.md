@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **Package:** main 341c68e (the launcher entry below), RELEASE rebuilt 25 December 17:15 with all eleven modules; from
+  a copy all seven game programs started hidden (0 blocks missing), the launcher's Games page and Big Picture pictured;
+  `RELEASE\roms` untouched. Not pushed, no GitHub release, not copied to `D:\Recomps\MidwayVUnit`.
 - **The launcher for eight games, Big Picture, two ways to save** (the user, 25 December: "Pass mal den Launcher so an,
   wie du's fuer sinnvoll haeltst", "nur die Optionen", "umstellen zwischen unserem Menue und Big Picture Mode", then
   "icons deutlich groesser", "settings sollten auf start sein ... nur die game settings", "zwei knoepfe. Save und Save
