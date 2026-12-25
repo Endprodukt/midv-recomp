@@ -38,10 +38,13 @@ keeps it: `sfrush/sfrush.chd`, `sfrushrk/sfrushrk.chd`.
 **Controls.** The gas starts a game and confirms every choice, as the attract mode says; in the attract mode START does
 it too. In the race START is the cabinet's **Abort** button (it puts the car back on the road), which also has a binding
 of its own since 25 December 2026: **Abort (Rush)** (End; no pad button by default). New bindings: **Clutch** (Space; an
-analog pedal can be bound) and **Reverse** (N; pad: the right stick's button). In the two games' menu the four keypad
-keys they have are listed as "Track 1 (keypad 1)" to "Track 4 (keypad 4)" - as "Keypad 1" to "Keypad 4" the list looked
-cut off. Views 1 to 3, the radio button is the music, keypad 1 to 4 are
-the board's inputs "Track 1" to "Track 4". Gears 1 to 4 with any of the four shifter types; the games also shift
+analog pedal can be bound) and **Reverse** (N; pad: the right stick's button). Views 1 to 3, the radio button is the
+music. **No keypad and no track buttons:** MAME and the game's own switch test list four more inputs, "Track 1" to
+"Track 4" (IN1 bits 4 to 7). They were bound to keypad 1 to 4 and shown in the two games' menu, which looked like a
+keypad cut off after four keys; the user, 25 December 2026: "Rush hat sowas nicht". Measured: a press of any of them
+on the track selection changes nothing, in a race the picture differs by a few thousand scattered pixels afterwards and
+nothing a player sees. They are bound to nothing now and the menu lists no keypad for these two games (input scripts
+can still press them). Gears 1 to 4 with any of the four shifter types; the games also shift
 without the clutch (a little slower: measured 210 against 216 of the test's speed units 700 frames after the start).
 
 **Selection by keys and d-pad** (`rush_wheel_choice`): WheelSection (which keeps its half choice until the wheel is

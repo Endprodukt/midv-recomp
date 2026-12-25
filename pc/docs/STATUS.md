@@ -27,8 +27,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   presses it while a game runs. Checked by script on the board's input (the car is put back on the road), **not with a
   real key**. **"Cannot scroll to all keypad keys":** the list scrolls to its end in the launcher and in the games' menu
   (hidden pictures: mouse wheel, d-pad, at 1120 x 760, 1280 x 960 and 3440 x 1440, with a copy of the user's settings);
-  what looked cut off is Rush's and The Rock's menu, which listed only "Keypad 1" to "Keypad 4" - the four keys they
-  have, now named "Track 1 (keypad 1)" to "Track 4". If the user meant something else, it is still open. **Launcher
+  what looked cut off is Rush's and The Rock's menu, which listed only "Keypad 1" to "Keypad 4": four board inputs
+  ("Track 1" to "Track 4" in MAME and in the switch test) that the cabinet has no buttons for (the user: "Rush hat
+  sowas nicht"). They are bound to nothing now and the two games' menu lists no keypad; Exotica's and Rush 2049's
+  keypad is listed whole, in the launcher and in their menus (pictures of 25 December). **Launcher
   for eight games:** ideas given, nothing built; known flaw: the eight Play buttons cover "About" in the list of pages.
   New test aids: `CRUISN_SCROLL` (page at its end), `CRUISN_NAV` (direction presses), `CRUISN_PAGE` / `CRUISN_TAB` in
   the games' menu too.

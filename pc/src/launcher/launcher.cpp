@@ -1062,17 +1062,14 @@ void controls_bindings(Launcher &L)
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
 		// Cruis'n Exotica's keypad: in a running V-Unit game's menu it is only clutter
-		// (San Francisco Rush has four of its keys, and a clutch and a reverse gear that no other game has; Rush 2049 has
-		// the whole keypad, the clutch and the reverse gear)
+		// (San Francisco Rush has a clutch and a reverse gear that no other game has, and no keypad; Rush 2049 has the whole
+		// keypad, the clutch and the reverse gear)
 		const int running = L.in_game ? game_of_version(L.s.version) : -1;
 		const bool rush = running == kGameRush || running == kGameRock;
-		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || running == kGame2049 || (rush && id >= "keypad1" && id <= "keypad4");
+		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || running == kGame2049;
 		if (id == "clutch" || id == "reverse" || id == "abort") return !L.in_game || rush || running == kGame2049;
 		return true;
 	};
-	// (San Francisco Rush and The Rock have four of the keypad's keys, their inputs "Track 1" to "Track 4": in their menu the
-	// four are named so - as "Keypad 1" to "Keypad 4" the list looked cut off)
-	const bool rush_tracks = L.in_game && (game_of_version(L.s.version) == kGameRush || game_of_version(L.s.version) == kGameRock);
 	const char *group = "";
 	if (ImGui::BeginTable("bind", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 	{
@@ -1089,12 +1086,11 @@ void controls_bindings(Launcher &L)
 				group = a.group;
 				ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
 				ImGui::TableNextColumn();
-				ImGui::TextDisabled("%s", rush_tracks && std::string(a.group) == "Keypad" ? "Track buttons" : a.group);
+				ImGui::TextDisabled("%s", a.group);
 			}
 			ImGui::PushID(a.id);
 			ImGui::TableNextRow();
 			std::string label = std::string(a.id) == "start" ? "Start" : a.label;
-			if (rush_tracks && std::string(a.id).rfind("keypad", 0) == 0) label = std::string("Track ") + a.id[6] + " (keypad " + a.id[6] + ")";
 			ImGui::TableNextColumn(); ImGui::TextUnformatted(label.c_str());
 			// each binding its own box (a click binds it anew), then "+" (one more) on the last line and a bin (clears that one)
 			auto cell = [&](bool keys, float width) {

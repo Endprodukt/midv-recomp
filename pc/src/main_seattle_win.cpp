@@ -319,10 +319,12 @@ void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs 
 }
 
 // The controls to MAME's sfrush ports (active low): SYSTEM coin 1 / 2, Abort (its own action, and the START button), test, reverse,
-// service; IN1 the three views, the music button, "Track 1" to "Track 4", volume; the gear; AN4 the gas, AN5 the brake,
+// service; IN1 the three views, the music button, volume; the gear; AN4 the gas, AN5 the brake,
 // AN6 the clutch, AN7 the wheel. A game is started with the gas, as the attract mode says: START does it too there
 // (`start`: the attract mode is on), for who is used to it from the other games and for an online room's start.
-void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool start, const bool (&track)[4], SeattleInputs &si)
+// IN1's "Track 1" to "Track 4" (MAME's names, and the game's switch test's) are left alone: the cabinet has no such
+// buttons (the user, 25 December 2026), a press on the track selection changes nothing, and none is bound to a key.
+void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool start, SeattleInputs &si)
 {
 	uint16_t sys = 0xffff, in1 = 0xffff;
 	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
@@ -337,7 +339,6 @@ void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool star
 	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0002);
 	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0004);
 	low(in1, !(mi.in1 & in1bit::RADIO), 0x0008);
-	for (int i = 0; i < 4; i++) low(in1, track[i], uint16_t(0x0010 << i));
 	low(in1, !(mi.in0 & in0bit::VOLUP), 0x1000);
 	low(in1, !(mi.in0 & in0bit::VOLDN), 0x2000);
 	si.system = uint16_t(sys & ~script.system);
@@ -1087,10 +1088,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			}
 			else if (G.rush())
 			{
-				const bool keys = script_events.empty();
-				const bool track[4] = {keys && controls.action_active("keypad1"), keys && controls.action_active("keypad2"),
-				                       keys && controls.action_active("keypad3"), keys && controls.action_active("keypad4")};
-				s_map_inputs_rush(mi, pressed, m.in_attract(), track, m.inputs);
+				s_map_inputs_rush(mi, pressed, m.in_attract(), m.inputs);
 				// (testing: --autopilot drives, as calspeed_headless's; machine/rush_pilot.h)
 				static const bool autopilot = a.find("--autopilot") != std::string::npos;
 				static RushPilot pilot;
