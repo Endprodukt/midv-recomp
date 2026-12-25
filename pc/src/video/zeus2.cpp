@@ -74,18 +74,35 @@ void zeus2_device::vsync_start(int32_t)
 // clear - 14 tiles of 256 columns, placed by the heading so that the 512 columns are covered. At 21:9 the band often
 // ended 26 columns right of the 4:3 picture: the right margin kept an older picture, and its depth hid the objects
 // there. Its pictures repeat (Alaska: every 6 tiles in each row), so the band moved by a repeat is the same band: the
-// GPU renderer and the display buffer draw each tile a repeat to either side as well (zeus2_render_poly; where a tile
-// of the band lies already, the copy is the same picture). The repeat is the one the band of the pictures since the
-// last vblank shows - for each tile the next tile with its picture in its row, the largest of these, and it must fit
-// every tile; none found, the band is drawn as it comes.
+// GPU renderer and the display buffer draw each tile a repeat to either side as well, where that reaches past the
+// band's ends (zeus2_render_poly). The repeat is the one the band of the pictures since the last vblank shows - for
+// each tile the next tile with its picture in its row, the largest of these, and it must fit the band: Tibet's tiles
+// are 254 to 259 columns wide, and the last one on the right is not the one its repeat would have. None found, or no
+// sky for half a second, the band is drawn as it comes: a repeat kept from the track before put pieces of Tibet's
+// mountains into its sky (GitHub issue 15).
 void zeus2_device::sky_period_update()
 {
 	std::vector<SkyTile> t;
 	t.swap(m_sky_tiles);
-	if (t.size() < 4) return;
+	const float period = sky_period_of(t);
+	if (period > 0.0f)
+	{
+		m_sky_period = period;
+		m_sky_tile_w = t[0].x1 - t[0].x0;
+		m_sky_first = t[0];
+		m_sky_lo = 1e9f; m_sky_hi = -1e9f;
+		for (const SkyTile &a : t) { m_sky_lo = std::min(m_sky_lo, a.x0); m_sky_hi = std::max(m_sky_hi, a.x1); }
+		m_sky_misses = 0;
+	}
+	else if ((m_sky_misses += t.size() < 4 ? 1 : 10) >= 30) { m_sky_period = 0.0f; m_sky_misses = 30; }
+}
+
+float zeus2_device::sky_period_of(const std::vector<SkyTile> &t)
+{
+	if (t.size() < 4) return 0.0f;
 	const float w = t[0].x1 - t[0].x0;
-	if (w < 8.0f) return;
-	for (const SkyTile &a : t) if (std::fabs((a.x1 - a.x0) - w) > 1.0f) return;   // (tiles of one width)
+	if (w < 8.0f) return 0.0f;
+	for (const SkyTile &a : t) if (std::fabs((a.x1 - a.x0) - w) > kSkySlack) return 0.0f;   // (tiles of one width)
 	auto same_row = [](const SkyTile &a, const SkyTile &b) { return std::fabs(a.y0 - b.y0) <= 1.0f && std::fabs(a.y1 - b.y1) <= 1.0f; };
 	float period = 0.0f, lo = 1e9f, hi = -1e9f;
 	for (const SkyTile &a : t)
@@ -96,12 +113,12 @@ void zeus2_device::sky_period_update()
 			if (b.tex == a.tex && same_row(a, b) && b.x0 - a.x0 > 0.5f * w && (next == 0.0f || b.x0 - a.x0 < next)) next = b.x0 - a.x0;
 		period = std::max(period, next);
 	}
-	if (period <= 0.0f || period > (hi - lo) - w) return;
+	if (period <= 0.0f || period > (hi - lo) - w) return 0.0f;
+	int fits = 0, not_fits = 0;
 	for (const SkyTile &a : t)
 		for (const SkyTile &b : t)
-			if (same_row(a, b) && std::fabs(b.x0 - (a.x0 + period)) <= 1.0f && b.tex != a.tex) return;   // (it does not repeat so)
-	m_sky_period = period;
-	m_sky_tile_w = w;
+			if (same_row(a, b) && std::fabs(b.x0 - (a.x0 + period)) <= kSkySlack) (b.tex == a.tex ? fits : not_fits)++;
+	return not_fits * 8 <= fits ? period : 0.0f;   // (else it does not repeat so)
 }
 
 void zeus2_device::int_timer_callback(int32_t)
@@ -1989,14 +2006,20 @@ void zeus2_renderer::zeus2_render_poly(vertex_t *vert, int numverts, uint32_t te
 		for (int i = 0; i < numverts; i++) { lo = std::min(lo, clipvert[i].x); hi = std::max(hi, clipvert[i].x); top = std::min(top, clipvert[i].y); bottom = std::max(bottom, clipvert[i].y); }
 		m_state->m_sky_tiles.push_back({lo, hi, top, bottom, texdata});
 		const float period = m_state->m_sky_period;
-		if (period > 0.0f && std::fabs((hi - lo) - m_state->m_sky_tile_w) <= 1.0f)
+		if (period > 0.0f && std::fabs((hi - lo) - m_state->m_sky_tile_w) <= m_state->kSkySlack)
+		{
+			// (the band's ends: the last picture's, moved as its first tile has)
+			const zeus2_device::SkyTile &first = m_state->m_sky_tiles[0], &last = m_state->m_sky_first;
+			const float moved = first.tex == last.tex && std::fabs(first.x0 - last.x0) < m_state->m_sky_tile_w ? first.x0 - last.x0 : 0.0f;
 			for (const float d : {period, -period})
 			{
+				if (lo + d >= m_state->m_sky_lo + moved - 0.5f && hi + d <= m_state->m_sky_hi + moved + 0.5f) continue;
 				vertex_t cv[8];
 				std::copy(clipvert, clipvert + numverts, cv);
 				for (int i = 0; i < numverts; i++) cv[i].x += d;
 				draw_wide(cv, numverts, extra);
 			}
+		}
 	}
 }
 

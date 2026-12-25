@@ -3,6 +3,24 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
+## State (25 December 2026)
+- **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
+  the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
+  measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found
+  nothing - and the repeat of the track before stayed in use. After Las Vegas (2304 columns; the attract mode's first
+  demo) or Atlantis (256) Tibet's mountains were drawn into its sky; after most others (1536) nothing showed. Hong Kong
+  and Holland failed to measure as well, so they could show it too. Now (`zeus2_device::sky_period_update`, zeus2.cpp):
+  a repeat that is not found again is dropped, Tibet's is found (1535 to 1536), and a copy is drawn only where it
+  reaches past the band's ends, so the 4:3 middle is always the game's own.
+  With it went a second fault nobody had reported: at 21:9 Tibet's band ends up to 28 columns short of the left edge,
+  and a strip of old picture stood there for long stretches of the race.
+  Checked hidden, v0.6.0 against this: Las Vegas' demo first, then Tibet - the report's picture in the old, not in the
+  new, in the game program itself too (OpenGL 21:9, Vulkan 4:3). The other ten tracks and Tibet, 21:9, 77 pictures each,
+  against a build without any copies: the 4:3 middle is the same to the pixel on all eleven. The old build changed it on
+  seven of them - in Las Vegas visibly (other stars and hills over the game's own). Strips of old picture in the margins
+  of Hong Kong went as well. Every race was driven for 65 seconds, not to the end; not seen on a real screen. Not
+  released: v0.6.0 and `RELEASE` have the fault.
+
 ## State (24 December 2026)
 - **Online play made dependable** (the user's report: Cruis'n World over the internet, the guest went to the selection
   alone, the host was not in the game; Esc closed the launcher too; two codes; "online muss wirklich benutzerfreundlich
