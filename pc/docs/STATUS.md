@@ -1,9 +1,26 @@
 # MidV Recomp: state and what is open
 
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
-RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, NETWORK.md, TEXTURES.md). Remove what is done.
+RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **Two new games: San Francisco Rush (1.06) and San Francisco Rush The Rock (1.2)** (the user: "Vollstaendiger
+  decomp. Alle Funktionen von MidV unterstuetzen, Optionen nicht vergessen, Link, Texture Export", "verbessertes FFB, das auf
+  das Original aufbaut"). The Seattle board's sister (Flagstaff) with Atari's CAGE for the sound; both processors'
+  programs recompiled into a module each, strict. Starters, launcher, rooms and links of two to four cabinets, all game
+  options (The Rock's laps and difficulty per track too), selection by keys and d-pad, clutch and reverse, force feedback
+  Original and Modern, widescreen with the HUD at the edges, draw distance to 600 %, full detail, a picture every frame in
+  the race, internal resolution, bezel, outputs, texture export and replacement. Everything, with addresses, figures
+  and tests: docs/RUSH.md. Tested hidden: 24,000 frames a game by autopilot without a missing block, with
+  everything off and (The Rock 21,300 frames) with everything on; links of two and four; both renderers.
+  **Not tested: a screen, a real wheel, pad or pedals, two PCs, every track to the finish.** The launcher's pictures and
+  icons of both games are made from their title pictures, placeholders until the user has some.
+- **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
+  Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
+- Not packaged and not released: both games are on the branch `claude/xenodochial-visvesvaraya-e99a2b`. **Before the next
+  package** the main folder's build needs the two modules: its cached list is older, so once
+  `cmake pc/build -DCRUISN_MODULES="4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2"`
+  (`sfrush.zip`, `sfrushrk.zip` and their CHDs in the ROM folder).
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
   the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
   measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found
