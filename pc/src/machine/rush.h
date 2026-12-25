@@ -48,6 +48,9 @@ struct RushAddrs
 	// AddSortObject (a2 the object's instance: +4 its flags, +46h its translucency; a3 its distance squared, the key the
 	// sorted objects are drawn by, the farthest first)
 	uint32_t add_sort;
+	// DrawObject (a0 the matrix, the object's place at +24h; a1 the level of detail; a2 the instance, its model at +3Ch):
+	// every object, drawn at once or out of the sorted list; and where it ends, the return
+	uint32_t draw_object, draw_object_word, draw_object_end;
 };
 
 // gstate's values

@@ -120,6 +120,7 @@ private:
 	u32 m_address_max;             // maximum address
 	u32 m_depth;                   // current depth
 	u32 m_holes;                   // number of holes
+	std::vector<u8> m_marks;       // the draw sink's mark of each word written (empty until a mark is set, voodoo.h m_sink_mark_in)
 
 	static packet_handler s_packet_handler[8];
 };

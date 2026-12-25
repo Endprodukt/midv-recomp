@@ -725,6 +725,10 @@ protected:
 	// optional observer of what is drawn (voodoo_sink.h); nullptr: none
 	::voodoo_draw_sink *m_draw_sink = nullptr;
 	float m_sink_w[2][3] = {};                 // each TMU's last startW, dWdX, dWdY written as floats, for the sink
+	// The owner's mark on what the CPU writes from now on (voodoo1_device::set_draw_mark), and the mark of the write that is
+	// being carried out. A write that waits in the FIFO keeps its own: in the register entry's free bits, 12 to 16.
+	static constexpr u32 SINK_MARK_SHIFT = 12;
+	u8 m_sink_mark_in = 0, m_sink_mark = 0;
 	void sink_state(::voodoo_draw_state &state);
 	void sink_triangle(voodoo::poly_data const &poly, voodoo::voodoo_renderer::vertex_t const *vert);
 	void sink_fastfill(voodoo::poly_data const &poly);

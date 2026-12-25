@@ -99,7 +99,8 @@ The picture (launcher > Video; on by default except Supersampling, each can be t
   scenery                         over a wall or sign when their order of painting says so. On: a car's pixels are
                                   compared with the depth of what was painted before it
   Fade in at the draw distance    with a draw distance above 100 % the game draws a little beyond it, and what comes
-                                  into view there fades in; it costs no draw distance
+                                  into view there fades in; it costs no draw distance. The Rush games: over the last
+                                  part of the set distance, with nothing more drawn
   Draw distance                   up to 600 % in all three games. Cruis'n World, Hawaii: where the road goes into the
                                   tunnel under the sea and comes out of it, the added distance ends at that place
                                   (the game shows either the world above the water or the one below it); the game's

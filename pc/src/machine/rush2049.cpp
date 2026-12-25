@@ -30,6 +30,8 @@ void Seattle::r49_install()
 	m_r49 = &r49::table(is_se());
 	m_cpu->add_pc_hook(m_r49->kDrawWindows, [this](mips::Mips3 &) { hook_r49_windows(); });
 	m_cpu->add_pc_hook(m_r49->kLevels, [this](mips::Mips3 &) { hook_r49_levels(); });
+	m_cpu->add_pc_hook(m_r49->kDraw, [this](mips::Mips3 &) { hook_r49_draw(); });
+	for (uint32_t end : m_r49->kDrawEnd) m_cpu->add_pc_hook(end, [this](mips::Mips3 &) { fade_off(); });
 	// (the waits for the vertical blank: see hook_r49_wait)
 	m_cpu->add_pc_hook(m_r49->kWaitNext, [this](mips::Mips3 &c) {
 		if (ram32(m_r49->kVblanks) == uint32_t(c.r[16])) hook_r49_wait(m_r49->kWaitNext, m_r49->kWaitNextWords, 3);
@@ -134,6 +136,19 @@ void Seattle::hook_r49_levels()
 	if (no_lod) level = 0;
 	const float seen = level == 0 ? 0.0f : own(level) != 0.0f ? own(level) : 3.0e38f;
 	c.cpr1[20] = (c.cpr1[20] & 0xffffffff00000000ull) | w_of(seen);
+}
+
+// An object is about to be drawn: its draw distance is its model's last level's (hook_r49_levels), 0: none
+void Seattle::hook_r49_draw()
+{
+	if (!distance_fade || draw_distance <= 1.0f || ram32(m_r49->kDraw) != m_r49->kDrawWord || !r49_loaded()) return;
+	mips::Mips3 &c = *m_cpu;
+	const uint32_t at = uint32_t(c.r[4]) + 0x24, model = ram32(uint32_t(c.r[6]) + 0x58);
+	const int32_t levels = model - 0x80000000u < 0x1ffff00u ? int32_t(ram32(model + 8)) : 0;
+	if (levels <= 0 || levels > 16) return;
+	const float own = f_of(ram32(model + 0xc + 0x20 * uint32_t(levels - 1)));
+	if (own <= 0.0f) return;
+	fade_object(f_of(ram32(at)), f_of(ram32(at + 4)), f_of(ram32(at + 8)), std::sqrt(own));
 }
 
 // The 3D engine is about to draw its windows. A window's record: +0 / +4 the scale (pixels for a slope of 1), +8 / +C the

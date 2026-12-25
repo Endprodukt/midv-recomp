@@ -97,6 +97,9 @@ public:
 	// the optional observer of what is drawn (nullptr: none)
 	void set_draw_sink(voodoo_draw_sink *sink);
 	void draw_state(voodoo_draw_state &state);  // the state a sink is given, at any time
+	// A mark (0 to 31) for the triangles the CPU writes from now on, given to the sink with each of them
+	// (voodoo_triangle_setup::mark), however long it waits in the FIFO. The device itself does nothing with it.
+	void set_draw_mark(uint8_t mark);
 	// false: triangles and fast fills are not drawn into the frame buffer (their pixels still counted for the chip's
 	// timing, so the game runs the same): with the GPU renderer, which draws them from the sink. LFB writes still land.
 	void set_software_raster(bool on);

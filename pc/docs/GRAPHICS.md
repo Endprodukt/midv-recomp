@@ -100,6 +100,24 @@ limit is large (mountains) and must not be drawn in part. Faded means fewer of t
 pattern of rendered pixels, which scaled down is a transparency; at 1x it appears at half the way instead.
 In the Cruis'n games the effect is small: what lies at the limit is a few pixels large.
 
+**San Francisco Rush, The Rock, Rush 2049** (25 December 2026). Here each object has a draw distance of its own, times
+the setting, and nothing more is drawn for the fade (at 400 % Rush is near what a PC does): the last 15 % of the set
+distance fade, at most what the setting adds to the object's own - within the cabinet's distance everything is whole,
+and at 100 % nothing fades. (Tried at 100 % first: a row of houses across the road stood half see-through, because the
+distance goes by the object's middle.) `Seattle::fade_object`, from the games' one drawing function (`hook_rush_draw`,
+DrawObject; `hook_r49_draw`), which draws the directly drawn objects and those of the sorted list alike. The game
+writes an object's triangles into the Voodoo's FIFO and they are drawn later: the object's fade goes with them as a
+mark of five bits (`voodoo1_device::set_draw_mark`) - in free bits of the FIFO's register entries, beside the words of
+the Voodoo 3's command FIFO - and arrives with the triangle (`voodoo_triangle_setup::mark`, word 62 of the GPU's
+triangle, kVoodooFrag). Only the GPU renderer looks at it. Checked: the machine's memory is the same to the byte with
+the fade and without after 2,300 to 3,700 frames in all four programs.
+
+**California Speed has nothing to fade in**, so the switch is not shown there. Measured in four races (25 December
+2026): the world has no draw distance; the track comes in sections, and in the pictures around the one change looked at
+(`loading_sector`, 804918AC, on the bridge) no scenery appears; the cars are drawn at any distance, and a new one in
+the traffic was put on the road at a depth of 7,700 to 15,000, where a car (some 20 wide) is less than one arcade
+pixel.
+
 **Off Road Challenge: the scenery is there up to the draw distance** (28 November 2026, evening). The user, with the
 fade on: background objects "shoot in" - and, after a fade by time had been laid over that the same morning: these
 are objects that should be there entirely and belong to the 600 %. Both were right. Measured (`--interp-new 1`, El

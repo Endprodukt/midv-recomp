@@ -34,6 +34,7 @@ enum VoodooTri : uint32_t
 	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth); bit 1: the place is kept in the rectangle of the
 	                     // pixels the Voodoo covers (bits 2-11 its first row, 12-21 the row after it, in the Voodoo's y)
 	kClampX = 63,        // ...and its first column (low 16 bits) and the column after it (high 16 bits), page pixels at 1x
+	                     // bits 22-26: how much of the triangle is missing, 1/31 steps (the fade at the draw distance, voodoo_triangle_setup::mark)
 	                     // without bit 1: kFlags bits 2, 3 a cut-out picture kept inside its texture (s, t), kClampX the repeat it lies in
 };
 // A texture's words
@@ -580,7 +581,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	w[kYOrigin] = uint32_t(st.yorigin);
 	w[kFogRow] = uint32_t(std::max(lut[2], 0));
 	w[kStipple] = s.stipple;
-	w[kFlags] = m_smooth ? 1u : 0u;
+	w[kFlags] = (m_smooth ? 1u : 0u) | uint32_t(s.mark & 31) << 22;
 	// a snapped rectangle's values are taken inside the pixels the Voodoo covers with it: above 1x the places between its
 	// last pixel's and the edge went up to a texel past what the Voodoo shows (the other edge of a repeating picture)
 	if (snapped)

@@ -40,6 +40,7 @@ struct voodoo_triangle_setup
 	uint16_t clipleft, clipright, cliptop, clipbottom;
 	// the normalised rasterizer parameters (MAME's rasterizer_params): the registers with unused bits cleared
 	uint32_t generic, fbzcp, alphamode, fogmode, fbzmode, texmode0, texmode1;
+	uint8_t mark;                                    // voodoo1_device::set_draw_mark's value when the CPU wrote the triangle
 };
 
 struct voodoo_draw_state

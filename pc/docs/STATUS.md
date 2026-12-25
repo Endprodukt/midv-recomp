@@ -4,6 +4,18 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **Fade in at the draw distance for San Francisco Rush, The Rock and Rush 2049** (both programs; the user, 25 December
+  night: "haben wir das einfaden dort auch schon eingebaut in den rush spielen?" - "Ja, einbauen"). `distance_fade`,
+  the switch the other games have (on in Modern, off in Original), now on the Rush games' Video page and in their pause
+  menu, taken at once. Nothing more is drawn for it, within the cabinet's distance everything stays whole, at 100 %
+  nothing fades: GRAPHICS.md, "The fade at the draw distance". California Speed has no draw distance and nothing that
+  comes into view at one, so no switch there. Checked headless: the machine's memory the same to the byte with and
+  without in all four Rush programs, OpenGL and Vulkan the same picture, California Speed's pictures as before; at the
+  user's settings three runs each of Rush's demo: graphics card 4.8 ms a picture (4.9 without), late pictures 3 of
+  2,697 (6 without). **Not looked at** by a person in motion.
+- **Seen once, not explained** (25 December, 22:47): a hidden start of Rush stood before its first picture until it was
+  stopped after 170 s; the last line it wrote was DirectInput's list of devices, before the game's program and the
+  graphics card are set up. 20 starts since then were normal.
 - **Package:** main 341c68e (the launcher entry below), RELEASE rebuilt 25 December 17:15 with all eleven modules; from
   a copy all seven game programs started hidden (0 blocks missing), the launcher's Games page and Big Picture pictured;
   `RELEASE\roms` untouched. Not pushed, no GitHub release, not copied to `D:\Recomps\MidwayVUnit`.

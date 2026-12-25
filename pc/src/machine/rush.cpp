@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "../cpu/mips3/mips3.h"
+#include "../video/voodoo/voodoo1.h"
 #include "seattle.h"
 
 namespace {
@@ -23,6 +24,7 @@ const RushAddrs kRush = {
 	0x8004A574, 0x80024ED0, 0x80024E58, 0x80076F98,
 	0x80124A58, 0x80124A60, 0x80124B04, 0x801B0720, {0x80124AF4, 0x80124AFC, 0x80124AF8, 0x80124AE0, 0x80124B0C},
 	0x80070150,
+	0x8007036C, 0x27BDFFC8, 0x800707A8,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -38,6 +40,7 @@ const RushAddrs kRock = {
 	0x8004F91C, 0x80028074, 0x80027FFC, 0x8007C144,
 	0x80120030, 0x80120038, 0x801200DC, 0x801AFB90, {0x801200CC, 0x801200D4, 0x801200D0, 0x801200B8, 0x801200E4},
 	0x80076DE0,
+	0x80077004, 0x27BDFFC8, 0x80077438,
 };
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
@@ -93,6 +96,8 @@ void Seattle::rush_install()
 	m_cpu->add_pc_hook(r.clipped, [this](mips::Mips3 &) { hook_rush_clipped(); });
 	m_cpu->add_pc_hook(r.level, [this](mips::Mips3 &) { hook_rush_level(); });
 	m_cpu->add_pc_hook(r.add_sort, [this](mips::Mips3 &) { hook_rush_sort(); });
+	m_cpu->add_pc_hook(r.draw_object, [this](mips::Mips3 &) { hook_rush_draw(); });
+	m_cpu->add_pc_hook(r.draw_object_end, [this](mips::Mips3 &) { fade_off(); });
 	for (int i = 0; i < 2; i++)
 	{
 		m_cpu->add_pc_hook(r.section[i], [this, i](mips::Mips3 &c) { m_rush_sections = uint32_t(c.r[4]); m_rush_section_part = i ? uint32_t(c.r[5]) : 0; m_rush_section_at = m_vblanks; });
@@ -292,6 +297,41 @@ void Seattle::hook_rush_level()
 	if (!no_lod || !rush_loaded()) return;
 	const int32_t levels = int32_t(ram32(uint32_t(m_cpu->r[18]) + 8));
 	if (levels > 1 && levels < 16) m_cpu->r[5] = uint64_t(levels - 1);
+}
+
+// An object at (x, y, z) from the camera, whose draw distance is `own` in the cabinet: over the last part of the way the
+// setting adds to it, it is drawn with fewer of its pixels (VoodooGpu, kVoodooFrag), none at the distance itself, so that
+// it comes into view gradually. The draw distance stays what it is: no object more is drawn, and none less. Within the
+// cabinet's distance everything is whole, so at 100 % nothing fades (as in the V-Unit games): the games' distances are
+// short enough there for a row of houses across the road to stand in the last part of its own. The mark goes with the
+// object's triangles through the graphics chip's FIFO; fade_off() when the object is done.
+void Seattle::fade_object(float x, float y, float z, float own)
+{
+	constexpr float kBand = 0.15f;   // (the part of the draw distance the fade takes)
+	const float far = own * draw_distance, band = std::min(kBand * far, far - own);
+	if (band <= 0.0f) return;
+	const float d = std::sqrt(x * x + y * y + z * z), left = (far - d) / band;
+	// (beyond it: not left out by its distance, so not one that appears there)
+	m_faded = left >= 0.0f && left < 1.0f;
+	m_voodoo->set_draw_mark(m_faded ? uint8_t(std::lround(31.0f * (1.0f - left))) : 0);
+}
+
+void Seattle::fade_off()
+{
+	if (m_faded) m_voodoo->set_draw_mark(0);
+	m_faded = false;
+}
+
+// DrawObject: the object's draw distance is its model's (the record do_obj_level hands to objectClipped)
+void Seattle::hook_rush_draw()
+{
+	const RushAddrs &r = rush_addrs(is_rock());
+	if (!distance_fade || draw_distance <= 1.0f || ram32(r.draw_object) != r.draw_object_word || !rush_loaded()) return;
+	mips::Mips3 &c = *m_cpu;
+	const uint32_t at = uint32_t(c.r[4]) + 0x24, model = ram32(uint32_t(c.r[6]) + 0x3c);
+	const uint32_t record = ram32(r.model_addrs + 4 * (model >> 12)) + 0x68 + 140 * (model & 0xfff);
+	if (model >> 31 || record - 0x80000000u > 0x7fff00u) return;
+	fade_object(f_of(ram32(at)), f_of(ram32(at + 4)), f_of(ram32(at + 8)), f_of(ram32(record)));
 }
 
 // AddSortObject: the objects with see-through parts - trees, fences, the tunnel's rays of light, and the cars with their

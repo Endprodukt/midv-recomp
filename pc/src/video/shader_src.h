@@ -1145,6 +1145,17 @@ void main()
 {
 	float sc = u_par.pa.z;
 	uint fbzcp = T(55u), fbzmode = T(56u), alphamode = T(57u), fogmode = T(58u);
+	// the fade at the end of the draw distance (word 62 bits 22-26: the part that is missing): fewer of the triangle's
+	// pixels, in the V-Unit shader's pattern and with its rule for the arcade's own resolution. The pixels that are there
+	// are drawn as always, with their depth: nothing has to be sorted for it.
+	uint gone = bits(T(62u), 22u, 5u);
+	if (gone != 0u)
+	{
+		const int bayer[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+		ivec2 bp = ivec2(gl_FragCoord.xy) & 3;
+		float th = sc > 1.0 ? (float(bayer[bp.y * 4 + bp.x]) + 0.5) / 16.0 : 0.5;
+		if (1.0 - float(gone) / 31.0 <= th) discard;
+	}
 	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row). The
 	// Voodoo takes a pixel's values half a pixel before the centre its coverage is tested at, and the game's values are
 	// made for that: half an arcade pixel, at any scale - the corners then have the texture coordinates of the model.

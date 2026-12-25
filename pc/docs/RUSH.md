@@ -89,6 +89,7 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   place, map and gear right; words in the middle stay together.
 - **Draw distance** up to 600 % (`hook_rush_clipped`): every object has a distance of its own (its record's first word);
   one nearer than that times the setting is taken as within reach. The list for sorted objects holds 999: see "Tests".
+  What comes into view there fades in (`distance_fade`, `hook_rush_draw`): GRAPHICS.md, "The fade at the draw distance".
 - **Full detail** (`hook_rush_level`): do_obj_level's choice is always the nearest level.
 - **A picture every frame** (`full_rate`, `rush_frame`): the games show each picture for two refreshes at least
   (`vid_fields`); in the race it is one, and the processor runs at four times its speed so that they keep it. Outside

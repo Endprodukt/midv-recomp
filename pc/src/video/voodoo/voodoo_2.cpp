@@ -98,6 +98,10 @@ u32 command_fifo::execute_if_ready()
 		if (m_depth < needed_depth)
 			return 0;
 
+		// (the draw sink's mark of the command: the one its first word was written with)
+		if (!m_marks.empty())
+			m_device.m_sink_mark = m_marks[m_read_index & m_mask];
+
 		// read the next command and handle it based on the low 3 bits
 		u32 command = read_next();
 		u32 cycles = (this->*s_packet_handler[BIT(command, 0, 3)])(command);
@@ -120,7 +124,13 @@ void command_fifo::write(offs_t addr, u32 data)
 
 	// write the data if it's within range
 	if (addr < m_ram_end)
+	{
 		m_ram[(addr / 4) & m_mask] = data;
+		if (m_device.m_sink_mark_in && m_marks.empty())
+			m_marks.resize(size_t(m_mask) + 1);
+		if (!m_marks.empty())
+			m_marks[(addr / 4) & m_mask] = m_device.m_sink_mark_in;
+	}
 
 	// count holes?
 	if (m_count_holes)

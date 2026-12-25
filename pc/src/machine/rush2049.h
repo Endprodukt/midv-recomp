@@ -39,6 +39,10 @@ int kDustX; uint32_t kDustXStack;
 // it is the one (+0xC; 0: up to any). At kLevels the square of the object's distance is in $f20 and the loop over the
 // levels begins; beyond the last level's distance the object is not drawn.
 uint32_t kLevels, kLevelsWord;
+// Every object goes through one drawing function (80095F64: a0 its matrix, the place at +24h; a1 the level; a2 the
+// instance, the model's record at +58h), at once or later out of the sorted list. kDrawEnd: where it returns, and the
+// block before that, which runs on into it.
+uint32_t kDraw, kDrawWord, kDrawEnd[2];
 
 // The game waits for the next vertical blank in three small loops that only read the interrupt's count of them
 // (kVblanks): kWaitNext (until it is not $s0 any more), kWaitFields (until it is $v1 further than $s0) and kWaitOne
@@ -71,6 +75,7 @@ inline const Table &table(bool se)
 		0x80096DAC, 0x3C02810E, 0x80096E4C, 0x80096E7C, 0x800970F4,
 		0x80074594, 0x3C013F80, 0x80074604, 0x800746B0, 3, 0x48,
 		0x80095B84, 0x0240202D,
+		0x80095F64, 0x27BDFFA0, {0x8009655C, 0x80096558},
 		0x81213074, 0x8004A0DC, 0x8004A124, 0x8004A14C,
 		{0x8C623074, 0x1202FFFE, 0x0200882D}, {0x8C823074, 0x00501023, 0x0043102B, 0x1440FFFC, 0x00000000}, {0x8C823074, 0x1062FFFE, 0x0200882D},
 		0x806A3288, 0x806A322C, (1u << 3) | (1u << 4),
@@ -83,6 +88,7 @@ inline const Table &table(bool se)
 		0x800A3D74, 0x44874800, 0x800A3E08, 0x800A3E38, 0x800A40B0,
 		0x80078310, 0x3C013F80, 0x80078394, 0x80078444, 1, 0x50,
 		0x800A25B0, 0x0240202D,
+		0x800A2990, 0x27BDFFA0, {0x800A3020, 0x800A301C},
 		0x8106709C, 0x80049108, 0x80049150, 0x80049178,
 		{0x8C62709C, 0x1202FFFE, 0x0200882D}, {0x8C82709C, 0x00501023, 0x0043102B, 0x1440FFFC, 0x00000000}, {0x8C82709C, 0x1062FFFE, 0x0200882D},
 		0x80F2E1CC, 0x80F2E154, 0,

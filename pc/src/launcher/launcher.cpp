@@ -1083,6 +1083,9 @@ void page_video(Launcher &L)
 	if (g.vunit || g.exotica) help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started. "
 	     "Cruis'n Exotica: what the game brings in at its draw distance fades in over half a second, with the game's own see-through "
 	     "drawing (as the game itself fades in a new stretch of track), at any draw distance and with every renderer.");
+	if (g.rushes) edited(L, ui::Checkbox("Fade in at the draw distance", &v.distance_fade));
+	if (g.rushes) help("With a draw distance above 100 %: scenery and cars fade in over the last part of the draw distance instead of appearing at once. "
+	     "Nothing more is drawn for it, and within the cabinet's own distance everything stays as it is.");
 	static const char *const looks[] = {"As rendered", "Picture tube (scanlines, mask)"};
 	int look = v.look == 2 ? 1 : 0;
 	if (combo(L, "Picture", look, looks)) v.look = look ? 2 : 0;

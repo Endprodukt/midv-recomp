@@ -119,6 +119,7 @@ void voodoo_1_device::sink_triangle(voodoo::poly_data const &poly, voodoo::voodo
 	s.fbzmode = poly.raster.fbzmode().raw();
 	s.texmode0 = poly.raster.texmode0().raw();
 	s.texmode1 = poly.raster.texmode1().raw();
+	s.mark = m_sink_mark;
 	m_draw_sink->triangle(st, s);
 }
 
@@ -307,6 +308,7 @@ int voodoo1_device::vpos() const { return m->d->screen().vpos(); }
 uint64_t voodoo1_device::frame_number() const { return m->d->screen().frame_number(); }
 
 void voodoo1_device::set_draw_sink(voodoo_draw_sink *sink) { m->d->m_draw_sink = sink; }
+void voodoo1_device::set_draw_mark(uint8_t mark) { m->d->m_sink_mark_in = mark & 31; }
 void voodoo1_device::draw_state(voodoo_draw_state &state) { m->d->sink_state(state); }
 void voodoo1_device::set_software_raster(bool on) { m->d->renderer().draw_pixels = on; m->d->screen().copy_frame = on; }
 

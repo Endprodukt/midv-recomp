@@ -1351,6 +1351,7 @@ u32 voodoo_1_device::execute_fifos()
 				// just use the chipmask raw since it was adjusted prior to being added to the FIFO
 				u32 regnum = BIT(offset, 0, 8);
 				u32 chipmask = BIT(offset, 8, 4);
+				m_sink_mark = u8(BIT(offset, SINK_MARK_SHIFT, 5));
 
 				// if we got a non-zero number of cycles back, return
 				u32 cycles = m_regtable[regnum].write(*this, chipmask, regnum, data);
@@ -1440,7 +1441,8 @@ void voodoo_1_device::map_register_w(offs_t offset, u32 data, u32 mem_mask)
 
 	// if we're busy add to the FIFO
 	if (pending && m_init_enable.enable_pci_fifo())
-		return add_to_fifo(memory_fifo::TYPE_REGISTER | (chipmask << 8) | regnum, data, mem_mask);
+		return add_to_fifo(memory_fifo::TYPE_REGISTER | (u32(m_sink_mark_in) << SINK_MARK_SHIFT) | (chipmask << 8) | regnum, data, mem_mask);
+	m_sink_mark = m_sink_mark_in;
 
 	// if we get a non-zero number of cycles back, mark things pending
 	u32 cycles = regentry.write(*this, chipmask, regnum, data);

@@ -140,6 +140,7 @@ int main(int argc, char **argv)
 	std::vector<int> shots;
 	int gpu_scale = 0, gpu_margin = 0, wide_columns = 0;
 	float draw_distance = 1.0f;
+	bool distance_fade = false;
 	std::string gpu_backend = "gl";
 	VoodooTexRepl::Config gpu_tex;
 	for (int i = 1; i < argc; i++)
@@ -187,6 +188,7 @@ int main(int argc, char **argv)
 		else if (a == "--options") options_arg = next();   // (key=choice,...: the operator options, machine/calspeed_options.h)
 		else if (a == "--pace") pace = true;
 		else if (a == "--wide") wide_columns = std::atoi(next());   // (Seattle::set_wide_columns; the GPU's margin --gpu-margin)
+		else if (a == "--distance-fade") distance_fade = true;   // (Seattle::distance_fade)
 		else if (a == "--draw-distance") draw_distance = float(std::atof(next()));   // (Seattle::draw_distance, times the game's)
 		else if (a == "--solid-first") solid_first = true;   // (Seattle::rush_solid_first: Rush's cars before the other sorted objects)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
@@ -248,6 +250,7 @@ int main(int argc, char **argv)
 	m.no_lod = no_lod;
 	m.rush_solid_first = solid_first;
 	m.draw_distance = draw_distance;
+	m.distance_fade = distance_fade;
 	m.set_wide_columns(wide_columns);
 	m.full_rate = full_rate;
 	m.fast_copy = fast_copy;

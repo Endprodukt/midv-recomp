@@ -249,6 +249,9 @@ public:
 	bool skip_wheel_test = false;          // (the power-up's wheel test left out when the save has the calibration)
 	// Rush's objects, each with a draw distance of its own: drawn up to this many times it (1: the cabinet's)
 	float draw_distance = 1.0f;
+	// Rush, The Rock, Rush 2049: an object fades in over the last part of what draw_distance adds to its own distance (GPU
+	// renderer; fade_object)
+	bool distance_fade = false;
 	// Rush's place among linked cabinets, 0 to 7 (its car's colour); -1: the one in its options
 	int link_node = -1;
 	// Rush and The Rock: View 3 on the car selection takes the next of the eight car colours, for this game, as long as no
@@ -276,6 +279,11 @@ public:
 	void hook_rush_windows();
 	void hook_rush_clipped();
 	void hook_rush_level();
+	void hook_rush_draw();
+	void hook_r49_draw();
+	void fade_object(float x, float y, float z, float own);
+	void fade_off();
+	bool m_faded = false;                  // (the object being drawn has a mark)
 	void hook_rush_sort();
 	void hook_rush_car_sel();
 	void hook_rush_model();

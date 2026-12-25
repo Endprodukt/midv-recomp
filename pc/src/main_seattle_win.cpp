@@ -613,6 +613,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (std::string v = s_arg(a, "--solid-first"); !v.empty()) m.rush_solid_first = v != "0";
 	// Rush's objects drawn further out (Video page, [video] draw_distance: 100 the game's own distances, which below 100 % stay)
 	m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
+	// ...and fading in there (Video page, [video] distance_fade; --distance-fade 0|1 for tests)
+	if (std::string v = s_arg(a, "--distance-fade"); !v.empty()) S.video.distance_fade = v != "0";
+	m.distance_fade = S.video.distance_fade;
 	if (std::string v = s_arg(a, "--no-dither"); !v.empty()) S.video.no_dither = v != "0";   // (tests: the setting no_dither)
 	if (video)
 	{
@@ -819,6 +822,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		m.no_lod = S.video.no_lod;
 		m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
+		m.distance_fade = S.video.distance_fade;
 		load_bezel();
 		if (!video) return;
 		VideoOptions o = video_options();
