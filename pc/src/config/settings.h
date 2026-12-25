@@ -317,10 +317,12 @@ struct Settings
 	// waits in other_key / other_pad. The common file has both: [digital] / [gamepad] the Cruis'n family's,
 	// [digital_rush] / [gamepad_rush] the Rush games'. A game's own file has bindings ([digital] / [gamepad], its game's)
 	// only when they were saved for that game alone and differed: `[own] bindings = true`, own_bindings here.
-	// What is set up already stays (the user, 25 December 2026: "duerfen vorhandene Setups NICHT ueberschreiben"): an own
-	// file from before carried a copy of all bindings without that mark - they still hold for its game where they differ
-	// from its family's (the Bindings tab says so and offers them to the family); and where the common file has no Rush
-	// set yet, the first Rush game's own file gives it, since that was the only place to bind a Rush game then.
+	// An own file from before carried a copy of all bindings without that mark, as they were on the day it was saved.
+	// It is not a game's own set (the user, 25 December 2026, on Cruis'n USA showing such a copy as its own: "ergibt fuer
+	// mich keinen Sinn" - the general settings hold for all games of the family, only what is changed in a game and
+	// saved with SAVE FOR THIS GAME is that game's): the copy is not read, and the file stays as it is until it is
+	// saved again. Where the common file has no Rush set yet, the first Rush game's own file gives it, since that was
+	// the only place to bind a Rush game then ("duerfen vorhandene Setups NICHT ueberschreiben").
 	std::map<std::string, std::string> other_key, other_pad;
 	bool rush_bindings = false;
 	bool own_bindings = false;

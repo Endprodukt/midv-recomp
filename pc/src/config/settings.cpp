@@ -527,7 +527,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.integer("audio", "latency_ms", audio.latency_ms, 20, 400);
 
 	// the bindings (settings.h, "Two sets"): the common file's [digital] / [gamepad] are the Cruis'n family's, a game's
-	// own file's are its game's - with its mark, or, in a file from before, where they are not its family's anyway
+	// own file's are its game's only with its mark - a file from before carries a copy without it, which is not read
 	own_bindings = false;
 	if (own_only && (ini.count("digital") || ini.count("gamepad")))
 	{
@@ -535,7 +535,6 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		std::map<std::string, std::string> key = controls.key, pad = controls.pad;
 		for (const ActionInfo &a : action_table()) { r.str("digital", a.id, key[a.id]); r.str("gamepad", a.id, pad[a.id]); }
 		if (rush_bindings) { key["start"] = "NONE"; pad["start"].clear(); }
-		if (!own_bindings) own_bindings = !same_binding_map(key, controls.key) || !same_binding_map(pad, controls.pad);
 		if (own_bindings) { controls.key = key; controls.pad = pad; }
 	}
 	if (!own_only)

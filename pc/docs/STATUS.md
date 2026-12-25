@@ -63,9 +63,14 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     and offers a game's own to its family.
   - **What is set up stays**: a common file without a Rush set takes it from the first Rush game's own file (the only
     place a Rush game could be bound before - the user's `midvunit.rush.ini`: radio on 1, abort on A), else from the
-    Cruis'n set; an own file from before, which carried a copy of all bindings, keeps them for its game where they
-    differ from the family's (the user's `midvunit.usa.ini` and `midvunit.calspeed.ini` do: the Bindings tab shows
-    "... has keys and buttons of its own"). Checked against copies of the user's four files: opening the launcher
+    Cruis'n set. An own file from before carried a copy of all bindings as they were on the day it was saved; at
+    first that copy stayed its game's own where it differed (the user's `midvunit.usa.ini` of 17 December and
+    `midvunit.calspeed.ini` of 21 December), and the Bindings tab said "Cruis'n USA has keys and buttons of its
+    own". **Changed the same night** (the user: "ergibt fuer mich keinen Sinn"; the general settings hold for all
+    games of a family, only what is changed for a game and saved with SAVE FOR THIS GAME is that game's): only the
+    mark `[own] bindings = true` makes bindings a game's own, the old copy is not read, the file is left as it is
+    until that game is saved again. Pictured from copies of the user's files: USA and California Speed show the
+    family's bindings, no file changed. Checked against copies of the user's four files: opening the launcher
     changes no file; a save adds the two Rush sections and `version_rush2049_chosen` to the common file and nothing
     else, the Rush own file loses only its copy of the bindings, the USA and California Speed files stay byte for byte.
   - **No start button in the Rush games** (the user: "sf rush hat in keinem der spiele einen start button"): the row is
