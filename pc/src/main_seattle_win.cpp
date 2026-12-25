@@ -942,6 +942,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	double next = now_sec();
 	SScript sc;
 	MachineInputs mi;
+	double attract_heavy = 0;   // (the attract mode's rate, below: frames too long for it, how long it stays halved and until when)
+	int attract_hold = 1800, attract_half_until = 0, attract_halves = 0;
+	uint64_t attract_tri = 0;
 	double t_machine = 0, t_present = 0, t_present_last = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
 	// (recomp.log at the end: the frames in a race by their time in the machine and in the whole loop, in milliseconds -
 	// a frame longer than the board's 16.6 ms is a picture shown twice)
@@ -1207,6 +1210,25 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		}
 		race_fills = vgpu.stats().fills;
 		t_machine += t_run_end - t_run;
+		// The attract mode at a picture every frame, where this PC manages it: once six of about sixty frames with a 3D
+		// picture have taken the machine longer than a refresh, it goes on for half a minute (then twice as long) with a
+		// picture every second frame - the demo runs at its speed either way, and evenly. (Rush 2049's busiest places at
+		// 400 % draw distance: 23 ms a picture on an i5-13600K. Not frames of loading: they draw nothing.)
+		if (m.attract_half) { if (frame >= attract_half_until) m.attract_half = false; }
+		else if (m.in_attract() && m.every_picture())
+		{
+			const uint64_t tri = vgpu.stats().triangles - attract_tri;
+			attract_heavy = std::max(0.0, attract_heavy - 0.1) + ((t_run_end - t_run) * 1000.0 > 16.0 && tri > 500 ? 1.1 : 0.0);
+			if (attract_heavy >= 6.0)
+			{
+				m.attract_half = true;
+				attract_half_until = frame + attract_hold;
+				attract_hold = std::min(attract_hold * 2, 60 * 60 * 10);
+				attract_heavy = 0;
+				attract_halves++;
+			}
+		}
+		attract_tri = vgpu.stats().triangles;
 		const bool in_race = m.racing();
 		if (in_race)
 		{
@@ -1407,7 +1429,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		if (frame > 0)
 		{
 			const VoodooGpu::Stats &g = vgpu.stats();
-			std::fprintf(f, "%s graphics: %.0f triangles and %.1f batches a frame\n", version.c_str(), double(g.triangles) / frame, double(g.batches) / frame);
+			std::fprintf(f, "%s graphics: %.0f triangles and %.1f batches a frame; the attract mode went to a picture every second frame %d times\n", version.c_str(), double(g.triangles) / frame, double(g.batches) / frame, attract_halves);
 		}
 		std::fclose(f);
 	}

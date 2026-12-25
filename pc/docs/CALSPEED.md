@@ -236,7 +236,7 @@ before each start (`machine/calspeed_options.h`, also the layout):
 - Checked headless: the options written into a save decode in both copies with the new values and the rest unchanged;
   with free play set the attract mode shows FREE PLAY. A new save has no record before the game's first start: the
   options go in at the start after.
-- Above them on the page: "Frame rate in the race" (`[game] calspeed_full_rate`, "Performance" below).
+- Above them on the page: "Frame rate" (`[game] calspeed_full_rate`, "Performance" below).
 - `calspeed_headless --options key=value,...` writes them for tests, `--nvram-out DIR` keeps the save at the end,
   `--inputs FILE` replays an input script (the game program's format).
 
@@ -295,7 +295,7 @@ give-back without the division (9.33 and 9.34 ms a frame).
 
 ### A picture every frame (18 December 2026, night; the user: "es muss doch mit einem Recomp möglich sein, dass wir es auf 60 Frames bekommen ... auch bei 21:9 mit 4-mal interner Auflösung")
 
-**The setting** (`[game] calspeed_full_rate`, the launcher's Game page "Frame rate in the race"; on in Modern and by
+**The setting** (`[game] calspeed_full_rate`, the launcher's Game page "Frame rate"; also the attract mode since 25 December 2026, its demo car at the same places at the same frames; on in Modern and by
 default, off in Original; `Seattle::full_rate`, `--full-rate 0|1`): while a race runs (`Seattle::racing`) the board
 works four times as fast between two refreshes - the CPU's instructions (`Mips3::overclock_q4` 16) and the Voodoo's
 time for everything it works off (`voodoo1_device::set_work_time(1, 4)`: triangles, their set-up, fills, the FIFO's

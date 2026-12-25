@@ -55,8 +55,17 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     **Not the whole of it** (the user asked again): full rate gave the demo races four times the board's speed, and with
     one picture in two frames all of its work fell into the first - Rush 2049 23 ms, then 2 -, which missed its refresh:
     parts of the demo at two thirds of their speed. Four times only where every frame gets a picture now
-    (`Seattle::every_picture`), twice in the demo races and the count-down. At the user's settings, 3440 x 1440, hidden:
+    (`Seattle::every_picture`), twice in the count-down. At the user's settings, 3440 x 1440, hidden:
     2049's demo 187 late frames of 600 before, 6 now; Rush, The Rock and California Speed 16.67 ms a frame.
+  - **The attract mode at 60 pictures a second** (the user: "warum zeigt Attract nur 30 und nicht 60"): with "Frame rate"
+    at Full all four Seattle and Vegas games draw a picture every frame there too (`Seattle::every_picture`). The demo
+    cars' way over speed times time is 1.00 at both rates in Rush and The Rock, California Speed's car is at the same places
+    at the same frames; 2049 compared by its pictures only. Left at 30: the first 2.5 s of Rush's score tables (letters fly
+    in by the picture), the count-down, the power-ups. Where this PC does not manage 60 (at 400 % draw distance busy
+    places need 18 to 25 ms of the processor a picture) the program goes to 30 for half a minute, then twice as long
+    (`Seattle::attract_half`, main_seattle_win.cpp; counted in recomp.log). User's settings, hidden: The Rock 1 late frame
+    of 1,491, California Speed's demo 2, 2049's busiest 600 frames 188 before the rule, 2 with it.
+    **Open:** the race has no such rule: where Rush 2049 needs 23 ms a picture in a race, it runs slower there.
   - **Stutter after the pause menu** (the user: "ins Pausemenue geht und dann wieder raus ... stottert"), two causes, both
     in all games: the graphics card goes to its lowest clocks in the menu (2017 to 315 MHz) and the first pictures took
     47 ms - `IVideoBackend::wake_gpu` gives it unseen work for up to 0.3 s before the game goes on (Vulkan only) -, and the
@@ -389,10 +398,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   supersampling 2, 21:9, draw distance 400, no_lod; hidden, OpenGL). Cruis'n Exotica: 4.1 ms of machine a frame, a large
   reserve - main CPU 57 % of the samples (the Zeus drawing path 23 % of all), sound CPU 15.5 %; nothing there that would
   be felt. California Speed: 6.9 ms on average, in the race 1572 frames at 4 to 8 ms, 1900 at 8 to 12, 357 at 12 to
-  16.6, 3 above (longest 31 ms) - little reserve with "Frame rate in the race" on. The Voodoo's register-write path is
+  16.6, 3 above (longest 31 ms) - little reserve with "Frame rate" at Full. The Voodoo's register-write path is
   about 35 % of the machine, the game's code the rest: the split of 19 December, where the write path and the recompiler
   were tried and gave nothing. No change made. What is left for California Speed is the larger job named then (the GPU
-  renderer's work on its own thread); a slower PC switches "Frame rate in the race" off.
+  renderer's work on its own thread); a slower PC sets "Frame rate" to Arcade.
 - **Stick steering preset "Gamepad", for all five games** (22 December; the user: "ein besseres analog stick preset fuer
   controller user", with a picture of another project's stick-to-wheel curve: nothing for 120 ms, then a straight ramp to
   full lock at 270 ms). Ours had no time behaviour at all: the stick's position was the wheel's in the same frame, straight
@@ -555,7 +564,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   each, the machine's longest frame 17.4 ms. The game itself draws 30 pictures a second on the board, as in MAME
   (measured there too); `--perf` for California Speed. In RELEASE since 19 Dec.
 - **California Speed: a picture every frame in the race** (the user: 60 frames at 21:9 and 4x; CALSPEED.md
-  "A picture every frame"). `[game] calspeed_full_rate` (launcher: Game page, "Frame rate in the race"; Modern and
+  "A picture every frame"). `[game] calspeed_full_rate` (launcher: Game page, "Frame rate"; Modern and
   default on, Original off): while a race runs the board's CPU and Voodoo work four times as fast, the game's clock
   stays. Made possible by the MIPS recompiler: blocks go on by themselves inside a chunk, a way in only where a block
   begins, loads and stores without a call (a race frame at four times the clock 13.9 ms -> 7.7 ms). Checked hidden

@@ -99,7 +99,9 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   rate (headless, digit timelines of both rates; Rush 2049 and its Special Edition likewise, `r49_frame`).
   **The attract mode's demo races** get the race's board speed where the picture is changed (wide, further, full
   detail) - at the board's plain speed they gave a picture every 2 to 6 frames (the user, 25 December: "Attract ...
-  laeuft nicht besonders fluessig"); their rate stays the game's, a picture every second frame.
+  laeuft nicht besonders fluessig"); with `full_rate` they
+  get a picture every frame too (`Seattle::every_picture`; the user, the same evening), but the first 2.5 s behind a high
+  score table: its letters fly in by the picture. Cars' way over speed times time 1.00 at both rates.
 - **The HUD at the screen's edges** (`set_blit_hud`, voodoo_gpu.cpp) goes by the game's own HUD word
   (`RushAddrs::hud_blit`, `Seattle::rush_hud`), not by `demo_game`: that is also set behind the attract mode's tables
   and text screens, and the high score table was torn at 21:9. The first track's map reaches below the others' -

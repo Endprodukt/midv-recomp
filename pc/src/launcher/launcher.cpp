@@ -2384,9 +2384,9 @@ void page_game_calspeed(Launcher &L)
 		ui::SeparatorText("Timing");
 		static const char *const names[] = {"Arcade (a picture every second or third frame)", "Full (a picture every frame)"};
 		int cur = L.s.calspeed_full_rate ? 1 : 0;
-		if (combo(L, "Frame rate in the race", cur, names)) L.s.calspeed_full_rate = cur != 0;
+		if (combo(L, "Frame rate", cur, names)) L.s.calspeed_full_rate = cur != 0;
 		help("Arcade: the machine as it was - in a race the board finishes a picture every second frame, in busy scenes every third: "
-		     "about 30 pictures a second. Full: the board is given four times its speed while a race runs, so the game draws a "
+		     "about 30 pictures a second. Full: the board is given four times its speed while a race or the attract mode runs, so the game draws a "
 		     "new picture for every frame, 60 a second; the race itself runs by the game's clock and is as fast as before. "
 		     "Takes effect at the next start.");
 	}
@@ -2454,9 +2454,9 @@ void page_game_rush(Launcher &L, bool rock)
 		ui::SeparatorText("Timing");
 		static const char *const names[] = {"Arcade (a picture every second or third frame)", "Full (a picture every frame)"};
 		int cur = full_rate ? 1 : 0;
-		if (combo(L, "Frame rate in the race", cur, names)) full_rate = cur != 0;
+		if (combo(L, "Frame rate", cur, names)) full_rate = cur != 0;
 		help("Arcade: the machine as it was - in a race the board finishes a picture every second frame, in busy scenes every third: "
-		     "about 30 pictures a second. Full: the board is given four times its speed while a race runs, so the game draws a "
+		     "about 30 pictures a second. Full: the board is given four times its speed while a race or the attract mode runs, so the game draws a "
 		     "new picture for every frame, 60 a second; the race itself runs by the game's clock and is as fast as before. "
 		     "Takes effect at the next start.");
 	}
@@ -2540,7 +2540,7 @@ void page_game_rush2049(Launcher &L)
 		ui::SeparatorText("Timing");
 		static const char *const names[] = {"Arcade (as the board)", "Full (a picture every frame)"};
 		int cur = full_rate ? 1 : 0;
-		if (combo(L, "Frame rate in the race", cur, names)) full_rate = cur != 0;
+		if (combo(L, "Frame rate", cur, names)) full_rate = cur != 0;
 		help("Arcade: the machine as it was. Full: the game draws a new picture for every frame. Takes effect at the next start.");
 	}
 	ui::SeparatorText("Game options");

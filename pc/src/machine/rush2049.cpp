@@ -182,7 +182,7 @@ WheelChoice Seattle::r49_wheel_choice() const
 // frame it is one while the player races (the processor then runs at four times its speed, run_frame).
 void Seattle::r49_frame()
 {
-	if (!r49_loaded()) return;
+	if (!r49_loaded()) { m_rush_fields = false; return; }   // (a power-up: the program is being loaded)
 	// (the power-up's wheel calibration, vegas.cpp analog_port_w, is over at the latest when a game begins)
 	if (!m_wheel_calibrated && ram32(m_r49->kState) != r49::state::Attract) m_wheel_calibrated = true;
 	const uint32_t now = ram32(m_r49->kFields);

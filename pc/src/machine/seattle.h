@@ -190,6 +190,8 @@ public:
 	//   pictures and then jumped 65 units. hook_scene_key and hook_scene_pose draw it on its way from the keyframe before
 	//   to the one the game has set, by the part of the keyframe's time that has gone (the user, 21 Dec 2026).
 	bool full_rate = false;
+	// (the attract mode without full_rate for now: the game program sets it where this PC does not manage its pictures)
+	bool attract_half = false;
 	// The game's copy routine (8007FF40, a megabyte a frame in a race: a sixth of the CPU's instructions) copies eight
 	// bytes per turn of a six-instruction loop. The turns the CPU would run one after the other anyway - plain memory on
 	// both sides, cycles left in the slice - are done as one copy, with the registers, the cycles and the block count as
@@ -293,6 +295,8 @@ private:
 	uint32_t m_rush_sections = 0, m_rush_section_part = 0, m_rush_section_at = 0;   // (a menu's choices, RawWheelSection's second argument, the vblank they were asked for)
 	WheelChoice rush_wheel_choice() const;
 	bool m_rush_fields = false;                                     // (the game's fewest refreshes a picture set to 1)
+	bool m_attract_seen = false;                                    // (every_picture: California Speed's power-up is over)
+	int m_demo_frames = 0;                                          // (every_picture: how long the attract mode's demo race has run)
 	bool rush_alone() const;
 	int m_rush_colour = -1;                                         // (the colour chosen for this game, 0 to 7; -1: the cabinet's)
 	bool m_rush_loading = false;                                    // (the selection's cars are being loaded, with room behind each)

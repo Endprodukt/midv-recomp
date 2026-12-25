@@ -742,6 +742,7 @@ void Seattle::reset()
 	// seattle_state::machine_reset
 	m_vblank_state = 0; m_vblank_irq_num = 0; m_interrupt_config = 0; m_interrupt_enable = 0;
 	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false; m_wheel_power_up = false;
+	m_rush_fields = false; m_demo_frames = 0; m_attract_seen = false;
 	m_ethernet_irq_num = 0;
 	if (m_dcs) { m_dcs->reset_w(0); m_dcs->reset_w(1); }
 	else if (m_cage) { m_cage->control_w(0); m_cage->control_w(3); }
@@ -815,7 +816,16 @@ double Seattle::refresh_hz() const { return m_voodoo->screen_timing().refresh_hz
 // full_rate has the game make a picture for every frame now: in the race, not in the Rush games' count-down
 bool Seattle::every_picture() const
 {
-	if (!full_rate || !racing()) return false;
+	if (!full_rate || (attract_half && in_attract())) return false;
+	// The Rush games' attract mode too (the user, 25 December 2026: "warum zeigt Attract nur 30 und nicht 60"): its cars
+	// and its clock run on the timer, measured. Not the first 2.5 s of a demo race behind a high score table: the table's
+	// letters fly in by the picture, in 50 frames instead of 130. Rush 2049 from its attract mode's first picture (kFields
+	// is 2 from there on), not in the power-up.
+	if (flagstaff() && in_attract()) return rush_demo() && (rush_hud() || m_demo_frames >= 150);
+	if (denver() && in_attract()) return r49_loaded() && (m_rush_fields || ram32(m_r49->kFields) == 2);
+	// California Speed's from its first screen (phase 1; the power-up before it is phase 0 too, as the demo race is)
+	if (!flagstaff() && !denver() && m_attract_seen && phase() <= 2) return true;
+	if (!racing()) return false;
 	return denver() ? r49_state() != r49::state::Countdown : !flagstaff() || rush_state() != rush_state::Countdown;
 }
 
@@ -827,15 +837,17 @@ bool Seattle::run_frame()
 	// (The Rush games' attract mode has demo races, behind its high score table too, and they are drawn with the same
 	// changes - wide, further, full detail - but ran at the board's own speed: about 20 pictures a second and uneven, 2 to
 	// 6 frames each, where the board makes 30; the user, 25 December 2026: "Attract irgendwie komisch, vielleicht falsche
-	// Geschwindigkeit?" - the game's clock was right, measured. They get the race's help; their rate stays the game's.)
+	// Geschwindigkeit?" - the game's clock was right, measured. They get the race's help, and with
+	// full_rate the race's rate: every_picture.)
+	if (!flagstaff() && !denver() && phase() == 1) m_attract_seen = true;
 	const bool changed = no_lod || m_wide_columns > 0 || draw_distance > 1.0f;
 	const bool demo = enhancements_supported() && !race && (flagstaff() || denver()) && in_attract() && changed;
 	if (flagstaff()) rush_frame();
 	if (denver()) r49_frame();
-	// (Four times only where every frame gets a picture. The demo races and the Rush games' count-down keep one picture in
-	// two frames: at four times the whole picture's work fell into the first of them - Rush 2049: 23 ms, then 2 -, that
-	// frame missed its refresh and the demo ran at two thirds of its speed in places. At twice it is spread over both.)
-	m_cpu->overclock_q4 = race && every_picture() ? 16 : (race && full_rate) || (demo && (full_rate || auto_overclock)) || (race && auto_overclock && changed) ? 8 : 4;
+	// (Four times only where every frame gets a picture. The Rush games' count-down keeps one picture in two frames, and so
+	// did their demo races: at four times the whole picture's work fell into the first of them - Rush 2049: 23 ms, then 2 -,
+	// that frame missed its refresh and the demo ran at two thirds of its speed in places. At twice it is spread over both.)
+	m_cpu->overclock_q4 = every_picture() ? 16 : (race && full_rate) || (demo && (full_rate || auto_overclock)) || (race && auto_overclock && changed) ? 8 : 4;
 	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
 	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
 	const uint32_t cols = denver() ? 640 : 512;
