@@ -106,7 +106,10 @@ struct ControlSettings
 	AxisBinding steer, accel, brake;
 	AxisBinding clutch;        // (San Francisco Rush, The Rock)
 	AnalogKeys steer_keys{25, 20, 20}, accel_keys{25, 20, 20}, brake_keys{25, 20, 20};
-	int steer_deadzone = 3;    // percent
+	int steer_deadzone = 3;    // percent: a bound wheel or stick
+	// percent: an Xbox pad's left stick with nothing bound. It was a fixed 12 % the launcher's slider did not reach
+	// (GitHub issue 16); a file without the line keeps the 12 %, unless its slider had been moved with nothing bound.
+	int stick_deadzone = 12;
 	int steer_range = 100;     // percent of the axis travel that maps to full lock
 	// accelerator and brake from a pedal or a trigger (0..1): nothing up to the deadzone, full from 'full', and between
 	// them straight (linearity 100) or finer at the start (lower; exponent 1 + (100 - x) / 50)

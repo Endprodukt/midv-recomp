@@ -560,6 +560,10 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	if (auto v = r.get("analog", "brake_axis")) controls.brake = parse_axis(*v);
 	if (auto v = r.get("analog", "clutch_axis")) controls.clutch = parse_axis(*v);
 	r.integer("analog", "steer_deadzone", controls.steer_deadzone, 0, 50);
+	// (a file from before stick_deadzone: a slider moved with nothing bound was meant for the pad's stick)
+	if (!r.get("analog", "stick_deadzone") && r.get("analog", "steer_deadzone") && !controls.steer.bound() && controls.steer_deadzone != ControlSettings{}.steer_deadzone)
+		controls.stick_deadzone = controls.steer_deadzone;
+	r.integer("analog", "stick_deadzone", controls.stick_deadzone, 0, 50);
 	r.integer("analog", "steer_range", controls.steer_range, 10, 200);
 	{
 		std::string m = controls.stick_mode ? "relative" : "direct";
@@ -892,7 +896,8 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	}
 	o << "\n[analog]\n; <device> | <axis>[ inverted][ half]   written by the launcher's Bind\n"
 	  << "steer_axis = " << format_axis(controls.steer) << "\naccel_axis = " << format_axis(controls.accel)
-	  << "\nbrake_axis = " << format_axis(controls.brake) << "\n; San Francisco Rush and The Rock have a clutch\nclutch_axis = " << format_axis(controls.clutch) << "\nsteer_deadzone = " << controls.steer_deadzone
+	  << "\nbrake_axis = " << format_axis(controls.brake) << "\n; San Francisco Rush and The Rock have a clutch\nclutch_axis = " << format_axis(controls.clutch) << "\n; percent around the centre that steers nothing: a bound wheel or stick, and a pad's left stick with nothing bound\nsteer_deadzone = " << controls.steer_deadzone
+	  << "\nstick_deadzone = " << controls.stick_deadzone
 	  << "\nsteer_range = " << controls.steer_range
 	  << "\n; accelerator and brake (pedal or trigger), percent of the travel: nothing up to _deadzone, full from _full,"
 	     "\n; between them straight (_linearity 100) or finer at the start (lower)"

@@ -254,8 +254,8 @@ float stick_shape(float v, int sensitivity, int linearity)
 float steer_response(float raw, int source, const ControlSettings &c)
 {
 	if (source == kSteerNone) return 0.0f;
-	float v = source == kSteerPadStick ? apply_deadzone(raw, 0.12f)
-	                                   : std::clamp(apply_deadzone(raw, float(c.steer_deadzone) / 100.0f) * (100.0f / float(std::max(1, c.steer_range))), -1.0f, 1.0f);
+	const int dz = source == kSteerPadStick ? c.stick_deadzone : c.steer_deadzone;
+	float v = std::clamp(apply_deadzone(raw, float(dz) / 100.0f) * (100.0f / float(std::max(1, c.steer_range))), -1.0f, 1.0f);
 	if (source == kSteerWheel) return v;
 	v = stick_shape(v, c.stick_sensitivity, c.stick_linearity);
 	return c.stick_mode == 0 ? std::clamp(v, -1.0f, 1.0f) : v;

@@ -1740,8 +1740,10 @@ void analog_steering(Launcher &L)
 
 	ImGui::BeginGroup();
 	ImGui::SetNextItemWidth(260);
-	edited(L, ui::SliderInt("Deadzone", &c.steer_deadzone, 0, 30, "%d%%"));
-	help("Around the centre, nothing steers up to this share of the travel (a bound wheel or stick; the unbound Xbox stick has its own 12 %).");
+	edited(L, ui::SliderInt("Deadzone", shown == kSteerPadStick ? &c.stick_deadzone : &c.steer_deadzone, 0, 30, "%d%%"));
+	help("Around the centre, nothing steers up to this share of the travel. A pad's left stick with nothing bound and a bound "
+	     "wheel or stick each keep their own value; the one in use is shown. If the stick drifts, raise it. With 0 % a small push "
+	     "still does little when Linearity is low.");
 	ImGui::SetNextItemWidth(260);
 	edited(L, ui::SliderInt("Range (full lock at)", &c.steer_range, 20, 200, "%d%%"));
 	help("The share of the travel that gives full lock. Lower it if the wheel base turns further than you want to use.");
@@ -1783,7 +1785,8 @@ void analog_steering(Launcher &L)
 	}
 	if (ui::Button("Defaults: Gamepad##steer"))
 	{
-		c.steer_deadzone = 3; c.steer_range = 100;
+		(shown == kSteerPadStick ? c.stick_deadzone : c.steer_deadzone) = shown == kSteerPadStick ? ControlSettings{}.stick_deadzone : ControlSettings{}.steer_deadzone;
+		c.steer_range = 100;
 		c.stick_mode = 0; c.stick_sensitivity = 100; c.stick_return = 0;
 		c.stick_linearity = ControlSettings::kStickLinearity; c.stick_smoothing = ControlSettings::kStickSmoothing;
 		L.dirty = true;

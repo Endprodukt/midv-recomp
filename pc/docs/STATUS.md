@@ -7,6 +7,17 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **Package:** main 341c68e (the launcher entry below), RELEASE rebuilt 25 December 17:15 with all eleven modules; from
   a copy all seven game programs started hidden (0 blocks missing), the launcher's Games page and Big Picture pictured;
   `RELEASE\roms` untouched. Not pushed, no GitHub release, not copied to `D:\Recomps\MidwayVUnit`.
+- **A pad's stick follows the Deadzone and Range sliders** (GitHub issue 16, "DeadZone Issue": v0.6 "seems to ignore my
+  deadzone setting, especially in California Speed ... almost a quarter before the car moves, even if I set the deadzone
+  to 0", fine in v0.5.1). An Xbox pad's left stick with nothing bound had a fixed 12 % and read neither slider, in every
+  version; v0.6.0's stick curve (linearity 60, `stick_linearity`) then made what comes after those 12 % small, and
+  California Speed has a dead zone of its own (measured headless, the car's heading with the wheel held: 130 of 128
+  nothing, 132 turns). Together the car moved from 24.9 % of the travel (v0.5.1: about 15 %). Now `[analog]
+  stick_deadzone` (12 as before) is that stick's own value, `steer_deadzone` stays a bound wheel's or stick's; the
+  launcher's slider and graph show the one in use, "Range" holds for the pad's stick too. A file from before keeps the
+  12 %, unless its slider had been moved with nothing bound: then that value is the stick's. At 0 % the car moves from
+  14.6 % (linearity 60), with "Linear" from 3.2 %. Checked with the port's own code against old and new files and by
+  pictures of the launcher; **not with a real pad**. The issue is still open, nothing was answered there.
 - **Big Picture's own menu, with sounds** (the user, 25 December night: "Die Menues im Big Picture Mode muessen
   definitiv anders aussehen ... wie Menues in Videospielen, die fuer Konsole gemacht sind ... kommt von rechts ...
   Menue-Sounds, die ein bisschen zu der Aera passen"). launcher.cpp `draw_console`: the chosen game's settings (Start
