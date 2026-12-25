@@ -79,14 +79,15 @@ inline int record_words(int bytes)
 	return a;
 }
 
-// reads the record at CMOS word `start` (each word's low byte); false when its parity does not hold
-inline bool decode(const uint32_t *cmos, int start, std::array<uint8_t, kRecordBytes> &out)
+// reads the record of `bytes` at CMOS word `start` (each word's low byte); false when its parity does not hold
+// (rush_options.h: the same code over records of other sizes)
+inline bool decode_bytes(const uint32_t *cmos, int start, uint8_t *out, int bytes)
 {
-	const int total = record_words(kRecordBytes);
+	const int total = record_words(bytes);
 	uint8_t synd[8] = {};
 	int k = 0;
 	for (int s = 1; s < total; s++)
-		if (s & (s - 1)) out[size_t(k++)] = uint8_t(cmos[start + s]);
+		if (s & (s - 1)) out[k++] = uint8_t(cmos[start + s]);
 	for (int s = 0; s < total; s++)
 	{
 		const uint8_t b = uint8_t(cmos[start + s]);
@@ -96,15 +97,16 @@ inline bool decode(const uint32_t *cmos, int start, std::array<uint8_t, kRecordB
 	for (uint8_t x : synd) if (x) return false;
 	return true;
 }
+inline bool decode(const uint32_t *cmos, int start, std::array<uint8_t, kRecordBytes> &out) { return decode_bytes(cmos, start, out.data(), kRecordBytes); }
 
 // writes the record with its parity at CMOS word `start` (the other bits of the words as they were)
-inline void encode(uint32_t *cmos, int start, const std::array<uint8_t, kRecordBytes> &in)
+inline void encode_bytes(uint32_t *cmos, int start, const uint8_t *in, int bytes)
 {
-	const int total = record_words(kRecordBytes);
+	const int total = record_words(bytes);
 	uint8_t pos[128] = {};
 	int k = 0;
 	for (int s = 1; s < total; s++)
-		if (s & (s - 1)) pos[s] = in[size_t(k++)];
+		if (s & (s - 1)) pos[s] = in[k++];
 	for (int bit = 1; bit < total; bit <<= 1)
 	{
 		uint8_t x = 0;
@@ -116,29 +118,32 @@ inline void encode(uint32_t *cmos, int start, const std::array<uint8_t, kRecordB
 	pos[0] = all;
 	for (int s = 0; s < total; s++) cmos[start + s] = (cmos[start + s] & 0xffffff00u) | pos[s];
 }
+inline void encode(uint32_t *cmos, int start, const std::array<uint8_t, kRecordBytes> &in) { encode_bytes(cmos, start, in.data(), kRecordBytes); }
 
 // adjustment 20 / 22 of the record: nibbles 59 / 75, 8 of them, the record read as one little-endian number
 inline int adj_nibble(int adj) { return adj == kCoinAdj ? 59 : 75; }
-inline uint32_t get_adj(const std::array<uint8_t, kRecordBytes> &r, int adj)
+inline uint32_t get_nibbles(const uint8_t *r, int nibble)
 {
 	uint32_t v = 0;
 	for (int i = 7; i >= 0; i--)
 	{
-		const int o = adj_nibble(adj) + i;
-		v = (v << 4) | uint32_t((o & 1) ? r[size_t(o >> 1)] >> 4 : r[size_t(o >> 1)] & 0xf);
+		const int o = nibble + i;
+		v = (v << 4) | uint32_t((o & 1) ? r[o >> 1] >> 4 : r[o >> 1] & 0xf);
 	}
 	return v;
 }
-inline void set_adj(std::array<uint8_t, kRecordBytes> &r, int adj, uint32_t v)
+inline void set_nibbles(uint8_t *r, int nibble, uint32_t v)
 {
 	for (int i = 0; i < 8; i++)
 	{
-		const int o = adj_nibble(adj) + i;
+		const int o = nibble + i;
 		const uint8_t n = uint8_t((v >> (4 * i)) & 0xf);
-		uint8_t &b = r[size_t(o >> 1)];
+		uint8_t &b = r[o >> 1];
 		b = (o & 1) ? uint8_t((b & 0x0f) | (n << 4)) : uint8_t((b & 0xf0) | n);
 	}
 }
+inline uint32_t get_adj(const std::array<uint8_t, kRecordBytes> &r, int adj) { return get_nibbles(r.data(), adj_nibble(adj)); }
+inline void set_adj(std::array<uint8_t, kRecordBytes> &r, int adj, uint32_t v) { set_nibbles(r.data(), adj_nibble(adj), v); }
 
 inline int field(uint32_t word, const Option &o) { return int((word >> o.shift) & ((1u << o.width) - 1)); }
 inline uint32_t with_field(uint32_t word, const Option &o, int v)

@@ -72,6 +72,9 @@ public:
 	float brake_raw() const { return m_brake_raw; }
 	float accel_value() const { return m_accel_out; }
 	float brake_value() const { return m_brake_out; }
+	bool clutch_analog() const { return m_clutch_src; }      // (San Francisco Rush, The Rock)
+	float clutch_raw() const { return m_clutch_raw; }
+	float clutch_value() const { return m_clutch_out; }
 	bool action_active(const std::string &id) const;
 	// what moves the options menu, from the last update(): the hat / d-pad of every attached device and an Xbox pad's left
 	// stick for the directions, the "menu_accept" and "menu_back" actions (keyboard or button, as bound)
@@ -120,17 +123,17 @@ private:
 
 	// MAME analog accumulators (port units before sensitivity)
 	struct Acc { float acc = 0; bool lastdigital = false; };
-	Acc m_steer_acc, m_accel_acc, m_brake_acc;
+	Acc m_steer_acc, m_accel_acc, m_brake_acc, m_clutch_acc;
 	int m_gear = 0;
 	bool m_prev_up = false, m_prev_down = false, m_prev_neutral = false;
 	bool m_prev_gear[4] = {};
 
-	float m_steer_out = 0, m_accel_out = 0, m_brake_out = 0;
+	float m_steer_out = 0, m_accel_out = 0, m_brake_out = 0, m_clutch_out = 0;
 	float m_stick_wheel = 0;    // the wheel the relative stick steering turns
 	WheelSteps m_steps;         // the wheel the keys and d-pads turn at a selection screen
-	float m_steer_raw = 0, m_accel_raw = 0, m_brake_raw = 0;
+	float m_steer_raw = 0, m_accel_raw = 0, m_brake_raw = 0, m_clutch_raw = 0;
 	int m_steer_src = kSteerNone;
-	bool m_accel_src = false, m_brake_src = false;
+	bool m_accel_src = false, m_brake_src = false, m_clutch_src = false;
 	std::vector<std::string> m_active;
 
 	// capture

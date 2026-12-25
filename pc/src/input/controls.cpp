@@ -395,6 +395,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	float key_steer = key_axis(m_steer_acc, c.steer_keys, 112.0f, sl, sr, true);      // 0x80 +/- 0x70
 	float key_accel = key_axis(m_accel_acc, c.accel_keys, 255.0f, false, active("accel"), false);
 	float key_brake = key_axis(m_brake_acc, c.brake_keys, 255.0f, false, active("brake"), false);
+	float key_clutch = key_axis(m_clutch_acc, c.brake_keys, 255.0f, false, active("clutch"), false);
 
 	// steering from a device: up to two bound sources (both work), else an Xbox pad's left stick. The one turned further
 	// is shown in the launcher; the wheel position furthest from the centre goes to the game.
@@ -500,11 +501,13 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 		}
 		return p;
 	};
-	bool ha = false, hb = false;
+	bool ha = false, hb = false, hc = false;
 	m_accel_raw = pedal_raw(c.accel, "rt", ha);
 	m_brake_raw = pedal_raw(c.brake, "lt", hb);
 	m_accel_src = ha;
 	m_brake_src = hb;
+	m_clutch_raw = c.clutch.bound() ? pedal_raw(c.clutch, "", hc) : 0.0f;   // (no trigger of its own: bound, or the key and button)
+	m_clutch_src = hc;
 	float accel = pedal_response(m_accel_raw, c.accel_deadzone, c.accel_full, c.accel_linearity);
 	float brake = pedal_response(m_brake_raw, c.brake_deadzone, c.brake_full, c.brake_linearity);
 	accel = std::max(accel, key_accel);
@@ -513,6 +516,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	m_steer_out = std::clamp(steer, -1.0f, 1.0f);
 	m_accel_out = std::clamp(accel, 0.0f, 1.0f);
 	m_brake_out = std::clamp(brake, 0.0f, 1.0f);
+	m_clutch_out = std::clamp(std::max(pedal_response(m_clutch_raw, c.clutch_deadzone, c.clutch_full, c.clutch_linearity), key_clutch), 0.0f, 1.0f);
 
 	out.in0 = in0;
 	out.in1 = in1;
@@ -521,6 +525,8 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	out.wheel = uint8_t(std::clamp(int(std::lround(0x80 + m_steer_out * 0x70)), 0x10, 0xf0));
 	out.accel = uint8_t(std::lround(m_accel_out * 255.0f));
 	out.brake = uint8_t(std::lround(m_brake_out * 255.0f));
+	out.clutch = uint8_t(std::lround(m_clutch_out * 255.0f));
+	out.reverse = active("reverse");
 }
 
 // ---- binding capture ---------------------------------------------------------------------------------------

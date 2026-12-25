@@ -3,14 +3,17 @@
 #include <utility>
 #include "settings.h"
 #include "../machine/calspeed_options.h"
+#include "../machine/rush_options.h"
 
 std::string default_nvram_for_version(const std::string &version)
 {
 	std::string name = version.rfind("world-", 0) == 0 ? "cruisn_world_" + version.substr(6) :
 	                   version.rfind("offroad-", 0) == 0 ? "offroad_" + version.substr(8) :
 	                   version.rfind("exotica-", 0) == 0 ? "cruisn_exotica_" + version.substr(8) :
-	                   version.rfind("calspeed-", 0) == 0 ? "calspeed_" + version.substr(9) : "cruisn_usa_" + version;
+	                   version.rfind("calspeed-", 0) == 0 ? "calspeed_" + version.substr(9) :
+	                   version.rfind("sfrush", 0) == 0 ? version : "cruisn_usa_" + version;
 	std::replace(name.begin(), name.end(), '.', '_');
+	if (name.rfind("sfrush", 0) == 0) std::replace(name.begin(), name.end(), '-', '_');
 	return "nvram/" + name + ".nv";
 }
 
@@ -210,6 +213,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.display_sync, false);
 	field(s.steady_cadence, modern);
 	field(s.calspeed_full_rate, modern);
+	field(s.rush_full_rate, modern); field(s.rock_full_rate, modern);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -217,6 +221,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 		// the opponents as the game sets them, its own textures
 		field(v.replace_textures, false);
 		field(v.replace_textures_usa, false); field(v.replace_textures_world, false); field(v.replace_textures_offroad, false); field(v.replace_textures_exotica, false); field(v.replace_textures_calspeed, false);
+		field(v.replace_textures_rush, false); field(v.replace_textures_rock, false);
 		field(s.rubberband_usa, 100); field(s.rubberband_world, 100); field(s.rubberband_offroad, 100);
 	}
 }
@@ -247,7 +252,18 @@ void Settings::reset_controls_to_defaults()
 
 const char *Settings::rom_zip_name(int game)
 {
-	return game == kGameCalspeed ? "calspeed.zip" : game == kGameExotica ? "crusnexo.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
+	return game == kGameRock ? "sfrushrk.zip" : game == kGameRush ? "sfrush.zip" : game == kGameCalspeed ? "calspeed.zip" : game == kGameExotica ? "crusnexo.zip" : game == kGameOffroad ? "offroadc.zip" : game == kGameWorld ? "crusnwld.zip" : "crusnusa.zip";
+}
+
+std::string &Settings::game_rom(int game)
+{
+	return game == kGameRock ? rom_rock : game == kGameRush ? rom_rush : game == kGameCalspeed ? rom_calspeed : game == kGameExotica ? rom_exotica :
+	       game == kGameOffroad ? rom_offroad : game == kGameWorld ? rom_world : rom_usa;
+}
+std::string &Settings::game_version(int game)
+{
+	return game == kGameRock ? version_rock : game == kGameRush ? version_rush : game == kGameCalspeed ? version_calspeed : game == kGameExotica ? version_exotica :
+	       game == kGameOffroad ? version_offroad : game == kGameWorld ? version_world : version_usa;
 }
 
 void Settings::resolve_roms()
@@ -260,6 +276,8 @@ void Settings::resolve_roms()
 	rom_offroad = folder + sep + rom_zip_name(kGameOffroad);
 	rom_exotica = folder + sep + rom_zip_name(kGameExotica);
 	rom_calspeed = folder + sep + rom_zip_name(kGameCalspeed);
+	rom_rush = folder + sep + rom_zip_name(kGameRush);
+	rom_rock = folder + sep + rom_zip_name(kGameRock);
 }
 
 // The sections a game may have of its own ("Save for this game" in the pause menu): the picture, the sound, the controls,
@@ -273,7 +291,7 @@ static bool own_section(const std::string &sec)
 
 std::string Settings::game_ini_path(const std::string &ini_path, int game)
 {
-	const char *key = game == kGameCalspeed ? "calspeed" : game == kGameExotica ? "exotica" : game == kGameOffroad ? "offroad" : game == kGameWorld ? "world" : "usa";
+	const char *key = game_key(game);
 	std::string base = ini_path;
 	if (base.size() > 4 && lower(base.substr(base.size() - 4)) == ".ini") base.resize(base.size() - 4);
 	return base + "." + key + ".ini";
@@ -318,7 +336,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		else r.str("game", "rom_folder", rom_folder);
 		if (rom_folder.empty()) rom_folder = "roms";
 		resolve_roms();
-		if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0 || version.rfind("calspeed-", 0) == 0) {}
+		if (version.rfind("offroad-", 0) == 0 || version.rfind("exotica-", 0) == 0 || version.rfind("calspeed-", 0) == 0 || version.rfind("sfrush", 0) == 0) {}
 		else if (version.rfind("world-", 0) == 0)
 		{
 			if (!r.get("game", "version_world")) version_world = version;
@@ -334,12 +352,16 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		version_offroad = "offroad-1.63";   // (Off Road Challenge: the last revision)
 		version_exotica = "exotica-2.4";   // (Cruis'n Exotica: the last revision, the one that is recompiled)
 		version_calspeed = "calspeed-2.1a";   // (California Speed: MAME's parent set, version 2.1a of 17 April 1998)
+		version_rush = "sfrush-1.06";   // (San Francisco Rush, San Francisco Rush The Rock: MAME's parent sets)
+		version_rock = "sfrushrk-1.2";
 		switch (game_of_version(version))
 		{
 		case kGameWorld: version = version_world; rom = rom_world; break;
 		case kGameOffroad: version = version_offroad; rom = rom_offroad; break;
 		case kGameExotica: version = version_exotica; rom = rom_exotica; break;
 		case kGameCalspeed: version = version_calspeed; rom = rom_calspeed; break;
+		case kGameRush: version = version_rush; rom = rom_rush; break;
+		case kGameRock: version = version_rock; rom = rom_rock; break;
 		default: version = version_usa; rom = rom_usa; break;
 		}
 		r.str("game", "nvram", nvram);
@@ -353,6 +375,8 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		r.integer("game", "dsp_thread", dsp_thread, -1, 1);
 		r.boolean("game", "steady_cadence", steady_cadence);
 		r.boolean("game", "calspeed_full_rate", calspeed_full_rate);
+		r.boolean("game", "rush_full_rate", rush_full_rate);
+		r.boolean("game", "rock_full_rate", rock_full_rate);
 		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
 
@@ -385,12 +409,14 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.boolean("video", "export_variants", video.export_variants);
 	r.boolean("video", "replace_textures", video.replace_textures);
 	// (per game since 14 December 2026; an older ini's single switch stands for all three)
-	video.replace_textures_usa = video.replace_textures_world = video.replace_textures_offroad = video.replace_textures_exotica = video.replace_textures_calspeed = video.replace_textures;
+	video.replace_textures_usa = video.replace_textures_world = video.replace_textures_offroad = video.replace_textures_exotica = video.replace_textures_calspeed = video.replace_textures_rush = video.replace_textures_rock = video.replace_textures;
 	r.boolean("video", "replace_textures_usa", video.replace_textures_usa);
 	r.boolean("video", "replace_textures_world", video.replace_textures_world);
 	r.boolean("video", "replace_textures_offroad", video.replace_textures_offroad);
 	r.boolean("video", "replace_textures_exotica", video.replace_textures_exotica);
 	r.boolean("video", "replace_textures_calspeed", video.replace_textures_calspeed);
+	r.boolean("video", "replace_textures_rush", video.replace_textures_rush);
+	r.boolean("video", "replace_textures_rock", video.replace_textures_rock);
 	r.integer("video", "texture_pack_mb", video.texture_pack_mb, 64, 4032);
 	r.boolean("video", "texture_mipmaps", video.texture_mipmaps);
 	r.boolean("video", "widescreen_hack", video.widescreen_hack);
@@ -405,6 +431,8 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.str("video", "bezel_offroad", video.bezel_offroad);
 	r.str("video", "bezel_exotica", video.bezel_exotica);
 	r.str("video", "bezel_calspeed", video.bezel_calspeed);
+	r.str("video", "bezel_rush", video.bezel_rush);
+	r.str("video", "bezel_rock", video.bezel_rock);
 	r.integer("video", "draw_distance", video.draw_distance, 25, 600);
 	r.choice("video", "shadows", video.shadows, kShadow);
 	r.integer("video", "shadow_strength", video.shadow_strength, 0, 100);
@@ -424,6 +452,7 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	if (auto v = r.get("analog", "steer_axis")) controls.steer = parse_axis(*v);
 	if (auto v = r.get("analog", "accel_axis")) controls.accel = parse_axis(*v);
 	if (auto v = r.get("analog", "brake_axis")) controls.brake = parse_axis(*v);
+	if (auto v = r.get("analog", "clutch_axis")) controls.clutch = parse_axis(*v);
 	r.integer("analog", "steer_deadzone", controls.steer_deadzone, 0, 50);
 	r.integer("analog", "steer_range", controls.steer_range, 10, 200);
 	{
@@ -450,6 +479,9 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.integer("analog", "brake_deadzone", controls.brake_deadzone, 0, 90);
 	r.integer("analog", "brake_full", controls.brake_full, 10, 100);
 	r.integer("analog", "brake_linearity", controls.brake_linearity, 0, 100);
+	r.integer("analog", "clutch_deadzone", controls.clutch_deadzone, 0, 90);
+	r.integer("analog", "clutch_full", controls.clutch_full, 10, 100);
+	r.integer("analog", "clutch_linearity", controls.clutch_linearity, 0, 100);
 	struct { const char *p; AnalogKeys *k; } ak[] = {{"steer", &controls.steer_keys}, {"accel", &controls.accel_keys}, {"brake", &controls.brake_keys}};
 	for (auto &e : ak)
 	{
@@ -486,12 +518,14 @@ bool Settings::load_file(const std::string &path, bool own_only)
 	r.integer("ffb", "strength_offroad", ffb.strength_offroad, 0, 300);
 	r.integer("ffb", "strength_exotica", ffb.strength_exotica, 0, 300);
 	r.integer("ffb", "strength_calspeed", ffb.strength_calspeed, 0, 300);
+	r.integer("ffb", "strength_rush", ffb.strength_rush, 0, 300);
+	r.integer("ffb", "strength_rock", ffb.strength_rock, 0, 300);
 	r.integer("ffb", "device_gain", ffb.device_gain, 0, 100);
 	// One strength per game (27 November 2026): what an older file has as the overall strength and as the device's gain
 	// goes into the three, and both stay at 100 %.
 	if (ffb.strength != 100 || ffb.device_gain != 100)
 	{
-		for (int *g : {&ffb.strength_usa, &ffb.strength_world, &ffb.strength_offroad, &ffb.strength_exotica, &ffb.strength_calspeed})
+		for (int *g : {&ffb.strength_usa, &ffb.strength_world, &ffb.strength_offroad, &ffb.strength_exotica, &ffb.strength_calspeed, &ffb.strength_rush, &ffb.strength_rock})
 			*g = std::clamp(int(int64_t(*g) * ffb.strength * ffb.device_gain / 10000), 0, 300);
 		ffb.strength = ffb.device_gain = 100;
 	}
@@ -545,6 +579,11 @@ bool Settings::load_file(const std::string &path, bool own_only)
 		int dcs = dsw_calspeed;
 		r.integer("dip", "switches_calspeed", dcs, 0, 0xffff);
 		dsw_calspeed = uint16_t(dcs);
+		int dru = dsw_rush, dro = dsw_rock;
+		r.integer("dip", "switches_rush", dru, 0, 0xffff);
+		r.integer("dip", "switches_rock", dro, 0, 0xffff);
+		dsw_rush = uint16_t(dru);
+		dsw_rock = uint16_t(dro);
 		adjustments_exotica.clear();
 		for (int i = 1; i < 0x40; ++i)
 		{
@@ -560,6 +599,19 @@ bool Settings::load_file(const std::string &path, bool own_only)
 			{
 				int v = 0;
 				if (r.get("adjustments_calspeed", t[i].key)) { r.integer("adjustments_calspeed", t[i].key, v, 0, t[i].count - 1); adjustments_calspeed[t[i].key] = v; }
+			}
+		}
+		for (int rock = 0; rock < 2; ++rock)
+		{
+			auto &to = rock ? adjustments_rock : adjustments_rush;
+			const char *section = rock ? "adjustments_rock" : "adjustments_rush";
+			to.clear();
+			int n = 0;
+			const rush_options::Option *t = rush_options::options(rock != 0, n);
+			for (int i = 0; i < n; ++i)
+			{
+				int v = 0;
+				if (r.get(section, t[i].key)) { r.integer(section, t[i].key, v, 0, t[i].count - 1); to[t[i].key] = v; }
 			}
 		}
 		adjustments_offroad.clear();
@@ -620,7 +672,7 @@ std::string Settings::ini_text() const
 	std::ostringstream o;
 	auto b = [](bool v) { return v ? "true" : "false"; };
 	o << "; MidV Recomp -- written by the launcher. Every key is optional; defaults apply.\n\n";
-	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip, offroadc.zip and crusnexo.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
+	o << "[game]\n; rom_folder: the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip and sfrushrk.zip (\"roms\": beside the programs)\nrom_folder = " << rom_folder
 	  << "\nversion = " << version
 	  << "\nversion_usa = " << version_usa << "\nversion_world = " << version_world << "\nnvram = " << nvram
 	  << "\nshow_launcher = " << b(show_launcher) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
@@ -628,6 +680,7 @@ std::string Settings::ini_text() const
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; California Speed: a game picture every frame in the race (the board runs four times as fast between two refreshes;\n; the game's clock stays its own). false = as the board: a picture every second frame, every third in busy scenes\ncalspeed_full_rate = " << b(calspeed_full_rate)
+	  << "\n; San Francisco Rush, San Francisco Rush The Rock: likewise a game picture every frame (false: every second, as the board)\nrush_full_rate = " << b(rush_full_rate) << "\nrock_full_rate = " << b(rock_full_rate)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"
@@ -639,14 +692,14 @@ std::string Settings::ini_text() const
 	  << ""
 	  << "\n; supersampling 2: with internal_scale above 1 the picture is rendered at up to twice the window's resolution and averaged down (1: off)\nsupersampling = " << video.supersampling
 	  << "\n; perspective: textures follow the polygons' depth. distance_fade: objects fade in at the end of the draw distance\nperspective = " << b(video.perspective) << "\ndistance_fade = " << b(video.distance_fade)
-	  << "\n; look: 0 as rendered | 2 picture tube (scanlines, mask); look_strength in percent\nlook = " << video.look << "\nlook_strength = " << video.look_strength << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures) << "\n; per game (replace_textures above: an older ini's switch for all of them)\nreplace_textures_usa = " << b(video.replace_textures_usa) << "\nreplace_textures_world = " << b(video.replace_textures_world) << "\nreplace_textures_offroad = " << b(video.replace_textures_offroad) << "\nreplace_textures_exotica = " << b(video.replace_textures_exotica) << "\nreplace_textures_calspeed = " << b(video.replace_textures_calspeed)
+	  << "\n; look: 0 as rendered | 2 picture tube (scanlines, mask); look_strength in percent\nlook = " << video.look << "\nlook_strength = " << video.look_strength << "\n; textures: export_textures writes every picture the game draws to textures/usa/dump or textures/world/dump (tex_<hash>.png,\n; listed in pictures.txt); a file with the same name in textures/usa/replace or textures/world/replace (any size, the picture's proportions) is drawn instead; see docs/TEXTURES.md\n; export_variants: a file per picture and palette (needed for the right colours) | false: one per picture\nexport_textures = " << b(video.export_textures) << "\nexport_variants = " << b(video.export_variants) << "\nreplace_textures = " << b(video.replace_textures) << "\n; per game (replace_textures above: an older ini's switch for all of them)\nreplace_textures_usa = " << b(video.replace_textures_usa) << "\nreplace_textures_world = " << b(video.replace_textures_world) << "\nreplace_textures_offroad = " << b(video.replace_textures_offroad) << "\nreplace_textures_exotica = " << b(video.replace_textures_exotica) << "\nreplace_textures_calspeed = " << b(video.replace_textures_calspeed) << "\nreplace_textures_rush = " << b(video.replace_textures_rush) << "\nreplace_textures_rock = " << b(video.replace_textures_rock)
 	  << "\n; texture_pack_mb: graphics memory for the replacement textures; a pack that needs more is loaded at half its scale\ntexture_pack_mb = " << video.texture_pack_mb
 	  << "\n; texture_mipmaps: replacement textures far away are averaged (smaller levels, 16x anisotropic filter); false = the full level alone, sharper in a still picture, flickering in motion\ntexture_mipmaps = " << b(video.texture_mipmaps)
 	  << "\ntexture_filter = " << b(video.texture_filter) << "\nsmooth_output = " << b(video.smooth_output)
 	  << "\n; the graphics driver may be at most one frame behind the game (false: it queues several, which adds about 35 ms of input lag)\nframe_ahead_limit = " << b(video.frame_ahead_limit)
 	  << "\n; no mouse pointer over the game window\nhide_mouse = " << b(video.hide_mouse)
 	  << "\n; Cruis'n World: the sky pictures in the ROM have single wrong texels (dark dots in the clouds); true replaces them\nclean_sky = " << b(video.clean_sky)
-	  << "\n; California Speed (GPU renderer): smooth colours; false: the Voodoo's dither pattern of its 16-bit colours, as on the cabinet\nno_dither = " << b(video.no_dither)
+	  << "\n; California Speed, San Francisco Rush, The Rock (GPU renderer): smooth colours; false: the Voodoo's dither pattern of its 16-bit colours, as on the cabinet\nno_dither = " << b(video.no_dither)
 	  << "\n; reserved for the widescreen / rendering stage\nwidescreen_hack = " << b(video.widescreen_hack)
 	  << "\n; no_lod: full detail at any distance (World draws the far road, scenery and cars more crudely; USA its far cars; Off Road its far objects; Exotica its far objects and cars, without wheels and shadow)\nno_lod = " << b(video.no_lod)
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
@@ -656,8 +709,8 @@ std::string Settings::ini_text() const
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)
 	  << "\nshadow_strength = " << video.shadow_strength << "\nshadow_softness = " << video.shadow_softness
-	  << "\n; bezel_usa / bezel_world / bezel_offroad / bezel_exotica / bezel_calspeed: a frame around the picture, a PNG in the folder \"bezels\" beside the programs with a\n; transparent screen in the middle (shown where the window is wider than the picture; empty = none)"
-	  << "\nbezel_usa = " << video.bezel_usa << "\nbezel_world = " << video.bezel_world << "\nbezel_offroad = " << video.bezel_offroad << "\nbezel_exotica = " << video.bezel_exotica << "\nbezel_calspeed = " << video.bezel_calspeed << "\n\n";
+	  << "\n; bezel_usa / bezel_world / bezel_offroad / bezel_exotica / bezel_calspeed / bezel_rush / bezel_rock: a frame around the picture, a PNG in the folder \"bezels\" beside the programs with a\n; transparent screen in the middle (shown where the window is wider than the picture; empty = none)"
+	  << "\nbezel_usa = " << video.bezel_usa << "\nbezel_world = " << video.bezel_world << "\nbezel_offroad = " << video.bezel_offroad << "\nbezel_exotica = " << video.bezel_exotica << "\nbezel_calspeed = " << video.bezel_calspeed << "\nbezel_rush = " << video.bezel_rush << "\nbezel_rock = " << video.bezel_rock << "\n\n";
 
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms << "\n\n";
 
@@ -683,12 +736,13 @@ std::string Settings::ini_text() const
 	}
 	o << "\n[analog]\n; <device> | <axis>[ inverted][ half]   written by the launcher's Bind\n"
 	  << "steer_axis = " << format_axis(controls.steer) << "\naccel_axis = " << format_axis(controls.accel)
-	  << "\nbrake_axis = " << format_axis(controls.brake) << "\nsteer_deadzone = " << controls.steer_deadzone
+	  << "\nbrake_axis = " << format_axis(controls.brake) << "\n; San Francisco Rush and The Rock have a clutch\nclutch_axis = " << format_axis(controls.clutch) << "\nsteer_deadzone = " << controls.steer_deadzone
 	  << "\nsteer_range = " << controls.steer_range
 	  << "\n; accelerator and brake (pedal or trigger), percent of the travel: nothing up to _deadzone, full from _full,"
 	     "\n; between them straight (_linearity 100) or finer at the start (lower)"
 	  << "\naccel_deadzone = " << controls.accel_deadzone << "\naccel_full = " << controls.accel_full << "\naccel_linearity = " << controls.accel_linearity
 	  << "\nbrake_deadzone = " << controls.brake_deadzone << "\nbrake_full = " << controls.brake_full << "\nbrake_linearity = " << controls.brake_linearity
+	  << "\nclutch_deadzone = " << controls.clutch_deadzone << "\nclutch_full = " << controls.clutch_full << "\nclutch_linearity = " << controls.clutch_linearity
 	  << "\n; steering with a controller's stick (wheels stay 1:1): direct = the stick's position is the wheel's,"
 	     "\n; relative = the stick turns the wheel, which stays put when let go (or returns at stick_return percent)"
 	     "\n; stick_linearity: 100 straight, lower finer near the centre; stick_smoothing: direct - milliseconds from the"
@@ -723,7 +777,7 @@ std::string Settings::ini_text() const
 	  << "\n; host: ask the router to open the port (UPnP); the room's name in the lists; lobby: the web address of a room list (docs/NETWORK.md)"
 	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
-	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica << "\nstrength_calspeed = " << ffb.strength_calspeed
+	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica << "\nstrength_calspeed = " << ffb.strength_calspeed << "\nstrength_rush = " << ffb.strength_rush << "\nstrength_rock = " << ffb.strength_rock
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)
 	  << "\nrumble_strength = " << ffb.rumble_strength
 	  << "\n; mode: vanilla (the game's own force only) | modern (adds effects from the game's car state, see [ffb_modern])"
@@ -741,7 +795,9 @@ std::string Settings::ini_text() const
 
 	char dsw_hex[16];
 	std::snprintf(dsw_hex, sizeof(dsw_hex), "0x%04X", dsw);
-	char usa_hex[16], world_hex[16], offroad_hex[16], exotica_hex[16], calspeed_hex[16];
+	char usa_hex[16], world_hex[16], offroad_hex[16], exotica_hex[16], calspeed_hex[16], rush_hex[16], rock_hex[16];
+	std::snprintf(rush_hex, sizeof(rush_hex), "0x%04X", dsw_rush);
+	std::snprintf(rock_hex, sizeof(rock_hex), "0x%04X", dsw_rock);
 	std::snprintf(exotica_hex, sizeof(exotica_hex), "0x%04X", dsw_exotica);
 	std::snprintf(calspeed_hex, sizeof(calspeed_hex), "0x%04X", dsw_calspeed);
 	std::snprintf(offroad_hex, sizeof(offroad_hex), "0x%04X", dsw_offroad);
@@ -749,7 +805,9 @@ std::string Settings::ini_text() const
 	std::snprintf(world_hex, sizeof(world_hex), "0x%04X", dsw_world);
 	o << "[dip]\nswitches = " << dsw_hex << "\nswitches_usa = " << usa_hex << "\nswitches_world = " << world_hex << "\nswitches_offroad = " << offroad_hex
 	  << "\n; Cruis'n Exotica: MAME's crusnexo DS1 (bits 0-4 country, 5-6 coin mode, 7 test, 8 dedicated, 9 motion, 10 stand up,\n; 11 force feedback / shifter polarity, 12 ROMs, 13 link, 14-15 link id; a bit set = switch off; default 0xFBFF: sit down)\nswitches_exotica = " << exotica_hex << "\n"
-	  << "; California Speed: MAME's calspeed DIPS (bit 4 Obsidian manufacturing test, 6 boot ROM test; a bit set = switch off;\n; default 0xFFFF)\nswitches_calspeed = " << calspeed_hex << "\n";
+	  << "; California Speed: MAME's calspeed DIPS (bit 4 Obsidian manufacturing test, 6 boot ROM test; a bit set = switch off;\n; default 0xFFFF)\nswitches_calspeed = " << calspeed_hex << "\n"
+	  << "; San Francisco Rush, The Rock: MAME's sfrush and sfrushrk DIPS (a bit set = switch off; default 0xFFFF)\nswitches_rush = " << rush_hex
+	  << "\nswitches_rock = " << rock_hex << "\n";
 	o << "\n[adjustments_usa]\n";
 	for (const auto &[index, value] : adjustments_usa) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_world]\nschema = 2\n";
@@ -760,6 +818,10 @@ std::string Settings::ini_text() const
 	for (const auto &[index, value] : adjustments_exotica) o << "adj_" << index << " = " << value << "\n";
 	o << "\n[adjustments_calspeed]\n; California Speed's game and coin options, the number of the choice (0: the first one the menu lists)\n";
 	for (const auto &[key, value] : adjustments_calspeed) o << key << " = " << value << "\n";
+	o << "\n[adjustments_rush]\n; San Francisco Rush's game and coin options, likewise\n";
+	for (const auto &[key, value] : adjustments_rush) o << key << " = " << value << "\n";
+	o << "\n[adjustments_rock]\n; San Francisco Rush The Rock's\n";
+	for (const auto &[key, value] : adjustments_rock) o << key << " = " << value << "\n";
 
 	return o.str();
 }

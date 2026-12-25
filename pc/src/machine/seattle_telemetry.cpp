@@ -44,6 +44,7 @@ constexpr Ground kGround[] = {
 
 bool SeattleTelemetry::read(Seattle &m, Telemetry &t)
 {
+	if (m.flagstaff()) return m_rush.read(m, t);
 	t = Telemetry{};
 	const uint32_t car = m.peek32(phys(kCarPtr));
 	if (!m.racing() || m.race_over() || (car & 0xff000000u) != 0x80000000u || (car & 3)) { m_have = false; return false; }

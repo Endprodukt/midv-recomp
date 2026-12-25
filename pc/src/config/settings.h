@@ -37,7 +37,7 @@ struct VideoSettings
 	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists (the game started:
 	                                          // its own switch below, chosen when it starts)
 	bool replace_textures_usa = true, replace_textures_world = true, replace_textures_offroad = true, replace_textures_exotica = true;   // per game (14 Dec 2026)
-	bool replace_textures_calspeed = true;
+	bool replace_textures_calspeed = true, replace_textures_rush = true, replace_textures_rock = true;
 	int supersampling = 2;                    // 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
 	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
 	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)
@@ -73,7 +73,7 @@ struct VideoSettings
 	int shadow_softness = 30;                 // penumbra radius in tenths of an arcade pixel
 	// A frame around the picture where the window is wider than it (video/bezel.h): a PNG of the folder "bezels" beside the
 	// programs, one per game, by file name; empty = none. Not part of the presets: a picture the player chose.
-	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica, bezel_calspeed;
+	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica, bezel_calspeed, bezel_rush, bezel_rock;
 };
 
 struct AudioSettings
@@ -104,6 +104,7 @@ struct ControlSettings
 	std::map<std::string, std::string> key;    // action id -> MAME key name
 	std::map<std::string, std::string> pad;    // action id -> "<device> | <n>" / "<device> | pov <dir>"
 	AxisBinding steer, accel, brake;
+	AxisBinding clutch;        // (San Francisco Rush, The Rock)
 	AnalogKeys steer_keys{25, 20, 20}, accel_keys{25, 20, 20}, brake_keys{25, 20, 20};
 	int steer_deadzone = 3;    // percent
 	int steer_range = 100;     // percent of the axis travel that maps to full lock
@@ -111,6 +112,7 @@ struct ControlSettings
 	// them straight (linearity 100) or finer at the start (lower; exponent 1 + (100 - x) / 50)
 	int accel_deadzone = 2, accel_full = 100, accel_linearity = 100;
 	int brake_deadzone = 2, brake_full = 100, brake_linearity = 100;
+	int clutch_deadzone = 2, clutch_full = 100, clutch_linearity = 100;
 	// Steering with a controller's stick (not a wheel; the user, 12 December 2026: a stick steered like a self-centring
 	// wheel). Direct: the stick's position is the wheel's. Relative: the stick turns the wheel, which stays where it is
 	// when the stick is let go, or returns at stick_return.
@@ -148,8 +150,9 @@ struct FfbSettings
 	int strength = 100;        // (always 100 since 27 November 2026: the strength is set per game)
 	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
 	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100, strength_calspeed = 100;
-	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica / kGameCalspeed)
-	int game_strength() const { return strength * (game == 5 ? strength_calspeed : game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int strength_rush = 100, strength_rock = 100;
+	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica / kGameCalspeed / kGameRush / kGameRock)
+	int game_strength() const { return strength * (game == 7 ? strength_rock : game == 6 ? strength_rush : game == 5 ? strength_calspeed : game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
 	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
 	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
@@ -198,9 +201,15 @@ struct Settings
 	// (California Speed, the Seattle board: src/main_seattle_win.cpp; its hard disk, MAME's CHD, in the folder calspeed
 	// beside the zip, as MAME looks for it)
 	std::string rom_calspeed = "roms/calspeed.zip";
+	// (San Francisco Rush and San Francisco Rush The Rock, the Flagstaff board: the same program as California Speed's;
+	// their hard disks in the folders sfrush and sfrushrk beside the zips)
+	std::string rom_rush = "roms/sfrush.zip", rom_rock = "roms/sfrushrk.zip";
 	void resolve_roms();
-	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica -> the MAME set's file name
+	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica ... -> the MAME set's file name
+	std::string &game_rom(int game);             // (a game's rom_... and version_...)
+	std::string &game_version(int game);
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
+	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2";
 	std::string nvram = "cruisn_usa.nv";
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
@@ -213,6 +222,7 @@ struct Settings
 	bool native_rate = false;
 	// California Speed: a game picture every frame in the race instead of every second or third (Seattle::full_rate)
 	bool calspeed_full_rate = true;
+	bool rush_full_rate = true, rock_full_rate = true;   // (San Francisco Rush, The Rock: as for California Speed)
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
@@ -253,11 +263,13 @@ struct Settings
 	uint16_t dsw_exotica = 0xfbff;
 	// California Speed's DIPS port (MAME's calspeed): every switch off, MAME's default
 	uint16_t dsw_calspeed = 0xffff;
+	uint16_t dsw_rush = 0xffff, dsw_rock = 0xffff;   // (San Francisco Rush, The Rock: likewise)
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
 	// California Speed's GAME OPTIONS and COIN OPTIONS by the names of machine/calspeed_options.h (the choice's number);
 	// written into the save at each start
 	std::map<std::string, int> adjustments_calspeed;
+	std::map<std::string, int> adjustments_rush, adjustments_rock;   // (San Francisco Rush, The Rock: machine/rush_options.h)
 
 	Settings();
 	void reset_controls_to_defaults();
@@ -270,7 +282,7 @@ struct Settings
 
 	bool load(const std::string &path);
 	bool save(const std::string &path) const;
-	// A game's own settings ("Save for this game", the pause menu): midvunit.<usa|world|offroad|exotica>.ini beside the
+	// A game's own settings ("Save for this game", the pause menu): midvunit.<usa|world|offroad|exotica|calspeed|rush|rock>.ini beside the
 	// common file, with only the sections a game may have of its own (video, audio, controls, force feedback, outputs).
 	// load_game lays such a file over what load gave; false: there is none.
 	static std::string game_ini_path(const std::string &ini_path, int game);
@@ -300,20 +312,41 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-// California Speed's hard disk (MAME's CHD) beside its zip, where MAME looks for it: <folder>/calspeed/calspeed.chd
-inline std::string calspeed_chd_path(const std::string &zip)
+// A Seattle or Flagstaff game's hard disk (MAME's CHD) beside its zip, where MAME looks for it: <folder>/<set>/<set>.chd
+inline std::string seattle_chd_path(const std::string &zip, const char *set)
 {
 	const size_t cut = zip.find_last_of("/\\");
-	return (cut == std::string::npos ? std::string() : zip.substr(0, cut + 1)) + "calspeed/calspeed.chd";
+	return (cut == std::string::npos ? std::string() : zip.substr(0, cut + 1)) + set + "/" + set + ".chd";
 }
+inline std::string calspeed_chd_path(const std::string &zip) { return seattle_chd_path(zip, "calspeed"); }
 
-// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a")
+// the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a", "sfrush-1.06", "sfrushrk-1.2")
 // (3 was War Gods, now a project of its own: the number stays free so that Exotica's stays 4)
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5 };
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5, kGameRush = 6, kGameRock = 7 };
 inline int game_of_version(const std::string &version)
 {
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
-	       version.rfind("exotica-", 0) == 0 ? kGameExotica : version.rfind("calspeed-", 0) == 0 ? kGameCalspeed : kGameUsa;
+	       version.rfind("exotica-", 0) == 0 ? kGameExotica : version.rfind("calspeed-", 0) == 0 ? kGameCalspeed :
+	       version.rfind("sfrush-", 0) == 0 ? kGameRush : version.rfind("sfrushrk-", 0) == 0 ? kGameRock : kGameUsa;
+}
+
+// a game's short name (its ini, the rooms, --app and --play, the texture folders) and its title
+inline const char *game_key(int game)
+{
+	return game == kGameRock ? "rock" : game == kGameRush ? "rush" : game == kGameCalspeed ? "calspeed" : game == kGameExotica ? "exotica" :
+	       game == kGameOffroad ? "offroad" : game == kGameWorld ? "world" : "usa";
+}
+inline const char *game_title(int game)
+{
+	return game == kGameRock ? "San Francisco Rush The Rock" : game == kGameRush ? "San Francisco Rush" : game == kGameCalspeed ? "California Speed" :
+	       game == kGameExotica ? "Cruis'n Exotica" : game == kGameOffroad ? "Off Road Challenge" : game == kGameWorld ? "Cruis'n World" : "Cruis'n USA";
+}
+// (the game a short name stands for; -1: none)
+inline int game_of_key(const std::string &key)
+{
+	for (int g : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock)})
+		if (key == game_key(g)) return g;
+	return -1;
 }
 
 // list of actions (from actions.def)

@@ -33,6 +33,18 @@
       "label": "Your California Speed ROM set (calspeed.zip, MAME) with its hard disk beside it (calspeed/calspeed.chd)",
       "help": "The MAME set with the 2.1a revision and its CHD in the folder calspeed next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "rush",
+      "label": "Your San Francisco Rush ROM set (sfrush.zip, MAME) with its hard disk beside it (sfrush/sfrush.chd)",
+      "help": "The MAME set (1.06) and its CHD in the folder sfrush next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "rock",
+      "label": "Your San Francisco Rush The Rock ROM set (sfrushrk.zip, MAME) with its hard disk beside it (sfrushrk/sfrushrk.chd)",
+      "help": "The MAME set (1.2, not the Wavenet ones) and its CHD in the folder sfrushrk next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],
   "start": {
@@ -78,6 +90,20 @@
       "args": ["--play", "calspeed", "--rom", "{input:calspeed}"],
       "inputs": ["calspeed"],
       "saves": ["{install}/nvram/calspeed_*/*"]
+    },
+    {
+      "id": "rush",
+      "name": "San Francisco Rush",
+      "args": ["--play", "rush", "--rom", "{input:rush}"],
+      "inputs": ["rush"],
+      "saves": ["{install}/nvram/sfrush_*/*"]
+    },
+    {
+      "id": "rock",
+      "name": "San Francisco Rush The Rock",
+      "args": ["--play", "rock", "--rom", "{input:rock}"],
+      "inputs": ["rock"],
+      "saves": ["{install}/nvram/sfrushrk_*/*"]
     }
   ],
   "config": [

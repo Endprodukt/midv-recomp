@@ -19,14 +19,17 @@
 #include "machine/recomp_module.h"
 #include "cpu/mips3/mips3.h"
 #include "cpu/mips3/mips3_recomp.h"
+#include "audio/cage.h"
 #include "audio/dcs2.h"
 #include "video/png_io.h"
 #include "video/voodoo/voodoo1.h"
 #include "seattle_gpu_headless.h"
 #include "machine/calspeed_options.h"
+#include "machine/rush_options.h"
 #include "input/ffb_modern.h"
 #include "machine/seattle_telemetry.h"
 #include "machine/calspeed_pilot.h"
+#include "machine/rush_pilot.h"
 #include "config/settings.h"
 
 #include <array>
@@ -71,14 +74,14 @@ static bool save_png(const Seattle &m, const std::string &path)
 int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
-	std::string frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
+	std::string raw_audio, peek_arg, frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
 	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
 	int link_log = 0;
 	bool chd_given = false, rom_given = false;
-	int frames = 600, shot_every = 0, start_at = -1, gas_at = -1, test_at = -1, test_len = 30;
+	int frames = 600, shot_every = 0, start_at = -1, snapshot_at = -1, peek_every = 1, gas_at = -1, test_at = -1, test_len = 30;
 	int step_held = 0; bool step_any = false;   // (the input script's STEP)
 	bool interp = false, trace = false, dump = false, vlog = false;
 	uint32_t dump_pc = 0, dump_len = 0x40;
@@ -87,7 +90,8 @@ int main(int argc, char **argv)
 	bool trace_io = false;   // --pc-trace T0 T1: the blocks run between those emulated times
 	std::unordered_map<uint32_t, uint64_t> prof;
 	std::vector<int> shots;
-	int gpu_scale = 0, gpu_margin = 0;
+	int gpu_scale = 0, gpu_margin = 0, wide_columns = 0;
+	float draw_distance = 1.0f;
 	std::string gpu_backend = "gl";
 	VoodooTexRepl::Config gpu_tex;
 	for (int i = 1; i < argc; i++)
@@ -99,6 +103,9 @@ int main(int argc, char **argv)
 		else if (a == "--rom") { zip = next(); rom_given = true; }
 		else if (a == "--ver") version = next();
 		else if (a == "--frame-hashes") frame_hashes = next();
+		else if (a == "--peek") peek_arg = next();   // (<address>[:f|d|h|b|x],...: those words of RAM every --peek-every frames on stderr)
+		else if (a == "--peek-every") peek_every = std::atoi(next());
+		else if (a == "--raw-audio") raw_audio = next();   // (the sound as 16-bit stereo samples, no header)
 		else if (a == "--ram-out") ram_out = next();
 		else if (a == "--nvram") nvram_dir = next();   // (a save folder to start from, as the game program's; not written back)
 		else if (a == "--nvram-out") nvram_out = next();   // (the save as it is at the end, into that folder)
@@ -107,6 +114,8 @@ int main(int argc, char **argv)
 		else if (a == "--link-log") link_log = std::atoi(next());   // (every N frames: the frames sent and taken)
 		else if (a == "--options") options_arg = next();   // (key=choice,...: the operator options, machine/calspeed_options.h)
 		else if (a == "--pace") pace = true;
+		else if (a == "--wide") wide_columns = std::atoi(next());   // (Seattle::set_wide_columns; the GPU's margin --gpu-margin)
+		else if (a == "--draw-distance") draw_distance = float(std::atof(next()));   // (Seattle::draw_distance, times the game's)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
 		else if (a == "--autopilot") autopilot = 1;          // (machine/calspeed_pilot.h: the car follows the opponents; START outside a race)
@@ -133,6 +142,7 @@ int main(int argc, char **argv)
 		else if (a == "--dump-len") dump_len = uint32_t(std::strtoul(next(), nullptr, 16));
 		else if (a == "--trace-unmapped") trace = true;
 		else if (a == "--start-at") start_at = std::atoi(next());
+		else if (a == "--snapshot-at") snapshot_at = std::atoi(next());   // (the recompiler: the program in memory then, whole)
 		else if (a == "--gas-at") gas_at = std::atoi(next());
 		else if (a == "--test-at") test_at = std::atoi(next());   // (the TEST switch held from that frame, --test-len frames)
 		else if (a == "--test-len") test_len = std::atoi(next());
@@ -147,7 +157,7 @@ int main(int argc, char **argv)
 	if (rom_given && !chd_given)
 	{
 		const size_t slash = zip.find_last_of("/\\");
-		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + "/calspeed/calspeed.chd";
+		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
 	}
 	const char *recomp_out = std::getenv("RECOMP_OUT");
 	const char *recomp_dll = std::getenv("RECOMP_DLL");
@@ -157,14 +167,33 @@ int main(int argc, char **argv)
 		if (!recomp_load_module(recomp_dll, why)) { std::fprintf(stderr, "%s\n", why.c_str()); return 1; }
 	}
 
-	Seattle m;
+	Seattle m(Seattle::board_of(version));
+	const int gas_input = m.flagstaff() ? 4 : 1;
 	std::string err;
 	m.serial_offset = serial_offset;
 	m.no_lod = no_lod;
+	m.draw_distance = draw_distance;
+	m.set_wide_columns(wide_columns);
 	m.full_rate = full_rate;
 	m.fast_copy = fast_copy;
 	m.ether_paced = !ether_unpaced;
 	if (!m.load(zip, chd, version, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
+	if (m.flagstaff())
+	{
+		for (int i = 0; i < 8; i++) m.inputs.analog[i] = i == 7 ? 0x80 : 0x00;
+		m.cage()->trace = trace_io;
+		// CAGEROM=<file>: MAME's c31boot.bin (0x1000 words) as the sound chip's internal ROM, to compare Cage::boot_loader with it
+		if (const char *cr = std::getenv("CAGEROM"))
+		{
+			std::vector<uint32_t> w(0x1000);
+			FILE *f = std::fopen(cr, "rb");
+			if (!f || std::fread(w.data(), 4, w.size(), f) != w.size()) { std::fprintf(stderr, "cannot read %s\n", cr); return 1; }
+			std::fclose(f);
+			m.cage()->set_internal_rom(w.data());
+		}
+	}
+	FILE *raw_file = raw_audio.empty() ? nullptr : std::fopen(raw_audio.c_str(), "wb");
+	if (raw_file) m.on_audio = [raw_file](const int16_t *lr, int frames, double) { std::fwrite(lr, 4, size_t(frames), raw_file); };
 	std::unique_ptr<mips::Mips3Recompiler> recomp;
 	if (recomp_out)
 	{
@@ -178,14 +207,19 @@ int main(int argc, char **argv)
 		recomp->collect();
 		// the sound program as the other games' (RECOMP_DCS_PARTS files, <path>_dcs_<k>.cpp): what the ADSP-2115 runs,
 		// followed ahead from there when written
-		auto &d = m.dcs()->cpu_debug();
-		d.jit_enabled = true; d.recomp_collect = true; d.recomp_enabled = false;
+		if (m.cage()) { auto &d = m.cage()->cpu(); d.jit_enabled = true; d.recomp_collect = true; d.recomp_enabled = false; }   // (Rush: the TMS320C31's)
+		else { auto &d = m.dcs()->cpu_debug(); d.jit_enabled = true; d.recomp_collect = true; d.recomp_enabled = false; }
 	}
 	if (recomp_dll)
 	{
-		auto &d = m.dcs()->cpu_debug();
-		d.jit_enabled = d.recomp_enabled = true;
-		if (const char *st = std::getenv("STATIC")) { d.jit_static = std::atoi(st) >= 1; d.jit_strict = std::atoi(st) >= 2; }
+		auto recompiled = [](auto &d) {
+			d.jit_enabled = d.recomp_enabled = true;
+			if (const char *st = std::getenv("STATIC")) { d.jit_static = std::atoi(st) >= 1; d.jit_strict = std::atoi(st) >= 2; }
+		};
+		// (SOUND_INTERP: the sound CPU by its interpreter, to tell which of the two programs differs)
+		if (std::getenv("SOUND_INTERP")) {}
+		else if (m.cage()) recompiled(m.cage()->cpu());
+		else recompiled(m.dcs()->cpu_debug());
 		std::string log;
 		if (!mips::mips3_recomp_attach(m.cpu(), version, log)) { std::fprintf(stderr, "%s\n", log.c_str()); return 1; }
 		std::printf("%s\n", log.c_str());
@@ -199,7 +233,8 @@ int main(int argc, char **argv)
 		std::istringstream ls(options_arg);
 		for (std::string kv; std::getline(ls, kv, ',');)
 			if (const size_t eq = kv.find('='); eq != std::string::npos) o[kv.substr(0, eq)] = std::atoi(kv.c_str() + eq + 1);
-		const bool ok = calspeed_options::apply(m.cmos_words(), [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; });
+		auto get = [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; };
+		const bool ok = m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 		std::printf("options: %s\n", ok ? "written into the save" : "the save has no record yet");
 	}
 	if (!link_arg.empty())
@@ -210,6 +245,7 @@ int main(int argc, char **argv)
 		if (host) port = std::atoi(link_arg.c_str() + 5);
 		else if (link_arg.rfind("join:", 0) == 0) { const size_t c = link_arg.find(':', 5); addr = link_arg.substr(5, c - 5); port = std::atoi(link_arg.c_str() + c + 1); }
 		m.link.room_cabinets = 8;
+		if (m.flagstaff() && serial_offset >= 1 && serial_offset <= 8) m.link_node = int(serial_offset) - 1;   // (--serial N: Rush's cabinet N)
 		if (!m.link.start(host, addr, port, lerr)) { std::fprintf(stderr, "link: %s\n", lerr.c_str()); return 1; }
 		if (!m_ether_log.empty()) m.ether_log = std::fopen(m_ether_log.c_str(), "w");
 	}
@@ -237,8 +273,8 @@ int main(int argc, char **argv)
 			int fr; std::string port; uint32_t mask = 0; int value = 0;
 			if (!(ls >> fr >> port) || port[0] == '#') continue;
 			// ("<frame> STEP <-1|0|1>": a key or d-pad held to the left / let go / to the right - at a selection screen one
-			// entry a press, input/wheel_steps.h; a STEP line per change of what is chosen)
-			if (port.rfind("ANALOG", 0) == 0 || port == "STEP") ls >> value; else ls >> std::hex >> mask >> std::dec >> value;
+			// entry a press, input/wheel_steps.h; a STEP line per change of what is chosen; "<frame> GEAR <0..4>": the gear lever)
+			if (port.rfind("ANALOG", 0) == 0 || port == "STEP" || port == "GEAR") ls >> value; else ls >> std::hex >> mask >> std::dec >> value;
 			script.emplace(fr, std::make_pair(port, std::make_pair(mask, value)));
 		}
 	}
@@ -532,6 +568,7 @@ int main(int argc, char **argv)
 				const std::string &port = it->second.first;
 				const uint32_t mask = it->second.second.first; const int value = it->second.second.second;
 				if (port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(port.c_str() + 6); if (n >= 0 && n < 8) m.inputs.analog[n] = uint8_t(value); continue; }
+				if (port == "GEAR") { m.inputs.gear = value; continue; }
 				if (port == "STEP") { step_held = value; step_any = true; continue; }
 				uint16_t &h = port == "SYSTEM" ? held_sys : held_in1;
 				if (value) h |= uint16_t(mask); else h &= uint16_t(~mask);
@@ -540,23 +577,25 @@ int main(int argc, char **argv)
 			m.inputs.system = uint16_t(m.inputs.system & ~held_sys);
 			m.inputs.in1 = uint16_t(0xffff & ~held_in1);
 		}
-		if (gas_at >= 0) m.inputs.analog[1] = (f >= gas_at) ? 0xff : 0x00;
+		if (gas_at >= 0) m.inputs.analog[gas_input] = (f >= gas_at) ? 0xff : 0x00;
 		if (step_any)
 		{
 			static WheelSteps steps;
 			static WheelChoice was;
 			const WheelChoice wc = m.wheel_choice();
 			float w = 0;
-			if (steps.update(wc, step_held < 0, step_held > 0, 0.0f, w)) m.inputs.analog[0] = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
-			else m.inputs.analog[0] = 0x80;   // (keys alone: the wheel rests in the middle)
+			uint8_t &wheel = m.inputs.analog[m.flagstaff() ? 7 : 0];
+			if (steps.update(wc, step_held < 0, step_held > 0, 0.0f, w)) wheel = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
+			else wheel = 0x80;   // (keys alone: the wheel rests in the middle)
 			if (wc.up != was.up || wc.screen != was.screen || wc.chosen != was.chosen)
-				std::printf("STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(m.inputs.analog[0]));
+				std::printf("STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(wheel));
 			was = wc;
 		}
+		if (recomp && f == snapshot_at) recomp->snapshot();
 		// (the recompiler: the sound program's code is found in its memory before the tour as well - the hardware test
 		// boots the sound board with its own tests, and the end of the run no longer finds the game's sound program in memory;
 		// without this the module lacked code a race runs, 03C1)
-		if (recomp && service_tour >= 0 && f == service_tour) m.dcs()->cpu_debug().recomp_follow();
+		if (recomp && service_tour >= 0 && f == service_tour) { if (m.cage()) m.cage()->cpu().recomp_follow(); else m.dcs()->cpu_debug().recomp_follow(); }
 		if (f == 0 && trace_t0 >= 0)
 			m.cpu().on_block_start = [&m, trace_t0, trace_t1](uint32_t pc) {
 				const double t = m.sched().time().as_double();
@@ -582,7 +621,16 @@ int main(int argc, char **argv)
 				};
 		}
 		if (f == prof_from) m.cpu().on_block_start = [&prof](uint32_t pc) { prof[pc]++; };
-		if (autopilot)
+		if (autopilot && m.flagstaff())
+		{
+			static RushPilot pilot;
+			pilot.menu_wheel = uint8_t(menu_wheel);
+			if (f > 700) pilot.step(m);
+			if (pilot_log > 0 && f % pilot_log == 0)
+				std::fprintf(stderr, "P f%d state=%d x=%.0f z=%.0f speed=%.0f err=%+.2f lead=%.0f follow=%d wheel=%02X gas=%02X brake=%02X force=%d\n", f, int(m.rush_state()), pilot.x, pilot.z, pilot.speed, pilot.err,
+				             pilot.lead, pilot.follow, m.inputs.analog[7], m.inputs.analog[4], m.inputs.analog[5], int(m.outputs.wheel_force));
+		}
+		else if (autopilot)
 		{
 			static CalspeedPilot pilot;
 			pilot.menu_wheel = uint8_t(menu_wheel);
@@ -592,6 +640,26 @@ int main(int argc, char **argv)
 		}
 		obj_frame = f;
 		const bool shown = m.run_frame();
+		if (!peek_arg.empty() && f % std::max(peek_every, 1) == 0)
+		{
+			std::string line = "PEEK " + std::to_string(f);
+			std::istringstream ls(peek_arg);
+			for (std::string item; std::getline(ls, item, ',');)
+			{
+				const size_t c = item.find(':');
+				const uint32_t at = uint32_t(std::strtoul(item.c_str(), nullptr, 16)) & 0x1fffffffu, w = m.peek32(at & ~3u), part = w >> (8 * (at & 3));
+				const char how = c == std::string::npos ? 'x' : item[c + 1];
+				float fl; std::memcpy(&fl, &w, 4);
+				char b[32];
+				if (how == 'f') std::snprintf(b, sizeof(b), " %.8g", fl);
+				else if (how == 'd') std::snprintf(b, sizeof(b), " %d", int32_t(w));
+				else if (how == 'h') std::snprintf(b, sizeof(b), " %d", int16_t(part));
+				else if (how == 'b') std::snprintf(b, sizeof(b), " %u", part & 0xff);
+				else std::snprintf(b, sizeof(b), " %08X", w);
+				line += b;
+			}
+			std::fprintf(stderr, "%s\n", line.c_str());
+		}
 		if (const char *tl = std::getenv("TLOG"))
 		{
 			// TLOG=<every>[,<from>]: the car's state the force feedback reads (src/machine/seattle_telemetry.cpp) and the Modern
@@ -607,21 +675,39 @@ int main(int argc, char **argv)
 				fx.configure(c); return true; }();
 			(void)set;
 			Telemetry t; const bool ok = st.read(m, t);
-			fx.frame(ok ? t : Telemetry{}, m.race_over() ? 0.0f : float(int8_t(m.outputs.wheel_force)) / 126.0f, (float(m.inputs.analog[0]) - 128.0f) / 112.0f, float(m.inputs.analog[1]) / 255.0f);
+			fx.frame(ok ? t : Telemetry{}, m.race_over() ? 0.0f : float(int8_t(m.outputs.wheel_force)) / 126.0f, (float(m.inputs.analog[m.flagstaff() ? 7 : 0]) - 128.0f) / 112.0f, float(m.inputs.analog[m.flagstaff() ? 4 : 1]) / 255.0f);
 			for (int k = 0; k < 4; k++) { const float o = fx.step(1.0 / 241.6); osum += o; sq += o * o; omin = std::min(omin, o); omax = std::max(omax, o); on++; }
 			if (tl_every > 0 && f >= tl_from && f % tl_every == 0)
 			{
 				const float mean = osum / float(std::max(1, on));
 				if (ok)
-					std::fprintf(stderr, "T f%d spd=%.1f turn=%+.3f slip=%+.3f drot=%+.4f skid=%.2f rpm=%.1f gear=%d on=%X slide=%+.2f surf=%.2f/%.0f pull=%+.2f air=%d%d wreck=%d rot=%d scrape=%+.0f hits=%u (%.0f, side %+.0f) rev=%.3f/%.3f shift=%d out=%+.3f sd=%.3f (%+.2f..%+.2f) vib=%.2f damp=%.2f\n",
+					std::fprintf(stderr, "T f%d spd=%.1f turn=%+.3f slip=%+.3f drot=%+.4f skid=%.2f rpm=%.1f gear=%d on=%X slide=%+.2f surf=%.2f/%.0f pull=%+.2f air=%d%d wreck=%d rot=%d scrape=%+.0f hits=%u (%.0f, side %+.0f) rev=%.3f/%.3f shift=%d out=%+.3f sd=%.3f (%+.2f..%+.2f) vib=%.2f damp=%.2f motor=%d lat=%+.1f long=%+.1f dy=%.1f/%.1f\n",
 					             f, t.speed, t.turn, fx.slip(), t.d_rot, t.skid, t.rpm, t.gear, t.onroad, t.slide, t.surf_amp, t.surf_hz, t.surf_pull, t.air_front, t.air_rear, t.wreck, int(fx.rotating()),
-					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper());
+					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper(), int(m.outputs.wheel_force), t.lat_acc, t.long_acc, t.susp_dy[2], t.susp_dy[1]);
 				osum = sq = 0; on = 0; omin = 1; omax = -1;
 			}
 		}
 		// WLOG=<every>[,<from>]: the wheel - the game's phase, its motor's force, the calibration's stand-in (Seattle::analog_port_w)
 		// and what the game read of wheel, gas and brake against what the inputs are
-		if (const char *ll = std::getenv("LINKLOG"))
+		if (const char *ll = m.flagstaff() ? std::getenv("LINKLOG") : nullptr)
+		{
+			// (Rush: the state, this cabinet, the cabinets in the race (gInThisGame), the race's clock and the eight cars)
+			static const int every = std::max(1, std::atoi(ll));
+			if (f % every == 0)
+			{
+				const RushAddrs &r = rush_addrs(m.is_rock());
+				const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+				std::fprintf(stderr, "LL %lld %d state=%u node=%u in=%08X live=%08X |", ms, f, m.rush_state(), m.peek32(r.this_node & 0x1ffffffcu) >> (8 * (r.this_node & 2)) & 0xffff,
+				             m.peek32((m.is_rock() ? 0x8011FBC0 : 0x80124668) & 0x1fffffff), m.peek32((m.is_rock() ? 0x8011FBF0 : 0x8012468C) & 0x1fffffff));
+				for (uint32_t i = 0; i < 8; i++)
+				{
+					const uint32_t c = r.game_car + i * r.game_car_size;
+					std::fprintf(stderr, " %.0f %.0f", RushPilot::word(m, c), RushPilot::word(m, c + 8));
+				}
+				std::fprintf(stderr, "\n");
+			}
+		}
+		else if (const char *ll = std::getenv("LINKLOG"))
 		{
 			// LINKLOG=<every>: for comparing linked cabinets, as exotica_headless' - the host clock (ms), the frame, racing, x and
 			// z of the player's car and of the nine others (calspeed_pilot.h)
@@ -693,6 +779,12 @@ int main(int argc, char **argv)
 		if (FILE *f = std::fopen(ram_out.c_str(), "wb")) { std::fwrite(m.ram(), 1, m.ram_size(), f); std::fclose(f); }
 	std::printf("CPU: %llu recompiled blocks run, %llu instructions interpreted, %llu blocks missing in the module; pc %08X\n",
 		(unsigned long long)m.cpu().blocks_run, (unsigned long long)m.cpu().insns_interpreted, (unsigned long long)m.cpu().blocks_missing, m.cpu().pc);
+	if (m.cage())
+		std::printf("CAGE: %llu starts, %llu commands, %llu replies, %llu sound blocks at %.0f Hz; pc %06X; %llu blocks from the module, %llu translated; the program in memory: %u words of code, %u without a block\n",
+			(unsigned long long)m.cage()->stat_boots, (unsigned long long)m.cage()->stat_commands, (unsigned long long)m.cage()->stat_replies,
+			(unsigned long long)m.cage()->stat_dma_blocks, m.cage()->sample_rate(), m.cage()->cpu().pc(), (unsigned long long)(m.cage()->cpu().recomp_used + m.cage()->cpu().recomp_used_total),
+			(unsigned long long)m.cage()->cpu().recomp_late, m.cage()->cpu().recomp_checked, m.cage()->cpu().recomp_unbacked);
+	if (m.dcs())
 	{
 		const auto &d = m.dcs()->cpu_debug();
 		std::printf("sound CPU: %llu blocks from the module, %llu runs of their instructions, %llu blocks translated, %llu instructions interpreted%s\n",
@@ -724,8 +816,11 @@ int main(int argc, char **argv)
 		const char *name = std::getenv("RECOMP_NAME") ? std::getenv("RECOMP_NAME") : version.c_str();
 		if (!recomp->write(recomp_out, name, std::getenv("RECOMP_PARTS") ? std::atoi(std::getenv("RECOMP_PARTS")) : 8))
 		{ std::fprintf(stderr, "recompiler: nothing written to %s\n", recomp_out); return 3; }
-		m.dcs()->cpu_debug().recomp_follow();
-		if (!m.dcs()->cpu_debug().recomp_write((std::string(recomp_out) + "_dcs").c_str(), name, std::getenv("RECOMP_DCS_PARTS") ? std::atoi(std::getenv("RECOMP_DCS_PARTS")) : 2))
+		auto sound = [&](auto &d) {
+			d.recomp_follow();
+			return d.recomp_write((std::string(recomp_out) + "_dcs").c_str(), name, std::getenv("RECOMP_DCS_PARTS") ? std::atoi(std::getenv("RECOMP_DCS_PARTS")) : 2);
+		};
+		if (!(m.cage() ? sound(m.cage()->cpu()) : sound(m.dcs()->cpu_debug())))
 		{ std::fprintf(stderr, "recompiler: no sound program written to %s_dcs\n", recomp_out); return 3; }
 	}
 	return 0;

@@ -459,3 +459,12 @@ set, which the game halved to fit `texture_pack_mb` - no gain. `tools/texpack/mk
 (where a pack lies, PNGs beside it are not read). Checked headless at 4x, OpenGL and Vulkan (the two 0.00 % apart):
 the transmission menu and a race, every picture in its place, grass, road and walls sharper. Not looked at on the
 user's screen.
+
+## San Francisco Rush and The Rock (Voodoo 1): export, replacement, pack (25 December 2026)
+
+The same code as California Speed's (`VoodooTexRepl`), folders `textures/rush` and `textures/rock`, one switch a game
+(`replace_textures_rush`, `replace_textures_rock`); the board's second texture unit is covered. One autopilot run of the
+game program with `--export-textures` wrote 469 pictures in Rush and 465 in The Rock (not complete: the tracks and cars
+one run sees). Checked: every exported picture inverted and put back shows inverted, the originals put back give the game's
+picture (0.1 to 0.5 % of the pixels more than 40 apart); a `pack.ctp` from
+`tools/texpack/mkpack_cs.py` works with OpenGL and Vulkan. **No upscaled pack has been made.**

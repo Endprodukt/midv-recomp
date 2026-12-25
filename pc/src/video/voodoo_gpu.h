@@ -39,6 +39,9 @@ public:
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
 	void set_hud_shown(bool on) { m_hud_shown = on; }
+	// San Francisco Rush, The Rock: the HUD is drawn like the world, with the depth test. Its pictures ("blits") are told
+	// by their shape, halves of a rectangle on whole pixels at one depth; what lies at the sides moves out (triangle)
+	void set_blit_hud(bool on) { m_blit_hud = on; }
 	// California Speed with a picture every frame (Seattle::full_rate): the flag woman at the start leaves without jerks
 	void set_smooth_slide(bool on) { m_smooth_slide = on; }
 	// a 2D screen whose picture reaches some way into the margins all the same (California Speed's initials: the tyre): it
@@ -81,6 +84,7 @@ private:
 	int m_margin = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
+	bool m_blit_hud = false;
 	// the flag woman (triangle): where she is drawn, drawn in this picture, in the one before
 	bool m_smooth_slide = false, m_slide_now = false, m_slide_before = false;
 	float m_slide_shown = 0.0f;

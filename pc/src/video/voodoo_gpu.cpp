@@ -358,6 +358,21 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 			dx = cx < float(sw) / 3 ? -shift : cx > 2.0f * float(sw) / 3 ? shift : 0;
 		}
 	}
+	// San Francisco Rush and The Rock (set_blit_hud): on the left the times at the top (x -20 to 108) and the frame with the
+	// cars around (5 to 73), on the right the time left, the place, the map (x 377 to 505, The Rock 390 to 518) and, at the bottom, the gear (452 to 492). The
+	// words in the middle are a picture per letter: they stay together, whatever third a letter lies in - the lower half
+	// of both sides but for the frame and the gear is theirs. (y from the bottom up, as the registers have it)
+	if (m > 0 && !flat && m_blit_hud && m_hud_shown && m_hud > 0.0f && s.dzdx == 0 && s.dzdy == 0)
+	{
+		auto on_pixels = [](const float *v) { return v[0] == std::floor(v[0]) && v[1] == std::floor(v[1]) && v[2] == std::floor(v[2]) && (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]); };
+		if (on_pixels(vx) && on_pixels(svy))
+		{
+			const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
+			const float low = std::min({svy[0], svy[1], svy[2]}), top = std::max({svy[0], svy[1], svy[2]});
+			const int shift = int(std::lround(float(m) * m_hud));
+			dx = (lo >= -32.0f && hi <= 110.0f && low >= 315.0f) || (lo >= 5.0f && hi <= 73.0f && low >= 63.0f) ? -shift : hi <= 530.0f && ((lo >= 372.0f && low >= 160.0f) || (lo >= 440.0f && top <= 75.0f)) ? shift : 0;
+		}
+	}
 	// The woman with the flag at the start: one picture of 160 x 160 on the lines 113 to 273, without the depth test. The
 	// game puts her down just outside the 4:3 screen (x 525), slides her in to 313 and out again - with margins she popped
 	// up and vanished in the middle of them. Moved out by a margin she comes from the wide picture's edge and stands in it as

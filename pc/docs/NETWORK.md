@@ -1,6 +1,7 @@
 # Linked play
 
-State of 27 November 2026; Cruis'n Exotica since 16 December 2026, California Speed since 18 December 2026. Cruis'n USA
+State of 27 November 2026; Cruis'n Exotica since 16 December 2026, California Speed since 18 December 2026, San Francisco
+Rush and The Rock since 25 December 2026 (up to four: "San Francisco Rush" below). Cruis'n USA
 links two cabinets, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed up to four. One game hosts a
 room, the others join it - on the local network or over the internet. Cruis'n Exotica's link is a FireWire bus, not the
 V-Unit games' twelve lines: see "Cruis'n Exotica" below; California Speed's is Ethernet: see "California Speed".
@@ -387,6 +388,26 @@ needs this version (with an older host START takes four seconds).
 - **Bandwidth** with four: 2.1 Mbit/s to and 0.75 (to 1.5) Mbit/s from each guest, so the host needs about 6.5 Mbit/s
   up. Two thirds of it are padding: each frame of 64 to 256 bytes takes a packet of 768. Open: several in one packet.
 - A guest whose connection is lost tries once to come back; if that fails its game ends.
+
+## San Francisco Rush and The Rock (25 December 2026)
+
+The Flagstaff board has the same Ethernet chip on its bus; the transport, the pages and the switches are California
+Speed's (above). What differs:
+
+- **The place is the car's colour.** The games take the cabinet's number (0 to 7) from the option "Car colour"; two
+  cabinets with one colour do not find each other. With a link the room's cabinet number goes in where the game reads
+  it (`Seattle::link_node`, the hook at set_gthisnode); the save's option stays as the player set it. The Ethernet
+  address again comes from the serial number (`set_serial`).
+- **The room's start**: the games begin with the accelerator; an online room's start presses it for everybody.
+- **An overrun with four cabinets.** A picture brings the state of up to eight cars at once, on a cable one after the
+  other. Handed over in one go they filled the chip's 16 buffers: overrun, and The Rock switches its receiver off for good
+  - that cabinet saw nobody in the whole race. `Seattle::ether_wire` keeps what arrived and hands it to the chip while
+  at least four buffers are free, looked at every millisecond. California Speed goes through it too; four cabinets of it
+  still race together.
+- **Tested** on one PC: two and four test tools (`calspeed_headless --link ... --serial N --autopilot`, `LINKLOG=<n>` prints
+  the state, the place, who is in the game and the eight cars) in both games, one common race with the cars at the
+  same places on every cabinet; two game programs started as a room starts them, both games. The guest is told
+  when the host is gone. Not tested: two real PCs, a bad line, more than one race in a row while linked.
 
 ## Tested
 

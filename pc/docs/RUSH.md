@@ -1,0 +1,149 @@
+# San Francisco Rush and San Francisco Rush The Rock (Atari Games, 1996 / 1997) in MidV Recomp
+
+25 December 2026 (the user: "Wir wollen als naechstes San Francisco Rush hinzufuegen. Vollstaendiger decomp. Alle
+Funktionen von MidV unterstuetzen", "Natuerlich auch Support fuer The Rock", "verbessertes FFB, das auf das Original
+aufbaut, Internal resolution, Weitsicht").
+
+Both run on the Flagstaff board, the sister of California Speed's Seattle: the same class
+(`src/machine/seattle.*`, `SeattleBoard::Flagstaff`) with what differs. The two games are the same sources built by two
+compilers; what the PC version reads and changes in them is one table of addresses each (`src/machine/rush.h`, `rush.cpp`).
+
+ROMs: MAME's `sfrush.zip` (1.06) and `sfrushrk.zip` (1.2) in the ROM folder, each with its hard disk beside it as MAME
+keeps it: `sfrush/sfrush.chd`, `sfrushrk/sfrushrk.chd`.
+
+## The board (after MAME's williams/seattle.cpp and shared/cage.cpp)
+
+- QED R5000 at 200 MHz (California Speed: 150), 3dfx Voodoo 1 with **two** texture units of 4 MB, the same IDE disk,
+  Galileo and I/O ASIC. The ASIC's register shuffle, the PIC's type number and year, The Rock's XOR of 05h on what is
+  written to the PIC: `Seattle::kGameSets`.
+- No widget board: the analog inputs are read at CS2 (AN4 gas, AN5 brake, AN6 clutch, AN7 the wheel, 10h to F0h), the
+  Ethernet chip (SMC91C94) hangs on the bus at C00000h of CS3, where the widget board is otherwise, with an interrupt of its own, the lamps (two banks of
+  eight) and the wheel's motor on a wheel board behind the ASIC's auxiliary output (`wheel_board_w`).
+- **Sound: Atari's CAGE** (`src/audio/cage.*`): a TMS320C31 at 33.8688 MHz - the V-Unit games' main processor, so its
+  core and its recompiler serve here too -, 64K words of RAM, a boot ROM, 8 MB of sound ROM, four channels out of the
+  serial port by DMA. The chip's internal boot loader is written in C++ (no image of its ROM needed; compared with
+  MAME's `c31boot.bin`). Front and rear speaker of each side are mixed to stereo.
+
+## Programs and integration
+
+- `San Francisco Rush.exe`, `San Francisco Rush The Rock.exe`: starters (`--app rush`, `--app rock`; `--play rush|rock`).
+  Launcher: "Play", the game selector, ROM rows with the CHD, DIP switches (Rush 0x0002 the boot ROM's test; The Rock
+  0x0040 the same and 0x0001 calibration at every start), Game options, bezel, textures, force feedback, rooms.
+- The game program is California Speed's (`src/main_seattle_win.cpp`): window, pace (60.39 Hz), renderers, pause menu,
+  screenshots, test switches. Saves: the folders `nvram/sfrush_1_06` and `nvram/sfrushrk_1_2` (`nvram`, `ioasic`, `disk.dif`).
+- Outputs: `lamp0` to `lamp15` and `WHEEL MOTOR`, game names `sfrush` and `sfrushrk`. In a race lamp 4 and 5 were seen to change.
+- The launcher's pictures and icons are made from the games' own title pictures (`tools/make_rush_art.py`): placeholders
+  until the user gives pictures of his own.
+
+**Controls.** The gas starts a game and confirms every choice, as the attract mode says; in the attract mode START does
+it too. In the race START is the cabinet's **Abort** button. New bindings: **Clutch** (Space; an analog pedal can be
+bound) and **Reverse** (N; pad: the right stick's button). Views 1 to 3, the radio button is the music, keypad 1 to 4 are
+the board's inputs "Track 1" to "Track 4". Gears 1 to 4 with any of the four shifter types; the games also shift
+without the clutch (a little slower: measured 210 against 216 of the test's speed units 700 frames after the start).
+
+**Selection by keys and d-pad** (`rush_wheel_choice`): WheelSection (which keeps its half choice until the wheel is
+clearly past the next) and RawWheelSection are hooked at their entries; the choice is read from the game's words. The
+tracks are ten sections of the wheel, several to a track: there the track number itself counts. One entry a press
+both ways through tracks, cars and gearbox in both games.
+
+**First start.** Without a save the power-up asks for every pedal once ("PRESS GAS TO CALIBRATE") and stood there behind
+the loading picture. Until the game has seen a pedal's whole travel the board gives it pedals that go down and up
+(`rush_pedal`), as its wheel follows the motor in the wheel test. A save that has the travel is not touched. As in
+California Speed the launcher's game options go in at the second start: the first one makes the save.
+
+## The modules (docs/RECOMPILATION.md, tools/recomp/README.md)
+
+`sfrush-1.06.dll` and `sfrushrk-1.2.dll`: the R5000's program and the CAGE's, strict. New in the finder: jump tables just
+past the end of the known code (The Rock's number output), and a second picture of the memory at an earlier time
+(`--snapshot-at 200`, Rush only: the board's boot program lies where the game is loaded later).
+
+Checked over 24,000 frames with everything off and with everything on: see "Tests".
+
+## Names
+
+Rush's disk holds the game's program as an ELF file with its symbol table (3,060 names), The Rock's has none for the
+program that runs. `tools/rush_syms.py` reads the first and carries the names over to the second by the code. The
+addresses in `rush.h` were found that way. (No list of names is kept in the repository.)
+
+## The enhancements
+
+Each with its switch, on in "Modern", off in "Original" (then the board runs as MAME's).
+
+- **Widescreen** (`hook_rush_windows`): before MB_DrawList the slopes of the window's sides and the cosines the clipping
+  takes are widened; centre and scale stay, so the middle is the cabinet's picture. In the race, its demo and its count-down;
+  the selection screens stay 4:3.
+- **HUD at the edges** (`VoodooGpu::set_blit_hud`): the HUD is drawn like the world. Its pictures are told by their shape
+  (halves of a rectangle on whole pixels at one depth); times and the frame with the cars around go left, time left,
+  place, map and gear right; words in the middle stay together.
+- **Draw distance** up to 600 % (`hook_rush_clipped`): every object has a distance of its own (its record's first word);
+  one nearer than that times the setting is taken as within reach. The list for sorted objects holds 999: see "Tests".
+- **Full detail** (`hook_rush_level`): do_obj_level's choice is always the nearest level.
+- **A picture every frame** (`full_rate`, `rush_frame`): the games show each picture for two refreshes at least
+  (`vid_fields`); in the race it is one, and the processor runs at four times its speed so that they keep it. Outside
+  the race the rate is the game's.
+- Internal resolution, supersampling, no dither, texture filter, bezel, smooth output, texture export and replacement
+  (`textures/rush`, `textures/rock`): the Voodoo renderer's, as in California Speed.
+
+## Force feedback
+
+The original is good and stays the steering feel: ModelSteerForce makes the motor's byte from a physical model of the
+car (the front tyres' self-aligning torque, less friction and damping). **Original** gives exactly that. **Modern** puts on
+top of it (`src/machine/rush_telemetry.*`, read from the model's record): the ground under each tyre (earth and grass,
+water: grain, drag, a pull to the side that is off), bumps from the load on the wheels, sliding, hits and rubbing with
+their direction, take-off and landing (the wheel goes light in the air), wrecks, engine and gear shifts. Each effect has
+its slider on the force feedback page.
+
+Seen in test drives by the values: road, earth and air in Rush, road, earth, water and air in The Rock. **Not felt on a
+real wheel yet.**
+
+## Game options (`src/machine/rush_options.h`)
+
+The service menu's Game and Coin options on the launcher's Game page, in The Rock also difficulty and laps of each of
+its seven tracks. The save is California Speed's kind (a record with a Hamming code, two copies) of another size. All
+fields compared with the saves both games make themselves; every option changed at once is kept by the games and shows
+(Japanese texts, a green car, one lap).
+
+## Linked play
+
+Two to four cabinets, by room (home network and internet), by the permanent local network and by `--link`, on the
+transport California Speed has (NETWORK.md). The game would link eight; a room here holds four, as for the other games.
+
+- The cabinet's place is its **car colour**: with a link the number goes into what set_gthisnode reads (`link_node`), the
+  option in the save stays. The Ethernet address comes from the serial number, a different one each.
+- **Frames wait outside the chip** (`Seattle::ether_wire`): with four cabinets more frames came at once than the chip has
+  buffers; it reported an overrun, The Rock switched its receiver off and saw nobody all race. Now a frame goes in while
+  four buffers are free, the rest a moment later. California Speed uses it too (four cabinets race together as before).
+
+## Tests
+
+All hidden, on one PC, force feedback off.
+
+- The module against the interpreter: equal pictures and memory. (Not compared with a running MAME picture by picture.)
+- California Speed after the changes: 6,000 frames equal to main's build, picture by picture.
+- Both renderers and the software picture; 4:3, 16:9, 21:9; pause menu; back to the attract mode; quick start (5 s behind
+  the loading picture); bezel; outputs read over the network; the switches one by one.
+- Textures: about 470 pictures a game exported in one long run; inverted copies show everywhere; a pack made with
+  `tools/texpack/mkpack_cs.py` works.
+- Links: two and four cabinets in both games, one common race; two game programs started as by a room.
+- Timing at 21:9, draw distance 600 %, a picture every frame: mostly 12 to 16.6 ms a frame on the development PC.
+
+**The long runs** (`calspeed_headless --autopilot`, module strict: a missing block would stop the program; whole
+races one after the other with GAME OVER, initials and selection):
+
+| | frames | blocks missing | sound program without a block | instructions interpreted | sorted objects, most at once (of 999) |
+| --- | --- | --- | --- | --- | --- |
+| Rush, as the board | 24,000 | 0 | 0 | 661 | - |
+| Rush, 21:9, 600 %, full detail, every frame | 24,000 | 0 | 0 | 4,052 | 176 |
+| The Rock, as the board | 24,000 | 0 | 0 | 779,332 | - |
+| The Rock, 21:9, 600 %, full detail, every frame | 21,300 (ended by the clock) | 0 | not read | 3.0 million | 240 |
+
+The interpreted instructions are the rest of a block after a store that goes to a device by a way the recompiler's own run
+had not seen (`Mips3::resume`; in The Rock one store into the Voodoo's registers at 80091B7C): of some ten thousand million,
+and with the same result. A recompiler's run with a race in it would take them into the module.
+
+## Open
+
+- Not played by hand: no real wheel, pad, pedals or screen; not over the internet or between two PCs.
+- The Rock's and Rush's tracks: the autopilot drives the one the wheel points at; not every track was driven to the finish.
+- Only MAME's parent sets. The Rock's two "Wavenet" sets (`sfrushrkw`, `sfrushrkwo`) are not supported.
+- No upscaled texture pack yet.

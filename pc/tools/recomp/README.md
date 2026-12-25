@@ -326,6 +326,19 @@ more of itself; its attract mode with 3D begins after about 2100 frames.
   0 instructions interpreted. 300,000 words of code, 304,000 beginnings, a module of 47 MB, about 2 minutes to make.
   Speed, 5400 frames: 61.3 s interpreted, 34.6 s with the module (the CPU's own time 51.9 s and 25.2 s).
 
+## San Francisco Rush and The Rock (the Seattle board's Flagstaff variant)
+
+`sfrush-1.06` (MAME `sfrush`) and `sfrushrk-1.2` (`sfrushrk`), each with its disk beside the zip (`sfrush/sfrush.chd`,
+`sfrushrk/sfrushrk.chd`): made as California Speed's module, 4000 frames of the attract mode. Two differences:
+
+- **The sound CPU is a C31** (Atari's CAGE), the V-Unit games' main processor: its program goes through
+  `tms320c3x_recomp.cpp` into the `RECOMP_DCS_PARTS` files, and the module's C31 part is attached to `Cage::cpu()`.
+- **A program that is gone at the end of the run**: Rush's boot program lies in memory where the game is loaded later.
+  `--snapshot-at 200` keeps the code found at that frame (`Mips3Recompiler::snapshot`); what memory no longer holds at the end
+  goes into the module as further functions for the same addresses, told apart by their words as above. The Rock's boot
+  program lies elsewhere and needs none.
+- Jump tables just past the end of the known code are followed when an entry beside them leads into it (`past_hull`).
+
 ## Files
 
 | File | |
@@ -342,5 +355,5 @@ more of itself; its attract mode with 3D begins after about 2100 frames.
 | `src/cpu/tms320c3x/tms320c3x_recomp.cpp` | the generator (`recomp_write`) and the lookup at run time (`recomp_find`) |
 | `src/cpu/adsp2100/adsp2100_recomp.cpp` | the same for the sound program |
 | `src/cpu/*/..._recomp_registry.h` | what a generated file registers |
-| `src/cpu/mips3/mips3_recomp.cpp`, `mips3_recomp.h`, `mips3_rc_bridge.h` | California Speed's MIPS code: finder, writer, attaching a module |
+| `src/cpu/mips3/mips3_recomp.cpp`, `mips3_recomp.h`, `mips3_rc_bridge.h` | California Speed's and San Francisco Rush's MIPS code: finder, writer, attaching a module |
 | `MidVUnit::patch_sites`, `patch_images` (`src/machine/midvunit.cpp`) | the words the settings' patches can change |

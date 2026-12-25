@@ -241,6 +241,7 @@ struct Mips3Recompiler::Impl
 		std::vector<uint8_t> entry;   // per word: a block begins there - 1: with a way into the function, 2: left to the interpreter
 	};
 	std::vector<Chunk> chunks_of_memory();
+	std::vector<Chunk> earlier;   // (Mips3Recompiler::snapshot)
 };
 
 Mips3Recompiler::Mips3Recompiler(Mips3 &cpu) : m(std::make_unique<Impl>(cpu)) {}
@@ -268,6 +269,12 @@ void Mips3Recompiler::collect()
 		v.push_back(p->scratch);
 	};
 	m->cpu.on_slow_access = [p](uint32_t ipc) { p->slow.insert(ipc); };
+}
+
+void Mips3Recompiler::snapshot()
+{
+	m->find_code();
+	for (Impl::Chunk &c : m->chunks_of_memory()) m->earlier.push_back(std::move(c));
 }
 
 // Follows the code from an address: straight on, into every branch's, jump's and call's target, past calls and
@@ -358,6 +365,16 @@ void Mips3Recompiler::Impl::find_code()
 		const uint32_t w = (va - spaces[size_t(s)].va) >> 2;
 		return w >= spaces[size_t(s)].lo && w < spaces[size_t(s)].hi;
 	};
+	// (a jump table's entry just past the hull: the last function's branches that the run did not take - San Francisco
+	// Rush The Rock's number output, 800C0D10. An entry next to it must lead into the code already found.)
+	auto past_hull = [&](uint32_t at, uint32_t va) {
+		if (va & 3) return false;
+		const int s = space_of(va);
+		if (s < 0 || spaces[size_t(s)].lo >= spaces[size_t(s)].hi) return false;
+		const uint32_t w = (va - spaces[size_t(s)].va) >> 2, hi = spaces[size_t(s)].hi;
+		uint32_t o;
+		return w >= hi && w < hi + 0x800 && ((word(at - 4, o) && is_code(o)) || (word(at + 4, o) && is_code(o)));
+	};
 	size_t pointed = 0, made = 0, filled = 0;
 	for (int round = 0; round < 4; round++)
 	{
@@ -366,10 +383,11 @@ void Mips3Recompiler::Impl::find_code()
 			for (uint32_t w = 0; w < s.size / 4; w++)
 			{
 				uint32_t v;
-				if (!word(s.va + 4 * w, v) || !in_hull(v) || is_code(v)) continue;
+				if (!word(s.va + 4 * w, v) || (!in_hull(v) && !past_hull(s.va + 4 * w, v)) || is_code(v)) continue;
 				const size_t n = follow(v);
 				pointed += n; got += n;
 			}
+		hulls();
 		for (const Space &s : spaces)
 			for (uint32_t w = s.lo; w < s.hi; w++)
 			{
@@ -685,6 +703,23 @@ bool Mips3Recompiler::write(const char *path, const char *name, int parts)
 		for (size_t k = 0; k < chunks[i].words.size(); k++)
 			if (chunks[i].entry[k]) chunk_entry[chunks[i].base + 4 * uint32_t(k)] = i;
 	size_t older = 0, ran_missing = 0;
+	// the code of an earlier time (snapshot) that memory no longer holds: whole runs of code
+	std::unordered_map<uint32_t, std::vector<const uint32_t *>> earlier_words;   // a beginning -> its words there
+	std::unordered_map<const uint32_t *, size_t> earlier_left;                   // (and how many words the run has from it on)
+	for (const Impl::Chunk &c : I.earlier)
+	{
+		bool same = true;
+		for (size_t k = 0; k < c.words.size() && same; k++)
+		{
+			uint32_t op;
+			same = c.entry[k] == 0 || (chunk_entry.count(c.base + 4 * uint32_t(k)) && I.word(c.base + 4 * uint32_t(k), op) && op == c.words[k]);
+		}
+		if (same) continue;
+		for (size_t k = 0; k < c.words.size(); k++)
+			if (c.entry[k]) { earlier_words[c.base + 4 * uint32_t(k)].push_back(&c.words[k]); earlier_left[&c.words[k]] = c.words.size() - k; }
+		chunks.push_back(c);
+		older++;
+	}
 	{
 		std::vector<std::pair<uint32_t, const std::vector<uint32_t> *>> extra;
 		for (const auto &e : I.seen)
@@ -694,6 +729,11 @@ bool Mips3Recompiler::write(const char *path, const char *name, int parts)
 			for (const std::vector<uint32_t> &v : e.second)
 			{
 				if (here && v == I.scratch) continue;
+				bool have = false;
+				if (auto it = earlier_words.find(e.first); it != earlier_words.end())
+					for (const uint32_t *w : it->second)
+						if (v.size() <= earlier_left[w] && std::equal(v.begin(), v.end(), w)) { have = true; break; }
+				if (have) continue;
 				extra.emplace_back(e.first, &v);
 			}
 		}

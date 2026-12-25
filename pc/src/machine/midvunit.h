@@ -34,6 +34,8 @@ struct MachineInputs
 	uint8_t  accel = 0x00;    // ADC ch2
 	uint8_t  brake = 0x00;    // ADC ch3
 	int      gear  = 0;       // 0 = neutral/none, 1..4  (H-pattern emulation on IN0)
+	uint8_t  clutch = 0x00;   // (San Francisco Rush and The Rock: the third pedal, and the reverse button)
+	bool     reverse = false;
 };
 
 // IN0 bit assignments

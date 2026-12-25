@@ -1,0 +1,4 @@
+1 ICON "rock.ico"
+#define MIDV_FILE_DESCRIPTION "San Francisco Rush The Rock: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "San Francisco Rush The Rock.exe"
+#include "version_info.rc"

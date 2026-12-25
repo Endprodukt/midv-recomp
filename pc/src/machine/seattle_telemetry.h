@@ -4,6 +4,7 @@
 // Found by logging the RAM over a drive on the first track (docs/CALSPEED.md, "Force feedback").
 #pragma once
 
+#include "machine/rush_telemetry.h"
 #include "machine/telemetry.h"
 
 class Seattle;
@@ -26,4 +27,5 @@ private:
 	int m_wall_cool = 0;
 	float m_wall_side = 0;            // the side of the last wall touched: +1 right, -1 left; frames it counts as near
 	int m_wall_near = 0, m_wall_near_was = 0;
+	RushTelemetry m_rush;             // (San Francisco Rush, The Rock)
 };

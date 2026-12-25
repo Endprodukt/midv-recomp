@@ -98,7 +98,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 		else
 		{
 			m_rev_model += std::clamp(gas - m_rev_model, -kVblank / 0.5f, kVblank / 0.4f);
-			const bool own = !t.game_force;   // (the game's own revs)
+			const bool own = !t.game_force || t.feel;   // (the game's own revs; Rush has them beside its own force)
 			const float revs = own ? std::clamp(t.rpm / 47.0f, 0.0f, 1.0f) : m_rev_model;
 			m_rev_s += (revs - m_rev_s) * std::min(kVblank / 0.06f, 1.0f);   // (USA's revs move in steps of 4)
 			const float rise = m_rev_prev >= 0 ? (m_rev_s - m_rev_prev) / kVblank : 0.0f;   // full revs a second

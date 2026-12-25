@@ -21,12 +21,16 @@
 
 namespace mips { class Mips3; }
 class Dcs2;
+class Cage;
 class ChdReader;
 class PciIde;
 class voodoo1_device;
 struct SeattleSmc;
 
-// what the host feeds in, as MAME's calspeed input ports read (active low unless said otherwise)
+// what the host feeds in, as MAME's calspeed input ports read (active low unless said otherwise). San Francisco Rush:
+// DIPS 0x0002 the boot ROM test (The Rock: 0x0040, 0x0001 calibration at every start); SYSTEM 0x04 abort, 0x20 reverse;
+// IN1 views 1-3 0x01/0x02/0x04, music 0x08, track 1-4 0x10..0x80, volume up 0x1000 / down 0x2000; AN4 gas, AN5 brake,
+// AN6 clutch, AN7 the wheel
 struct SeattleInputs
 {
 	uint16_t dips   = 0xffff;   // DIPS: 0x0040 boot ROM test, 0x0010 Obsidian manufacturing test
@@ -42,15 +46,25 @@ struct SeattleOutputs
 {
 	uint8_t wheel_motor = 0;    // output mode 4: the wheel motor, a signed byte
 	int8_t wheel_force = 0;     // (MAME's m_wheel_force = ~motor)
-	uint16_t lamps = 0;         // output mode 5
+	uint16_t lamps = 0;         // output mode 5 (Flagstaff: the wheel board's 16)
 	uint8_t status_leds = 0;
 	uint64_t motor_writes = 0;
 };
 
+// the board's two forms here: the Seattle with the widget board (California Speed) and the Flagstaff (San Francisco Rush,
+// San Francisco Rush The Rock): R5000 at 200 MHz, a second texture unit with its own 4 MB, the analog inputs at CS2, the
+// Ethernet chip on the bus, Atari's CAGE for the sound, a wheel board on the I/O ASIC
+enum class SeattleBoard : uint8_t { Widget, Flagstaff };
+
 class Seattle
 {
 public:
-	Seattle();
+	explicit Seattle(SeattleBoard board = SeattleBoard::Widget);
+	static SeattleBoard board_of(const std::string &version) { return version.rfind("sfrush", 0) == 0 ? SeattleBoard::Flagstaff : SeattleBoard::Widget; }
+	SeattleBoard board() const { return m_board; }
+	bool flagstaff() const { return m_board == SeattleBoard::Flagstaff; }
+	bool is_rock() const { return m_version.rfind("sfrushrk", 0) == 0; }
+	const std::string &version() const { return m_version; }
 	~Seattle();
 
 	// version "calspeed-2.1a" (calspeed), "calspeed-1.0r8" (calspeeda), "calspeed-1.0r7a" (calspeedb): the zip is MAME's
@@ -100,6 +114,7 @@ public:
 	uint32_t *cmos_words() { return m_cmos.data(); }
 
 	mips::Mips3 &cpu() { return *m_cpu; }
+	Cage *cage() { return m_cage.get(); }   // the Flagstaff's sound board (nullptr on the other, which has dcs())
 	Dcs2 *dcs() { return m_dcs.get(); }   // the sound board (its ADSP-2115: recompiled as the other games' sound programs)
 	voodoo1_device &voodoo() { return *m_voodoo; }
 	PciIde &ide() { return *m_ide; }
@@ -161,12 +176,13 @@ public:
 	// with 0x806E3C70 set is not true on Monterey Bay, Highway 1, Yosemite and Mt Shasta and only later in the race on San
 	// Diego and Mojave Desert - no picture every frame, the HUD in the middle, no Modern force feedback there. 0x806E3EF4 is 1
 	// only in a game started from the attract mode, 0x800FA528 stays 0 always.)
-	bool racing() const { const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
+	bool racing() const { if (flagstaff()) { const uint32_t s = rush_state(); return (s == 3 || s == 4 || s == 8 || s == 9) && !rush_demo(); } const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
 	// A selection screen chosen with the wheel is on, and what is chosen there (input/wheel_steps.h). California Speed
 	// 2.1a, found by comparing the RAM with the wheel at several places: phase 4 the track (0x80701D94: 0 to 14, 7 the
 	// middle), 6 the car (0x803B57BC: 0 to 9), 7 the transmission (0x80701D98).
 	WheelChoice wheel_choice() const
 	{
+		if (flagstaff()) return rush_wheel_choice();
 		WheelChoice w;
 		const uint32_t p = phase();
 		if (m_version != "calspeed-2.1a" || (p != 4 && p != 6 && p != 7)) return w;
@@ -177,12 +193,27 @@ public:
 	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 11 the start lights, 12 the race, 15 over the finish line and 13 out of time
 	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
 	// selection.
-	uint32_t phase() const { return ram32(0x80701D80); }
+	uint32_t phase() const { return flagstaff() ? 0 : ram32(0x80701D80); }
 	// The race's HUD is drawn: racing() and phase 10, which a linked race has before the start lights (it waits for the other
 	// cabinets there, the HUD already up - its first pictures had the HUD at the 4:3 places, the user, 20 Dec 2026). Alone the
 	// game goes from 9 to 11.
-	bool hud_up() const { return racing() || phase() == 10; }
-	bool race_over() const { return racing() && (phase() == 15 || phase() == 13); }
+	bool hud_up() const { if (flagstaff()) return racing() || rush_demo(); return racing() || phase() == 10; }
+	bool race_over() const { if (flagstaff()) return rush_state() == 4 && !rush_demo(); return racing() && (phase() == 15 || phase() == 13); }
+	// the attract mode is on (a coin and START begin a game): California Speed's phases below the track selection's, Rush's
+	// state 0 (its demo races too)
+	bool in_attract() const { return flagstaff() ? rush_state() == 0 : phase() < 4; }
+	// a screen with a flat picture over a race's end (California Speed's initials: voodoo_gpu.h set_flat_screen)
+	bool flat_screen() const { return !flagstaff() && phase() == 16; }
+	// San Francisco Rush, The Rock (rush.cpp, docs/RUSH.md): the game's own state (rush.h rush_state; ~0 while its program
+	// is not in memory), and whether a demo race of the attract mode runs
+	uint32_t rush_state() const;
+	bool rush_demo() const;
+	bool rush_loaded() const;
+	uint8_t rush_pedal(int index) const;   // (while the power-up runs)
+	// Rush's objects, each with a draw distance of its own: drawn up to this many times it (1: the cabinet's)
+	float draw_distance = 1.0f;
+	// Rush's place among linked cabinets, 0 to 7 (its car's colour); -1: the one in its options
+	int link_node = -1;
 	// (tests: the wheel calibration's stand-in, analog_port_w - its offset, whether it is over, what the game last read of each input)
 	int wheel_offset() const { return m_wheel_offset; }
 	bool wheel_calibrated() const { return m_wheel_calibrated; }
@@ -201,8 +232,18 @@ public:
 	void hook_scene_key();
 	void hook_scene_wrap();
 	void hook_scene_pose();
+	void hook_rush_windows();
+	void hook_rush_clipped();
+	void hook_rush_level();
 
 private:
+	void rush_install();
+	void rush_frame();
+	uint32_t m_rush_tan = 0, m_rush_cos = 0, m_rush_tan_set = 0;   // (the window's own slope and cosine, and the slope set)
+	uint32_t m_rush_sections = 0, m_rush_section_part = 0, m_rush_section_at = 0;   // (a menu's choices, RawWheelSection's second argument, the vblank they were asked for)
+	WheelChoice rush_wheel_choice() const;
+	bool m_rush_fields = false;                                     // (the game's fewest refreshes a picture set to 1)
+	int ram16(uint32_t va) const;
 	// ---- the physical bus (CPU side) ----
 	uint32_t bus_read(uint32_t pa, uint32_t mask);
 	void bus_write(uint32_t pa, uint32_t data, uint32_t mask);
@@ -251,6 +292,8 @@ private:
 	void vblank_assert(int state);
 	void interrupt_config_w(uint32_t data, uint32_t mask);
 	void update_widget_irq();
+	void update_ethernet_irq();
+	void wheel_board_w(uint32_t data);
 	void analog_port_w(uint32_t data);
 	void output_w(uint32_t data);
 
@@ -278,6 +321,13 @@ private:
 	std::unique_ptr<PciIde> m_ide;
 	std::unique_ptr<ChdReader> m_chd;
 	std::unique_ptr<Dcs2> m_dcs;
+	std::unique_ptr<Cage> m_cage;
+	std::vector<uint8_t> m_cage_boot;       // the CAGE's boot ROM (0x80000 bytes)
+	std::vector<uint32_t> m_cage_rom;       // ...and its sound ROMs (0x400000 words)
+	const SeattleBoard m_board;
+	struct GameSet;
+	const GameSet *m_set = nullptr;         // (what differs between the games: seattle.cpp)
+	static const GameSet kGameSets[];
 	std::unique_ptr<SeattleSmc> m_smc;
 	msched::timer *m_link_timer = nullptr;
 	void ether_send(const uint8_t *frame, int length);
@@ -288,8 +338,10 @@ private:
 	std::unordered_map<uint8_t, Partial> m_link_partial;
 	struct Arrived { uint32_t frame; double at; std::vector<uint8_t> data; };   // (a whole frame, its sender's picture)
 	std::unordered_map<uint8_t, std::deque<Arrived>> m_link_rx;
+	std::deque<std::vector<uint8_t>> m_link_wire;   // (on their way into the chip: ether_wire)
 	uint32_t m_vblanks = 0;
 	void ether_deliver();
+	void ether_wire();
 	uint8_t m_link_own[6] = {};   // (this game's Ethernet address, from its own frames)
 	std::unordered_map<uint8_t, std::vector<uint8_t>> m_link_answer;   // (the last answer of each car to a message)
 	void ether_answer_late();
@@ -338,6 +390,7 @@ private:
 	int m_wheel_offset = 0;
 	bool m_wheel_calibrated = false, m_wheel_power_up = false;   // (the power-up's wheel test: over / the game's phase seen at 0)
 	uint8_t m_analog_seen[8] = {};
+	uint8_t m_ethernet_irq_num = 0;   // (Flagstaff)
 	uint8_t m_widget_ethernet_addr = 0, m_widget_irq_num = 0, m_widget_irq_mask = 0;
 	int m_line_state[6] = {};
 

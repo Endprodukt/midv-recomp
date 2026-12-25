@@ -28,6 +28,7 @@ ACTION(steer_left, "Steer left",             "LEFT",     "",           Driving)
 ACTION(steer_right,"Steer right",            "RIGHT",    "",           Driving)
 ACTION(accel,      "Accelerator",            "LCONTROL", "",           Driving)
 ACTION(brake,      "Brake",                  "LALT",     "",           Driving)
+ACTION(clutch,     "Clutch (Rush)",          "SPACE",    "",           Driving)
 
 ACTION(radio,      "Radio",                  "R",        "XInput | pov left",  Cabinet)
 ACTION(view1,      "View 1",                 "A",        "XInput | pov up",    Cabinet)
@@ -39,10 +40,12 @@ ACTION(gear2,      "Gear 2",                 "X",        "XInput | 1", Shifter)
 ACTION(gear3,      "Gear 3",                 "C",        "XInput | 4", Shifter)
 ACTION(gear4,      "Gear 4",                 "V",        "XInput | 2", Shifter)
 ACTION(neutral,    "Neutral",                "B",        "",           Shifter)
+ACTION(reverse,    "Reverse (Rush)",         "N",        "XInput | 10", Shifter)
 ACTION(shift_up,   "Shift up (sequential)",  "UP",       "XInput | 6", Shifter)
 ACTION(shift_down, "Shift down (sequential)","DOWN",     "XInput | 5", Shifter)
 
-/* Cruis'n Exotica's keypad (MAME's keys: the numeric keypad, + is #, - is *) */
+/* Cruis'n Exotica's keypad (MAME's keys: the numeric keypad, + is #, - is *); San Francisco Rush: 1 to 4 are the board's
+ * inputs "Track 1" to "Track 4" */
 ACTION(keypad0,    "Keypad 0",               "0_PAD",    "",           Keypad)
 ACTION(keypad1,    "Keypad 1",               "1_PAD",    "",           Keypad)
 ACTION(keypad2,    "Keypad 2",               "2_PAD",    "",           Keypad)

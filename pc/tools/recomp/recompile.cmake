@@ -1,7 +1,8 @@
 # The modules that come with the programs: the games' programs recompiled from the ROMs (see README.md beside this file).
 #
 #   CRUISN_ROMS       the folder with crusnusa.zip, crusnwld.zip, offroadc.zip and crusnexo.zip (MAME sets:
-#                     merged, non-merged or split), and calspeed.zip with its disk in MAME's layout, calspeed/calspeed.chd
+#                     merged, non-merged or split), and calspeed.zip with its disk in MAME's layout, calspeed/calspeed.chd; likewise
+#                     sfrush.zip with sfrush/sfrush.chd and sfrushrk.zip with sfrushrk/sfrushrk.chd
 #   CRUISN_MODULES    the versions a module is made for: the ones the game programs offer
 #
 # With CRUISN_ROMS set and Zig in third_party/zig, every build makes build/modules/<version>.dll (the headless tool runs
@@ -9,8 +10,8 @@
 # beside the programs (bundle.cmake). A module is made again when the headless tool or the processor cores change: it
 # belongs to one build of the program. Without ROMs or without Zig nothing is made, and a program without its module
 # translates the code when the ROMs are loaded.
-set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroadc.zip / crusnexo.zip / calspeed.zip (+ calspeed/calspeed.chd): the modules that come with the programs are recompiled from them")
-set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a" CACHE STRING "versions a recompiled module is made for")
+set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroadc.zip / crusnexo.zip / calspeed.zip (+ calspeed/calspeed.chd) / sfrush.zip, sfrushrk.zip (likewise): the modules that come with the programs are recompiled from them")
+set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2" CACHE STRING "versions a recompiled module is made for")
 set(CRUISN_ZIG "${CMAKE_SOURCE_DIR}/third_party/zig/zig.exe")
 set(CRUISN_MODULE_FILES "")
 
@@ -31,6 +32,22 @@ if(CRUISN_ROMS AND EXISTS "${CRUISN_ZIG}")
       set(zip "${CRUISN_ROMS}/calspeed.zip")
       set(generator calspeed_headless)
       set(generator_sources src/machine/seattle.cpp src/machine/seattle.h src/audio/dcs2.cpp src/audio/dcs2.h
+                            src/emu/mame_sched.cpp src/emu/mame_sched.h src/machine/pci_ide.cpp src/machine/chd_reader.cpp
+                            src/cpu/mips3/mips3.cpp src/cpu/mips3/mips3_recomp.cpp)
+      set(extra_depends src/cpu/mips3/mips3.h src/cpu/mips3/mips3_ops.h src/cpu/mips3/mips3_recomp_registry.h src/cpu/mips3/mips3_rc_bridge.h)
+    elseif(v MATCHES "^sfrush")
+      # (San Francisco Rush and The Rock, the Flagstaff board: the same tool; the sound board CAGE has a TMS320C31. A ROM
+      #  folder without them: no modules of these two, the others are made)
+      set(zip "${CRUISN_ROMS}/sfrush.zip")
+      if(v MATCHES "^sfrushrk")
+        set(zip "${CRUISN_ROMS}/sfrushrk.zip")
+      endif()
+      if(NOT EXISTS "${zip}")
+        message(STATUS "No ${zip}: no recompiled module of ${v}")
+        continue()
+      endif()
+      set(generator calspeed_headless)
+      set(generator_sources src/machine/seattle.cpp src/machine/seattle.h src/machine/rush.cpp src/audio/cage.cpp src/audio/cage.h
                             src/emu/mame_sched.cpp src/emu/mame_sched.h src/machine/pci_ide.cpp src/machine/chd_reader.cpp
                             src/cpu/mips3/mips3.cpp src/cpu/mips3/mips3_recomp.cpp)
       set(extra_depends src/cpu/mips3/mips3.h src/cpu/mips3/mips3_ops.h src/cpu/mips3/mips3_recomp_registry.h src/cpu/mips3/mips3_rc_bridge.h)

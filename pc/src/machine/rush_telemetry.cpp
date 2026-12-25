@@ -1,0 +1,130 @@
+#include "rush_telemetry.h"
+#include "rush.h"
+#include "seattle.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+// The car that is driven is model[this_node], the same car as it is drawn game_car[this_node] (rush.h). Read here, floats
+// unless said otherwise (the same offsets in both games but for the last):
+//   game_car +C..+14    velocity in the world, feet a second (y up)
+//   game_car +18..+38   orientation, a 3 x 3 matrix by rows: column 0 the car's right, 1 up, 2 its front
+//   model +54 + 12 * i  the force each tyre passes on (0 right front, 1 left front, 2 right rear, 3 left rear), pounds: +0 to the
+//                       front, +4 to the right, +8 downwards (so the load is its negative; about 850 standing)
+//   model +15C, +160    the force of what the car's body touches: to the front, to the right. 2500 to 12000 rubbing along
+//                       a wall or a car, 20000 to 80000 in a hit
+//   model +3BC          gear (16 bits), +3F0 engine speed, radians a second (about 800 the limiter)
+//   model +798 + 2 * i  the ground under each tyre (16 bits): 0 the road, 1 earth and grass, 2 water, 6 none, in the air
+//                       (the game's own noises go by it: DoCarSounds)
+//   model +8A8 (+8AC)   -1; 0 and more (16 bits) while a car that was wrecked is put back on the road
+namespace {
+constexpr float kMph = 0.681818f;                // feet a second to mph
+constexpr float kSpeedScale = 290.0f / 165.0f;  // mph to the V-Unit games' speed units (FfbModern: 290 = full speed)
+constexpr float kRevsTop = 800.0f;               // (FfbModern: 47 = the top)
+constexpr float kWeight = 3400.0f;               // the car's weight, pounds: its load on the four tyres
+constexpr float kLoad = 450.0f;                  // pounds of a tyre's load to one step of Telemetry's wheel travel
+
+uint32_t phys(uint32_t va) { return va & 0x1fffffffu; }
+}
+
+bool RushTelemetry::read(Seattle &m, Telemetry &t)
+{
+	t = Telemetry{};
+	if (!m.racing() || m.race_over()) { m_have = false; return false; }
+	const RushAddrs &a = rush_addrs(m.is_rock());
+	auto u16 = [&](uint32_t va) { return uint16_t(m.peek32(phys(va) & ~3u) >> (8 * (va & 2))); };
+	auto f = [&](uint32_t va) { const uint32_t w = m.peek32(phys(va)); float v; std::memcpy(&v, &w, 4); return v; };
+	const uint32_t node = u16(a.this_node) & 7;
+	const uint32_t car = a.game_car + node * a.game_car_size, md = a.model + node * a.model_size;
+	float mx[9], vel[3];
+	bool sane = true;
+	for (int i = 0; i < 9; i++) { mx[i] = f(car + 0x18 + 4 * uint32_t(i)); sane = sane && std::isfinite(mx[i]) && std::fabs(mx[i]) <= 1.01f; }
+	for (int i = 0; i < 3; i++) { vel[i] = f(car + 0xc + 4 * uint32_t(i)); sane = sane && std::isfinite(vel[i]) && std::fabs(vel[i]) < 1000.0f; }
+	if (!sane || (mx[2] == 0 && mx[8] == 0)) { m_have = false; return false; }
+
+	t.valid = true;
+	t.game_force = true;
+	t.feel = true;
+	const float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+	t.speed = speed * kMph * kSpeedScale;
+	t.throttle = float(m.inputs.analog[4]) / 255.0f;
+	t.brake = float(m.inputs.analog[5]) / 255.0f;
+	t.gear = int(int16_t(u16(md + 0x3bc)));
+	const float revs = f(md + 0x3f0);
+	t.rpm = std::isfinite(revs) ? std::clamp(revs * 47.0f / kRevsTop, 0.0f, 60.0f) : 0.0f;
+	// heading, positive to the left (facing against z the car's left is where x grows). The direction of travel is given as the
+	// heading: the aligning torque is the game's own, not to be made a second time
+	t.y_rot = t.v_rot = std::atan2(mx[2], mx[8]) * -1.0f;
+	t.d_rot = m_have ? float(std::remainder(double(t.y_rot) - double(m_yrot), 6.283185307179586)) : 0.0f;
+	const float right = vel[0] * mx[0] + vel[1] * mx[3] + vel[2] * mx[6], front = vel[0] * mx[2] + vel[1] * mx[5] + vel[2] * mx[8];
+	// the tyres slide: the car travels away from where it points
+	const float slip = speed > 15.0f ? std::atan2(std::fabs(right), std::max(std::fabs(front), 1.0f)) : 0.0f;
+	t.lat_vel = speed > 1.0f ? right / speed * t.speed * (152.0f / 290.0f) : 0.0f;
+
+	// the wheels in USA's order (1 right front, 2 left front, 3 left rear, 4 right rear)
+	static constexpr int kOrder[5] = { 0, 0, 1, 3, 2 };
+	int ground[5] = {};
+	for (int k = 1; k <= 4; k++)
+	{
+		const uint32_t i = uint32_t(kOrder[k]);
+		const uint16_t kind = u16(md + 0x798 + 2 * i);
+		const float load = -f(md + 0x54 + 12 * i + 8);
+		ground[k] = kind;
+		// (pressed in = the travel falls)
+		t.susp_dy[k] = std::isfinite(load) && kind != 6 ? std::clamp((kWeight * 0.25f - load) / kLoad, -30.0f, 30.0f) : 0.0f;
+		t.road_poly[k] = kind != 6;
+	}
+	t.air_front = !t.road_poly[1] && !t.road_poly[2];
+	t.air_rear = !t.road_poly[3] && !t.road_poly[4];
+	t.road_poly[0] = !(t.air_front && t.air_rear);
+	t.skid = t.speed > 30.0f && !t.air_front ? std::clamp((slip - 0.09f) / 0.30f, 0.0f, 1.0f) : 0.0f;
+
+	// the ground: the front wheels' the most
+	float weight = 0, heavy[5] = {};
+	t.surf_amp = 0;
+	for (int k = 1; k <= 4; k++)
+	{
+		if (ground[k] != 1 && ground[k] != 2) continue;
+		const bool water = ground[k] == 2;
+		const float share = k <= 2 ? 1.0f : 0.4f;
+		t.surf_amp += share * (water ? 0.50f : 0.70f);
+		t.surf_hz += share * (water ? 9.0f : 18.0f);
+		t.surf_grain += share * (water ? 0.0f : 0.25f);
+		t.surf_drag += share * (water ? 0.80f : 0.25f);
+		weight += share;
+		heavy[k] = water ? 1.0f : 0.6f;
+	}
+	if (weight > 0) { t.surf_hz /= weight; t.surf_grain /= weight; t.surf_drag /= weight; t.surf_amp /= std::max(weight, 1.4f); }
+	t.surf_pull = std::clamp(heavy[1] - heavy[2], -1.0f, 1.0f);
+	const bool front_off = ground[1] == 1 || ground[1] == 2 || ground[2] == 1 || ground[2] == 2;
+	t.onroad = t.air_front ? 0 : front_off ? 0x320 : 0x300;
+	{
+		auto off = [&](int k) { return ground[k] == 1 || ground[k] == 2; };
+		const bool right_off = off(1) || off(4), left_off = off(2) || off(3);
+		if (right_off != left_off) m_side = right_off ? -1.0f : 1.0f;
+	}
+
+	// what the body touches: the other cars, walls, posts. Off Road Challenge's measure (g; its hits: 15 to 35 sideways, 4 to 9
+	// from the front)
+	const float bx = f(md + 0x15c), by = f(md + 0x160);
+	const bool away = int16_t(u16(md + (m.is_rock() ? 0x8ac : 0x8a8))) >= 0;
+	if (!away && std::isfinite(bx) && std::isfinite(by))
+	{
+		t.lat_acc = std::clamp(by / kWeight, -40.0f, 40.0f);
+		t.long_acc = std::clamp(bx / kWeight * 0.4f, -12.0f, 12.0f);
+		t.contact = std::fabs(bx) + std::fabs(by) > 1000.0f;
+		if (std::fabs(by) > 1000.0f) m_side = by > 0 ? 1.0f : -1.0f;   // (pushed to the right: what it met is on the left)
+	}
+	// wrecked: a slam, and the wheel is free until the car stands on the road again
+	if (m_have && away && !m_away) m_hits_hard++;
+	m_away = away;
+	if (away) { t.air_front = t.air_rear = 1; t.d_rot = 0; t.speed = t.lat_vel = t.skid = 0; t.surf_amp = 0; t.onroad = 0; }
+	// lying on its side or its roof
+	else if (mx[4] < 0.35f && speed > 15.0f) t.wreck = 1;
+	t.hits_hard = m_hits_hard;
+	t.dist_to_center = m_side * 100.0f;
+	m_yrot = t.y_rot;
+	m_have = true;
+	return true;
+}

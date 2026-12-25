@@ -1,4 +1,5 @@
-// California Speed's game program (see main_seattle_win.h). The machine is MAME-exact (MAME's scheduler, src/emu; the
+// The game program of California Speed, San Francisco Rush and San Francisco Rush The Rock (see main_seattle_win.h; the
+// words of the comments are California Speed's, whose program this was first: SGame says where the games differ). The machine is MAME-exact (MAME's scheduler, src/emu; the
 // Seattle board after MAME's seattle.cpp) and shows the Voodoo 1's picture as MAME's software rasterizer draws it, through
 // GDI. Window, pace, sound, controls, force feedback, outputs, the pause menu and the save work as in the other games'
 // programs (main_win.cpp, main_zeus2_win.cpp).
@@ -26,6 +27,8 @@
 #include "machine/midvunit.h"
 #include "machine/seattle.h"
 #include "machine/calspeed_options.h"
+#include "machine/rush_options.h"
+#include "machine/rush_pilot.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
 #include "calltrace.h"
@@ -40,6 +43,7 @@
 #include "cpu/mips3/mips3.h"
 #include "net/room.h"
 #include "cpu/mips3/mips3_recomp.h"
+#include "audio/cage.h"
 #include "audio/dcs2.h"
 #include "video/bezel.h"
 #include "video/png_io.h"
@@ -59,6 +63,34 @@ extern int g_room_end_reason;
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
 
 namespace {
+
+// The game this program runs: its names and its own settings.
+struct SGame
+{
+	int game;                  // (kGameCalspeed, kGameRush, kGameRock)
+	const char *name;          // as the player reads it
+	const char *set;           // MAME's set: the zip's name, the hard disk's folder and the outputs' game name
+	const char *key;           // the project's short name: textures/<key>, the rooms, the pictures of F12
+	const char *wnd_class;
+	int icon;                  // (assets/cruisn_launcher.rc)
+	std::string &version, &rom;
+	uint16_t &dsw;
+	std::map<std::string, int> &adjustments;
+	bool &full_rate, &replace_textures;
+	std::string &bezel;
+	bool rush() const { return game != kGameCalspeed; }
+};
+SGame s_game(int game, Settings &S)
+{
+	if (game == kGameRush)
+		return {game, "San Francisco Rush", "sfrush", "rush", "SFRush", 8, S.version_rush, S.rom_rush, S.dsw_rush, S.adjustments_rush,
+		        S.rush_full_rate, S.video.replace_textures_rush, S.video.bezel_rush};
+	if (game == kGameRock)
+		return {game, "San Francisco Rush The Rock", "sfrushrk", "rock", "SFRushRock", 9, S.version_rock, S.rom_rock, S.dsw_rock, S.adjustments_rock,
+		        S.rock_full_rate, S.video.replace_textures_rock, S.video.bezel_rock};
+	return {game, "California Speed", "calspeed", "calspeed", "CalSpeed", 7, S.version_calspeed, S.rom_calspeed, S.dsw_calspeed, S.adjustments_calspeed,
+	        S.calspeed_full_rate, S.video.replace_textures_calspeed, S.video.bezel_calspeed};
+}
 
 bool s_quit = false, s_toggle_fs = false, s_shot = false, s_resized = false;
 int s_w = 0, s_h = 0;
@@ -198,7 +230,8 @@ std::string s_arg(const std::string &a, const char *key)
 }
 
 // The headless tool's input script, as Cruis'n Exotica's program takes it: "<frame> SYSTEM|IN1 <mask hex> 0|1" and
-// "<frame> ANALOG0|1|2 <value>" (AN0 the wheel, AN1 the gas, AN2 the brake). For tests (--inputs FILE).
+// "<frame> ANALOG0|1|2 <value>" (AN0 the wheel, AN1 the gas, AN2 the brake; Rush: AN4 the gas, AN5 the brake, AN6 the
+// clutch, AN7 the wheel). For tests (--inputs FILE).
 struct SEvent { std::string port; uint32_t mask; int value; };
 std::multimap<int, SEvent> s_parse_inputs(std::istream &in)
 {
@@ -219,32 +252,32 @@ std::multimap<int, SEvent> s_parse_inputs(std::istream &in)
 struct SScript
 {
 	uint16_t system = 0, in1 = 0;   // bits held down by the script
-	int analog[3] = {-1, -1, -1};   // -1: not set by the script
+	int analog[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // -1: not set by the script
 	void apply(const SEvent &e)
 	{
-		if (e.port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(e.port.c_str() + 6); if (n >= 0 && n <= 2) analog[n] = e.value; return; }
+		if (e.port.rfind("ANALOG", 0) == 0) { const int n = std::atoi(e.port.c_str() + 6); if (n >= 0 && n <= 7) analog[n] = e.value; return; }
 		uint16_t &bits = e.port == "SYSTEM" ? system : in1;
 		if (e.value) bits |= uint16_t(e.mask); else bits &= uint16_t(~e.mask);
 	}
 };
 
 // The cabinet's outputs as MAME names them for calspeed (seattle.cpp): the lamps of output mode 5 and the wheel's motor
-// (the game's byte, signed, as the other games' "WHEEL MOTOR")
+// (the game's byte, signed, as the other games' "WHEEL MOTOR"); Rush's wheel board has sixteen lamps
 struct SOutputNames
 {
 	std::vector<std::string> text;
 	std::vector<const char *> ptr;
-	SOutputNames()
+	explicit SOutputNames(int lamps)
 	{
-		for (int i = 0; i < 8; i++) text.push_back("lamp" + std::to_string(i));
+		for (int i = 0; i < lamps; i++) text.push_back("lamp" + std::to_string(i));
 		text.push_back("WHEEL MOTOR");
 		for (auto &t : text) ptr.push_back(t.c_str());
 	}
 };
-void s_output_values(const SeattleOutputs &o, std::vector<long> &v)
+void s_output_values(const SeattleOutputs &o, std::vector<long> &v, int lamps)
 {
 	v.clear();
-	for (int i = 0; i < 8; i++) v.push_back((o.lamps >> i) & 1);
+	for (int i = 0; i < lamps; i++) v.push_back((o.lamps >> i) & 1);
 	v.push_back(long(int8_t(o.wheel_motor)));
 }
 
@@ -276,9 +309,42 @@ void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs 
 	si.analog[2] = script.analog[2] >= 0 ? uint8_t(script.analog[2]) : mi.brake;
 }
 
+// The controls to MAME's sfrush ports (active low): SYSTEM coin 1 / 2, Abort (the START button's place), test, reverse,
+// service; IN1 the three views, the music button, "Track 1" to "Track 4", volume; the gear; AN4 the gas, AN5 the brake,
+// AN6 the clutch, AN7 the wheel. A game is started with the gas, as the attract mode says: START does it too there
+// (`start`: the attract mode is on), for who is used to it from the other games and for an online room's start.
+void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool start, const bool (&track)[4], SeattleInputs &si)
+{
+	uint16_t sys = 0xffff, in1 = 0xffff;
+	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
+	const bool pressed = !(mi.in0 & in0bit::START);
+	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
+	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
+	low(sys, pressed && !start, 0x0004);
+	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
+	low(sys, mi.reverse, 0x0020);
+	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
+	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0001);
+	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0002);
+	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0004);
+	low(in1, !(mi.in1 & in1bit::RADIO), 0x0008);
+	for (int i = 0; i < 4; i++) low(in1, track[i], uint16_t(0x0010 << i));
+	low(in1, !(mi.in0 & in0bit::VOLUP), 0x1000);
+	low(in1, !(mi.in0 & in0bit::VOLDN), 0x2000);
+	si.system = uint16_t(sys & ~script.system);
+	si.in1 = uint16_t(in1 & ~script.in1);
+	si.gear = mi.gear;
+	auto axis = [&](int n, uint8_t v) { si.analog[n] = script.analog[n] >= 0 ? uint8_t(script.analog[n]) : v; };
+	axis(4, start && pressed ? 0xff : mi.accel);
+	axis(5, mi.brake);
+	axis(6, mi.clutch);
+	axis(7, mi.wheel);
+}
+
 // whether the picture has colour in it: a tenth of its pixels clearly coloured. The power-up's screens are grey with
-// white and red text.
-bool s_colourful(const Seattle &m)
+// white and red text. (`warm`: red and violet count as well - The Rock's title pictures hardly have another colour, and its
+// power-up went on behind the loading picture until a green place came by)
+bool s_colourful(const Seattle &m, bool warm)
 {
 	const int w = m.frame_w(), h = m.frame_h();
 	if (w <= 0 || h <= 0) return false;
@@ -288,18 +354,21 @@ bool s_colourful(const Seattle &m)
 		{
 			const uint32_t p = m.frame()[size_t(y) * Seattle::FRAME_STRIDE + x];
 			const int r = int(p >> 16) & 0xff, g = int(p >> 8) & 0xff, b = int(p) & 0xff;
-			if (std::max({r, g, b}) - std::min({r, g, b}) > 60 && (g > r || b > r)) coloured++;
+			if (std::max({r, g, b}) - std::min({r, g, b}) > 60 && (warm || g > r || b > r)) coloured++;
 		}
 	return coloured * 10 > n;
 }
+// the power-up is over: Rush's when its game has loaded and shows its first picture of the attract mode
+bool s_up(const Seattle &m) { return (!m.flagstaff() || m.rush_loaded()) && s_colourful(m, m.flagstaff()); }
 
 } // namespace
 
-int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::string &ini, InputHub &hub, Controls &controls)
+int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const std::string &ini, InputHub &hub, Controls &controls)
 {
-	const char *const game_name = "California Speed";
-	const std::string version = S.version_calspeed, rom = exe_relative(S.rom_calspeed);
-	const std::string chd = exe_relative(calspeed_chd_path(S.rom_calspeed));
+	const SGame G = s_game(game, S);
+	const char *const game_name = G.name;
+	const std::string version = G.version, rom = exe_relative(G.rom);
+	const std::string chd = exe_relative(seattle_chd_path(G.rom, G.set));
 	// test switches, as Cruis'n Exotica's program: --shot <png> --shot-frames N (a picture at frame N, then the program ends,
 	// unpaced), --frames N (end at N, at the game's pace), --inputs FILE, --nvram DIR (another save), --shot-every K,
 	// --hidden (the window is never shown)
@@ -337,12 +406,14 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		script_events = s_parse_inputs(in);
 	}
 
-	Seattle m;
+	Seattle m(Seattle::board_of(version));
 	std::string err;
 	if (!m.load(rom, chd, version, err))
 	{
-		MessageBoxA(nullptr, ("California Speed needs MAME's calspeed set: calspeed.zip in the ROM folder and its hard disk "
-		                      "calspeed\\calspeed.chd beside it:\n" + rom + "\n" + chd + "\n\n" + err).c_str(), game_name, MB_ICONERROR);
+		const std::string set = G.set;
+		if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s not loaded: %s (%s)\n", version.c_str(), err.c_str(), rom.c_str()); std::fclose(f); }
+		if (!hidden) MessageBoxA(nullptr, (std::string(G.name) + " needs MAME's " + set + " set: " + set + ".zip in the ROM folder and its hard disk " +
+		                      set + "\\" + set + ".chd beside it:\n" + rom + "\n" + chd + "\n\n" + err).c_str(), game_name, MB_ICONERROR);
 		return 1;
 	}
 
@@ -351,12 +422,13 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	wc.lpfnWndProc = s_wnd_proc;
 	wc.hInstance = hi;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(7));   // (assets/cruisn_launcher.rc)
+	wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(G.icon));   // (assets/cruisn_launcher.rc)
 	if (!wc.hIcon) wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(1));
-	wc.lpszClassName = "CalSpeed";
+	wc.lpszClassName = G.wnd_class;
+	const std::string title = std::string(G.name) + " (PC)";
 	RegisterClassA(&wc);
 	s_bindings = &S.controls;
-	HWND hwnd = CreateWindowA("CalSpeed", "California Speed (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+	HWND hwnd = CreateWindowA(G.wnd_class, title.c_str(), WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 	WindowMode mode = S.video.window_mode;
 	s_window_mode(hwnd, S.video, mode);
 	if (!hidden) ShowWindow(hwnd, SW_SHOW);
@@ -376,7 +448,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			{
 				// (a window that failed Vulkan setup cannot take an OpenGL pixel format reliably: a fresh one)
 				DestroyWindow(hwnd);
-				hwnd = CreateWindowA("CalSpeed", "California Speed (PC)", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
+				hwnd = CreateWindowA(G.wnd_class, title.c_str(), WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, nullptr, nullptr, hi, nullptr);
 				s_window_mode(hwnd, S.video, mode);
 				if (!hidden) ShowWindow(hwnd, SW_SHOW);
 			}
@@ -417,10 +489,10 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	Splash splash;
 	auto say = [&](const char *text) {
 		if (!shot.empty()) return;   // (a test's picture run shows none)
-		if (splash.shown()) splash.set_caption(text); else splash.show(hwnd, text, false, false, false, true);
+		if (splash.shown()) splash.set_caption(text); else splash.show_game(hwnd, text, G.game);
 	};
 	pump();
-	say("Loading California Speed...");
+	say((std::string("Loading ") + G.name + "...").c_str());
 
 	// The MIPS program recompiled, from the module of this version, static and strict (as the other games' programs): a
 	// block the module lacks stops the machine (the reason in recomp.log). The sound CPU (DCS2's ADSP-2115) as well, from
@@ -445,13 +517,14 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		if (!blocks)
 		{
 			if (!s_quit && shot.empty())
-				MessageBoxA(hwnd, ("The recompiled program of California Speed is missing or does not belong to this program:\n\n" + rlog + "\n" + alog +
+				MessageBoxA(hwnd, (std::string("The recompiled program of ") + G.name + " is missing or does not belong to this program:\n\n" + rlog + "\n" + alog +
 				                   "\n\nThe folder \"modules\" comes with the package and has to stay beside the programs. Unpack the package again.").c_str(), game_name, MB_ICONERROR);
 			return 1;
 		}
 		m.cpu().strict = true;
-		auto &d = m.dcs()->cpu_debug();
-		d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true;
+		// (Rush's sound CPU, the CAGE's TMS320C31, likewise)
+		if (m.flagstaff()) { auto &d = m.cage()->cpu(); d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true; }
+		else { auto &d = m.dcs()->cpu_debug(); d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true; }
 	}
 
 	// The picture's shape (Video page): 4:3 is the cabinet's monitor; 16:9 and 21:9 with "real widescreen" and the GPU
@@ -467,8 +540,10 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	m.no_lod = S.video.no_lod;
 	if (std::string v = s_arg(a, "--no-lod"); !v.empty()) m.no_lod = v != "0";
 	// a game picture every frame in the race (Game page, [game] calspeed_full_rate; Seattle::full_rate; --full-rate 0|1 for tests)
-	m.full_rate = S.calspeed_full_rate;
+	m.full_rate = G.full_rate;
 	if (std::string v = s_arg(a, "--full-rate"); !v.empty()) m.full_rate = v != "0";
+	// Rush's objects drawn further out (Video page, [video] draw_distance: 100 the game's own distances, which below 100 % stay)
+	m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 	if (std::string v = s_arg(a, "--no-dither"); !v.empty()) S.video.no_dither = v != "0";   // (tests: the setting no_dither)
 	if (video)
 	{
@@ -476,16 +551,16 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		vgpu.set_hud_spread(hud_spread());
 		vgpu.set_smooth(S.video.no_dither);
 		vgpu.set_upscaled(vopt.scale > 1);
-		// Texture export and replacement (Video page; voodoo_texrepl.h): textures/calspeed/dump and textures/calspeed/replace
+		// Texture export and replacement (Video page; voodoo_texrepl.h): textures/<game>/dump and textures/<game>/replace
 		// beside the program. Both need the GPU renderer.
 		VoodooTexRepl::Config tc;
 		tc.dump = S.video.export_textures || a.find("--export-textures") != std::string::npos;
-		tc.replace = S.video.replace_textures_calspeed;
+		tc.replace = G.replace_textures;
 		if (std::string v = s_arg(a, "--replace-textures"); !v.empty()) tc.replace = v != "0";
 		tc.mipmaps = S.video.texture_mipmaps;
 		tc.budget_mb = S.video.texture_pack_mb;
-		tc.dump_dir = exe_relative("textures/calspeed/dump");
-		tc.repl_dir = exe_relative("textures/calspeed/replace");
+		tc.dump_dir = exe_relative(std::string("textures/") + G.key + "/dump");
+		tc.repl_dir = exe_relative(std::string("textures/") + G.key + "/replace");
 		vgpu.texrepl.configure(tc);
 		vgpu.attach(video.get());
 		const std::string tlog = vgpu.texrepl.load(video.get());
@@ -522,15 +597,15 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			say("Looking for the first cabinet in the network...");
 			while (found.empty() && GetTickCount() < until && !s_quit)
 			{
-				for (const room::Found &r : room::lan_find(n.port, 700)) if (r.game == "calspeed" && found.empty()) found = r.address;
+				for (const room::Found &r : room::lan_find(n.port, 700)) if (r.game == G.key && found.empty()) found = r.address;
 				pump();
 			}
 			if (found.empty())
 			{
-				room::log("local network: no master's game of calspeed answered on UDP port %d within 20 seconds - this game runs by itself", n.port);
+				room::log("local network: no master's game of %s answered on UDP port %d within 20 seconds - this game runs by itself", G.key, n.port);
 				n.mode = 0;
 			}
-			else { n.address = found; room::log("local network: the master's game of calspeed is at %s", found.c_str()); }
+			else { n.address = found; room::log("local network: the master's game of %s is at %s", G.key, found.c_str()); }
 		}
 		std::string err;
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
@@ -551,7 +626,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			if (n.mode == 1)
 			{
 				room::Found me;
-				me.game = "calspeed"; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
+				me.game = G.key; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
 				m.link.lan_question = room::kLanQuestion;
 				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 				const bool upnp = n.upnp && (n.room_mode != 0 || !s_arg(a, "--link").empty());
@@ -564,18 +639,21 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	// the save; the launcher's DIP switches go in before each start, its game and coin options (Game page,
 	// [adjustments_calspeed]) into the save's CMOS - with a link the unit number is the cabinet's, without one the
 	// launcher's (or the save's). A first start has no record yet: the game makes it, the options go in at the next.
-	m.inputs.dips = S.dsw_calspeed;
+	m.inputs.dips = G.dsw;
 	m.load_nvram(nv_dir);
 	auto apply_options = [&]() {
-		return calspeed_options::apply(m.cmos_words(), [&](const char *key, int &v) {
+		auto get = [&](const char *key, int &v) {
 			if (link_unit && std::strcmp(key, "link_unit") == 0) { v = link_unit; return true; }
-			auto it = S.adjustments_calspeed.find(key);
-			if (it == S.adjustments_calspeed.end()) return false;
+			auto it = G.adjustments.find(key);
+			if (it == G.adjustments.end()) return false;
 			v = it->second;
 			return true;
-		});
+		};
+		return G.rush() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 	};
-	if (!apply_options() && link_unit) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
+	// (Rush: the cabinet's place is its car's colour, given to the game when it asks: Seattle::link_node)
+	if (link_unit && G.rush()) m.link_node = link_unit - 1;
+	if (!apply_options() && link_unit && !G.rush()) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
 	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
 	if (s_quit) return 0;
@@ -592,19 +670,19 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	bool raster_on = true;
 	int raster_from = 600;   // (the power-up's first pictures may have colour too: the game's are looked for after these)
 	auto raster_check = [&]() {
-		if (raster_on && !keep_raster && s_colourful(m)) { raster_on = false; m.voodoo().set_software_raster(false); }
+		if (raster_on && !keep_raster && s_up(m)) { raster_on = false; m.voodoo().set_software_raster(false); }
 	};
 	auto power_up = [&]() {
 		raster_on = true;
 		raster_from = frame + 600;
 		m.voodoo().set_software_raster(true);
 		if (!(S.fast_boot && script_events.empty() && shot.empty())) return;
-		say("Starting California Speed...");
+		say((std::string("Starting ") + G.name + "...").c_str());
 		for (int f = 0; f < 4000 && !s_quit; f++)
 		{
 			m.run_frame();
 			if (f % 30 == 0) pump();
-			if (f > 600 && s_colourful(m)) { raster_check(); break; }
+			if (f > 600 && s_up(m)) { raster_check(); break; }
 		}
 	};
 	power_up();
@@ -640,11 +718,11 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		else video->set_overlay(nullptr);
 	}
 	else if (video && shot.empty() && video->menu_supported() && menu.init(hwnd, S, ini, hub, controls, video.get())) s_menu = &menu;
-	// The bezel (video/bezel.h, VideoSettings::bezel_calspeed), as the other games show it: drawn by the OpenGL or Vulkan
+	// The bezel (video/bezel.h, VideoSettings::bezel_*), as the other games show it: drawn by the OpenGL or Vulkan
 	// backend where the window is wider than the picture, when its screen has the picture's shape.
 	std::string bezel_shown = "-";
 	auto load_bezel = [&]() {
-		const std::string &file = S.video.bezel_calspeed;
+		const std::string &file = G.bezel;
 		if (!video || file == bezel_shown) return;
 		bezel_shown = file;
 		Bezel b;
@@ -661,6 +739,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	// resolution, LOD, the bezel
 	auto apply_live = [&]() {
 		m.no_lod = S.video.no_lod;
+		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 		load_bezel();
 		if (!video) return;
 		VideoOptions o = make_video_options(S.video);
@@ -726,12 +805,13 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		sync_speed = on ? speed : 1.0;
 	};
 	if (audio_ok) m.on_audio = [&audio, &sync_speed](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate * sync_speed); };
-	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is calspeed unless one is set
-	static const SOutputNames out_names;
+	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is MAME's (calspeed, sfrush, sfrushrk) unless one is set
+	const int lamps = G.rush() ? 16 : 8;
+	static const SOutputNames out_names(lamps);
 	Outputs outputs;
 	auto outputs_start = [&]() {
 		OutputSettings oc = S.outputs;
-		if (oc.game_name.empty() || oc.game_name == "crusnusa") oc.game_name = "calspeed";
+		if (oc.game_name.empty() || oc.game_name == "crusnusa") oc.game_name = G.set;
 		if (oc.mode != OutputMode::Off) outputs.start(oc, out_names.ptr.data(), out_names.ptr.size());
 	};
 	outputs_start();
@@ -927,11 +1007,23 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			// (what this program knows of the game: the power-up's screens are over when the game's first coloured picture
 			// has been seen - raster_check -, and the phases below the track selection's 4 are the attract mode's: 0 and 1
 			// in the attract mode, 3 for a moment after START, measured 23 Dec 2026)
-			const RoomStart rs = room_start_tick(m.link, S.network, (!raster_on || (keep_raster && frame > raster_from && s_colourful(m))) && m.phase() < 4);
+			const RoomStart rs = room_start_tick(m.link, S.network, (!raster_on || (keep_raster && frame > raster_from && s_up(m))) && m.in_attract());
 			if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; s_quit = true; }
 			SScript pressed = sc;
-			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
-			s_map_inputs(mi, pressed, m.inputs);
+			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start && !G.rush() ? 4 : 0));
+			if (rs.start && G.rush()) pressed.analog[4] = 0xff;   // (started with the gas)
+			if (G.rush())
+			{
+				const bool keys = script_events.empty();
+				const bool track[4] = {keys && controls.action_active("keypad1"), keys && controls.action_active("keypad2"),
+				                       keys && controls.action_active("keypad3"), keys && controls.action_active("keypad4")};
+				s_map_inputs_rush(mi, pressed, m.in_attract(), track, m.inputs);
+				// (testing: --autopilot drives, as calspeed_headless's; machine/rush_pilot.h)
+				static const bool autopilot = a.find("--autopilot") != std::string::npos;
+				static RushPilot pilot;
+				if (autopilot && frame > 700) pilot.step(m);
+			}
+			else s_map_inputs(mi, pressed, m.inputs);
 			static bool room_muted = false;
 			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
 			if (rs.hide && splash.shown()) splash.set_caption(rs.caption);
@@ -1026,15 +1118,16 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		// (Modern: nothing from the finish line on - the user, 19 Dec 2026: "schaltet nach rennen nicht instant ab")
 		const bool ffb_off = m.race_over() && S.ffb.mode == FfbMode::Modern;
 		controls.ffb_update(ffb_off ? 0 : uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
-		s_output_values(m.outputs, out_values);
+		s_output_values(m.outputs, out_values, lamps);
 		outputs.update_values(out_values.data(), out_values.size());
 		if (prof.on) rec.ffb = float(perf_now_ms() - pr_ffb);
 		if (video)
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
 			vgpu.set_hud_shown(m.hud_up());
+			vgpu.set_blit_hud(G.rush());
 			vgpu.set_smooth_slide(m.full_rate);
-			vgpu.set_flat_screen(m.phase() == 16);
+			vgpu.set_flat_screen(m.flat_screen());
 			const double t_pr = now_sec();
 			video->present(m.frame_w(), m.frame_h());
 			t_present_last = now_sec() - t_pr;
@@ -1059,7 +1152,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 			CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
 			SYSTEMTIME t; GetLocalTime(&t);
 			char name[96];
-			std::snprintf(name, sizeof name, "screenshots/calspeed_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+			std::snprintf(name, sizeof name, "screenshots/%s_%04d%02d%02d_%02d%02d%02d.png", G.key, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 			s_save_png(m, exe_relative(name), video.get(), vopt.scale, vopt.wide_margin);
 		}
 		if (!shot.empty() && shot_every > 0 && frame > 0 && frame < shot_frames && frame % shot_every == 0)
@@ -1073,7 +1166,7 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 		if (const std::string why = m.stopped_reason(); !why.empty())
 		{
 			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s STOPPED at frame %d: %s\n", version.c_str(), frame, why.c_str()); std::fclose(f); }
-			if (shot.empty()) MessageBoxA(hwnd, ("California Speed stopped: " + why + "\n\n(recomp.log beside the programs)").c_str(), game_name, MB_ICONERROR);
+			if (shot.empty()) MessageBoxA(hwnd, (std::string(G.name) + " stopped: " + why + "\n\n(recomp.log beside the programs)").c_str(), game_name, MB_ICONERROR);
 			break;
 		}
 		{
@@ -1138,10 +1231,12 @@ int calspeed_run(HINSTANCE hi, const std::string &a, Settings &S, const std::str
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
 	{
 		const mips::Mips3 &c = m.cpu();
-		const auto &d = m.dcs()->cpu_debug();
+		struct { unsigned long long used, translated, interpreted; } d = {};   // (Rush's sound CPU: another kind, of the V-Unit's)
+		if (m.flagstaff()) d = {m.cage()->cpu().recomp_used_total, m.cage()->cpu().recomp_late, 0};
+		else { const auto &a = m.dcs()->cpu_debug(); d = {a.recomp_used, a.jit_translated, a.jit_interpreted}; }
 		std::fprintf(f, "%s ended after %d frames: %llu blocks run, %llu missing, %llu instructions interpreted, %llu blocks finished by the interpreter; sound program: %llu blocks from the module, %llu translated, %llu instructions interpreted; %.1f s, of it %.1f s in the machine, %.1f s in the present\n",
 		             version.c_str(), frame, (unsigned long long)c.blocks_run, (unsigned long long)c.blocks_missing, (unsigned long long)c.insns_interpreted, (unsigned long long)c.side_exits,
-		             (unsigned long long)d.recomp_used, (unsigned long long)d.jit_translated, (unsigned long long)d.jit_interpreted, now_sec() - t_start, t_machine, t_present);
+		             d.used, d.translated, d.interpreted, now_sec() - t_start, t_machine, t_present);
 		{
 			auto line = [&](const char *what, const std::array<uint32_t, 8> &h, double mx) {
 				std::fprintf(f, "%s race frames, %s: <4 ms %u, 4-8 %u, 8-12 %u, 12-16.6 %u, 16.6-20 %u, 20-25 %u, 25-33 %u, more %u; longest %.1f ms\n",

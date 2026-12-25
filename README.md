@@ -4,17 +4,17 @@
 
 <a href="https://recomplauncher.com/game/midv-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica and California Speed** - five arcade racers by Midway
-and Atari Games, 1994 to 1999 - as standalone Windows programs, statically recompiled from the original ROMs.
+**Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush and San
+Francisco Rush The Rock** - seven arcade racers by Midway and Atari Games, 1994 to 1999 - as standalone Windows programs, statically recompiled from the original ROMs.
 
 No emulator runs underneath: the programs of each board's processors (the one that runs the game and the one of the
-DCS sound board) are translated to C++ and compiled when the package is built. A game runs that code
-and nothing else - no interpreter, no translation at run time. (California Speed still hands single
-instructions to an interpreter: 1,326 beside 362 million recompiled blocks in a test run.) The game logic is still the original, instruction for
+sound board) are translated to C++ and compiled when the package is built. A game runs that code
+and nothing else - no interpreter, no translation at run time. (California Speed and San Francisco Rush still hand single
+instructions to an interpreter: 1,326 beside 362 million recompiled blocks in a test run of California Speed.) The game logic is still the original, instruction for
 instruction; around it are a GPU renderer, widescreen, force feedback and a launcher.
 
-> **Work in progress.** All five games are playable, but expect rough edges. Cruis'n Exotica and California Speed are new
-> (December 2026). **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
+> **Work in progress.** All seven games are playable, but expect rough edges. Cruis'n Exotica, California Speed and the two
+> San Francisco Rush games are new (December 2026). **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
 > You need your own ROM sets - none are included.
 
 | | |
@@ -33,21 +33,24 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 | Cruis'n World | 1.3, 2.4, 2.5 | Midway V-Unit | all tracks and the world tour to the ending (2.4, 2.5); 1.3 is new and little tested |
 | Off Road Challenge | 1.63 | Midway V-Unit | playable, all tracks driven to the finish ([status](pc/docs/OFFROAD_STATUS.md)) |
 | Cruis'n Exotica | 2.4 | Zeus 2 | **new** - playable, with the enhancements of the other games |
-| California Speed | 2.1a | Seattle (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race, the newest and least tested ([details](pc/docs/CALSPEED.md)) |
+| California Speed | 2.1a | Seattle (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race ([details](pc/docs/CALSPEED.md)) |
+| San Francisco Rush | 1.06 | Flagstaff (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race, the newest and least tested ([details](pc/docs/RUSH.md)) |
+| San Francisco Rush The Rock | 1.2 | Flagstaff (3dfx Voodoo) | **new** - as San Francisco Rush |
 
 ## Quick start
 
 1. Download the package from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
-2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip` and / or `calspeed.zip` (MAME ROM sets)
-   into the `roms` folder. California Speed also needs its hard disk, as MAME keeps it: `roms/calspeed/calspeed.chd`.
+2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip`, `calspeed.zip`, `sfrush.zip` and / or
+   `sfrushrk.zip` (MAME ROM sets) into the `roms` folder. The last three also need their hard disk, as MAME keeps it:
+   `roms/calspeed/calspeed.chd`, `roms/sfrush/sfrush.chd`, `roms/sfrushrk/sfrushrk.chd`.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
 **With [RecompLauncher](https://recomplauncher.com/game/midv-recomp):** the package carries a `recomplauncher.json`. The launcher shows
-the five games as five tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
+the seven games as seven tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
 (`MidV Recomp Launcher.exe --prepare`, no window) checks the copies of Cruis'n USA, Cruis'n World and Off Road
-Challenge against MAME's sets by the ROMs' CRC and names a wrong one. The games start with `MidV Recomp Launcher.exe --play usa|world|offroad|exotica|calspeed --rom <zip>`, straight into
+Challenge against MAME's sets by the ROMs' CRC and names a wrong one. The games start with `MidV Recomp Launcher.exe --play usa|world|offroad|exotica|calspeed|rush|rock --rom <zip>`, straight into
 the game. Video settings are on each game's page; saves stay in `nvram` beside the programs, and the launcher's save
 backups copy them.
 
@@ -68,7 +71,7 @@ report, or [write one here](https://github.com/Endprodukt/midv-recomp/issues/new
 
 ## Linking several PCs, step by step
 
-One PC is one cabinet. Cruis'n USA links two, the other four games up to four. There are two ways:
+One PC is one cabinet. Cruis'n USA links two, the other games up to four. There are two ways:
 
 - **A room** (ways 1 and 2 below): you meet in the launcher, and one player starts the game on all PCs at the same
   moment. This is the easy way, at home and over the internet.
@@ -78,7 +81,7 @@ One PC is one cabinet. Cruis'n USA links two, the other four games up to four. T
 ### Before you start (every PC)
 
 1. Unpack the **same version** of MidV Recomp on every PC.
-2. Put the game's ROM set into the `roms` folder of every PC (California Speed also its `calspeed.chd`), as in the
+2. Put the game's ROM set into the `roms` folder of every PC (California Speed and the two San Francisco Rush games also their hard disk), as in the
    [Quick start](#quick-start).
 3. Start the game once alone on every PC, so that you know it runs there and the controls are bound.
 4. The first time, Windows asks whether `MidV Recomp Launcher.exe` may use the network: **allow it**. In fullscreen
@@ -282,7 +285,7 @@ include your graphics card, the renderer and your `midvunit.ini`.
 
 - **Cruis'n USA** and **Cruis'n World** were created by **Eugene Jarvis** and his teams at **TV Games, Inc.** and
   **Midway Games** under licence from **Nintendo**; **Off Road Challenge** and **Cruis'n Exotica** are by **Midway
-  Games**, **California Speed** by **Atari Games**.
+  Games**, **California Speed**, **San Francisco Rush** and **San Francisco Rush The Rock** by **Atari Games**.
 - **[historicalsource](https://github.com/historicalsource/cruisin-usa)** preserved and published Cruis'n USA's
   TMS320C31 assembly source. This repository is a fork of it.
 - **[MAME](https://www.mamedev.org)** - **Aaron Giles** and the MAME contributors. Their V-Unit, Zeus and Seattle drivers, CPU cores,

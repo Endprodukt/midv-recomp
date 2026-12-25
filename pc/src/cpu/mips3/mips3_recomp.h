@@ -44,6 +44,9 @@ public:
 	void add_space(uint32_t va, uint32_t size);
 	// from now on every block the interpreter starts is noted (the machine must run without recompiled blocks)
 	void collect();
+	// finds the code in memory as it is now and keeps it with its words: a program that another is loaded over later (Rush's
+	// boot program, over which the game is loaded) is then in the module whole, not only what the run saw of it
+	void snapshot();
 	// finds the code in memory and writes it; false when nothing was written. The report goes to stderr.
 	bool write(const char *path, const char *name, int parts);
 

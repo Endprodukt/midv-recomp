@@ -5,6 +5,7 @@
 
 #include "chd_reader.h"
 #include "pci_ide.h"
+#include "../audio/cage.h"
 #include "../audio/dcs2.h"
 #include "../cpu/mips3/mips3.h"
 #include "../video/voodoo/voodoo1.h"
@@ -24,7 +25,7 @@ namespace {
 
 constexpr uint32_t SYSTEM_CLOCK = 50000000;
 constexpr int GALILEO_IRQ_NUM = 0, IOASIC_IRQ_NUM = 1, IDE_IRQ_NUM = 2;
-constexpr int VBLANK_IRQ_SHIFT = 7, WIDGET_IRQ_SHIFT = 1, ETHERNET_IRQ_SHIFT = 2;   // (Flagstaff's ethernet: not used here)
+constexpr int VBLANK_IRQ_SHIFT = 7, WIDGET_IRQ_SHIFT = 1, ETHERNET_IRQ_SHIFT = 2, FLAGSTAFF_ETHERNET_SHIFT = 1;
 constexpr int WINT_ETHERNET_SHIFT = 2;
 constexpr int WREG_ETHER_ADDR = 0, WREG_INTERRUPT = 1, WREG_OUTPUT = 3, WREG_ANALOG = 4, WREG_ETHER_DATA = 5;
 constexpr uint32_t SUSPEND_REASON_TRIGGER = 0x0008;   // (MAME's spin_until_trigger)
@@ -55,9 +56,7 @@ enum : int {
 	IOASIC_PORT0, IOASIC_PORT1, IOASIC_PORT2, IOASIC_PORT3, IOASIC_UARTCONTROL, IOASIC_UARTOUT, IOASIC_UARTIN, IOASIC_UNKNOWN7,
 	IOASIC_SOUNDCTL, IOASIC_SOUNDOUT, IOASIC_SOUNDSTAT, IOASIC_SOUNDIN, IOASIC_PICOUT, IOASIC_PICIN, IOASIC_INTSTAT, IOASIC_INTCTL
 };
-// SHUFFLE_CALSPEED
-constexpr uint8_t kShuffle[16] = { 0x8, 0x9, 0xa, 0xb, 0x0, 0x1, 0x2, 0x3, 0xf, 0xe, 0xc, 0xd, 0x4, 0x5, 0x6, 0x7 };
-constexpr int PIC_UPPER = 328, PIC_YEAROFFS = 100, PIC_YEAR = 1998, PIC_SERIAL_DIGIT = 6;
+constexpr int PIC_YEAROFFS = 100, PIC_SERIAL_DIGIT = 6;
 
 inline uint32_t combine(uint32_t old, uint32_t data, uint32_t mask) { return (old & ~mask) | (data & mask); }
 uint8_t make_bcd(int v) { return uint8_t(((v / 10) << 4) | (v % 10)); }
@@ -74,10 +73,6 @@ bool zip_entry(mz_zip_archive &z, const char *name, std::vector<uint8_t> &out)
 	return true;
 }
 
-struct CalspeedSet { const char *version, *boot, *chd_name; };
-const CalspeedSet kSets[] = {
-	{ "calspeed-2.1a", "caspd1_2.u32", "calspeed" },
-};
 
 // The SMC91C94 (the widget board's Ethernet chip), as MAME's devices/machine/smc91c9x.cpp (Aaron Giles, Ted Green): its
 // registers, the MMU with 16 buffers of 1536 bytes, the transmit queue and the completion FIFOs, the interrupt. The cable
@@ -216,6 +211,12 @@ struct Smc91c94
 		uint8_t ia[6];
 		for (int i = 0; i < 3; i++) { ia[2 * i] = uint8_t(reg[B1_IA0_1 + i]); ia[2 * i + 1] = uint8_t(reg[B1_IA0_1 + i] >> 8); }
 		return std::memcmp(ia, b, 6) ? 0 : 1;
+	}
+	int free_buffers() const
+	{
+		int n = 0;
+		for (int i = 0; i < kBuffers; i++) n += !((alloc_rx | alloc_tx) >> i & 1);
+		return n;
 	}
 	int receive(const uint8_t *b, int length)
 	{
@@ -403,13 +404,39 @@ struct Smc91c94
 
 struct SeattleSmc { Smc91c94 chip; };
 
-Seattle::Seattle()
-	: m_ram(0x800000, 0), m_update(0x100000, 0xff), m_cmos(0x8000, 0xffffffffu),
+// The games: MAME's set (the file names in its zip), the I/O ASIC's register shuffle (midwayic.cpp), what the PIC tells
+// the program (its type number, the game's year), and MAME's idle loops ("speedups")
+struct Seattle::GameSet
+{
+	const char *version, *title, *boot;
+	uint8_t shuffle[16];
+	int pic_upper, pic_year;
+	uint8_t pic_xor;                       // (The Rock's I/O ASIC scrambles what is written to the PIC)
+	const char *sound_boot, *sound[4];     // CAGE: the boot ROM, then the ROMs of 0x400000 low / high, 0x800000 low / high
+	uint32_t cage_speedup;
+	struct { uint32_t pc, op; } hotspots[4];
+};
+const Seattle::GameSet Seattle::kGameSets[] = {
+	{ "calspeed-2.1a", "California Speed", "caspd1_2.u32",
+	  { 0x8, 0x9, 0xa, 0xb, 0x0, 0x1, 0x2, 0x3, 0xf, 0xe, 0xc, 0xd, 0x4, 0x5, 0x6, 0x7 }, 328, 1998, 0x00,
+	  nullptr, {}, 0, { { 0x80032534, 0x02221024 }, { 0x800B1BE4, 0x8E110014 } } },
+	{ "sfrush-1.06", "San Francisco Rush", "hdboot.u32",
+	  { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf }, 315, 1996, 0x00,
+	  "sndboot.u69", { "sfrush.u62", "sfrush.u61", "sfrush.u53", "sfrush.u49" }, 0x5236,
+	  { { 0x80059F34, 0x3C028012 }, { 0x800A5AF4, 0x8E300010 }, { 0x8004C260, 0x3C028012 } } },
+	{ "sfrushrk-1.2", "San Francisco Rush: The Rock", "boot.bin",
+	  { 0x7, 0x4, 0x5, 0x6, 0x2, 0x0, 0x1, 0x3, 0x8, 0x9, 0xa, 0xb, 0xd, 0xc, 0xe, 0xf }, 331, 1997, 0x05,
+	  "audboot.bin", { "audio.u62", "audio.u61", "audio.u53", "audio.u49" }, 0x5329,
+	  { { 0x800343E8, 0x3C028012 }, { 0x8008F4F0, 0x3C028012 }, { 0x800A365C, 0x8E300014 }, { 0x80051DAC, 0x3C028012 } } },
+};
+
+Seattle::Seattle(SeattleBoard board)
+	: m_board(board), m_ram(0x800000, 0), m_update(0x100000, 0xff), m_cmos(0x8000, 0xffffffffu),
 	  m_frame(size_t(FRAME_STRIDE) * 1024, 0)
 {
 	m_sched = std::make_unique<msched::scheduler>();
 	m_cpu = std::make_unique<mips::Mips3>();
-	m_cpu->clock = SYSTEM_CLOCK * 3;
+	m_cpu->clock = SYSTEM_CLOCK * (flagstaff() ? 4 : 3);
 	m_cpu->system_clock = SYSTEM_CLOCK;
 	m_cpu->icache_size = m_cpu->dcache_size = 16384;
 	// MAME's device tree order: the main CPU first, then the sound board's ADSP (added in load)
@@ -427,8 +454,8 @@ Seattle::Seattle()
 	m_pic_time_timer = m_sched->timer_alloc([this](int32_t) { m_pic_time_just_written = false; });
 	std::memset(m_pic_nvram, 0xff, sizeof(m_pic_nvram));
 
-	// the Voodoo 1: fbmem 2 MB, TMU 4 MB, status_cycles 1000
-	m_voodoo = std::make_unique<voodoo1_device>(2, 4, 0);
+	// the Voodoo 1: fbmem 2 MB, TMU 4 MB (Flagstaff: two of them), status_cycles 1000
+	m_voodoo = std::make_unique<voodoo1_device>(2, 4, flagstaff() ? 4 : 0);
 	m_voodoo->set_scheduler(m_sched.get(), m_exec);
 	m_voodoo->set_status_cycles(1000);
 	// A read of vRetrace (the beam's line) takes its time on the board: R5000, GT-64010, PCI, the Voodoo - about 0.7 us
@@ -461,7 +488,7 @@ Seattle::Seattle()
 
 	m_smc = std::make_unique<SeattleSmc>();
 	m_smc->chip.start();
-	m_smc->chip.irq_cb = [this](int st) { m_ethernet_irq_state = uint8_t(st); update_widget_irq(); };   // (ethernet_interrupt)
+	m_smc->chip.irq_cb = [this](int st) { m_ethernet_irq_state = uint8_t(st); update_ethernet_irq(); };
 	m_smc->chip.send_cb = [this](const uint8_t *f, int n) { ether_send(f, n); };
 	m_smc->chip.tx_timer = m_sched->timer_alloc([this](int32_t) { m_smc->chip.tx_poll(); });
 	m_smc->chip.done_timer = m_sched->timer_alloc([this](int32_t) { m_smc->chip.send_complete(); });
@@ -513,29 +540,61 @@ constexpr uint32_t kCopyLoopWords[6] = {
 
 bool Seattle::load(const std::string &zip_path, const std::string &chd_path, const std::string &version, std::string &err)
 {
-	const CalspeedSet *set = nullptr;
-	for (const CalspeedSet &s : kSets)
+	const GameSet *set = nullptr;
+	for (const GameSet &s : kGameSets)
 		if (version == s.version) set = &s;
-	if (!set) { err = "unknown California Speed version " + version; return false; }
+	if (!set || board_of(version) != m_board) { err = "unknown version " + version; return false; }
 
 	mz_zip_archive z{};
 	if (!mz_zip_reader_init_file(&z, zip_path.c_str(), 0)) { err = "cannot open " + zip_path; return false; }
 	std::vector<uint8_t> rom;
 	bool ok = true;
-	if (!zip_entry(z, set->boot, rom) || rom.size() != 0x80000) { err = std::string("missing in the ROM set: ") + set->boot; ok = false; }
-	else m_rom = rom;
-	if (ok && !zip_entry(z, "sound102.u95", rom)) { err = "missing in the ROM set: sound102.u95"; ok = false; }
+	auto need = [&](const char *name, size_t size) {
+		if (ok && (!zip_entry(z, name, rom) || (size && rom.size() != size))) { err = std::string("missing in the ROM set: ") + name; ok = false; }
+		return ok;
+	};
+	if (need(set->boot, 0x80000)) m_rom = rom;
+	if (flagstaff())
+	{
+		if (need(set->sound_boot, 0x80000)) m_cage_boot = rom;
+		// ROM_REGION32_LE 0x1000000 "cage", ROM_LOAD32_WORD: two 16-bit ROMs make the words at 0x400000, two those at 0x800000
+		m_cage_rom.assign(0x1000000 / 4, 0);
+		for (int i = 0; i < 4; i++)
+			if (need(set->sound[i], 0x200000))
+			{
+				uint32_t *d = &m_cage_rom[(i < 2 ? 0x400000 : 0x800000) / 4];
+				const int sh = (i & 1) * 16;
+				for (size_t k = 0; k < rom.size() / 2; k++) d[k] |= uint32_t(rom[2 * k] | (rom[2 * k + 1] << 8)) << sh;
+			}
+	}
+	else need("sound102.u95", 0);
 	mz_zip_reader_end(&z);
 	if (!ok) return false;
-
-	// ROM_REGION16_LE 0x10000 "dcs", ROM_LOAD16_BYTE: the 32 KB file's bytes in the low halves of the words (the rest 0)
-	m_dcs_rom.assign(0x10000 / 2, 0);
-	for (size_t i = 0; i < rom.size() && i < m_dcs_rom.size(); i++) m_dcs_rom[i] = rom[i];
 
 	m_chd = std::make_unique<ChdReader>();
 	if (!m_chd->open(chd_path, err)) { err = "cannot open the disk image " + chd_path + ": " + err; return false; }
 	if (!m_ide->attach_disk(m_chd.get(), err)) return false;
 	m_version = version;
+	m_set = set;
+	for (const auto &hs : set->hotspots)
+		if (hs.pc) m_cpu->add_hotspot(hs.pc, hs.op, 250);
+
+	if (flagstaff())
+	{
+		m_cage = std::make_unique<Cage>(m_cage_boot.data(), m_cage_boot.size(), m_cage_rom.data(), m_cage_rom.size(), set->cage_speedup);
+		m_cage->on_audio = [this](const int16_t *s, int n, double rate) { if (on_audio) on_audio(s, n, rate); };
+		m_cage->on_irq = [this](int reason) {   // (cage_irq_handler)
+			m_io_sound_irq = uint16_t((reason & Cage::IRQ_DATA_READY ? 0x0040 : 0) | (reason & Cage::IRQ_BUFFER_EMPTY ? 0x0080 : 0));
+			ioasic_update_irq();
+		};
+		m_cage->attach(*m_sched);
+		rush_install();
+		return true;
+	}
+
+	// ROM_REGION16_LE 0x10000 "dcs", ROM_LOAD16_BYTE: the 32 KB file's bytes in the low halves of the words (the rest 0)
+	m_dcs_rom.assign(0x10000 / 2, 0);
+	for (size_t i = 0; i < rom.size() && i < m_dcs_rom.size(); i++) m_dcs_rom[i] = rom[i];
 
 	// DCS2_AUDIO_2115, 2 MB DRAM, polling offset 0x39c0
 	m_dcs = std::make_unique<Dcs2>(m_dcs_rom.data(), m_dcs_rom.size(), Dcs2::Variant::Ram2115);
@@ -557,9 +616,6 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	};
 	m_dcs->fifo_data_r = [this]() { return ioasic_fifo_r(); };
 
-	// init_calspeed: the speedups
-	m_cpu->add_hotspot(0x80032534, 0x02221024, 250);
-	m_cpu->add_hotspot(0x800B1BE4, 0x8E110014, 250);
 	// the PC version's changes (seattle.h): at the entries of set_projection and draw_car. Each checks the game's word
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
 	m_cpu->add_pc_hook(kSetProjection, [this](mips::Mips3 &) { hook_set_projection(); });
@@ -628,7 +684,9 @@ void Seattle::reset()
 	// seattle_state::machine_reset
 	m_vblank_state = 0; m_vblank_irq_num = 0; m_interrupt_config = 0; m_interrupt_enable = 0;
 	m_wheel_force = 0; m_wheel_offset = 0; m_wheel_calibrated = false; m_wheel_power_up = false;
+	m_ethernet_irq_num = 0;
 	if (m_dcs) { m_dcs->reset_w(0); m_dcs->reset_w(1); }
+	else if (m_cage) { m_cage->control_w(0); m_cage->control_w(3); }
 	m_widget_ethernet_addr = 0; m_widget_irq_mask = 0;   // widget_reset (the IRQ number stays)
 	m_link_rx.clear(); m_link_partial.clear(); m_link_answer.clear();
 	m_start_button = StartButton::Free; m_start_given = 0;
@@ -644,6 +702,18 @@ std::string Seattle::stopped_reason() const
 	{
 		char b[96];
 		std::snprintf(b, sizeof(b), "the sound program's code at %04X has no block in the module", m_dcs->cpu_debug().recomp_stop_pc);
+		return b;
+	}
+	if (m_cage && m_cage->cpu().recomp_stopped)
+	{
+		char b[96];
+		std::snprintf(b, sizeof(b), "the sound program's code at %06X has no block in the module", m_cage->cpu().recomp_stop_pc);
+		return b;
+	}
+	if (m_cage && m_cage->cpu().crashed)
+	{
+		char b[96];
+		std::snprintf(b, sizeof(b), "the sound program ran into something that is not code at %06X", m_cage->cpu().pc());
 		return b;
 	}
 	return {};
@@ -687,7 +757,8 @@ bool Seattle::run_frame()
 	// the board's speed while a race runs: four times for a picture every frame, else twice with a change on (seattle.h
 	// full_rate, auto_overclock, racing)
 	const bool race = enhancements_supported() && racing();
-	m_cpu->overclock_q4 = race && full_rate ? 16 : race && auto_overclock && (no_lod || m_wide_columns > 0) ? 8 : 4;
+	if (flagstaff()) rush_frame();
+	m_cpu->overclock_q4 = race && full_rate ? 16 : race && auto_overclock && (no_lod || m_wide_columns > 0 || draw_distance > 1.0f) ? 8 : 4;
 	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
 	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
 	m_voodoo->set_pixel_time(512, m_cpu->overclock_q4 > 4 ? 512 + 2 * uint32_t(m_wide_columns) : 512);
@@ -752,6 +823,7 @@ uint32_t w_of(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
 
 bool Seattle::enhancements_supported()
 {
+	if (flagstaff()) return rush_loaded();
 	return ram32(kSetProjection) == kSetProjectionWord && ram32(kDrawCar) == kDrawCarWord;
 }
 
@@ -1649,7 +1721,9 @@ uint32_t Seattle::cs_read(int cs, uint32_t off, uint32_t mask)
 	case 3:
 		if (off < 0x40) return ioasic_r((off >> 2) & 15);
 		if (off >= 0x100000 && off < 0x120000) return m_cmos[(off - 0x100000) >> 2];
-		if (off >= 0xc00000 && off < 0xc00020)
+		if (flagstaff() && off >= 0xc00000 && off < 0xc00040)   // ethernet_r
+			return m_smc->chip.read(int(off >> 2) & 7, uint16_t(mask & (off & 0x20 ? 0x00ffu : 0xffffu)));
+		if (!flagstaff() && off >= 0xc00000 && off < 0xc00020)
 		{
 			// widget_r
 			switch ((off - 0xc00000) >> 2)
@@ -1667,8 +1741,8 @@ uint32_t Seattle::cs_read(int cs, uint32_t off, uint32_t mask)
 		case 0x1000000: return m_cmos_write_enabled;
 		case 0x1300000: return m_interrupt_enable;
 		case 0x1400000: return m_interrupt_config;
-		case 0x1500000: return (uint32_t(m_ethernet_irq_state) << ETHERNET_IRQ_SHIFT) | (uint32_t(m_vblank_latch) << VBLANK_IRQ_SHIFT);
-		case 0x1600000: return (uint32_t(m_ethernet_irq_state) << ETHERNET_IRQ_SHIFT) | (uint32_t(m_vblank_latch) << VBLANK_IRQ_SHIFT) | (uint32_t(m_vblank_state) << 8);
+		case 0x1500000: return (uint32_t(m_ethernet_irq_state) << (flagstaff() ? FLAGSTAFF_ETHERNET_SHIFT : ETHERNET_IRQ_SHIFT)) | (uint32_t(m_vblank_latch) << VBLANK_IRQ_SHIFT);
+		case 0x1600000: return (uint32_t(m_ethernet_irq_state) << (flagstaff() ? FLAGSTAFF_ETHERNET_SHIFT : ETHERNET_IRQ_SHIFT)) | (uint32_t(m_vblank_latch) << VBLANK_IRQ_SHIFT) | (uint32_t(m_vblank_state) << 8);
 		case 0x1800000: return 0;
 		case 0x1900000: return m_status_leds | 0xffffff00u;
 		case 0x1f00000: return m_asic_reset;
@@ -1701,7 +1775,13 @@ void Seattle::cs_write(int cs, uint32_t off, uint32_t data, uint32_t mask)
 			m_cmos_write_enabled = 0;
 			return;
 		}
-		if (off >= 0xc00000 && off < 0xc00020)
+		if (flagstaff() && off >= 0xc00000 && off < 0xc00040)   // ethernet_w
+		{
+			const uint32_t m = off & 0x20 ? 0x00ffu : 0xffffu;
+			m_smc->chip.write(int(off >> 2) & 7, uint16_t(data & m), uint16_t(mask | m));
+			return;
+		}
+		if (!flagstaff() && off >= 0xc00000 && off < 0xc00020)
 		{
 			switch ((off - 0xc00000) >> 2)
 			{
@@ -1725,7 +1805,7 @@ void Seattle::cs_write(int cs, uint32_t off, uint32_t data, uint32_t mask)
 			if (old != m_interrupt_enable)
 			{
 				if (m_vblank_latch) update_vblank_irq();
-				if (m_ethernet_irq_state) update_widget_irq();
+				if (m_ethernet_irq_state) update_ethernet_irq();
 			}
 			return;
 		}
@@ -1752,11 +1832,13 @@ void Seattle::interrupt_config_w(uint32_t data, uint32_t mask)
 	if (m_vblank_irq_num != 0) set_irq(m_vblank_irq_num, 0);
 	int irq = (m_interrupt_config >> (2 * VBLANK_IRQ_SHIFT)) & 3;
 	m_vblank_irq_num = uint8_t(irq ? 2 + irq : 0);
-	if (m_widget_irq_num != 0) set_irq(m_widget_irq_num, 0);
+	// (the Flagstaff's Ethernet interrupt is configured where the other board has the widget board's)
+	uint8_t &num = flagstaff() ? m_ethernet_irq_num : m_widget_irq_num;
+	if (num != 0) set_irq(num, 0);
 	irq = (m_interrupt_config >> (2 * WIDGET_IRQ_SHIFT)) & 3;
-	m_widget_irq_num = uint8_t(irq ? 2 + irq : 0);
+	num = uint8_t(irq ? 2 + irq : 0);
 	update_vblank_irq();
-	update_widget_irq();   // (ethernet_interrupt on the widget board)
+	update_ethernet_irq();
 }
 
 void Seattle::update_vblank_irq()
@@ -1824,9 +1906,24 @@ void Seattle::ether_send(const uint8_t *frame, int length)
 	ether_frames_out++;
 }
 
+// What arrived goes into the chip while it has room. With four cabinets a picture brings more frames at once than its
+// buffers hold (on a cable they come one after the other, and the game takes each away): the chip reported an overrun,
+// the game switched its receiver off, and that cabinet saw nothing of the others for the whole race. The rest follows
+// with the next polls, a moment later.
+void Seattle::ether_wire()
+{
+	while (!m_link_wire.empty() && m_smc->chip.free_buffers() >= 4)
+	{
+		m_smc->chip.from_cable(m_link_wire.front().data(), int(m_link_wire.front().size()));
+		m_link_wire.pop_front();
+	}
+	while (m_link_wire.size() > 200) m_link_wire.pop_front();   // (a game that takes nothing: not without end)
+}
+
 void Seattle::ether_poll()
 {
 	if (!link.active()) return;
+	ether_wire();
 	link.poll();
 	std::array<uint8_t, 0x300> p;
 	while (link.raw_recv(p))
@@ -1850,7 +1947,7 @@ void Seattle::ether_poll()
 			if (!ether_paced)
 			{
 				if (ether_log) log_frame(ether_log, "in ", m_sched->time().as_double(), q.data.data(), q.length);
-				m_smc->chip.from_cable(q.data.data(), q.length);
+				m_link_wire.push_back(std::move(q.data));
 			}
 			else
 			{
@@ -1859,6 +1956,7 @@ void Seattle::ether_poll()
 			}
 		}
 	}
+	if (!ether_paced) ether_wire();
 }
 
 // START with linked cabinets. The first who presses it opens the race and the others join it; games in which it is pressed
@@ -1893,6 +1991,7 @@ void Seattle::link_start_message(uint8_t what, uint8_t cabinet)
 // (once a picture)
 void Seattle::link_start_button()
 {
+	if (flagstaff()) return;   // (California Speed's)
 	const bool pressed = !(inputs.system & kStartBit) || inputs.analog[1] >= 0x80;
 	const uint32_t state = ram32(kGameState), since = m_vblanks - m_start_at;
 	const auto send = [this](uint8_t what) {
@@ -1996,11 +2095,19 @@ void Seattle::ether_deliver()
 				// (an answer to a message of this cabinet's, kept for ether_answer_late)
 				if (const std::vector<uint8_t> &d = q.front().data; d.size() == 64 && d[16] == 0x24 && d[20] < 8 && d[5] == m_link_own[5] && d[4] == m_link_own[4])
 					m_link_answer[d[20]] = d;
-				m_smc->chip.from_cable(q.front().data.data(), int(q.front().data.size()));
+				m_link_wire.push_back(std::move(q.front().data));
 				q.pop_front();
 			}
 		}
 	}
+	ether_wire();
+}
+
+void Seattle::update_ethernet_irq()   // (ethernet_interrupt)
+{
+	if (!flagstaff()) { update_widget_irq(); return; }
+	const bool assert_ = m_ethernet_irq_state && (m_interrupt_enable & (1u << FLAGSTAFF_ETHERNET_SHIFT));
+	if (m_ethernet_irq_num != 0) set_irq(m_ethernet_irq_num, assert_ ? 1 : 0);
 }
 
 void Seattle::update_widget_irq()
@@ -2013,12 +2120,22 @@ void Seattle::update_widget_irq()
 void Seattle::analog_port_w(uint32_t data)
 {
 	const int index = data & 7;
-	const uint8_t cur = index == 1 && link_start_held() ? 0 : inputs.analog[index];   // (the accelerator starts a race too)
-	if (!m_wheel_calibrated && (m_wheel_force > 20 || m_wheel_force < -20))
+	const int wheel = flagstaff() ? 7 : 0;
+	const uint8_t cur = !flagstaff() && index == 1 && link_start_held() ? 0 : inputs.analog[index];   // (the accelerator starts a race too)
+	// (Rush tests the wheel at power-up: it must follow the motor, or the program stops at "STEERING WHEEL NOT RESPONDING".
+	// The stand-in is there from the middle, wherever the player's wheel is; the pedals: rush_pedal; a step
+	// with each of the four channels read, as in MAME: The Rock gives it only so much time)
+	if (!m_wheel_calibrated && flagstaff())
+	{
+		if (m_wheel_force > 20 && m_wheel_offset < 0x70) m_wheel_offset++;
+		else if (m_wheel_force < -20 && m_wheel_offset > -0x70) m_wheel_offset--;
+		m_pending_analog_read = index == wheel ? uint8_t(0x80 + m_wheel_offset) : rush_pedal(index);
+	}
+	else if (!m_wheel_calibrated && (m_wheel_force > 20 || m_wheel_force < -20))
 	{
 		if (m_wheel_force > 0 && m_wheel_offset < 128) m_wheel_offset++;
 		else if (m_wheel_offset > -128) m_wheel_offset--;
-		const int minv = (index == 0) ? 0x10 : 0x00, maxv = (index == 0) ? 0xf0 : 0xff;   // the port's PORT_MINMAX
+		const int minv = (index == wheel) ? 0x10 : 0x00, maxv = (index == wheel) ? 0xf0 : 0xff;   // the port's PORT_MINMAX
 		const int v = int(cur) + m_wheel_offset;
 		m_pending_analog_read = uint8_t(std::clamp(v, minv, maxv));
 	}
@@ -2032,7 +2149,11 @@ void Seattle::analog_port_w(uint32_t data)
 	// the force answered that (the user, 21 Dec 2026: "ruckelt das ffb und die lenkung ist kaputt", in MAME as well).
 	// The wheel test belongs to the power-up, where the game's phase is 0: over when the phase has left 0 for the first time
 	// (the attract mode, 1). The 2.1a program only (phase()); seen at 0 first, for a start with the RAM of the game before.
-	if (!m_wheel_calibrated && enhancements_supported())
+	// San Francisco Rush, started with the accelerator as well, shows the same (the wheel, the brake and the clutch crept up in
+	// the race): over with the first state after the attract mode's, or with the race the attract mode shows.
+	if (!m_wheel_calibrated && flagstaff())
+		m_wheel_calibrated = rush_loaded() && (rush_state() != 0 || rush_demo());
+	else if (!m_wheel_calibrated && enhancements_supported())
 	{
 		if (phase() == 0) m_wheel_power_up = true;
 		else if (m_wheel_power_up) m_wheel_calibrated = true;
@@ -2058,6 +2179,29 @@ void Seattle::output_w(uint32_t data)
 		default: break;
 		}
 	}
+}
+
+// the Flagstaff's wheel board, on the I/O ASIC's auxiliary output (seattle_state::wheel_board_w): at the latch bit's rise
+// a byte for the lamps (two banks of eight) or the wheel motor
+void Seattle::wheel_board_w(uint32_t data)
+{
+	const uint8_t arg = uint8_t(data);
+	if (!(m_output_last & 0x800) && (data & 0x800))
+	{
+		if (data & 0x400)
+		{
+			const int sh = (data & 0x100) ? 8 : 0;
+			outputs.lamps = uint16_t((outputs.lamps & ~(0xff << sh)) | (arg << sh));
+		}
+		else if (!(data & 0x300))
+		{
+			outputs.wheel_motor = arg;
+			m_wheel_force = int8_t(arg);
+			outputs.wheel_force = m_wheel_force;
+			outputs.motor_writes++;
+		}
+	}
+	m_output_last = uint16_t(data);
 }
 
 // ---- I/O ASIC (midway_ioasic_device) ---------------------------------------------------------------------------------
@@ -2134,7 +2278,7 @@ void Seattle::ioasic_update_irq()
 
 uint32_t Seattle::ioasic_r(uint32_t off)
 {
-	off = m_io_shuffle_active ? kShuffle[off & 15] : off;
+	off = m_io_shuffle_active ? m_set->shuffle[off & 15] : off;
 	uint32_t result = m_io_reg[off];
 	switch (off)
 	{
@@ -2142,6 +2286,8 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 	case IOASIC_PORT1: result = link_start_input(inputs.system); break;
 	case IOASIC_PORT2:
 	{
+		// Flagstaff's IN1: the gears in bits 8-11, active low
+		if (flagstaff()) { result = (inputs.in1 & 0xf0ffu) | (0x0f00u & ~(inputs.gear > 0 ? 0x0100u << (std::clamp(inputs.gear, 1, 4) - 1) : 0u)); break; }
 		// IN1: bits 12-15 the shifter (hshift_helper_device::gears_r, active high), the rest active low
 		const int gear = std::clamp(inputs.gear, 0, 4);
 		result = (inputs.in1 & 0x0fffu) | (gear ? (0x1000u << (gear - 1)) : 0u);
@@ -2154,11 +2300,12 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 		ioasic_update_irq();
 		break;
 	case IOASIC_SOUNDSTAT:
-		result = m_dcs ? m_dcs->ioasic_soundstat() : 0x48;
+		result = m_dcs ? m_dcs->ioasic_soundstat() : m_cage ? (uint32_t(m_cage->control_r()) << 6) ^ 0x80 : 0x48;
 		break;
 	case IOASIC_SOUNDIN:
 		result = 0;
 		if (m_dcs) { result = m_dcs->data_r(); m_dcs->ack_w(); }   // (auto_ack)
+		else if (m_cage) result = m_cage->main_r();
 		if (trace_io) std::fprintf(stderr, "SND< %04X t=%.6f pc=%08X\n", result, m_sched->time().as_double(), m_cpu->pc);
 		break;
 	case IOASIC_PICIN: result = uint32_t(pic_read()) | (uint32_t(pic_status_r()) << 8); break;
@@ -2169,7 +2316,7 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 
 void Seattle::ioasic_w(uint32_t off, uint32_t data, uint32_t mask)
 {
-	off = m_io_shuffle_active ? kShuffle[off & 15] : off;
+	off = m_io_shuffle_active ? m_set->shuffle[off & 15] : off;
 	const uint32_t oldreg = m_io_reg[off];
 	if (m_io_shuffle_active) m_io_reg[off] = combine(oldreg, data, mask);
 	const uint32_t newreg = m_io_reg[off];
@@ -2190,14 +2337,17 @@ void Seattle::ioasic_w(uint32_t off, uint32_t data, uint32_t mask)
 		break;
 	case IOASIC_SOUNDCTL:
 		if (m_dcs) m_dcs->reset_w(newreg & 1);
+		else if (m_cage && ((oldreg ^ newreg) & 1)) { m_cage->control_w(0); if (newreg & 1) m_cage->control_w(3); }
 		ioasic_fifo_reset(~newreg & 4);
 		break;
 	case IOASIC_SOUNDOUT:
 		if (trace_io) std::fprintf(stderr, "SND> %04X t=%.6f pc=%08X\n", newreg & 0xffff, m_sched->time().as_double(), m_cpu->pc);
 		if (m_dcs) m_dcs->data_w(uint16_t(newreg));
+		else if (m_cage) m_cage->main_w(uint16_t(newreg));
 		break;
 	case IOASIC_SOUNDIN: if (m_dcs) m_dcs->ack_w(); break;
-	case IOASIC_PICOUT: pic_write(uint8_t(newreg)); break;
+	case IOASIC_PICOUT: pic_write(uint8_t(newreg) ^ m_set->pic_xor); break;
+	case IOASIC_PICIN: if (flagstaff()) wheel_board_w(data); break;   // (the auxiliary output)
 	case IOASIC_INTCTL: ioasic_update_irq(); break;
 	default: break;
 	}
@@ -2207,10 +2357,11 @@ void Seattle::ioasic_w(uint32_t off, uint32_t data, uint32_t mask)
 
 void Seattle::pic_generate_serial()
 {
-	// generate_serial_data(upper = 328): the system's year 1998, the serial number's low digit 6 (MAME's default),
+	if (!m_set) return;   // (not loaded yet)
+	// generate_serial_data(upper = 328, Rush 315, The Rock 331): the game's year, the serial number's low digit 6 (MAME's default),
 	// machine().rand() as 0 (the port's runs repeat)
-	const int year = PIC_YEAR, month = 12, day = 11;
-	const uint32_t serial_number = 123450 + (serial_offset % 10000) * 10 + PIC_UPPER * 1000000u + PIC_SERIAL_DIGIT;
+	const int year = m_set->pic_year, month = 12, day = 11;
+	const uint32_t serial_number = 123450 + (serial_offset % 10000) * 10 + uint32_t(m_set->pic_upper) * 1000000u + PIC_SERIAL_DIGIT;
 	uint8_t sd[9];
 	for (int i = 0; i < 9; i++)
 	{
