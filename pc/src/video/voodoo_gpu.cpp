@@ -415,7 +415,12 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 				dx = (lo >= 0.0f && hi <= 116.0f && low >= 440.0f) || (lo >= 0.0f && hi <= 92.0f && low >= 72.0f && top <= 408.0f) ? -shift
 				   : hi <= 660.0f && ((lo >= 456.0f && low >= 196.0f) || (lo >= 550.0f && top <= 92.0f)) ? shift : 0;
 			else
-				dx = (lo >= -32.0f && hi <= 110.0f && low >= 315.0f) || (lo >= 5.0f && hi <= 73.0f && low >= 63.0f) ? -shift : hi <= 530.0f && ((lo >= 372.0f && low >= 160.0f) || (lo >= 440.0f && top <= 75.0f)) ? shift : 0;
+				// (The first track's map reaches further down than the others': its start straight is a picture 8 wide on the
+				// lines 105 to 169 at x 465, the cars' marks on it 7 wide - below 160 they stayed behind, "in Track 1 haengt
+				// mitten im Bild ein Stueck der Map", the user, 25 December 2026. Things that narrow in the map's columns go
+				// with it from line 100 up; the words' letters are wider and lie lower.)
+				dx = (lo >= -32.0f && hi <= 110.0f && low >= 315.0f) || (lo >= 5.0f && hi <= 73.0f && low >= 63.0f) ? -shift
+				   : hi <= 530.0f && ((lo >= 372.0f && low >= 160.0f) || (lo >= 440.0f && top <= 75.0f) || (lo >= 440.0f && hi - lo <= 8.0f && low >= 100.0f)) ? shift : 0;
 		}
 	}
 	// The woman with the flag at the start: one picture of 160 x 160 on the lines 113 to 273, without the depth test. The
