@@ -248,6 +248,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(s.steady_cadence, modern);
 	field(s.calspeed_full_rate, modern);
 	field(s.rush_full_rate, modern); field(s.rock_full_rate, modern); field(s.rush2049_full_rate, modern);
+	field(s.rush_colour_pick, modern); field(s.rock_colour_pick, modern);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -443,6 +444,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.str("game", "nvram", nvram);
 		r.boolean("game", "show_launcher", show_launcher);
 		r.boolean("game", "big_picture", big_picture);
+		r.boolean("game", "menu_sounds", menu_sounds);
 		r.boolean("game", "fast_boot", fast_boot);
 		r.integer("game", "rubberband", rubberband, 0, 300);
 		rubberband_usa = rubberband_world = rubberband;
@@ -455,6 +457,8 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.boolean("game", "rush_full_rate", rush_full_rate);
 		r.boolean("game", "rock_full_rate", rock_full_rate);
 		r.boolean("game", "rush2049_full_rate", rush2049_full_rate);
+		r.boolean("game", "rush_colour_pick", rush_colour_pick);
+		r.boolean("game", "rock_colour_pick", rock_colour_pick);
 		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
 
@@ -802,12 +806,13 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; San Francisco Rush 2049: sf2049-1.04 | sf2049se-1.00 (the Special Edition: sf2049se.zip, its disk in the folder sf2049se)\nversion_rush2049 = " << version_2049
 	  << "\n; true: that version was chosen in the launcher; false: the Special Edition where its set is there, else 1.04\nversion_rush2049_chosen = " << b(version_2049_chosen)
 	  << "\nnvram = " << nvram
-	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
+	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\n; Big Picture and its menus make sounds\nmenu_sounds = " << b(menu_sounds) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; California Speed: a game picture every frame in the race (the board runs four times as fast between two refreshes;\n; the game's clock stays its own). false = as the board: a picture every second frame, every third in busy scenes\ncalspeed_full_rate = " << b(calspeed_full_rate)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock, San Francisco Rush 2049: likewise a game picture every frame (false: every second, as the board)\nrush_full_rate = " << b(rush_full_rate) << "\nrock_full_rate = " << b(rock_full_rate) << "\nrush2049_full_rate = " << b(rush2049_full_rate)
+	  << "\n; San Francisco Rush, San Francisco Rush The Rock: View 3 on the car selection steps through the car's colours, in a\n; game alone (a linked cabinet keeps the colour of its place). false = as the cabinet: the colour of its place\nrush_colour_pick = " << b(rush_colour_pick) << "\nrock_colour_pick = " << b(rock_colour_pick)
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"

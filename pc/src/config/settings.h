@@ -221,6 +221,7 @@ struct Settings
 	bool version_2049_chosen = false;
 	std::string nvram = "cruisn_usa.nv";
 	bool big_picture = false;     // the launcher opens as Big Picture (the row of games, for a pad), not as the menu
+	bool menu_sounds = true;      // Big Picture and its menus (the pause menu of a game started from it too) make sounds
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing
@@ -233,6 +234,9 @@ struct Settings
 	// California Speed: a game picture every frame in the race instead of every second or third (Seattle::full_rate)
 	bool calspeed_full_rate = true;
 	bool rush_full_rate = true, rock_full_rate = true, rush2049_full_rate = true;   // (San Francisco Rush, The Rock, Rush 2049: as for California Speed)
+	// San Francisco Rush, The Rock: View 3 on the car selection steps through the car's colours, in a game alone - a
+	// linked cabinet keeps the colour of its place (Seattle::colour_pick)
+	bool rush_colour_pick = true, rock_colour_pick = true;
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on
