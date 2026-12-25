@@ -14,7 +14,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETW
   and tests: docs/RUSH.md. Tested hidden: 24,000 frames a game by autopilot without a missing block, with
   everything off and (The Rock 21,300 frames) with everything on; links of two and four; both renderers.
   **Not tested: a screen, a real wheel, pad or pedals, two PCs, every track to the finish.** The launcher's pictures and
-  icons of both games are made from their title pictures, placeholders until the user has some.
+  icons of both games are in, from the user's own logos and backgrounds (25 December).
   A first start needs no calibration and no second start (the user: "es muss mit einem sauberen NV-Run kommen"): a clean
   save with fixed wheel and pedal ranges and free play goes in before it, the launcher's options count at once, the
   power-up's wheel test is left out (RUSH.md, "First start"). Checked in both game programs without a save, and with

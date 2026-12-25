@@ -32,8 +32,8 @@ keeps it: `sfrush/sfrush.chd`, `sfrushrk/sfrushrk.chd`.
 - The game program is California Speed's (`src/main_seattle_win.cpp`): window, pace (60.39 Hz), renderers, pause menu,
   screenshots, test switches. Saves: the folders `nvram/sfrush_1_06` and `nvram/sfrushrk_1_2` (`nvram`, `ioasic`, `disk.dif`).
 - Outputs: `lamp0` to `lamp15` and `WHEEL MOTOR`, game names `sfrush` and `sfrushrk`. In a race lamp 4 and 5 were seen to change.
-- The launcher's pictures and icons are made from the games' own title pictures (`tools/make_rush_art.py`): placeholders
-  until the user gives pictures of his own.
+- The logos and loading pictures are the user's (25 December 2026). The icons are put together from them, the R of the
+  logo and the car: `assets/rush-icon.png` and `assets/rock-icon.png`, made into the `.ico` by `tools/make_rush_art.py`.
 
 **Controls.** The gas starts a game and confirms every choice, as the attract mode says; in the attract mode START does
 it too. In the race START is the cabinet's **Abort** button. New bindings: **Clutch** (Space; an analog pedal can be
