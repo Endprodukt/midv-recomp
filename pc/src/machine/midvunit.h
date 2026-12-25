@@ -36,6 +36,7 @@ struct MachineInputs
 	int      gear  = 0;       // 0 = neutral/none, 1..4  (H-pattern emulation on IN0)
 	uint8_t  clutch = 0x00;   // (San Francisco Rush and The Rock: the third pedal, and the reverse button)
 	bool     reverse = false;
+	bool     abort = false;   // (the Rush games' Abort button)
 };
 
 // IN0 bit assignments

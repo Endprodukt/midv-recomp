@@ -316,7 +316,7 @@ void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs 
 	si.analog[2] = script.analog[2] >= 0 ? uint8_t(script.analog[2]) : mi.brake;
 }
 
-// The controls to MAME's sfrush ports (active low): SYSTEM coin 1 / 2, Abort (the START button's place), test, reverse,
+// The controls to MAME's sfrush ports (active low): SYSTEM coin 1 / 2, Abort (its own action, and the START button), test, reverse,
 // service; IN1 the three views, the music button, "Track 1" to "Track 4", volume; the gear; AN4 the gas, AN5 the brake,
 // AN6 the clutch, AN7 the wheel. A game is started with the gas, as the attract mode says: START does it too there
 // (`start`: the attract mode is on), for who is used to it from the other games and for an online room's start.
@@ -327,7 +327,7 @@ void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool star
 	const bool pressed = !(mi.in0 & in0bit::START);
 	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
 	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
-	low(sys, pressed && !start, 0x0004);
+	low(sys, (pressed && !start) || mi.abort, 0x0004);
 	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
 	low(sys, mi.reverse, 0x0020);
 	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
@@ -348,7 +348,7 @@ void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool star
 	axis(7, mi.wheel);
 }
 
-// The controls to MAME's sf2049 ports (active low): SYSTEM coin 1 / 2, Abort (the START button's place), test, reverse,
+// The controls to MAME's sf2049 ports (active low): SYSTEM coin 1 / 2, Abort (its own action, and the START button), test, reverse,
 // service, volume; IN1 the three views and the music button; the gear; the keypad's twelve keys (SeattleInputs::keypad);
 // AN2 the gas, AN3 the clutch, AN6 the brake, AN7 the wheel. A game is started with the gas, as in the other two Rush
 // games: START does it too in the attract mode (`start`).
@@ -359,7 +359,7 @@ void s_map_inputs_2049(const MachineInputs &mi, const SScript &script, bool star
 	const bool pressed = !(mi.in0 & in0bit::START);
 	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
 	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
-	low(sys, pressed && !start, 0x0004);
+	low(sys, (pressed && !start) || mi.abort, 0x0004);
 	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
 	low(sys, mi.reverse, 0x0020);
 	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
@@ -517,7 +517,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			RECT cr; GetClientRect(hwnd, &cr);
 			video->resize(cr.right, cr.bottom);
 			g_view_h = int(cr.bottom);
-			if (const int sc = render_scale(S.video, vopt.wide_margin); sc != vopt.scale) { vopt.scale = sc; video->set_options(vopt); }
+			if (const int sc = render_scale(S.video, vopt.wide_margin, G.r2049() ? 480 : 400, vopt.page_cols); sc != vopt.scale) { vopt.scale = sc; video->set_options(vopt); }
 		}
 	}
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
@@ -803,7 +803,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		load_bezel();
 		if (!video) return;
 		VideoOptions o = video_options();
-		o.scale = render_scale(S.video, o.wide_margin);
+		o.scale = render_scale(S.video, o.wide_margin, G.r2049() ? 480 : 400, o.page_cols);
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
 		m.set_wide_columns(vopt.wide_margin);
 		vgpu.set_margin(vopt.wide_margin);
@@ -1287,6 +1287,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			rec.present = float(t_present_last * 1000.0);
 			rec.wait = float(now - pr_wait);
 			rec.gpu = video ? float(video->last_gpu_ms()) : -1.0f;
+			if (video) for (int i = 0; i < 6; i++) rec.gpu_ph[i] = float(video->last_gpu_phase_ms(i));   // (OpenGL: the GPU's time by render phase)
 			rec.quads = uint32_t(g.triangles - prof_stats.triangles);
 			rec.draws = uint32_t(g.batches - prof_stats.batches);
 			rec.mode = in_race ? 0x204u : 0u;   // (FrameProf's "in the race")

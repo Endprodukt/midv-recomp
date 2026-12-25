@@ -39,8 +39,8 @@ Keys in the game (defaults)
   Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME. On its
   transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
   San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice; 1 does it too while no
-  game runs, in a race it is the cabinet's Abort button. Space is the clutch (or a pedal, bound under Controls), N
-  reverse (pad: the right stick pressed), R the music.
+  game runs, in a race it is the cabinet's Abort button, which has a binding of its own as well ("Abort (Rush)": End).
+  Space is the clutch (or a pedal, bound under Controls), N reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go
   back to the game; RETURN TO ATTRACT and EXIT GAME are there too. The pause button can be bound to a wheel or pad button
@@ -89,7 +89,10 @@ The picture (launcher > Video; all on by default, each can be turned off)
   Game timing (Game page)         Arcade: the machine's own timing, slowdowns included; Steady: none (the default)
   Picture                         "As rendered" (the default) or "Picture tube": scanlines, colour mask and darker
                                   corners like the cabinet's monitor. "Picture strength" sets how much.
-  At 1x internal resolution (the arcade's own pixels) supersampling does nothing.
+  At 1x internal resolution (the arcade's own pixels) supersampling does nothing. Above 1x it can double what is set:
+  on a screen of 1440 rows "4x" is rendered at 8x, four times the pixels (the Video page shows the figure for your
+  window). California Speed and the Rush games draw every pixel with the Voodoo card's whole pipeline and need a
+  strong graphics card for that: if one of them slows down, switch Supersampling off first.
 
 Folders the program creates when asked to
   textures/usa/dump, textures/world/dump        the game's pictures, exported while playing (Video > Textures)

@@ -14,7 +14,7 @@ class Controls;
 
 // the V-Unit games' video options (src/main_win.cpp), for Cruis'n Exotica's GPU picture as well
 extern int g_view_h;   // the window's client height, once known (supersampling)
-int render_scale(const VideoSettings &v, int wide_margin);
+int render_scale(const VideoSettings &v, int wide_margin, int rows = 400, int cols = 512);
 VideoOptions make_video_options(const VideoSettings &v);
 
 // runs the game until its window is closed; returns the program's exit code

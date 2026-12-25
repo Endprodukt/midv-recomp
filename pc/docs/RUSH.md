@@ -36,8 +36,11 @@ keeps it: `sfrush/sfrush.chd`, `sfrushrk/sfrushrk.chd`.
   logo and the car: `assets/rush-icon.png` and `assets/rock-icon.png`, made into the `.ico` by `tools/make_rush_art.py`.
 
 **Controls.** The gas starts a game and confirms every choice, as the attract mode says; in the attract mode START does
-it too. In the race START is the cabinet's **Abort** button. New bindings: **Clutch** (Space; an analog pedal can be
-bound) and **Reverse** (N; pad: the right stick's button). Views 1 to 3, the radio button is the music, keypad 1 to 4 are
+it too. In the race START is the cabinet's **Abort** button (it puts the car back on the road), which also has a binding
+of its own since 25 December 2026: **Abort (Rush)** (End; no pad button by default). New bindings: **Clutch** (Space; an
+analog pedal can be bound) and **Reverse** (N; pad: the right stick's button). In the two games' menu the four keypad
+keys they have are listed as "Track 1 (keypad 1)" to "Track 4 (keypad 4)" - as "Keypad 1" to "Keypad 4" the list looked
+cut off. Views 1 to 3, the radio button is the music, keypad 1 to 4 are
 the board's inputs "Track 1" to "Track 4". Gears 1 to 4 with any of the four shifter types; the games also shift
 without the clutch (a little slower: measured 210 against 216 of the test's speed units 700 frames after the start).
 
@@ -210,6 +213,34 @@ own time on a weak card (a run through the Intel UHD 770's Vulkan driver did not
 counts. The headless tool (the chip's own rasteriser): 3,000 frames of each of the three games, picture and RAM
 numbers of every frame equal. TEST pressed in a race: the service menu, pictures equal. A normal start behind the
 loading picture: attract mode as before.
+
+### Supersampling at the user's screen (25 December 2026; the user: "ab 4 mal internal upscale kackt das spiel komplett ab in der performance")
+
+The user's log: San Francisco Rush, OpenGL, "4x", fullscreen 3440 x 1440, draw distance 400 %: 425 of 542 race frames
+took more than 33 ms. The cause is Supersampling (on in "Modern"): above 1x it renders at up to twice the window's
+rows, at most twice the setting, so on 1440 rows 2x is 4x, 3x is 6x and **4x and above are 8x** - a page of 4096 x 3072
+(4:3) or 7168 x 3072 (21:9). The machine's own time does not change (about 10 ms); the graphics card's does, and all of
+it is in the triangles' pixels (the OpenGL phase timers, now in the Seattle program's `--perf` record too: latch,
+present and upload stay under 0.1 ms). Every one of Rush's triangles has the Voodoo's blend switched on, so each pixel
+also reads the page. Hidden, window 3440 x 1440, autopilot race, RTX 3060 (median / 90th percentile, ms; the PC was
+in use, so the slow shares are rough):
+
+| setting | rendered | graphics card | whole frame |
+|---|---|---|---|
+| OpenGL 4x, supersampling, 4:3 | 8x | 13.5 / 22.3 | 24.6 / 39.0 |
+| OpenGL 4x, supersampling, 21:9 | 8x | 26.7 / 33.3 | 38.6 / 65.0 |
+| Vulkan 4x, supersampling, 4:3 | 8x | 12.2 / 26.3 | 17.7 / 33.0 |
+| OpenGL 4x, no supersampling, 4:3 | 4x | 4.7 / 14.9 | 16.7 / 21.7 |
+| OpenGL 4x, no supersampling, 21:9 | 4x | 5.0 / 7.1 | 16.7 / 17.4 |
+| Vulkan 4x, no supersampling, 21:9 | 4x | 8.0 / 12.0 | 16.6 / 17.6 |
+| OpenGL 3x, supersampling, 4:3 | 6x | 6.1 / 7.8 | 16.7 / 19.2 |
+| Vulkan 3x, supersampling, 21:9 | 6x | 12.3 / 19.6 | 16.7 / 18.1 |
+
+Nothing is capped: the setting does what it says, and a stronger card carries it. What changed: the Video page shows
+under "Supersampling" what the game will render at on the chosen window ("on 1440 rows: rendered at 8x, 4 times the
+pixels of 4x"), its help and the release README say that these games are the ones to switch it off for first, and
+Rush 2049's scale is counted with its own 480 rows (below). **Open, the user's call:** whether Supersampling should be
+off, or limited, in the Voodoo-board games by default.
 
 ## Open
 

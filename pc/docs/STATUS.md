@@ -4,6 +4,19 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **The Rush games after the user's first evening** (25 December, the user's five points). **Slow from "4x" on:**
+  Supersampling renders "4x" at 8x on the user's 1440 rows, and the Voodoo games' pixels are the dearest (RUSH.md,
+  "Supersampling at the user's screen", with the figures): nothing capped, the Video page now shows the real scale, Rush
+  2049's is counted with its own 480 rows (6x in place of 8x). **Open, the user's call: Supersampling off or limited by
+  default in the Voodoo-board games.** **Abort:** a binding of its own, "Abort (Rush)", End, no pad button; START still
+  presses it while a game runs. Checked by script on the board's input (the car is put back on the road), **not with a
+  real key**. **"Cannot scroll to all keypad keys":** the list scrolls to its end in the launcher and in the games' menu
+  (hidden pictures: mouse wheel, d-pad, at 1120 x 760, 1280 x 960 and 3440 x 1440, with a copy of the user's settings);
+  what looked cut off is Rush's and The Rock's menu, which listed only "Keypad 1" to "Keypad 4" - the four keys they
+  have, now named "Track 1 (keypad 1)" to "Track 4". If the user meant something else, it is still open. **Launcher
+  for eight games:** ideas given, nothing built; known flaw: the eight Play buttons cover "About" in the list of pages.
+  New test aids: `CRUISN_SCROLL` (page at its end), `CRUISN_NAV` (direction presses), `CRUISN_PAGE` / `CRUISN_TAB` in
+  the games' menu too.
 - **New game: San Francisco Rush 2049 (1.04, MAME `sf2049`)** (the user: "Nach dem Test 2049 mit rein. Gleiches Prozedere
   und ordentlich testen"). The Vegas board's Denver form as a third form of the Seattle class (RM7000, Voodoo 3, Denver
   sound board); the game's program recompiled into a strict module, **the sound board's program interpreted** (ADSP-2181:

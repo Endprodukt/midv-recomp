@@ -34,6 +34,9 @@ ACTION(radio,      "Radio",                  "R",        "XInput | pov left",  C
 ACTION(view1,      "View 1",                 "A",        "XInput | pov up",    Cabinet)
 ACTION(view2,      "View 2",                 "S",        "XInput | pov right", Cabinet)
 ACTION(view3,      "View 3",                 "D",        "XInput | pov down",  Cabinet)
+/* the Rush games' Abort button (ends the race, leaves a selection screen). START presses it too while a game runs, as in
+ * MAME, where Abort is the start button */
+ACTION(abort,      "Abort (Rush)",           "END",      "",           Cabinet)
 
 ACTION(gear1,      "Gear 1",                 "Z",        "XInput | 3", Shifter)
 ACTION(gear2,      "Gear 2",                 "X",        "XInput | 1", Shifter)

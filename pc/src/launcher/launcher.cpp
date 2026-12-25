@@ -598,7 +598,20 @@ void page_video(Launcher &L)
 	if (edited(L, ImGui::Checkbox("Supersampling", &ss))) v.supersampling = ss ? 2 : 1;
 	help("With an internal resolution above 1x the picture is rendered finer than set - up to twice the window's resolution - and averaged down. "
 	     "Smooths every edge and every texture, and stops the flicker of fine detail in the distance. Costs graphics memory and fill rate; "
-	     "at 1x (the arcade's own pixels) it does nothing.");
+	     "at 1x (the arcade's own pixels) it does nothing.\n"
+	     "California Speed and the Rush games draw every pixel with the Voodoo card's whole pipeline: there the finer picture costs the "
+	     "graphics card the most. If one of them slows down, switch this off first - the internal resolution then is what is set.");
+	if (gpu && ss && v.internal_scale > 1)
+	{
+		// what the game renders at (render_scale, main_win.cpp): the rows of its window decide, in fullscreen the monitor's
+		int rows = v.window_h;
+		if (v.window_mode == WindowMode::Fullscreen && !mons.empty()) rows = mons[size_t(find_monitor(mons, v.monitor_device, v.monitor))].height;
+		const int sc = std::clamp((2 * rows + 399) / 400, v.internal_scale, std::min(16, v.internal_scale * 2));
+		if (sc > v.internal_scale)
+			ImGui::TextDisabled("      on %d rows: rendered at %dx, %g times the pixels of %dx (Rush 2049: %dx)", rows, sc,
+			                    double(sc * sc) / double(v.internal_scale * v.internal_scale), v.internal_scale,
+			                    std::clamp((2 * rows + 479) / 480, v.internal_scale, std::min(16, v.internal_scale * 2)));
+	}
 	edited(L, ImGui::Checkbox("Perspective-correct textures", &v.perspective));
 	help("The arcade board steps through a texture evenly along the screen, so the texture bends and swims on polygons that lead away from "
 	     "the camera (road, walls, large signs). With the game's own depth of each polygon the texture is laid on it as it lies in the world. "
@@ -1054,9 +1067,12 @@ void controls_bindings(Launcher &L)
 		const int running = L.in_game ? game_of_version(L.s.version) : -1;
 		const bool rush = running == kGameRush || running == kGameRock;
 		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || running == kGame2049 || (rush && id >= "keypad1" && id <= "keypad4");
-		if (id == "clutch" || id == "reverse") return !L.in_game || rush || running == kGame2049;
+		if (id == "clutch" || id == "reverse" || id == "abort") return !L.in_game || rush || running == kGame2049;
 		return true;
 	};
+	// (San Francisco Rush and The Rock have four of the keypad's keys, their inputs "Track 1" to "Track 4": in their menu the
+	// four are named so - as "Keypad 1" to "Keypad 4" the list looked cut off)
+	const bool rush_tracks = L.in_game && (game_of_version(L.s.version) == kGameRush || game_of_version(L.s.version) == kGameRock);
 	const char *group = "";
 	if (ImGui::BeginTable("bind", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp))
 	{
@@ -1073,11 +1089,13 @@ void controls_bindings(Launcher &L)
 				group = a.group;
 				ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
 				ImGui::TableNextColumn();
-				ImGui::TextDisabled("%s", a.group);
+				ImGui::TextDisabled("%s", rush_tracks && std::string(a.group) == "Keypad" ? "Track buttons" : a.group);
 			}
 			ImGui::PushID(a.id);
 			ImGui::TableNextRow();
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(std::string(a.id) == "start" ? "Start" : a.label);
+			std::string label = std::string(a.id) == "start" ? "Start" : a.label;
+			if (rush_tracks && std::string(a.id).rfind("keypad", 0) == 0) label = std::string("Track ") + a.id[6] + " (keypad " + a.id[6] + ")";
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(label.c_str());
 			// each binding its own box (a click binds it anew), then "+" (one more) on the last line and a bin (clears that one)
 			auto cell = [&](bool keys, float width) {
 				std::string &list = keys ? c.key[a.id] : c.pad[a.id];
@@ -2864,6 +2882,18 @@ bool feed_nav(Launcher &L)
 	// (no stick on the Analog page: trying out a stick there must not move the menu - the d-pad still does)
 	if (L.cap == Launcher::Cap::None) n = L.ctl.menu_nav(!L.analog_shown);
 	L.analog_shown = false;      // (while a button is being learnt it belongs to that)
+	// (testing aid: CRUISN_NAV, a string of presses - d u l r, a accept, b back - one every eighth frame from the 16th on)
+	static const char *nav_script = std::getenv("CRUISN_NAV");
+	static int nav_tick = 0;
+	if (nav_script)
+	{
+		const int i = nav_tick++ - 16;
+		if (i >= 0 && size_t(i / 8) < std::strlen(nav_script) && i % 8 < 3)
+		{
+			const char k = nav_script[i / 8];
+			n.down |= k == 'd'; n.up |= k == 'u'; n.left |= k == 'l'; n.right |= k == 'r'; n.accept |= k == 'a'; n.back |= k == 'b';
+		}
+	}
 	if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
 	io.AddKeyEvent(ImGuiKey_GamepadDpadUp, n.up);
 	io.AddKeyEvent(ImGuiKey_GamepadDpadDown, n.down);
@@ -3028,6 +3058,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	case P_ABOUT: page_about(L); break;
 	default: break;
 	}
+	if (std::getenv("CRUISN_SCROLL")) ImGui::SetScrollY(ImGui::GetScrollMaxY());   // (testing aid: CRUISN_SHOT's picture shows the page's end)
 	ImGui::EndChild();
 	L.focus_req = 0;
 	L.busy = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || ImGui::IsAnyItemActive();
@@ -3165,6 +3196,8 @@ void GameMenu::open()
 	m_impl->L.saved = false;
 	m_impl->L.focus_req = 1;          // the list of pages has the focus: the menu can be worked without the mouse
 	m_impl->L.back_held = true;       // (a back button that is down while the menu opens has to come up first)
+	if (const char *pg = std::getenv("CRUISN_PAGE")) m_impl->L.page = Page(std::clamp(std::atoi(pg), 0, int(P_COUNT) - 1));   // testing aids, as the launcher's
+	if (const char *tb = std::getenv("CRUISN_TAB")) m_impl->L.ctl_tab = std::atoi(tb);
 }
 
 bool GameMenu::close()

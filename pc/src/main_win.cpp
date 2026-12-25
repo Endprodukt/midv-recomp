@@ -461,14 +461,16 @@ struct CpuPresenter
 // (outside the file's own namespace: Cruis'n Exotica's program, src/main_zeus2_win.cpp, takes the same options)
 } // namespace
 int g_view_h = 0;   // the window's client height, once known
-int render_scale(const VideoSettings &v, int wide_margin)
+// (`rows`, `cols`: the game's picture at 1x - the V-Unit's 512 x 400; Rush 2049's is 640 x 480, and with 400 its 4x became
+// 8x on a screen of 1440 rows where 6x is twice the window)
+int render_scale(const VideoSettings &v, int wide_margin, int rows, int cols)
 {
 	int sc = v.internal_scale;
 	if (v.supersampling > 1 && sc > 1 && g_view_h > 0)
 	{
-		const int twice_the_window = (2 * g_view_h + 399) / 400;
+		const int twice_the_window = (2 * g_view_h + rows - 1) / rows;
 		sc = std::clamp(twice_the_window, sc, std::min(16, sc * v.supersampling));
-		while (sc > v.internal_scale && (512 + 2 * wide_margin) * sc > 16384) sc--;   // (a page is one texture)
+		while (sc > v.internal_scale && (cols + 2 * wide_margin) * sc > 16384) sc--;   // (a page is one texture)
 	}
 	return sc;
 }

@@ -527,6 +527,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	out.brake = uint8_t(std::lround(m_brake_out * 255.0f));
 	out.clutch = uint8_t(std::lround(m_clutch_out * 255.0f));
 	out.reverse = active("reverse");
+	out.abort = active("abort");
 }
 
 // ---- binding capture ---------------------------------------------------------------------------------------
