@@ -473,6 +473,61 @@ bool con_begin_combo(const char *label, const char *preview, int *step = nullptr
 }
 void con_end_combo() { ImGui::EndPopup(); ImGui::PopID(); }
 
+// Big Picture's tabs, a page's parts side by side under its title (the user, 25 December 2026: "mit Reitern bitte,
+// fuer die Unteroptionen"). The strip is one line for the cursor: left / right go through the tabs there, a pad's
+// shoulder buttons (Q / E on the keyboard) from anywhere on the page, a click takes one. True: another tab now.
+bool con_tabs(const char *const *names, int count, int &cur)
+{
+	ImFont *const f = g_head_font ? g_head_font : ImGui::GetFont();
+	const float fs = g_head_font ? g_head_font->FontSize * 0.62f : f->FontSize, w = ImGui::GetContentRegionAvail().x, h = fs * 1.9f;
+	const ImVec2 a = ImGui::GetCursorScreenPos();
+	for (ImGuiCol c : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive, ImGuiCol_NavCursor}) ImGui::PushStyleColor(c, ImVec4(0, 0, 0, 0));
+	const bool pressed = ImGui::Selectable("##tabs", false, 0, ImVec2(w, h));
+	ImGui::PopStyleColor(4);
+	const ImGuiID id = ImGui::GetItemID();
+	const bool cursor = ImGui::IsItemFocused() && GImGui->NavCursorVisible, hovered = ImGui::IsItemHovered();
+	g_console_row = id;
+	int to = cur;
+	if (cursor)
+		for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow})
+		{
+			ImGui::SetKeyOwner(k, id);
+			if (ImGui::IsKeyPressed(k, false)) to += k == ImGuiKey_GamepadDpadLeft || k == ImGuiKey_LeftArrow ? -1 : 1;
+		}
+	if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+	{
+		if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false)) to--;
+		if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false)) to++;
+	}
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	const float tab_w = w / float(std::max(1, count)), line = std::max(2.0f, fs * 0.14f);
+	dl->AddRectFilled(ImVec2(a.x, a.y + h - std::max(1.0f, line * 0.4f)), ImVec2(a.x + w, a.y + h), con_accent(0.35f));
+	for (int i = 0; i < count; i++)
+	{
+		const ImVec2 t0(a.x + tab_w * float(i), a.y), t1(t0.x + tab_w, a.y + h);
+		const bool over = hovered && ImGui::GetIO().MousePos.x >= t0.x && ImGui::GetIO().MousePos.x < t1.x;
+		if (over && pressed && ImGui::IsMouseReleased(0)) to = i;
+		const bool on = i == cur;
+		if (on && cursor) con_light(dl, t0, ImVec2(t1.x, t1.y - line), 0.0f);
+		else if (on || over) dl->AddRectFilled(t0, ImVec2(t1.x, t1.y - line), con_col(255, 255, 255, on ? 0.07f : 0.04f));
+		if (on) dl->AddRectFilled(ImVec2(t0.x, t1.y - line), t1, con_accent());
+		char up[48];
+		size_t n = 0;
+		for (; names[i][n] && n + 1 < sizeof(up); n++) up[n] = char(std::toupper(static_cast<unsigned char>(names[i][n])));
+		up[n] = 0;
+		// (a name wider than its tab: smaller letters)
+		float size = fs;
+		float tw = f->CalcTextSizeA(size, FLT_MAX, 0.0f, up).x;
+		if (tw > tab_w - fs * 0.6f) { size *= (tab_w - fs * 0.6f) / tw; tw = tab_w - fs * 0.6f; }
+		dl->AddText(f, size, ImVec2(t0.x + (tab_w - tw) * 0.5f, a.y + (h - line - size) * 0.5f), on ? con_col(255, 255, 255) : con_col(170, 178, 196), up);
+	}
+	to = std::clamp(to, 0, count - 1);
+	if (to == cur) return false;
+	cur = to;
+	menu_sound::play(menu_sound::Value);
+	return true;
+}
+
 namespace ui
 {
 bool Checkbox(const char *label, bool *v) { return g_console ? con_check(label, v) : ImGui::Checkbox(label, v); }
@@ -1976,21 +2031,14 @@ void controls_ffb(Launcher &L)
 
 void page_controls(Launcher &L)
 {
-	// (Big Picture: the four parts are a line of their own at the top - left / right go through them - not tabs, which
-	// a pad's cursor only reaches from below)
+	// (Big Picture: its own tabs - con_tabs, the cursor starts on them - not ImGui's, which a pad only reaches from below)
 	if (g_console)
 	{
 		static const char *const parts[] = {"Bindings", "Analog", "Force feedback", "Devices"};
 		if (L.ctl_tab >= 0) L.con_part = std::min(L.ctl_tab, 3);
 		L.ctl_tab = -1;
-		int step = 0;
-		if (con_begin_combo("Part", parts[L.con_part], &step))
-		{
-			for (int i = 0; i < 4; i++)
-				if (ImGui::Selectable(parts[i], i == L.con_part)) L.con_part = i;
-			con_end_combo();
-		}
-		if (step) { L.con_part = std::clamp(L.con_part + step, 0, 3); menu_sound::play(menu_sound::Value); }
+		con_tabs(parts, 4, L.con_part);
+		ImGui::Dummy(ImVec2(1, ImGui::GetFontSize() * 0.2f));
 		switch (L.con_part)
 		{
 		case 0: controls_bindings(L); break;
@@ -3372,7 +3420,7 @@ bool feed_nav(Launcher &L)
 	// (no stick on the Analog page: trying out a stick there must not move the menu - the d-pad still does)
 	if (L.cap == Launcher::Cap::None) n = L.ctl.menu_nav(!L.analog_shown);
 	L.analog_shown = false;      // (while a button is being learnt it belongs to that)
-	// (testing aid: CRUISN_NAV, a string of presses - d u l r, a accept, b back, s Start - one every eighth frame from the 16th on)
+	// (testing aid: CRUISN_NAV, a string of presses - d u l r, a accept, b back, s Start, p n the shoulder buttons - one every eighth frame from the 16th on)
 	static const char *nav_script = std::getenv("CRUISN_NAV");
 	static int nav_tick = 0;
 	if (nav_script)
@@ -3382,6 +3430,7 @@ bool feed_nav(Launcher &L)
 		{
 			const char k = nav_script[i / 8];
 			n.down |= k == 'd'; n.up |= k == 'u'; n.left |= k == 'l'; n.right |= k == 'r'; n.accept |= k == 'a'; n.back |= k == 'b'; n.menu |= k == 's';
+			n.prev |= k == 'p'; n.next |= k == 'n';
 		}
 	}
 	if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
@@ -3391,6 +3440,8 @@ bool feed_nav(Launcher &L)
 	io.AddKeyEvent(ImGuiKey_GamepadDpadRight, n.right);
 	io.AddKeyEvent(ImGuiKey_GamepadFaceDown, n.accept);
 	io.AddKeyEvent(ImGuiKey_GamepadFaceRight, n.back);
+	io.AddKeyEvent(ImGuiKey_GamepadL1, n.prev);                  // (Big Picture's tabs: con_tabs)
+	io.AddKeyEvent(ImGuiKey_GamepadR1, n.next);
 	const bool esc = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0 && GetForegroundWindow() == GetActiveWindow();
 	const bool back = n.back || esc;
 	const bool edge = back && !L.back_held;
@@ -3673,7 +3724,7 @@ void big_backdrop(ImDrawList *dl, GLuint backdrop, int bg_w, int bg_h, bool page
 }
 
 // Big Picture's bar along the lower edge: what to press, a pad's button and the keyboard's key each, and each a button
-// for the mouse (`does`). pad: 'A' / 'B' the face buttons, 'S' Start (a pill with its name), '<' the d-pad's left and
+// for the mouse (`does`). pad: 'A' / 'B' the face buttons, 'S' Start and 'L' the shoulder buttons (a pill with the name), '<' the d-pad's left and
 // right, '^' its up and down, '+' all four. Narrower than its hints the window makes them smaller.
 struct BigHint { char pad; const char *key, *key2, *label; bool *does; };
 const float kBigBar = 58.0f;   // (its height, of the window's height / 760)
@@ -3692,7 +3743,8 @@ void big_bar(ImDrawList *dl, const BigHint *hints, int count, bool clicked)
 	{
 		const float r = 14 * u, pad = 8 * u, between = 38 * u, fs = 17 * u, ks = 15 * u;
 		auto cap_w = [&](const char *t) { return t ? text_w(t, ks) + 2 * pad + 6 * u : 0.0f; };
-		auto glyph_w = [&](const BigHint &h) { return h.pad == 'S' ? text_w("START", 13 * u) + 2 * pad : 2 * r; };
+		auto pill = [](const BigHint &h) { return h.pad == 'S' ? "START" : h.pad == 'L' ? "LB  RB" : nullptr; };
+		auto glyph_w = [&](const BigHint &h) { return pill(h) ? text_w(pill(h), 13 * u) + 2 * pad : 2 * r; };
 		auto width = [&](const BigHint &h) { return glyph_w(h) + 8 * u + cap_w(h.key) + cap_w(h.key2) + text_w(h.label, fs) + 4 * u; };
 		float total = -between;
 		for (int i = 0; i < count; i++) total += width(hints[i]) + between;
@@ -3709,10 +3761,10 @@ void big_bar(ImDrawList *dl, const BigHint *hints, int count, bool clicked)
 			// the pad's button: A green, B red, the d-pad as a disc with its arrows, Start as a pill
 			const ImVec2 c(x + gw * 0.5f, cyb);
 			const ImU32 disc = h.pad == 'A' ? IM_COL32(60, 160, 80, 255) : h.pad == 'B' ? IM_COL32(190, 60, 60, 255) : IM_COL32(70, 78, 96, 255);
-			if (h.pad == 'S')
+			if (pill(h))
 			{
 				dl->AddRectFilled(ImVec2(x, cyb - r * 0.8f), ImVec2(x + gw, cyb + r * 0.8f), disc, r * 0.8f);
-				text(x + pad, cyb - 6.5f * u, 13 * u, IM_COL32_WHITE, "START");
+				text(x + pad, cyb - 6.5f * u, 13 * u, IM_COL32_WHITE, pill(h));
 			}
 			else dl->AddCircleFilled(c, r, disc, 24);
 			if (h.pad == 'A' || h.pad == 'B') { const char t[2] = {h.pad, 0}; text(c.x - text_w(t, fs) * 0.5f, c.y - fs * 0.5f, fs, IM_COL32_WHITE, t); }
@@ -3959,7 +4011,10 @@ void draw_console(Launcher &L, float scale, HWND hwnd, GLuint logo, int logo_w, 
 	{
 		const BigHint in_list[] = {{'^', "Up", "Down", "Move", nullptr}, {'A', "Enter", nullptr, "Select", nullptr}, {'B', "Esc", nullptr, L.in_game ? "Continue" : "Back", &back}};
 		const BigHint in_page[] = {{'^', "Up", "Down", "Move", nullptr}, {'<', "Left", "Right", "Change", nullptr}, {'A', "Enter", nullptr, "Select", nullptr}, {'B', "Esc", nullptr, "Back", &back}};
-		if (page) big_bar(under, in_page, 4, ImGui::IsMouseClicked(0));
+		// (a page with tabs: the shoulder buttons go through them)
+		const BigHint tabbed[] = {in_page[0], in_page[1], {'L', "Q", "E", "Tab", nullptr}, in_page[2], in_page[3]};
+		if (page && L.page == P_CONTROLS) big_bar(under, tabbed, 5, ImGui::IsMouseClicked(0));
+		else if (page) big_bar(under, in_page, 4, ImGui::IsMouseClicked(0));
 		else big_bar(under, in_list, 3, ImGui::IsMouseClicked(0));
 	}
 	if (back)

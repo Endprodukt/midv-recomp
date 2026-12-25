@@ -228,6 +228,7 @@ Controls::MenuNav Controls::menu_nav(bool sticks) const
 		n.down |= pov_matches(st.pov, 18000); n.left |= pov_matches(st.pov, 27000);
 		const DeviceInfo &di = m_hub.info(i);
 		if (di.xbox_layout && st.button.size() > 7 && st.button[7]) n.menu = true;   // (a pad's Start, whatever is bound to it)
+		if (di.xbox_layout && st.button.size() > 5) { n.prev |= st.button[4] != 0; n.next |= st.button[5] != 0; }   // (LB, RB)
 		if (!di.xbox_layout || !sticks) continue;
 		const int lx = InputHub::axis_index(di, "lx"), ly = InputHub::axis_index(di, "ly");
 		if (lx >= 0 && size_t(lx) < st.axis.size()) { n.left |= st.axis[size_t(lx)] < -0.6f; n.right |= st.axis[size_t(lx)] > 0.6f; }

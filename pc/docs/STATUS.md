@@ -17,7 +17,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   accept opens a list, back returns. The game's logo and the explanation of the line under the cursor (the launcher's
   "(?)" texts) stand on the left, the bar of buttons below. The pages' code is the launcher's, unchanged: its switches,
   sliders, lists, buttons and headings go through the small layer `ui::` (before `own_settings_note`), which draws
-  them as such lines while `g_console` is set. The Controls page's four tabs are a line "Part" there (left / right).
+  them as such lines while `g_console` is set. The Controls page's four parts are Big Picture's own tabs under the title (`con_tabs`; first a line "Part", the user the
+  same night: "mit Reitern bitte, fuer die Unteroptionen"): the cursor starts on the strip, left / right go through
+  the tabs there, a pad's shoulder buttons (`MenuNav::prev` / `next`) or Q / E from anywhere on the page, a click
+  takes one; the bar shows "LB RB / Q / E  Tab". Pictured hidden at 1280 x 800 and 1920 x 1080, switched by left /
+  right and by the scripted shoulder buttons; not with a real pad.
   Both pause menus (the overlay `GameMenu::frame` and the window `pause_window_run`) use it when `big_picture` is set.
   **Sounds:** `launcher/menu_sound.h` makes six (move, value, select, back, open, start) by two-operator FM, the way
   the boards and consoles of the time made theirs - nothing from the games - and plays them with PlaySound; `[game]

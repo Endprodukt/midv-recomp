@@ -28,8 +28,8 @@ Start
   made for a pad: left / right choose, up / down a game's version (Cruis'n World, Rush 2049), A or Enter plays,
   Start or Tab opens the game's settings as a menu of its own that slides in from the right - a list of pages, each
   page one setting to a line: up / down move, left / right change the value, A or Enter selects or opens a list -
-  and B or Esc goes back or quits. A game started from Big Picture has the same menu as its pause menu. Its menu
-  sounds can be switched off in that list ("Menu sounds").
+  and B or Esc goes back or quits. The Controls page has tabs (LB / RB or Q / E). A game started from Big Picture
+  has the same menu as its pause menu. Its menu sounds can be switched off in that list ("Menu sounds").
   SAVE keeps the settings for all games, SAVE FOR THIS GAME for the chosen game alone (also in a game's pause menu).
   Keys and buttons are bound per family: what you bind in San Francisco Rush holds in The Rock and Rush 2049 too, what
   you bind in a Cruis'n game also in the other Cruis'n games, Off Road Challenge and California Speed - unless you

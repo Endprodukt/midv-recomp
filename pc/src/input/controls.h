@@ -78,7 +78,8 @@ public:
 	bool action_active(const std::string &id) const;
 	// what moves the options menu, from the last update(): the hat / d-pad of every attached device and an Xbox pad's left
 	// stick for the directions, the "menu_accept" and "menu_back" actions (keyboard or button, as bound)
-	struct MenuNav { bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false; };   // (menu: a pad's Start or the options menu's button)
+	// (menu: a pad's Start or the options menu's button; prev / next: a pad's shoulder buttons, Big Picture's tabs)
+	struct MenuNav { bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false, prev = false, next = false; };
 	MenuNav menu_nav(bool sticks = true) const;   // sticks: false - the d-pad and hats only (a stick being tried out)
 	const DeviceState *device_state(int i) const { return i >= 0 && i < int(m_states.size()) ? &m_states[size_t(i)] : nullptr; }
 
