@@ -148,6 +148,9 @@ water: grain, drag, a pull to the side that is off), bumps from the load on the 
 their direction, take-off and landing (the wheel goes light in the air), wrecks, engine and gear shifts. Each effect has
 its slider on the force feedback page.
 
+The game's force centres the wheel; our self-centring spring is not added to it (it was until 26 December 2026, up to a
+quarter of the wheel's force on top of the game's 62 %).
+
 Seen in test drives by the values: road, earth and air in Rush, road, earth, water and air in The Rock. **Not felt on a
 real wheel yet.**
 

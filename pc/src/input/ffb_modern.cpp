@@ -484,6 +484,10 @@ float FfbModern::step(double dt)
 		// aligning torque and centring, smoothed a little so that single frames do not click
 		m_sat = smooth(m_sat, m_sat_target, fdt, 0.012f);
 		float centre = -m_steer * (0.04f + 0.30f * std::clamp(t.speed / 170.0f, 0.0f, 1.0f)) * m_c.centering;
+		// (The Rush games: their own force, added at the end, is the front tyres' aligning torque and centres the wheel by
+		// itself, up to 62 % of the wheel's force at strength 100. With this spring on top the wheel was centred twice, 84 %
+		// at the most: "scheint sehr stark auch bei 40%, warum? berechnen wir was doppelt?", the user, 26 December 2026)
+		if (t.game_force && t.feel) centre = 0;
 		// Standing or crawling, a real wheel is heavy: the tyres scrub on the spot. The physics above give nothing there (no
 		// speed, no slip), so the wheel was limp. Two parts, both fading out by 40 speed units (about 20 mph) where the
 		// aligning torque has taken over:

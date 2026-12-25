@@ -2083,11 +2083,12 @@ void controls_ffb(Launcher &L)
 			// What a game's car state cannot feed is not listed (ffb_modern.cpp against each game's telemetry): things at the
 			// roadside are counted by Cruis'n USA and Cruis'n World alone; Off Road Challenge's ground never changes between
 			// road and not road (no kerb) and its engine speed is not read; the Rush games give no slip angle (their own
-			// force steers the wheel), so no kick from a jump in it and no lightness from understeer.
+			// force steers the wheel), so no kick from a jump in it and no lightness from understeer,
+			// and that force centres it as well.
 			fx("Self-aligning torque", f.fx_aligning, "The core of the model: the front tyres' force from the game's physics. Resists you in corners, "
 			                                       "gets light when the tyres give up, and throws the wheel into counter-steer in slides, spins and after hits. "
-			                                       "In Off Road Challenge: the game's own steering force, which centres the wheel there.");
-			fx("Self-centring", f.fx_centering, "A light centring force that grows with speed (the aligning torque already centres the wheel while the car grips).");
+			                                       "In Off Road Challenge and the San Francisco Rush games: the game's own steering force, which centres the wheel there.");
+			if (!g.rushes) fx("Self-centring", f.fx_centering, "A light centring force that grows with speed (the aligning torque already centres the wheel while the car grips).");
 			fx("Menu effects", f.fx_menu, "Strength of the arcade's own force outside a race (selection screens, results). In a race the force comes from the car state only; the attract mode has no force.");
 			if (!g.rushes) fxl("Impact kick", f.fx_impact, f.ms_impact, "Directional kick when the car's direction changes abruptly: a hit from the left jerks the wheel left, "
 			                                   "a car spinning right throws the wheel to the left.");

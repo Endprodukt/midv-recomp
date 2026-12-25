@@ -4,6 +4,18 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Rush games: the wheel was centred twice** (the user: "sfrush ffb scheint sehr stark auch bei 40%, warum? berechnen wir
+  was doppelt?"). Modern put our self-centring spring on the game's own force, which is the front tyres' aligning torque
+  and centres by itself. Taken out for the three Rush games (`FfbModern::step`), its slider with it there; a saved value
+  stays in the ini. The same autopilot drives before and after, strength 100, above 60 speed units (90th / 99th
+  percentile): Rush 65 / 80 to 57 / 67 % of the wheel, The Rock 57 / 66 to 53 / 60 %. The larger part of "strong" is the
+  game itself: its signal is at 57 % in a tenth of the frames where Cruis'n USA's force is at 24 %, so 40 % in Rush is
+  about 100 % in USA. No strength was changed for that (saved settings). MameHooker does not drive the wheel (`wheel=` is
+  empty). Not felt on the wheel by us.
+- **Not a fault: Radio held on Rush's car selection lights View 1 and View 2** (the user asked). Read in CarSel (8004AB94
+  on; The Rock the same): the game blinks those two lamps, but acts on View 2 (the computer cars) and View 3
+  (gFeedbackLevel, the wheel's force in three steps) - View 3 has no lamp there. View 1 changes nothing more than without
+  Radio.
 - **Audio page: 5.1 is to be seen, and a Default button** (the user, 26 December: "sound option: default, das fehlt. ich
   sehe keine option um den sound auf 5.1 zu stellen."). The choice was there in the Rush games, but closed it read only
   "Stereo / Output". Now it is called "Stereo / surround 5.1", and under it stands how many channels Windows' playback
