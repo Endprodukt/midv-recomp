@@ -43,7 +43,7 @@ target_link_libraries(machine_zeus2 PUBLIC machine cpu_c3x cpu_adsp miniz)   # (
 add_executable(exotica_headless src/main_zeus2_headless.cpp src/video/png_io.cpp src/machine/recomp_module.cpp src/input/ffb_modern.cpp)
 target_link_libraries(exotica_headless PRIVATE machine_zeus2)
 
-# the Seattle board (California Speed; San Francisco Rush and The Rock on its relative, the Flagstaff) and what it needs: the CHD reader, the Voodoo 1
+# the Seattle board (California Speed; San Francisco Rush and The Rock on its relative, the Flagstaff; San Francisco Rush 2049 on the Vegas) and what it needs: the CHD reader, the Voodoo 1
 include(cmake/chd.cmake)
 include(cmake/voodoo.cmake)
 include(cmake/seattle.cmake)
@@ -73,8 +73,8 @@ set(CRUISN_GUI_SOURCES
 # loaded.
 include(tools/recomp/recompile.cmake)
 # ONE program holds the games, the launcher and the pictures (MidV Recomp Launcher.exe). Cruis'n USA.exe, Cruis'n World.exe,
-# Off Road Challenge.exe, Cruis'n Exotica.exe, California Speed.exe, San Francisco Rush.exe and San Francisco Rush The
-# Rock.exe are small starters with the game's name and icon: each starts it with --app <game>
+# Off Road Challenge.exe, Cruis'n Exotica.exe, California Speed.exe, San Francisco Rush.exe, San Francisco Rush The
+# Rock.exe and San Francisco Rush 2049.exe are small starters with the game's name and icon: each starts it with --app <game>
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
 add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
 target_include_directories(cruisn_launcher PRIVATE assets)
@@ -89,7 +89,7 @@ target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 machine_seat
 if(MSVC)
   target_link_options(cruisn_launcher PRIVATE /MAP)
 endif()
-foreach(game IN ITEMS usa world offroad exotica calspeed rush rock)
+foreach(game IN ITEMS usa world offroad exotica calspeed rush rock rush2049)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
   # (no symbols for the starter: a few lines)
@@ -105,6 +105,7 @@ set_target_properties(cruisn_exotica PROPERTIES OUTPUT_NAME "Cruis'n Exotica")
 set_target_properties(cruisn_calspeed PROPERTIES OUTPUT_NAME "California Speed")
 set_target_properties(cruisn_rush PROPERTIES OUTPUT_NAME "San Francisco Rush")
 set_target_properties(cruisn_rock PROPERTIES OUTPUT_NAME "San Francisco Rush The Rock")
+set_target_properties(cruisn_rush2049 PROPERTIES OUTPUT_NAME "San Francisco Rush 2049")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
 # main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, SDL3.dll, the recompiled
@@ -140,7 +141,7 @@ if(NOT C3X_PROFILE)
 endif()
 if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    foreach(game IN ITEMS launcher usa world offroad exotica calspeed rush rock)
+    foreach(game IN ITEMS launcher usa world offroad exotica calspeed rush rock rush2049)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"

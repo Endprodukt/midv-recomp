@@ -13,6 +13,8 @@ class RushTelemetry
 public:
 	// once per frame, after run_frame; false (t.valid false) outside a race (Seattle::racing)
 	bool read(Seattle &m, Telemetry &t);
+	// San Francisco Rush 2049: the same from its model record
+	bool read_2049(Seattle &m, Telemetry &t);
 
 private:
 	bool m_have = false;

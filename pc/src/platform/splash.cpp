@@ -17,7 +17,7 @@ struct Picture
 };
 Picture g_pic;
 int g_pic_kind = -1;   // 0 the program's own picture, 1 Cruis'n World's, 2 Off Road Challenge's, 4 Cruis'n Exotica's, 5 California Speed's,
-                       // 6 San Francisco Rush's, 7 The Rock's (settings.h kGame...)
+                       // 6 San Francisco Rush's, 7 The Rock's, 8 Rush 2049's (settings.h kGame...)
 
 void paint(HWND wnd, HDC dc)
 {
@@ -176,7 +176,7 @@ void Splash::show_game(HWND game, const char *caption, int kind)
 	{
 		g_pic = Picture{};
 		g_pic_kind = kind;
-		HRSRC res = FindResourceA(nullptr, kind == 7 ? "ROCK_BACKGROUND" : kind == 6 ? "RUSH_BACKGROUND" : kind == 5 ? "CALSPEED_BACKGROUND" : kind == 4 ? "EXOTICA_BACKGROUND" : kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
+		HRSRC res = FindResourceA(nullptr, kind == 8 ? "RUSH2049_BACKGROUND" : kind == 7 ? "ROCK_BACKGROUND" : kind == 6 ? "RUSH_BACKGROUND" : kind == 5 ? "CALSPEED_BACKGROUND" : kind == 4 ? "EXOTICA_BACKGROUND" : kind == 2 ? "OFFROAD_BACKGROUND" : kind == 1 ? "WORLD_BACKGROUND" : "BACKGROUND", MAKEINTRESOURCEA(10));   // RT_RCDATA
 		if (!res) res = FindResourceA(nullptr, "BACKGROUND", MAKEINTRESOURCEA(10));
 		if (res)
 		{

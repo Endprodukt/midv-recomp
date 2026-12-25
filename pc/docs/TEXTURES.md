@@ -460,6 +460,13 @@ set, which the game halved to fit `texture_pack_mb` - no gain. `tools/texpack/mk
 the transmission menu and a race, every picture in its place, grass, road and walls sharper. Not looked at on the
 user's screen.
 
+## San Francisco Rush 2049 (Voodoo 3): export and replacement (25 December 2026)
+
+The same code again, folder `textures/rush2049`, switch `replace_textures_rush2049`. One race in the headless tool
+(`--gpu-dump`) wrote 447 pictures and `pictures.txt`; all 447 put back recoloured at twice the size (`--gpu-replace`)
+show in the world and in the HUD. There is no autopilot for this game: the export covers the track and the car of that
+race and the screens before it. **No pack has been made.**
+
 ## San Francisco Rush and The Rock (Voodoo 1): export, replacement, pack (25 December 2026)
 
 The same code as California Speed's (`VoodooTexRepl`), folders `textures/rush` and `textures/rock`, one switch a game

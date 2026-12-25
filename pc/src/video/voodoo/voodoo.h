@@ -731,6 +731,7 @@ protected:
 	void sink_lfb_write(offs_t offset, u32 data, u32 mem_mask);
 	void sink_texture_write(offs_t offset, u32 data);
 	void sink_texture_dest(int tmu, u8 const *dest, u32 bytes);
+	void sink_fb_written(u32 byte_offset, u32 bytes);
 	void sink_swap();
 
 	// register table

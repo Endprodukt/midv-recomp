@@ -1,0 +1,4 @@
+1 ICON "rush2049.ico"
+#define MIDV_FILE_DESCRIPTION "San Francisco Rush 2049: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "San Francisco Rush 2049.exe"
+#include "version_info.rc"

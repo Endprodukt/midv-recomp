@@ -339,6 +339,15 @@ more of itself; its attract mode with 3D begins after about 2100 frames.
   program lies elsewhere and needs none.
 - Jump tables just past the end of the known code are followed when an entry beside them leads into it (`past_hull`).
 
+## San Francisco Rush 2049 (the Vegas board's Denver form)
+
+`sf2049-1.04` (MAME `sf2049`, `sf2049/sf2049.chd` beside the zip): the same tool and the same MIPS recompiler. The run
+is 6500 frames of the attract mode (its race begins after about 4700) with `--snapshot-at 190`: the boot ROM's loader
+lies where the game is loaded later, and with a calibrated save it goes other ways than without one. **The module has
+the game's program only:** the sound board's ADSP-2181 is interpreted (`adsp21xx_device::execute_run`; the ADSP
+translator and recompiler were never run with a 2181 program). 71 MB. Interpreter against module, 2700 frames into a
+race: the same frame hashes; no block missing in races of 3300 to 7000 frames.
+
 ## Files
 
 | File | |

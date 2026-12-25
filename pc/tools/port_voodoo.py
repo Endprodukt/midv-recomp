@@ -98,6 +98,7 @@ h = sub(h, '\t// register table\n\tstatic voodoo::static_register_table_entry<vo
         '\tvoid sink_lfb_write(offs_t offset, u32 data, u32 mem_mask);\n'
         '\tvoid sink_texture_write(offs_t offset, u32 data);\n'
         '\tvoid sink_texture_dest(int tmu, u8 const *dest, u32 bytes);\n'
+        '\tvoid sink_fb_written(u32 byte_offset, u32 bytes);\n'
         '\tvoid sink_swap();\n\n'
         '\t// register table\n\tstatic voodoo::static_register_table_entry<voodoo_1_device> const s_register_table[256];')
 h = sub(h, '#endif // MAME_VIDEO_VOODOO_H', '} // namespace mvd\n\n#endif // MAME_VIDEO_VOODOO_H')

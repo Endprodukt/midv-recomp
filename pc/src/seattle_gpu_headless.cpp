@@ -40,12 +40,14 @@ bool SeattleGpuHeadless::start(Seattle &m, const std::string &backend, int scale
 	VideoOptions o;
 	o.scale = m_scale;
 	o.wide_margin = m_margin;
+	o.page_cols = m.denver() ? 640 : 512;   // (Rush 2049's picture is 640 x 480)
 	o.vsync = false;
 	o.filter_textures = false;
 	o.frame_ahead_limit = false;
 	if (!m_be->init(HWND(m_hwnd), o, err)) return false;
 	if (!m_be->voodoo_supported()) { err = std::string(m_be->name()) + " has no Voodoo renderer"; return false; }
 	m_vgpu.set_margin(m_margin);
+	m_vgpu.set_columns(o.page_cols);
 	m_vgpu.set_upscaled(m_scale > 1);
 	m.set_wide_columns(m_margin);   // (as the game program: the game sends the world beside the 4:3 picture)
 	m_vgpu.attach(m_be.get());

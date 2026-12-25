@@ -174,10 +174,13 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		//  tests from frame 3000 (not earlier: the attract's race until then is where the run sees the race's blocks begin), whose code of the sound program the game never runs otherwise: main_seattle_headless.cpp
 		//  --service-tour. San Francisco Rush and The Rock, the same board's Flagstaff variant: the attract mode until its
 		//  race. The board's own test program lies in Rush's memory only until the game is loaded over it: a second picture
-		//  of the memory at frame 200)
+		//  of the memory at frame 200. San Francisco Rush 2049, the Vegas board: its attract mode's race begins after about
+		//  4700 frames, the calibration screen's wait before it. The boot ROM's loader program lies in memory until the game is
+		//  loaded over it (after frame 201), and with a save that has the calibration it goes other ways than without one: a
+		//  second picture of the memory at frame 190, so that it is in the module whole)
 		const bool seattle = version.rfind("calspeed", 0) == 0;
 		const bool rush = version.rfind("sfrush", 0) == 0;
-		const std::string run = version == "sfrush-1.06" ? " --frames 4000 --snapshot-at 200" : rush ? " --frames 4000" : seattle ? " --frames 8800 --service-tour 3000" : play ? " --frames 4000 --autoplay" : " --frames 1200";
+		const std::string run = version.rfind("sf2049", 0) == 0 ? " --frames 6500 --snapshot-at 190" : version == "sfrush-1.06" ? " --frames 4000 --snapshot-at 200" : rush ? " --frames 4000" : seattle ? " --frames 8800 --service-tour 3000" : play ? " --frames 4000 --autoplay" : " --frames 1200";
 		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + run, work, environment(extra), work + "\\recompile.log");
 		if (!h) return fail("the recompiler could not be started");
 		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");

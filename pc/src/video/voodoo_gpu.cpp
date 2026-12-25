@@ -110,6 +110,7 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_blend_tris.clear();
 	m_blend_boxes.clear();
 	m_page = -1;
+	for (int i = 0; i < 3; i++) { m_page_addr[i] = ~0u; m_page_used[i] = 0; }
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	m_tex_dirty = true;
 	m_texram_sent = false;
@@ -127,6 +128,27 @@ void VoodooGpu::attach(IVideoBackend *be)
 int VoodooGpu::page_of(const voodoo_draw_state &st, uint32_t offset)
 {
 	if (offset == ~0u) return -1;
+	if (st.shared_ram)
+	{
+		// (Banshee: the game's two or three buffers by their addresses; a new address takes the page longest unused, and what
+		// the memory holds there - pixels the CPU wrote before the page was known - is put on it first)
+		int old = 0;
+		for (int i = 0; i < 3; i++)
+		{
+			if (m_page_addr[i] == offset) { m_page_used[i] = ++m_page_clock; return i; }
+			if (m_page_used[i] < m_page_used[old]) old = i;
+		}
+		flush();
+		m_page_addr[old] = offset;
+		m_page_used[old] = ++m_page_clock;
+		m_margin_drawn[old] = false;
+		Lfb &l = m_lfb[old];
+		const int w = std::min<int>(std::min<uint32_t>(st.rowpixels, uint32_t(m_cols)), kLfbW);
+		l.mask.assign(size_t(kLfbW) * 512, 0);
+		for (int y = 0; y < 512; y++) std::fill_n(l.mask.begin() + size_t(y) * kLfbW, w, uint8_t(1));
+		l.x1 = w; l.y1 = 512; l.any = w > 0;
+		return old;
+	}
 	for (int i = 0; i < 3; i++)
 		if (st.rgb_offset[i] == offset) return i;
 	return -1;
@@ -182,10 +204,11 @@ void VoodooGpu::sync_texram(const voodoo_draw_state &st)
 {
 	if (!m_tex_dirty) return;
 	m_tex_dirty = false;
+	if (st.shared_ram) texrepl.set_row_gen(1, &m_row_gen[0]);
 	for (int t = 0; t < 2; t++)
 	{
 		const uint8_t *ram = st.tmu_ram[t];
-		if (!ram) continue;
+		if (!ram || (t == 1 && st.shared_ram)) continue;   // (Banshee: one memory, TMU 0's place)
 		const size_t size = size_t(st.tmu_mask[t]) + 1, rows = size / 4096;
 		if (m_shadow[t].size() != size)
 		{
@@ -249,7 +272,7 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 	w[kLodBias] = uint32_t(int32_t(t.lodbias));
 	w[kLodMasks] = uint32_t(t.lodmask) | (uint32_t(t.wmask) << 16) | (uint32_t(t.hmask) << 24);
 	w[kRamMask] = t.ram_mask;
-	w[kTmuIndex] = uint32_t(tmu);
+	w[kTmuIndex] = st.shared_ram ? 0u : uint32_t(tmu);
 	w[kDetailMax] = uint32_t(t.detailmax);
 	w[kDetailBias] = uint32_t(t.detailbias);
 	w[kDetailScale] = t.detailscale;
@@ -294,12 +317,12 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	const int m = m_margin, sw = m_screen_w;
 	const bool flip = (fbz >> 17) & 1;
 	// the clip rectangle on the page (without clipping: the whole page); one over the whole picture reaches over the margins
-	int x0 = -m, x1 = 512 + m, y0 = 0, y1 = 512;
+	int x0 = -m, x1 = m_cols + m, y0 = 0, y1 = 512;
 	if (fbz & 1) { x0 = s.clipleft; x1 = s.clipright; y0 = s.cliptop; y1 = s.clipbottom; }
 	const bool whole = x0 <= 0 && x1 >= sw;
-	if (m > 0 && whole) { x0 = -m; x1 = 512 + m; }
+	if (m > 0 && whole) { x0 = -m; x1 = m_cols + m; }
 	GpuVoodooBatch b;
-	b.clip_x0 = std::clamp(x0 + m, 0, 512 + 2 * m); b.clip_x1 = std::clamp(x1 + m, 0, 512 + 2 * m);
+	b.clip_x0 = std::clamp(x0 + m, 0, m_cols + 2 * m); b.clip_x1 = std::clamp(x1 + m, 0, m_cols + 2 * m);
 	b.clip_y0 = std::clamp(y0, 0, 512); b.clip_y1 = std::clamp(y1, 0, 512);
 	if (b.clip_x1 <= b.clip_x0 || b.clip_y1 <= b.clip_y0) return;
 	const bool planes = (fbz >> 18) & 1, aux = (fbz >> 10) & 1;
@@ -378,12 +401,21 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	if (m > 0 && !flat && m_blit_hud && m_hud_shown && m_hud > 0.0f && s.dzdx == 0 && s.dzdy == 0)
 	{
 		auto on_pixels = [](const float *v) { return v[0] == std::floor(v[0]) && v[1] == std::floor(v[1]) && v[2] == std::floor(v[2]) && (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]); };
-		if (on_pixels(vx) && on_pixels(svy))
+		// (San Francisco Rush 2049, 640 x 480: its HUD's triangles are those in the plane of the screen, w 1 all over - pictures,
+		// the map's lines, the frame; their corners lie between the pixels. On the left the times at the top (x 18 to 110) and
+		// the frame with the cars (5 to 85), on the right the time left, the place, the map with the driver's name below (465
+		// to 630) and the gear (565 to 615))
+		const bool plane = m_cols == 640 && s.dwdx == 0 && s.dwdy == 0 && (s.startw >> 20) == 4096;
+		if (m_cols == 640 ? plane : on_pixels(vx) && on_pixels(svy))
 		{
 			const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
 			const float low = std::min({svy[0], svy[1], svy[2]}), top = std::max({svy[0], svy[1], svy[2]});
 			const int shift = int(std::lround(float(m) * m_hud));
-			dx = (lo >= -32.0f && hi <= 110.0f && low >= 315.0f) || (lo >= 5.0f && hi <= 73.0f && low >= 63.0f) ? -shift : hi <= 530.0f && ((lo >= 372.0f && low >= 160.0f) || (lo >= 440.0f && top <= 75.0f)) ? shift : 0;
+			if (m_cols == 640)
+				dx = (lo >= 0.0f && hi <= 116.0f && low >= 440.0f) || (lo >= 0.0f && hi <= 92.0f && low >= 72.0f && top <= 408.0f) ? -shift
+				   : hi <= 660.0f && ((lo >= 456.0f && low >= 196.0f) || (lo >= 550.0f && top <= 92.0f)) ? shift : 0;
+			else
+				dx = (lo >= -32.0f && hi <= 110.0f && low >= 315.0f) || (lo >= 5.0f && hi <= 73.0f && low >= 63.0f) ? -shift : hi <= 530.0f && ((lo >= 372.0f && low >= 160.0f) || (lo >= 440.0f && top <= 75.0f)) ? shift : 0;
 		}
 	}
 	// The woman with the flag at the start: one picture of 160 x 160 on the lines 113 to 273, without the depth test. The
@@ -413,7 +445,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	if (m > 0 && page >= 0 && page < 4)
 	{
 		const double area = 0.5 * std::fabs(double(vx[1] - vx[0]) * double(svy[2] - svy[0]) - double(svy[1] - svy[0]) * double(vx[2] - vx[0]));
-		const double beside = (b.clip_x0 < m || b.clip_x1 > 512 + m) ? s_area_left(vx, area, 0.0) + area - s_area_left(vx, area, 512.0) : 0.0;
+		const double beside = (b.clip_x0 < m || b.clip_x1 > m_cols + m) ? s_area_left(vx, area, 0.0) + area - s_area_left(vx, area, double(m_cols)) : 0.0;
 		m_screen_area += area - beside;
 		m_margin_area += beside;
 		if (beside > 0 && m_margin_area >= margin_limit()) m_margin_drawn[page] = true;
@@ -603,7 +635,7 @@ void VoodooGpu::fastfill(const voodoo_draw_state &st, uint32_t fbzmode, uint16_t
 	flush();
 	const int m = m_margin;
 	int x0 = clipleft, x1 = clipright;
-	if (m > 0 && x0 <= 0 && x1 >= m_screen_w) { x0 = -m; x1 = 512 + m; if (page < 4 && rgb) m_margin_drawn[page] = false; }   // (a new picture: see latch)
+	if (m > 0 && x0 <= 0 && x1 >= m_screen_w) { x0 = -m; x1 = m_cols + m; if (page < 4 && rgb) m_margin_drawn[page] = false; }   // (a new picture: see latch)
 	const int what = (rgb ? 1 : 0) | (aux && planes ? 2 : 0) | (aux && !planes ? 4 : 0);
 	m_be->voodoo_clear(page, x0 + m, std::clamp(r0, 0, 512), x1 + m, std::clamp(r1, 0, 512), what, (color1 & 0xffffff) | ((zacolor & 0xff) << 24), zacolor & 0xffff);
 }
@@ -616,27 +648,30 @@ void VoodooGpu::lfb_write(const voodoo_draw_state &st, uint32_t offset, uint32_t
 	if (fmt == 15 || fmt == 3 || (fmt >= 6 && fmt <= 11)) return;   // (depth only, or a format the Voodoo 1 does not write)
 	const uint32_t sel = (lfbmode >> 4) & 3;
 	const int buf = sel == 0 ? st.frontbuf : sel == 1 ? st.backbuf : -1;
-	if (buf < 0 || buf > 2) return;
-	const int page = page_of(st, st.rgb_offset[buf]);
+	if (!st.shared_ram && (buf < 0 || buf > 2)) return;
+	const int page = st.shared_ram ? page_of(st, st.draw_offset) : page_of(st, st.rgb_offset[buf]);   // (Banshee: always the buffer drawn to)
 	if (page < 0) return;
 	// the pixels the dword holds (internal_lfb_w): two of 16 bits, or one; which halves are written, after the swaps
 	if ((lfbmode >> 12) & 1) mem_mask = (mem_mask >> 24) | ((mem_mask >> 8) & 0xff00) | ((mem_mask << 8) & 0xff0000) | (mem_mask << 24);
 	if ((lfbmode >> 11) & 1) mem_mask = (mem_mask << 16) | (mem_mask >> 16);
 	const bool two = fmt <= 2;
 	if (two) offset <<= 1;
-	const uint32_t x = offset & 1023, y = (offset >> 10) & 0x3ff;
+	uint32_t xbits = 10;
+	while ((1u << xbits) < st.lfb_rowpixels && xbits < 14) xbits++;
+	while ((1u << xbits) > st.lfb_rowpixels && xbits > 0) xbits--;
+	const uint32_t x = offset & ((1u << xbits) - 1), y = (offset >> xbits) & 0x3ff;
 	const bool flip = ((lfbmode >> 8) & 1) ? ((fbz >> 17) & 1) : ((lfbmode >> 13) & 1);
 	const int row = flip ? st.yorigin - int(y) : int(y);
 	if (row < 0 || row >= 1024) return;
 	if (!m_be || row >= 512) return;
 	Lfb &l = m_lfb[page];
-	if (l.mask.empty()) l.mask.assign(512 * 512, 0);
+	if (l.mask.empty()) l.mask.assign(size_t(kLfbW) * 512, 0);
 	for (int i = 0; i < (two ? 2 : 1); i++)
 	{
 		if (two && !(mem_mask & (i ? 0xffff0000u : 0xffffu))) continue;
 		const int px = int(x) + i;
-		if (px >= 512) continue;
-		l.mask[size_t(row) * 512 + px] = 1;
+		if (px >= kLfbW) continue;
+		l.mask[size_t(row) * kLfbW + px] = 1;
 		l.x1 = std::max(l.x1, px + 1);
 		l.y1 = std::max(l.y1, row + 1);
 		l.any = true;
@@ -661,6 +696,34 @@ void VoodooGpu::texture_written(int tmu, uint32_t byte_offset, uint32_t bytes)
 	}
 }
 
+// Banshee, Voodoo 3: bytes of the one memory were written. Textures (as texture_write and texture_written), and pixels where
+// they lie in a colour buffer the game has drawn to or shown.
+void VoodooGpu::fb_written(const voodoo_draw_state &st, uint32_t byte_offset, uint32_t bytes)
+{
+	if (!m_tex_dirty) flush();
+	m_tex_dirty = true;
+	texture_written(0, byte_offset, bytes);
+	if (!m_be || !st.rowpixels || !bytes) return;
+	for (int page = 0; page < 3; page++)
+	{
+		const uint32_t base = m_page_addr[page], size = st.rowpixels * 2 * 512;
+		if (base == ~0u || byte_offset + bytes <= base || byte_offset >= base + size) continue;
+		Lfb &l = m_lfb[page];
+		if (l.mask.empty()) l.mask.assign(size_t(kLfbW) * 512, 0);
+		for (uint32_t a = std::max(byte_offset, base) & ~1u, e = std::min(byte_offset + bytes, base + size); a < e; a += 2)
+		{
+			const uint32_t px = (a - base) / 2;
+			const int row = int(px / st.rowpixels), col = int(px % st.rowpixels);
+			if (col >= kLfbW || col >= m_cols) continue;
+			l.mask[size_t(row) * kLfbW + col] = 1;
+			l.x1 = std::max(l.x1, col + 1);
+			l.y1 = std::max(l.y1, row + 1);
+			l.any = true;
+			m_stats.lfb_pixels++;
+		}
+	}
+}
+
 // The pixels the CPU wrote since the last drawing, from the frame buffer as they are now (the LFB write itself is told before
 // it is made; the pixel pipeline may have changed them), put on their pages: in the order the game drew, so a triangle
 // drawn later covers them as on the Voodoo.
@@ -671,13 +734,13 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 		Lfb &l = m_lfb[page];
 		if (!l.any) continue;
 		flush();
-		const uint32_t base = st.rgb_offset[page];
+		const uint32_t base = page_base(st, page);
 		const int w = l.x1, h = l.y1;
 		m_ovl.assign(size_t(w) * h, 0);
 		for (int y = 0; y < h; y++)
 			for (int x = 0; x < w; x++)
 			{
-				uint8_t &m = l.mask[size_t(y) * 512 + x];
+				uint8_t &m = l.mask[size_t(y) * kLfbW + x];
 				if (!m) continue;
 				m = 0;
 				uint16_t v;
@@ -685,8 +748,9 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 				const uint32_t r = v >> 11, g = (v >> 5) & 63, b = v & 31;
 				m_ovl[size_t(y) * w + x] = 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
 			}
-		m_be->voodoo_blit(page, m_ovl.data(), w, w, h);
-		if (w >= 448 && h >= 320) m_margin_drawn[page] = false;   // (a 2D picture over the screen: see latch)
+		for (int x = 0; x < w; x += 512)   // (the backend's blit takes 512 columns)
+			m_be->voodoo_blit(page, m_ovl.data() + x, w, std::min(512, w - x), h, x);
+		if (w >= m_cols * 7 / 8 && h >= m_cols * 5 / 8) m_margin_drawn[page] = false;   // (a 2D picture over the screen: see latch)
 		l.any = false;
 		l.x1 = l.y1 = 0;
 	}
@@ -697,7 +761,7 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 void VoodooGpu::swap(const voodoo_draw_state &st)
 {
 	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
-	if (page >= 0 && page < 4 && m_margin_area < margin_limit() && m_screen_area >= 0.9 * 512 * 384) m_margin_drawn[page] = false;
+	if (page >= 0 && page < 4 && m_margin_area < margin_limit() && m_screen_area >= 0.9 * m_cols * (m_cols * 3 / 4)) m_margin_drawn[page] = false;
 	m_screen_area = m_margin_area = 0;
 	m_slide_before = m_slide_now;
 	m_slide_now = false;
@@ -712,8 +776,8 @@ void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 	voodoo_draw_state st;
 	v.draw_state(st);
 	flush();
+	const int page = page_of(st, st.rgb_offset[st.frontbuf]);   // (Banshee: a buffer not seen before gets its page here)
 	put_lfb(st);
-	const int page = page_of(st, st.rgb_offset[st.frontbuf]);
 	if (page < 0) return;
 	// A 4:3 picture has black margins (the user, 18 Dec 2026: "die Ränder links und rechts müssen schwarz bei 4:3
 	// bildern"). The game's 2D pictures - the title, the high scores, the logos - cover the 4:3 screen and are written
@@ -724,7 +788,9 @@ void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)
 	const int black = (page < 4 && m_margin > 0 && !m_margin_drawn[page]) ? m_margin : 0;
 	// the gamma table (voodoo_1_device::update: the 8-bit channel between two of the 33 entries), black while blanked
 	uint32_t gamma[256] = {};
-	if (st.clut && !((st.fbi_regs[kRegFbiInit1] >> 12) & 1))
+	if (st.clut_entries == 256 || !st.clut)
+		for (int c = 0; c < 256; c++) gamma[c] = st.clut ? 0xff000000u | (st.clut[c] & 0xffffff) : 0xff000000u | uint32_t(c) * 0x010101u;   // (Banshee: an entry a value; none: as drawn)
+	else if (!((st.fbi_regs[kRegFbiInit1] >> 12) & 1))
 		for (int c = 0; c < 256; c++)
 		{
 			const uint32_t lo = st.clut[c >> 3], hi = st.clut[(c >> 3) + 1], f = uint32_t(c & 7);

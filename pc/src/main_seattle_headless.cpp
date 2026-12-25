@@ -27,6 +27,7 @@
 #include "machine/calspeed_options.h"
 #include "machine/rush_options.h"
 #include "machine/default_rush_nvram.h"
+#include "machine/default_rush2049_nvram.h"
 #include "input/ffb_modern.h"
 #include "machine/seattle_telemetry.h"
 #include "machine/calspeed_pilot.h"
@@ -170,7 +171,7 @@ int main(int argc, char **argv)
 	}
 
 	Seattle m(Seattle::board_of(version));
-	const int gas_input = m.flagstaff() ? 4 : 1;
+	const int gas_input = m.denver() ? 2 : m.flagstaff() ? 4 : 1;
 	std::string err;
 	m.serial_offset = serial_offset;
 	m.no_lod = no_lod;
@@ -230,6 +231,7 @@ int main(int argc, char **argv)
 	}
 	if (!nvram_dir.empty()) m.load_nvram(nvram_dir);
 	if (pc_save && m.flagstaff()) { std::printf("save: %s\n", rush_nvram::prepare(m.cmos_words(), m.is_rock()) ? "the clean one" : "the given one"); m.skip_wheel_test = true; }
+	if (pc_save && m.denver()) std::printf("save: %s\n", rush2049_nvram::prepare(m.cmos_words()) ? "the clean one" : "the given one");
 	if (!options_arg.empty())
 	{
 		std::map<std::string, int> o;
@@ -237,7 +239,7 @@ int main(int argc, char **argv)
 		for (std::string kv; std::getline(ls, kv, ',');)
 			if (const size_t eq = kv.find('='); eq != std::string::npos) o[kv.substr(0, eq)] = std::atoi(kv.c_str() + eq + 1);
 		auto get = [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; };
-		const bool ok = m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
+		const bool ok = m.denver() ? rush2049_options::apply(m.cmos_words(), get) : m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 		std::printf("options: %s\n", ok ? "written into the save" : "the save has no record yet");
 	}
 	if (!link_arg.empty())
@@ -587,7 +589,7 @@ int main(int argc, char **argv)
 			static WheelChoice was;
 			const WheelChoice wc = m.wheel_choice();
 			float w = 0;
-			uint8_t &wheel = m.inputs.analog[m.flagstaff() ? 7 : 0];
+			uint8_t &wheel = m.inputs.analog[m.flagstaff() || m.denver() ? 7 : 0];
 			if (steps.update(wc, step_held < 0, step_held > 0, 0.0f, w)) wheel = uint8_t(std::clamp(int(std::lround(0x80 + w * 0x70)), 0x10, 0xf0));
 			else wheel = 0x80;   // (keys alone: the wheel rests in the middle)
 			if (wc.up != was.up || wc.screen != was.screen || wc.chosen != was.chosen)
@@ -678,7 +680,7 @@ int main(int argc, char **argv)
 				fx.configure(c); return true; }();
 			(void)set;
 			Telemetry t; const bool ok = st.read(m, t);
-			fx.frame(ok ? t : Telemetry{}, m.race_over() ? 0.0f : float(int8_t(m.outputs.wheel_force)) / 126.0f, (float(m.inputs.analog[m.flagstaff() ? 7 : 0]) - 128.0f) / 112.0f, float(m.inputs.analog[m.flagstaff() ? 4 : 1]) / 255.0f);
+			fx.frame(ok ? t : Telemetry{}, m.race_over() ? 0.0f : float(int8_t(m.outputs.wheel_force)) / 126.0f, (float(m.inputs.analog[m.flagstaff() || m.denver() ? 7 : 0]) - 128.0f) / 112.0f, float(m.inputs.analog[gas_input]) / 255.0f);
 			for (int k = 0; k < 4; k++) { const float o = fx.step(1.0 / 241.6); osum += o; sq += o * o; omin = std::min(omin, o); omax = std::max(omax, o); on++; }
 			if (tl_every > 0 && f >= tl_from && f % tl_every == 0)
 			{
@@ -823,7 +825,8 @@ int main(int argc, char **argv)
 			d.recomp_follow();
 			return d.recomp_write((std::string(recomp_out) + "_dcs").c_str(), name, std::getenv("RECOMP_DCS_PARTS") ? std::atoi(std::getenv("RECOMP_DCS_PARTS")) : 2);
 		};
-		if (!(m.cage() ? sound(m.cage()->cpu()) : sound(m.dcs()->cpu_debug())))
+		// (Rush 2049's sound program, an ADSP-2181's, is interpreted: the module has the main program only)
+		if (!m.denver() && !(m.cage() ? sound(m.cage()->cpu()) : sound(m.dcs()->cpu_debug())))
 		{ std::fprintf(stderr, "recompiler: no sound program written to %s_dcs\n", recomp_out); return 3; }
 	}
 	return 0;

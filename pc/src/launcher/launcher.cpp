@@ -27,6 +27,8 @@
 #include "../machine/calspeed_options.h"
 #include "../machine/rush_options.h"
 #include "../machine/default_rush_nvram.h"
+#include "../machine/rush2049_options.h"
+#include "../machine/default_rush2049_nvram.h"
 #include "../machine/cmos.h"
 #include "../machine/default_nvram.h"
 #include "../machine/default_world_nvram.h"
@@ -111,7 +113,7 @@ struct Launcher
 	bool settings_offroad = false;   // (the Game and DIP pages show Off Road Challenge; then settings_world is false)
 	bool settings_exotica = false;   // (...Cruis'n Exotica; then the other two are false)
 	bool settings_calspeed = false;  // (...California Speed; then the other three are false)
-	bool settings_rush = false, settings_rock = false;   // (...San Francisco Rush, The Rock; then the others are false)
+	bool settings_rush = false, settings_rock = false, settings_2049 = false;   // (...San Francisco Rush, The Rock, Rush 2049; then the others are false)
 	Renderer pending_renderer = Renderer::OpenGL;
 	std::string status;
 
@@ -150,10 +152,11 @@ struct Launcher
 		settings_calspeed = game == kGameCalspeed;
 		settings_rush = game == kGameRush;
 		settings_rock = game == kGameRock;
+		settings_2049 = game == kGame2049;
 	}
 	int settings_game() const
 	{
-		return settings_rock ? kGameRock : settings_rush ? kGameRush : settings_calspeed ? kGameCalspeed : settings_exotica ? kGameExotica :
+		return settings_2049 ? kGame2049 : settings_rock ? kGameRock : settings_rush ? kGameRush : settings_calspeed ? kGameCalspeed : settings_exotica ? kGameExotica :
 		       settings_offroad ? kGameOffroad : settings_world ? kGameWorld : kGameUsa;
 	}
 
@@ -191,9 +194,9 @@ bool save_settings(Launcher &L)
 void game_selector(Launcher &L)
 {
 	if (L.in_game) return;
-	for (const int game : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock)})
+	for (const int game : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock), int(kGame2049)})
 	{
-		if (game != kGameUsa && game != kGameRush) ImGui::SameLine();   // (San Francisco Rush and The Rock: a line of their own)
+		if (game != kGameUsa && game != kGameRush) ImGui::SameLine();   // (San Francisco Rush, The Rock and Rush 2049: a line of their own)
 		if (ImGui::RadioButton(game_title(game), L.settings_game() == game))
 		{
 			nv_save(L); L.show_settings_of(game); L.nv_loaded = false; prepare_selected_nvram(L);
@@ -289,7 +292,7 @@ bool vulkan_available()
 
 void page_home(Launcher &L)
 {
-	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), Cruis'n Exotica and Atari's California Speed, San Francisco Rush and San Francisco Rush The Rock, recompiled from the ROMs. "
+	ImGui::TextWrapped("MidV Recomp - the original programs of Midway's V-Unit games (Cruis'n USA, Cruis'n World, Off Road Challenge), Cruis'n Exotica and Atari's California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049, recompiled from the ROMs. "
 	                   "Everything configured here is written to midvunit.ini next to the program.");
 	ImGui::Spacing();
 	// One folder for the ROM sets of all games: "roms" beside the programs, or any other one.
@@ -303,22 +306,23 @@ void page_home(Launcher &L)
 		if (ImGui::Button("Browse..."))
 		{
 			std::string pth = exe_relative(L.s.rom_folder);
-			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip and sfrushrk.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
+			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip (merged, non-merged or split sets; the last three also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd and sfrushrk\\sfrushrk.chd, in the same folder as MAME keeps them). "
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip (merged, non-merged or split sets; the last four also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd, sfrushrk\\sfrushrk.chd and sf2049\\sf2049.chd, in the same folder as MAME keeps them). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
 		struct RomRow { int game; const char *name; const std::string *path; } const roms[] = {
 			{kGameUsa, "Cruis'n USA", &L.s.rom_usa}, {kGameWorld, "Cruis'n World", &L.s.rom_world},
 			{kGameOffroad, "Off Road Challenge", &L.s.rom_offroad}, {kGameExotica, "Cruis'n Exotica", &L.s.rom_exotica},
 			{kGameCalspeed, "California Speed", &L.s.rom_calspeed},
-			{kGameRush, "San Francisco Rush", &L.s.rom_rush}, {kGameRock, "San Francisco Rush The Rock", &L.s.rom_rock}};
+			{kGameRush, "San Francisco Rush", &L.s.rom_rush}, {kGameRock, "San Francisco Rush The Rock", &L.s.rom_rock},
+			{kGame2049, "San Francisco Rush 2049", &L.s.rom_2049}};
 		for (const RomRow &r : roms)
 		{
 			const bool there = GetFileAttributesA(exe_relative(*r.path).c_str()) != INVALID_FILE_ATTRIBUTES;
 			const char *zip = Settings::rom_zip_name(r.game);
 			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, zip);
 			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, zip);
-			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : nullptr)
+			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : r.game == kGame2049 ? "sf2049" : nullptr)
 			{
 				// (and its hard disk, a folder of the set's name beside the zip)
 				if (GetFileAttributesA(exe_relative(seattle_chd_path(*r.path, set)).c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -395,7 +399,7 @@ void bezel_section(Launcher &L)
 	}
 	const float picture = v.aspect == AspectMode::Wide169 ? 16.0f / 9.0f : v.aspect == AspectMode::Wide219 ? 21.0f / 9.0f : 4.0f / 3.0f;
 	struct Row { const char *game; std::string *file; } rows[] = {{"Cruis'n USA", &v.bezel_usa}, {"Cruis'n World", &v.bezel_world}, {"Off Road Challenge", &v.bezel_offroad}, {"Cruis'n Exotica", &v.bezel_exotica}, {"California Speed", &v.bezel_calspeed},
-		{"San Francisco Rush", &v.bezel_rush}, {"San Francisco Rush The Rock", &v.bezel_rock}};
+		{"San Francisco Rush", &v.bezel_rush}, {"San Francisco Rush The Rock", &v.bezel_rock}, {"San Francisco Rush 2049", &v.bezel_2049}};
 	for (const Row &r : rows)
 	{
 		ImGui::PushID(r.game);
@@ -452,7 +456,7 @@ void page_video(Launcher &L)
 	{
 		// games with settings of their own (saved in their pause menu): what is set here does not reach them
 		static const struct { int game; const char *name; } games[] = {{kGameUsa, "Cruis'n USA"}, {kGameWorld, "Cruis'n World"}, {kGameOffroad, "Off Road Challenge"}, {kGameExotica, "Cruis'n Exotica"}, {kGameCalspeed, "California Speed"},
-			{kGameRush, "San Francisco Rush"}, {kGameRock, "San Francisco Rush The Rock"}};
+			{kGameRush, "San Francisco Rush"}, {kGameRock, "San Francisco Rush The Rock"}, {kGame2049, "San Francisco Rush 2049"}};
 		for (const auto &g : games)
 		{
 			const std::string own = Settings::game_ini_path(L.ini_path, g.game);
@@ -643,8 +647,8 @@ void page_video(Launcher &L)
 		if (combo(L, "Draw distance", cur, names)) v.draw_distance = steps[cur];
 		help("Below 100% far objects are dropped earlier (faster). Above 100% detailed models are kept at greater distances and traffic stays "
 		     "active further out (slower on weak hardware). Cruis'n Exotica: more of the track is loaded ahead, its scenery is brought in "
-		     "and drawn that much further out, and the game's store of objects is made larger for it. San Francisco Rush and The Rock: "
-		     "the scenery and the other cars are drawn that much further out. Takes effect at the next start of the game.");
+		     "and drawn that much further out, and the game's store of objects is made larger for it. San Francisco Rush, The Rock and "
+		     "Rush 2049: the scenery and the other cars are drawn that much further out. Takes effect at the next start of the game.");
 	}
 	ImGui::BeginDisabled(!gpu);
 	edited(L, ImGui::Checkbox("Full detail at any distance (no level of detail)", &v.no_lod));
@@ -676,7 +680,7 @@ void page_video(Launcher &L)
 	help("The sky pictures in Cruis'n World's ROM contain single wrong pixels: dark dots in the clouds, easy to see in Hawaii. "
 	     "On: each such pixel takes the colour of its neighbour. Off: the pictures as they are on the cabinet.");
 	ImGui::BeginDisabled(!gpu);
-	edited(L, ImGui::Checkbox("Smooth colours, no dithering (California Speed, San Francisco Rush, The Rock)", &v.no_dither));
+	edited(L, ImGui::Checkbox("Smooth colours, no dithering (California Speed, San Francisco Rush, The Rock, Rush 2049)", &v.no_dither));
 	help("These games' graphics chip (a 3dfx Voodoo) keeps only 16-bit colours and covers the steps with a fine pattern of "
 	     "dots, which a high resolution makes plain to see: on smoke, dust, tyre trails, the sky and the scenery far away. On: the "
 	     "colours are mixed at full depth and the pattern is gone. Off: the pattern as on the cabinet. Not with the software renderer.");
@@ -720,6 +724,8 @@ void page_video(Launcher &L)
 	edited(L, ImGui::Checkbox("San Francisco Rush##rtex", &v.replace_textures_rush));
 	ImGui::SameLine();
 	edited(L, ImGui::Checkbox("San Francisco Rush The Rock##rtex", &v.replace_textures_rock));
+	ImGui::SameLine();
+	edited(L, ImGui::Checkbox("San Francisco Rush 2049##rtex", &v.replace_textures_2049));
 	help("A pack file (pack.ctp, built from the upscaled PNGs with tools/texpack/mkpack.py, for Cruis'n Exotica mkpack_exo.py) in textures/<game>/replace "
 	     "is drawn instead of the original textures. "
 	     "Takes effect at the next start of the game. See docs/TEXTURES.md.");
@@ -732,7 +738,7 @@ void page_video(Launcher &L)
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		for (const char *game : {"/usa", "/world", "/offroad", "/calspeed", "/rush", "/rock"})
+		for (const char *game : {"/usa", "/world", "/offroad", "/calspeed", "/rush", "/rock", "/rush2049"})
 		{
 			CreateDirectoryA((d + game).c_str(), nullptr);
 			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
@@ -1043,11 +1049,12 @@ void controls_bindings(Launcher &L)
 		if (id == "shift_up" || id == "shift_down") return c.shifter == ShifterMode::Sequential;
 		if (id.rfind("gear", 0) == 0) return c.shifter != ShifterMode::Sequential;
 		// Cruis'n Exotica's keypad: in a running V-Unit game's menu it is only clutter
-		// (San Francisco Rush has four of its keys, and a clutch and a reverse gear that no other game has)
+		// (San Francisco Rush has four of its keys, and a clutch and a reverse gear that no other game has; Rush 2049 has
+		// the whole keypad, the clutch and the reverse gear)
 		const int running = L.in_game ? game_of_version(L.s.version) : -1;
 		const bool rush = running == kGameRush || running == kGameRock;
-		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || (rush && id >= "keypad1" && id <= "keypad4");
-		if (id == "clutch" || id == "reverse") return !L.in_game || rush;
+		if (id.rfind("keypad", 0) == 0 && L.in_game) return running == kGameExotica || running == kGame2049 || (rush && id >= "keypad1" && id <= "keypad4");
+		if (id == "clutch" || id == "reverse") return !L.in_game || rush || running == kGame2049;
 		return true;
 	};
 	const char *group = "";
@@ -1387,7 +1394,7 @@ void controls_analog(Launcher &L)
 	analog_steering(L);
 	analog_pedal(L, "accel", "Accelerator", c.accel, c.accel_deadzone, c.accel_full, c.accel_linearity, L.ctl.accel_analog(), L.ctl.accel_raw(), "right trigger");
 	analog_pedal(L, "brake", "Brake", c.brake, c.brake_deadzone, c.brake_full, c.brake_linearity, L.ctl.brake_analog(), L.ctl.brake_raw(), "left trigger");
-	analog_pedal(L, "clutch", "Clutch (San Francisco Rush, manual gearbox)", c.clutch, c.clutch_deadzone, c.clutch_full, c.clutch_linearity, L.ctl.clutch_analog(), L.ctl.clutch_raw(), "");
+	analog_pedal(L, "clutch", "Clutch (San Francisco Rush games, manual gearbox)", c.clutch, c.clutch_deadzone, c.clutch_full, c.clutch_linearity, L.ctl.clutch_analog(), L.ctl.clutch_raw(), "");
 	ImGui::SeparatorText("Keyboard");
 	ImGui::TextWrapped("Keyboard steering and pedals use MAME's analog-input model: each frame a held key adds 'key delta' to an accumulator, "
 	                   "the reported value is the accumulator times 'sensitivity', and a released key returns by 'centre delta' per frame. "
@@ -1462,6 +1469,8 @@ void controls_ffb(Launcher &L)
 	edited(L, ImGui::SliderInt("San Francisco Rush", &f.strength_rush, 0, 300, "%d%%"));
 	ImGui::SetNextItemWidth(300);
 	edited(L, ImGui::SliderInt("San Francisco Rush The Rock", &f.strength_rock, 0, 300, "%d%%"));
+	ImGui::SetNextItemWidth(300);
+	edited(L, ImGui::SliderInt("San Francisco Rush 2049", &f.strength_2049, 0, 300, "%d%%"));
 	help("Strength of everything sent to the wheel in that game: the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
 	edited(L, ImGui::Checkbox("Invert direction", &f.invert));
 	ImGui::SameLine();
@@ -1571,9 +1580,9 @@ void page_controls(Launcher &L)
 // ---- game settings (service-menu adjustments, edited in the save file) ---------------------------------------------
 
 // the game the Game and DIP pages show: its version, its saved adjustments and its switches
-const std::string &selected_version(const Launcher &L) { return L.settings_rock ? L.s.version_rock : L.settings_rush ? L.s.version_rush : L.settings_calspeed ? L.s.version_calspeed : L.settings_exotica ? L.s.version_exotica : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
+const std::string &selected_version(const Launcher &L) { return L.settings_2049 ? L.s.version_2049 : L.settings_rock ? L.s.version_rock : L.settings_rush ? L.s.version_rush : L.settings_calspeed ? L.s.version_calspeed : L.settings_exotica ? L.s.version_exotica : L.settings_offroad ? L.s.version_offroad : L.settings_world ? L.s.version_world : L.s.version_usa; }
 std::map<int, int> &selected_adjustments(Launcher &L) { return L.settings_offroad ? L.s.adjustments_offroad : L.settings_world ? L.s.adjustments_world : L.s.adjustments_usa; }
-uint16_t &selected_dsw(Launcher &L) { return L.settings_rock ? L.s.dsw_rock : L.settings_rush ? L.s.dsw_rush : L.settings_calspeed ? L.s.dsw_calspeed : L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
+uint16_t &selected_dsw(Launcher &L) { return L.settings_2049 ? L.s.dsw_2049 : L.settings_rock ? L.s.dsw_rock : L.settings_rush ? L.s.dsw_rush : L.settings_calspeed ? L.s.dsw_calspeed : L.settings_exotica ? L.s.dsw_exotica : L.settings_offroad ? L.s.dsw_offroad : L.settings_world ? L.s.dsw_world : L.s.dsw_usa; }
 bool selected_cells(const Launcher &L) { return L.settings_world || L.settings_offroad; }   // the CMOS format of Cruis'n World (Off Road Challenge has the same)
 
 std::string selected_nv_path(const Launcher &L)
@@ -1584,7 +1593,7 @@ std::string selected_nv_path(const Launcher &L)
 
 void prepare_selected_nvram(Launcher &L)
 {
-	if (L.settings_exotica || L.settings_calspeed || L.settings_rush || L.settings_rock) return;   // (Exotica's, California Speed's and Rush's saves are their own, written by the game: nothing to prepare)
+	if (L.settings_exotica || L.settings_calspeed || L.settings_rush || L.settings_rock || L.settings_2049) return;   // (Exotica's, California Speed's and Rush's saves are their own, written by the game: nothing to prepare)
 	const std::string &version = selected_version(L);
 	if (!prepare_version_nvram(L.s, version, selected_nv_path(L)))
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -1913,12 +1922,80 @@ void page_game_rush(Launcher &L, bool rock)
 	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
 }
 
+// San Francisco Rush 2049 1.04: the Game, Track, Lap and Coin Options of its service menu, as above
+// (machine/rush2049_options.h; the save's memory is the board's timekeeper, 0x8000 bytes)
+void page_game_rush2049(Launcher &L)
+{
+	ImGui::SeparatorText("ROM version");
+	ImGui::TextUnformatted("1.04, MAME's sf2049 set");
+	std::map<std::string, int> &own = L.s.adjustments_2049;
+	bool &full_rate = L.s.rush2049_full_rate;
+	std::string dir = default_nvram_for_version(selected_version(L));
+	if (dir.size() > 3 && dir.compare(dir.size() - 3, 3, ".nv") == 0) dir.resize(dir.size() - 3);
+	std::vector<uint32_t> cmos(0x8000 / 4, 0xffffffffu);
+	bool have = false;
+	if (FILE *f = std::fopen(exe_relative(dir + "/nvram").c_str(), "rb")) { have = std::fread(cmos.data(), 4, cmos.size(), f) == cmos.size(); std::fclose(f); }
+	uint8_t rec[rush2049_options::kBytes] = {};
+	uint32_t word[rush2049_options::kWords] = {};
+	const bool saved = have && rush2049_options::read(cmos.data(), rec, word);
+	if (!saved) rush2049_nvram::fill_default(cmos.data());   // (what the first start begins with)
+	const bool valid = saved || rush2049_options::read(cmos.data(), rec, word);
+	{
+		ImGui::SeparatorText("Timing");
+		static const char *const names[] = {"Arcade (as the board)", "Full (a picture every frame)"};
+		int cur = full_rate ? 1 : 0;
+		if (combo(L, "Frame rate in the race", cur, names)) full_rate = cur != 0;
+		help("Arcade: the machine as it was. Full: the game draws a new picture for every frame. Takes effect at the next start.");
+	}
+	ImGui::SeparatorText("Game options");
+	ImGui::TextWrapped("The game's Game Options, Track Options, Lap Options and Coin Options, so you never need the service menu. They are "
+	                   "written into the save at the next start and then stay; a change made later in the service menu is replaced by "
+	                   "them at the start after. The control calibration is fixed.");
+	if (!saved) ImGui::TextDisabled("No save yet: the first start begins with these values.");
+	ImGui::Spacing();
+	int n = 0;
+	const rush2049_options::Option *t = rush2049_options::options(n);
+	for (int i = 0; i < n; i++)
+	{
+		const rush2049_options::Option &o = t[i];
+		if (i == 0) ImGui::TextDisabled("Coins");
+		if (i > 0 && o.adj != t[i - 1].adj) { ImGui::Spacing(); ImGui::TextDisabled(o.adj == rush2049_options::kTracks ? "Tracks" : o.adj == rush2049_options::kLaps ? "Laps" : "Game"); }
+		ImGui::PushID(o.key);
+		auto it = own.find(o.key);
+		int v = it != own.end() ? it->second : valid ? calspeed_options::field(word[o.adj], o) : o.def;
+		if (v < 0 || v >= o.count) v = o.def;
+		int nv = v;
+		ImGui::SetNextItemWidth(260);
+		if (o.count == 2 && o.choices[0] == std::string("No"))
+		{
+			bool on = v != 0;
+			if (ImGui::Checkbox(o.label, &on)) nv = on ? 1 : 0;
+		}
+		else if (ImGui::BeginCombo(o.label, o.choices[v]))
+		{
+			for (int k = 0; k < o.count; k++) if (ImGui::Selectable(o.choices[k], k == v)) nv = k;
+			ImGui::EndCombo();
+		}
+		if (o.help && *o.help) help(o.help);
+		if (nv != v) { own[o.key] = nv; L.dirty = true; }
+		ImGui::PopID();
+	}
+	ImGui::Spacing();
+	if (ImGui::Button("Restore factory values")) { for (int i = 0; i < n; i++) own[t[i].key] = t[i].def; L.dirty = true; }
+	help("Sets every option of this list to the game's factory value (written at the next start).");
+	ImGui::SameLine();
+	if (ImGui::Button("Keep the save's values")) { own.clear(); L.dirty = true; }
+	help("The launcher writes nothing: the game keeps what its own service menu set.");
+	ImGui::TextDisabled("Save the settings (SAVE below); they take effect at the next start.");
+}
+
 void page_game(Launcher &L)
 {
 	game_selector(L);
 	if (L.settings_exotica) { page_game_exotica(L); return; }
 	if (L.settings_calspeed) { page_game_calspeed(L); return; }
 	if (L.settings_rush || L.settings_rock) { page_game_rush(L, L.settings_rock); return; }
+	if (L.settings_2049) { page_game_rush2049(L); return; }
 	// The versions offered: Cruis'n USA 4.5 (the last one), Cruis'n World 2.5, 2.4 and 1.3 (the first one sold; the
 	// user, 18 Dec 2026), Off Road Challenge 1.63. The
 	// machine still loads the older revisions of the ROM sets (the test tool runs them); they are not offered here.
@@ -2123,6 +2200,12 @@ void page_dip(Launcher &L)
 		help("As MAME has them.");
 		return;
 	}
+	if (L.settings_2049)
+	{
+		// San Francisco Rush 2049: no switch is named here
+		ImGui::TextDisabled("San Francisco Rush 2049 has no switches the PC version uses.");
+		return;
+	}
 	if (L.settings_exotica)
 	{
 		// Cruis'n Exotica (MAME's crusnexo DIPS port, DS1): a bit set is the switch off
@@ -2255,14 +2338,14 @@ void page_outputs(Launcher &L)
 // The waiting room (net/waitroom.h): the players meet in the launcher, see who is there, and the host starts the game
 // for all of them. One for the program; polled every frame whatever page is shown (draw_ui).
 WaitRoom g_room;
-const char *const kRoomGames[7] = {"usa", "world", "offroad", "exotica", "calspeed", "rush", "rock"};
-const char *const kRoomGameNames[7] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica", "California Speed",
-                                        "San Francisco Rush", "San Francisco Rush The Rock"};
-int room_game_index(const std::string &id) { return id == "rock" ? 6 : id == "rush" ? 5 : id == "calspeed" ? 4 : id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
+const char *const kRoomGames[8] = {"usa", "world", "offroad", "exotica", "calspeed", "rush", "rock", "rush2049"};
+const char *const kRoomGameNames[8] = {"Cruis'n USA", "Cruis'n World", "Off Road Challenge", "Cruis'n Exotica", "California Speed",
+                                        "San Francisco Rush", "San Francisco Rush The Rock", "San Francisco Rush 2049"};
+int room_game_index(const std::string &id) { return id == "rush2049" ? 7 : id == "rock" ? 6 : id == "rush" ? 5 : id == "calspeed" ? 4 : id == "exotica" ? 3 : id == "offroad" ? 2 : id == "world" ? 1 : 0; }
 // the revision of a room's game that this PC would play (the host's goes to every guest: WaitRoom::open)
 std::string room_version(const Launcher &L, int game)
 {
-	return game == 6 ? L.s.version_rock : game == 5 ? L.s.version_rush : game == 4 ? L.s.version_calspeed : game == 3 ? L.s.version_exotica : game == 2 ? L.s.version_offroad : game == 1 ? L.s.version_world : L.s.version_usa;
+	return game == 7 ? L.s.version_2049 : game == 6 ? L.s.version_rock : game == 5 ? L.s.version_rush : game == 4 ? L.s.version_calspeed : game == 3 ? L.s.version_exotica : game == 2 ? L.s.version_offroad : game == 1 ? L.s.version_world : L.s.version_usa;
 }
 // ("world-1.3" as the page says it: "1.3")
 std::string revision_text(const std::string &v) { return v.rfind("world-", 0) == 0 ? v.substr(6) : v; }
@@ -2343,7 +2426,7 @@ void room_tick(Launcher &L, HWND hwnd)
 	const std::string own_world = L.s.version_world, host_version = g_room.version();
 	if (game == 1 && (host_version == "world-2.5" || host_version == "world-2.4" || host_version == "world-1.3")) L.s.version_world = host_version;
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
-	choose_game(L, game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
+	choose_game(L, game == 7 ? kGame2049 : game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
 	L.s.version_world = own_world;
 	if (!L.play) { n.room_mode = 0; L.page = P_ONLINE; }   // (the game's ROM set is missing here: choose_game has said so)
 }
@@ -2419,7 +2502,7 @@ void network_in_game(Launcher &L, bool online)
 	help("Cruis'n USA, Cruis'n World and Cruis'n Exotica, online and in the local network. The other players' cars drive on evenly when the "
 	     "connection brings their positions late or in bursts, a little behind where they really are (about two game frames). Off: every car "
 	     "stands exactly where its last packet had it, as on the cabinets' cable - on a weak line it jumps. (Off Road Challenge sends no "
-	     "positions; California Speed, San Francisco Rush and The Rock move the other cars on by themselves.)");
+	     "positions; California Speed, San Francisco Rush, The Rock and Rush 2049 move the other cars on by themselves.)");
 }
 
 // ---- when a connection does not come about: what happened, to pass on
@@ -2508,7 +2591,7 @@ void page_online(Launcher &L)
 		// ---- a room of one's own
 		ImGui::SeparatorText("Open a room");
 		ImGui::SetNextItemWidth(300);
-		ImGui::Combo("Game", &game, kRoomGameNames, 7);
+		ImGui::Combo("Game", &game, kRoomGameNames, 8);
 		if (ImGui::Button("Open a room", ImVec2(220, 0)))
 		{
 			room_error.clear(); g_room_say.clear();
@@ -2665,7 +2748,7 @@ void page_about(Launcher &)
 		ImGui::TextWrapped("%s", text);
 		ImGui::Unindent();
 	};
-	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush and San Francisco Rush The Rock for Windows");
+	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for Windows");
 	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
 	ImGui::Spacing();
 	ImGui::TextWrapped("The original game programs are recompiled: the code of both processors of the arcade board (Midway V-Unit: "
@@ -2686,6 +2769,8 @@ void page_about(Launcher &)
 	                                "rights to the game, its name, artwork, ROMs and hard disk belong to their owners.");
 	line("San Francisco Rush (1996), San Francisco Rush The Rock (1997)", "Developed and published by Atari Games (Milpitas). The same applies: all "
 	                                "rights to the games, their names, artwork, ROMs and hard disks belong to their owners.");
+	line("San Francisco Rush 2049 (1999)", "Developed and published by Atari Games (Milpitas). The same applies: all "
+	                                "rights to the game, its name, artwork, ROMs and hard disk belong to their owners.");
 	line("Game source code", "\"COPYRIGHT (C) 1994 BY TV GAMES, INC.\" - the original TMS320C31 assembly source, preserved at "
 	                         "github.com/historicalsource/cruisin-usa. It was the reference for every fix, the widescreen and draw "
 	                         "distance changes and the force feedback; this repository is a fork of it.");
@@ -2715,7 +2800,7 @@ void page_about(Launcher &)
 // Cruis'n Exotica's, its loading picture and its icon from the user on 14 December 2026)
 const char *game_logo(int game)
 {
-	return game == kGameRock ? "ROCK_LOGO" : game == kGameRush ? "RUSH_LOGO" : game == kGameCalspeed ? "CALSPEED_LOGO" : game == kGameExotica ? "EXOTICA_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
+	return game == kGame2049 ? "RUSH2049_LOGO" : game == kGameRock ? "ROCK_LOGO" : game == kGameRush ? "RUSH_LOGO" : game == kGameCalspeed ? "CALSPEED_LOGO" : game == kGameExotica ? "EXOTICA_LOGO" : game == kGameOffroad ? "OFFROAD_LOGO" : game == kGameWorld ? "WORLD_LOGO" : "USA_LOGO";
 }
 
 GLuint load_picture(const char *name, int &w, int &h)
@@ -2826,8 +2911,8 @@ void choose_game(Launcher &L, int game, HWND hwnd)
 	L.s.version = L.s.game_version(game);
 	L.s.nvram = default_nvram_for_version(L.s.version);
 	// (Cruis'n Exotica keeps its save as a folder of the board's memories and makes it itself: main_zeus2_win.cpp)
-	// (California Speed, San Francisco Rush and The Rock too: main_seattle_win.cpp)
-	if (game == kGameExotica || game == kGameCalspeed || game == kGameRush || game == kGameRock) { L.play = true; return; }
+	// (California Speed, San Francisco Rush, The Rock and Rush 2049 too: main_seattle_win.cpp)
+	if (game == kGameExotica || game == kGameCalspeed || game == kGameRush || game == kGameRock || game == kGame2049) { L.play = true; return; }
 	if (!prepare_version_nvram(L.s, L.s.version, exe_relative(L.s.nvram)))
 	{
 		L.status = "Could not prepare this version's save in nvram/.";
@@ -2859,7 +2944,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - lw) * 0.5f);
 		ImGui::Image(ImTextureID(intptr_t(logo)), ImVec2(lw, lh));
 	}
-	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGameRock ? "SAN FRANCISCO RUSH THE ROCK" : game_of_version(L.s.version) == kGameRush ? "SAN FRANCISCO RUSH" : game_of_version(L.s.version) == kGameCalspeed ? "CALIFORNIA SPEED" : game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
+	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGame2049 ? "SAN FRANCISCO RUSH 2049" : game_of_version(L.s.version) == kGameRock ? "SAN FRANCISCO RUSH THE ROCK" : game_of_version(L.s.version) == kGameRush ? "SAN FRANCISCO RUSH" : game_of_version(L.s.version) == kGameCalspeed ? "CALIFORNIA SPEED" : game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	if (!logo_above) ImGui::Separator();
 	for (int i = 0; i < P_COUNT; i++)
 	{
@@ -2906,6 +2991,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (ImGui::Button("Play Rush", ImVec2(half, bh))) choose_game(L, kGameRush, hwnd);
 		ImGui::SameLine();
 		if (ImGui::Button("Play The Rock", ImVec2(-1, bh))) choose_game(L, kGameRock, hwnd);
+		if (ImGui::Button("Play Rush 2049", ImVec2(-1, bh))) choose_game(L, kGame2049, hwnd);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::Button("SAVE", ImVec2(-1, bh)))
@@ -3307,7 +3393,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	int logo_w = 0, logo_h = 0, bg_w = 0, bg_h = 0;
 	// (in a game: that game's logo; Home: the game's whose starter started the program, else the launcher's)
 	const char *logo_name = in_game ? game_logo(game_of_version(settings.version)) :
-	                        g_app_kind == 8 ? game_logo(kGameRock) : g_app_kind == 7 ? game_logo(kGameRush) : g_app_kind == 6 ? game_logo(kGameCalspeed) : g_app_kind == 5 ? game_logo(kGameExotica) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
+	                        g_app_kind == 9 ? game_logo(kGame2049) : g_app_kind == 8 ? game_logo(kGameRock) : g_app_kind == 7 ? game_logo(kGameRush) : g_app_kind == 6 ? game_logo(kGameCalspeed) : g_app_kind == 5 ? game_logo(kGameExotica) : g_app_kind == 3 ? game_logo(kGameOffroad) : g_app_kind == 2 ? game_logo(kGameWorld) : g_app_kind == 1 ? game_logo(kGameUsa) : "LOGO";
 	const GLuint logo = load_picture(logo_name, logo_w, logo_h);
 	// (the launcher's own backdrop; BACKGROUND is the loading picture of the game the program belongs to)
 	GLuint backdrop = in_game ? 0 : load_picture("LAUNCHER_BACKGROUND", bg_w, bg_h);

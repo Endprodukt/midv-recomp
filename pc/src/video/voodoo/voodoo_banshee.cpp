@@ -328,6 +328,8 @@ void voodoo_banshee_device::write_lfb(offs_t offset, u32 data, u32 mem_mask)
 		m_renderer->wait("write_lfb");
 		if (LOG_LFB)
 			logerror("%s:write_lfb(%X) = %08X & %08X\n", machine().describe_context(), addr, data, mem_mask);
+		if (m_draw_sink)
+			sink_fb_written(addr, 4);
 		COMBINE_DATA((u32 *)&m_fbram[addr]);
 	}
 	else
@@ -1027,6 +1029,8 @@ void voodoo_banshee_device::internal_texture_w(offs_t offset, u32 data)
 
 	// determine destination pointer
 	u8 *dest = texture.write_ptr(0, offset * 4, 0, 1);
+	if (m_draw_sink)
+		sink_fb_written(u32(dest - m_fbram), 4);
 
 	// wait for any outstanding work to finish
 	m_renderer->wait("internal_texture_w");
@@ -1097,6 +1101,8 @@ void voodoo_banshee_device::internal_lfb_direct_w(offs_t offset, u32 data, u32 m
 	m_renderer->wait("internal_lfb_direct_w");
 
 	// write to the RGB buffer
+	if (m_draw_sink && dest < end)
+		sink_fb_written(u32((u8 *)dest - m_fbram), 4);
 	if (ACCESSING_BITS_0_15 && dest < end)
 		dest[0] = BIT(data, 0, 16);
 	if (ACCESSING_BITS_16_31 && dest + 1 < end)
@@ -1547,6 +1553,8 @@ void voodoo_banshee_device::execute_blit(u32 data)
 				logerror("   blit_2d:host_to_screen: %08x -> %08x, %d, %d\n", data, addr, m_blt_dst_x, m_blt_dst_y);
 
 			m_renderer->wait("execute_blit(3)");
+			if (m_draw_sink)
+				sink_fb_written(addr, 4);
 
 			switch (m_blt_dst_bpp)
 			{
@@ -1669,6 +1677,8 @@ void voodoo_banshee_device::screen_to_screen_blit(u32 srcx, u32 srcy)
 		s64 const dstrow = s64(dstbase) + s64(y0 + row) * dststride + s64(x0) * bpp;
 		if (srcrow < 0 || dstrow < 0 || srcrow + span > fbsize || dstrow + span > fbsize)
 			continue;
+		if (m_draw_sink)
+			sink_fb_written(u32(dstrow), u32(span));
 		u8 const *const s = &m_fbram[srcrow];
 		u8 *const d = &m_fbram[dstrow];
 		if (rop == 0xcc)

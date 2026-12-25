@@ -1233,7 +1233,7 @@ public:
 		if (!m_prog_vblit) std::fprintf(stderr, "voodoo blit shader: %s\n", err.c_str());
 		m_prog_vlatch = link(shader_src::kRectVert, shader_src::kVoodooLatchFrag, err);
 		if (!m_prog_vlatch) std::fprintf(stderr, "voodoo latch shader: %s\n", err.c_str());
-		new_tex(m_tex_vram, GL_R32UI, 1024, 2048);
+		new_tex(m_tex_vram, GL_R32UI, 1024, 4096);   // (a TMU 1024 rows, TMU 1 after TMU 0; the Voodoo 3's one memory all of it)
 		new_tex(m_tex_vlut, GL_RGBA8, 256, kVoodooLutRows);
 		new_tex(m_tex_vblit, GL_RGBA8, 512, 512);
 		glGenBuffers(2, m_ssbo_v);
@@ -1271,8 +1271,9 @@ public:
 	void voodoo_texram(int tmu, const uint8_t *ram, int first_row, int rows) override
 	{
 		if (!voodoo_resources() || rows <= 0) return;
-		first_row = std::clamp(first_row, 0, 1024);
-		rows = std::min(rows, 1024 - first_row);
+		const int limit = (tmu & 1) ? 1024 : 4096;
+		first_row = std::clamp(first_row, 0, limit);
+		rows = std::min(rows, limit - first_row);
 		CallPhase ph("voodoo texram", tmu, (long long)rows * 4096);
 		GpuScope gq(*this, GpuUpload);
 		glActiveTexture(GL_TEXTURE0);
@@ -1368,7 +1369,7 @@ public:
 		glDisable(GL_SCISSOR_TEST);
 	}
 
-	void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) override
+	void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h, int x) override
 	{
 		if (!voodoo_resources()) return;
 		w = std::clamp(w, 1, 512); h = std::clamp(h, 1, 512);
@@ -1381,7 +1382,7 @@ public:
 		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 		voodoo_bind(page);
 		// the pixels over the 4:3 part of the page, each an arcade pixel
-		const float px = page_w_px(), m = float(m_opt.wide_margin);
+		const float px = page_w_px(), m = float(m_opt.wide_margin + x);
 		set_params({m / px * 2 - 1, -1.0f, (m + float(w)) / px * 2 - 1, float(h) / 512.0f * 2 - 1}, {0, 0, float(w) / 512.0f, float(h) / 512.0f}, {0, 0, 0, 0});
 		glUseProgram(m_prog_vblit);
 		glBindVertexArray(m_vao_empty);
@@ -1408,7 +1409,7 @@ public:
 		glBindFramebuffer(GL_FRAMEBUFFER, m_vd_disp_fbo);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_disp_tex, 0);
 		glViewport(0, 0, page_w(), page_h());
-		const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((512 + black_margin) * m_opt.scale) : 1e9f;
+		const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((m_opt.page_cols + black_margin) * m_opt.scale) : 1e9f;
 		set_params({-1.0f, -1.0f, 1.0f, float(rows) / float(page_h()) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), bl, br, 0});
 		glUseProgram(m_prog_vlatch);
 		glActiveTexture(GL_TEXTURE0 + 1);
@@ -1618,11 +1619,11 @@ private:
 	bool m_repl_bc7 = false;
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
 	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 16); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
-	int mask_w() const { return (512 + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
+	int mask_w() const { return (m_opt.page_cols + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
 	int mask_h() const { return 512 * mask_scale(m_opt); }
-	int page_w() const { return (512 + 2 * m_opt.wide_margin) * m_opt.scale; }
+	int page_w() const { return (m_opt.page_cols + 2 * m_opt.wide_margin) * m_opt.scale; }
 	int page_h() const { return 512 * m_opt.scale; }
-	float page_w_px() const { return float(512 + 2 * m_opt.wide_margin); }
+	float page_w_px() const { return float(m_opt.page_cols + 2 * m_opt.wide_margin); }
 
 	void set_params(V4 a, V4 b, V4 c = {0, 0, 0, 0})
 	{

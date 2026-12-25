@@ -431,7 +431,7 @@ const Seattle::GameSet Seattle::kGameSets[] = {
 	  "audboot.bin", { "audio.u62", "audio.u61", "audio.u53", "audio.u49" }, 0x5329,
 	  { { 0x800343E8, 0x3C028012 }, { 0x8008F4F0, 0x3C028012 }, { 0x800A365C, 0x8E300014 }, { 0x80051DAC, 0x3C028012 } } },
 	// (Denver: the sound board has no ROM, its program comes from the disk)
-	{ "sf2049-1.0", "San Francisco Rush 2049", "sf2049.u27",
+	{ "sf2049-1.04", "San Francisco Rush 2049", "sf2049.u27",
 	  { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf }, 336, 1999, 0x00,
 	  nullptr, {}, 0, {}, 80 },
 };
@@ -447,7 +447,11 @@ Seattle::Seattle(SeattleBoard board)
 	m_cpu->system_clock = SYSTEM_CLOCK;
 	// (Denver: an RM7000 at 250 MHz on a 100 MHz system clock)
 	if (denver()) { m_cpu->clock = 250000000; m_cpu->system_clock = 100000000; m_cpu->prid = 0x2700; }
-	if (denver()) inputs.dips = 0xfcff;   // (MAME's default for sf2049: the 640x480 picture)
+	if (denver())
+	{
+		inputs.dips = 0xfcff;   // (MAME's default for sf2049: the 640x480 picture)
+		for (int i = 0; i < 8; i++) inputs.analog[i] = i == 7 ? 0x80 : 0x00;   // (AN2 gas, AN3 clutch, AN6 brake at rest, AN7 the wheel's middle)
+	}
 	m_cpu->icache_size = m_cpu->dcache_size = 16384;
 	// MAME's device tree order: the main CPU first, then the sound board's ADSP (added in load)
 	m_exec = &m_sched->add_device(m_cpu->clock, 1);
@@ -652,7 +656,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 		return r;
 	};
 	m_dcs->fifo_data_r = [this]() { return ioasic_fifo_r(); };
-	if (denver()) return true;   // (the changes below are California Speed's)
+	if (denver()) { r49_install(); return true; }   // (the changes below are California Speed's)
 
 	// the PC version's changes (seattle.h): at the entries of set_projection and draw_car. Each checks the game's word
 	// there and does nothing while its setting is off, so the cabinet's program runs unchanged.
@@ -801,10 +805,12 @@ bool Seattle::run_frame()
 	// full_rate, auto_overclock, racing)
 	const bool race = enhancements_supported() && racing();
 	if (flagstaff()) rush_frame();
+	if (denver()) r49_frame();
 	m_cpu->overclock_q4 = race && full_rate ? 16 : race && auto_overclock && (no_lod || m_wide_columns > 0 || draw_distance > 1.0f) ? 8 : 4;
 	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
 	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
-	m_voodoo->set_pixel_time(512, m_cpu->overclock_q4 > 4 ? 512 + 2 * uint32_t(m_wide_columns) : 512);
+	const uint32_t cols = denver() ? 640 : 512;
+	m_voodoo->set_pixel_time(cols, m_cpu->overclock_q4 > 4 ? cols + 2 * uint32_t(m_wide_columns) : cols);
 	// (a picture every frame, full_rate: the Voodoo as much faster as the CPU)
 	m_voodoo->set_work_time(1, m_cpu->overclock_q4 == 16 ? 4 : 1);
 	m_frame_done = false;
@@ -869,6 +875,7 @@ uint32_t w_of(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
 bool Seattle::enhancements_supported()
 {
 	if (flagstaff()) return rush_loaded();
+	if (denver()) return r49_loaded();
 	return ram32(kSetProjection) == kSetProjectionWord && ram32(kDrawCar) == kDrawCarWord;
 }
 

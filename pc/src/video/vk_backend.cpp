@@ -1266,11 +1266,11 @@ private:
 	int m_ovl_off[3] = {0, 0, 0};
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
 	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 16); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
-	int mask_w() const { return (512 + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
+	int mask_w() const { return (m_opt.page_cols + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
 	int mask_h() const { return 512 * mask_scale(m_opt); }
-	int page_w() const { return (512 + 2 * m_opt.wide_margin) * m_opt.scale; }
+	int page_w() const { return (m_opt.page_cols + 2 * m_opt.wide_margin) * m_opt.scale; }
 	int page_h() const { return 512 * m_opt.scale; }
-	float page_w_px() const { return float(512 + 2 * m_opt.wide_margin); }
+	float page_w_px() const { return float(m_opt.page_cols + 2 * m_opt.wide_margin); }
 	static constexpr size_t INST_BYTES = 16u << 20, STAGE_BYTES = 32u << 20, UBO_BYTES = 1u << 20;
 
 	// ---- memory helpers ---------------------------------------------------------------------------
@@ -2184,7 +2184,7 @@ private:
 		std::string err;
 		if (!voodoo_render_pass()) return false;
 		const VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-		if (!make_image(m_vd_ram, 1024, 2048, VK_FORMAT_R32_UINT, u, err) || !make_image(m_vd_lut, 256, kVoodooLutRows, VK_FORMAT_B8G8R8A8_UNORM, u, err) ||
+		if (!make_image(m_vd_ram, 1024, 4096, VK_FORMAT_R32_UINT, u, err) || !make_image(m_vd_lut, 256, kVoodooLutRows, VK_FORMAT_B8G8R8A8_UNORM, u, err) ||
 		    !make_image(m_vd_blit, 512, 512, VK_FORMAT_B8G8R8A8_UNORM, u, err))
 		{ std::fprintf(stderr, "voodoo images: %s\n", err.c_str()); return false; }
 		begin_cb();
@@ -2434,8 +2434,9 @@ private:
 	void voodoo_texram(int tmu, const uint8_t *ram, int first_row, int rows) override
 	{
 		if (!voodoo_resources() || rows <= 0) return;
-		first_row = std::clamp(first_row, 0, 1024);
-		rows = std::min(rows, 1024 - first_row);
+		const int limit = (tmu & 1) ? 1024 : 4096;
+		first_row = std::clamp(first_row, 0, limit);
+		rows = std::min(rows, limit - first_row);
 		CallPhase ph("voodoo texram", tmu, (long long)rows * 4096);
 		for (int r = 0; r < rows; r += 256)   // (a quarter of a TMU at a time: the staging buffer)
 		{
@@ -2520,7 +2521,7 @@ private:
 		vkCmdEndRenderPass(m_cb);
 	}
 
-	void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) override
+	void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h, int x) override
 	{
 		if (!voodoo_ready()) return;
 		w = std::clamp(w, 1, 512); h = std::clamp(h, 1, 512);
@@ -2528,7 +2529,7 @@ private:
 		m_vd_blit_rows.assign(size_t(512) * h, 0);
 		for (int y = 0; y < h; y++) std::memcpy(&m_vd_blit_rows[size_t(y) * 512], argb + size_t(y) * stride, size_t(w) * 4);
 		copy_rows_to_image(m_vd_blit, m_vd_blit_rows.data(), 512 * 4, 512, 0, h);
-		const float px = page_w_px(), m = float(m_opt.wide_margin);
+		const float px = page_w_px(), m = float(m_opt.wide_margin + x);
 		const uint32_t dyn[3] = {write_params(Params{{m / px * 2 - 1, -1.0f, (m + float(w)) / px * 2 - 1, float(h) / 512.0f * 2 - 1},
 		                                             {0, 0, float(w) / 512.0f, float(h) / 512.0f}, {0, 0, 0, 0}}), 0, 0};
 		voodoo_begin_pass(page);
@@ -2551,7 +2552,7 @@ private:
 		if (lut_row >= 0)
 		{
 			// through the gamma table into the fourth page, pixel for pixel
-			const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((512 + black_margin) * m_opt.scale) : 1e9f;
+			const float bl = float(std::max(black_margin, 0) * m_opt.scale), br = black_margin > 0 ? float((m_opt.page_cols + black_margin) * m_opt.scale) : 1e9f;
 			const uint32_t dyn[3] = {write_params(Params{{-1.0f, -1.0f, 1.0f, float(rows) / float(m_vd_h) * 2 - 1}, {0, 0, 1, 1}, {float(lut_row), bl, br, 0}}), 0, 0};
 			voodoo_begin_pass(3);
 			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pipe_latch);

@@ -35,6 +35,8 @@ public:
 	// widescreen: arcade columns more on each side (the backend's VideoOptions::wide_margin). Triangles and fastfills over
 	// the whole 4:3 picture are drawn over the margins too; what the game sends beyond the picture is drawn there.
 	void set_margin(int columns) { m_margin = columns < 0 ? 0 : columns; }
+	// the 4:3 picture's width in arcade pixels, the backend's VideoOptions::page_cols (512; Rush 2049's Voodoo 3: 640)
+	void set_columns(int columns) { m_cols = columns; }
 	// with the margin: 0 the HUD in the 4:3 centre, 1 at the screen's edges. The HUD is what is drawn without the depth
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
@@ -65,6 +67,7 @@ public:
 	void swap(const voodoo_draw_state &st) override;
 	void texture_write(const voodoo_draw_state &st, int tmu, uint32_t offset, uint32_t data) override;
 	void texture_written(int tmu, uint32_t byte_offset, uint32_t bytes) override;
+	void fb_written(const voodoo_draw_state &st, uint32_t byte_offset, uint32_t bytes) override;
 
 	// what was drawn (tests): triangles, fastfills, batches handed to the backend, LFB pixels written
 	// (--perf, set_timing: sink_ms the time spent in this class and the backend's calls it makes, inside the machine's frame)
@@ -78,10 +81,15 @@ private:
 	void sync_texram(const voodoo_draw_state &st);
 	int lut_row(const uint32_t *values, int &last);
 	uint32_t texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut);
-	static int page_of(const voodoo_draw_state &st, uint32_t offset);
+	int page_of(const voodoo_draw_state &st, uint32_t offset);
+	uint32_t page_base(const voodoo_draw_state &st, int page) const { return st.shared_ram ? m_page_addr[page] : st.rgb_offset[page]; }
 
 	IVideoBackend *m_be = nullptr;
 	int m_margin = 0;
+	int m_cols = 512;
+	// Banshee, Voodoo 3: the colour buffers lie where the game puts them - a page for each address, and when it was last used
+	uint32_t m_page_addr[3] = {~0u, ~0u, ~0u};
+	uint64_t m_page_used[3] = {0, 0, 0}, m_page_clock = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
 	bool m_blit_hud = false;
@@ -89,7 +97,7 @@ private:
 	bool m_smooth_slide = false, m_slide_now = false, m_slide_before = false;
 	float m_slide_shown = 0.0f;
 	bool m_flat_screen = false;
-	double margin_limit() const { return (m_flat_screen ? 0.5 : 0.1) * 2 * m_margin * 384; }   // (pixels of the margins: see m_margin_area)
+	double margin_limit() const { return (m_flat_screen ? 0.5 : 0.1) * 2 * m_margin * (m_cols * 3 / 4); }   // (pixels of the margins: see m_margin_area)
 	bool m_margin_drawn[4] = {};   // (the page's picture fills the margins: latch)
 	double m_screen_area = 0, m_margin_area = 0;   // the picture being drawn, since the last swap: the pixels its triangles cover on the 4:3 screen and beside it (swap)
 	bool m_smooth = false;
@@ -125,7 +133,8 @@ private:
 	uint32_t m_gamma[256] = {};                             // the gamma table as the backend has it (the last row)
 	bool m_gamma_sent = false;
 
-	// the pixels the CPU wrote since the last drawing, per colour buffer (512 x 512), and the corner they reach
+	// the pixels the CPU wrote since the last drawing, per colour buffer (kLfbW x 512), and the corner they reach
+	static constexpr int kLfbW = 1024;
 	struct Lfb { std::vector<uint8_t> mask; int x1 = 0, y1 = 0; bool any = false; };
 	Lfb m_lfb[3];
 	std::vector<uint32_t> m_ovl;

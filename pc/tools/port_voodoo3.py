@@ -55,6 +55,9 @@ c = c.rstrip('\n') + '\n\n} // namespace mvd\n'
 c = cut(c, '//-------------------------------------------------\n//  core_map - device map', '//-------------------------------------------------\n//  read - generic read handler')
 c = as_string(c, 4)
 c = sub(c, 'm_device.attotime_string(m_operation_end, 18)', 'attotime_string(m_device.m_operation_end, 18)')
+# the draw sink (voodoo1.cpp, sink_fb_written): the command FIFO's downloads into the frame buffer's memory (the Banshee's textures)
+c = sub(c, '\t\t\t\tm_ram[target++ & m_mask] = little_endianize_int32(read_next());',
+        '{\n\t\t\t\t\tif (m_device.m_draw_sink)\n\t\t\t\t\t\tm_device.sink_fb_written((target & m_mask) * 4, 4);\n\t\t\t\t\tm_ram[target++ & m_mask] = little_endianize_int32(read_next());\n\t\t\t\t}')
 write("voodoo_2.cpp", c)
 
 # ---------------------------------------------------------------- voodoo_banshee.h
@@ -82,6 +85,14 @@ c = c.rstrip('\n') + '\n\n} // namespace mvd\n'
 c = cut(c, '//-------------------------------------------------\n//  core_map - device map', '//-------------------------------------------------\n//  read - generic read handler')
 c = cut(c, '//-------------------------------------------------\n//  lfb_map - device map', '//-------------------------------------------------\n//  read_lfb - generic LFB')
 c = cut(c, '//-------------------------------------------------\n//  io_map - device map', '//-------------------------------------------------\n//  update - video update')
+# the draw sink (voodoo1.cpp, sink_fb_written): what the CPU and the 2D blitter write into the frame buffer's memory -
+# textures, and pixels of the colour buffers
+c = sub(c, 'COMBINE_DATA((u32 *)&m_fbram[addr]);', 'if (m_draw_sink)\n\t\t\tsink_fb_written(addr, 4);\n\t\tCOMBINE_DATA((u32 *)&m_fbram[addr]);')
+c = sub(c, 'u8 *dest = texture.write_ptr(0, offset * 4, 0, 1);', 'u8 *dest = texture.write_ptr(0, offset * 4, 0, 1);\n\tif (m_draw_sink)\n\t\tsink_fb_written(u32(dest - m_fbram), 4);')
+c = sub(c, '// write to the RGB buffer\n\tif (ACCESSING_BITS_0_15 && dest < end)',
+        '// write to the RGB buffer\n\tif (m_draw_sink && dest < end)\n\t\tsink_fb_written(u32((u8 *)dest - m_fbram), 4);\n\tif (ACCESSING_BITS_0_15 && dest < end)')
+c = sub(c, 'm_renderer->wait("execute_blit(3)");', 'm_renderer->wait("execute_blit(3)");\n\t\t\tif (m_draw_sink)\n\t\t\t\tsink_fb_written(addr, 4);')
+c = sub(c, 'u8 const *const s = &m_fbram[srcrow];', 'if (m_draw_sink)\n\t\t\tsink_fb_written(u32(dstrow), u32(span));\n\t\tu8 const *const s = &m_fbram[srcrow];')
 c = as_string(c, 2)
 write("voodoo_banshee.cpp", c)
 print("ported")

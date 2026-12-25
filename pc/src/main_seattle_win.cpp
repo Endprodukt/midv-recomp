@@ -29,6 +29,8 @@
 #include "machine/calspeed_options.h"
 #include "machine/rush_options.h"
 #include "machine/default_rush_nvram.h"
+#include "machine/rush2049_options.h"
+#include "machine/default_rush2049_nvram.h"
 #include "machine/rush_pilot.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
@@ -68,7 +70,7 @@ namespace {
 // The game this program runs: its names and its own settings.
 struct SGame
 {
-	int game;                  // (kGameCalspeed, kGameRush, kGameRock)
+	int game;                  // (kGameCalspeed, kGameRush, kGameRock, kGame2049)
 	const char *name;          // as the player reads it
 	const char *set;           // MAME's set: the zip's name, the hard disk's folder and the outputs' game name
 	const char *key;           // the project's short name: textures/<key>, the rooms, the pictures of F12
@@ -79,13 +81,17 @@ struct SGame
 	std::map<std::string, int> &adjustments;
 	bool &full_rate, &replace_textures;
 	std::string &bezel;
-	bool rush() const { return game != kGameCalspeed; }
+	bool rush() const { return game != kGameCalspeed; }   // (the three Rush games: what they have in common)
+	bool r2049() const { return game == kGame2049; }
 };
 SGame s_game(int game, Settings &S)
 {
 	if (game == kGameRush)
 		return {game, "San Francisco Rush", "sfrush", "rush", "SFRush", 8, S.version_rush, S.rom_rush, S.dsw_rush, S.adjustments_rush,
 		        S.rush_full_rate, S.video.replace_textures_rush, S.video.bezel_rush};
+	if (game == kGame2049)
+		return {game, "San Francisco Rush 2049", "sf2049", "rush2049", "SFRush2049", 10, S.version_2049, S.rom_2049, S.dsw_2049, S.adjustments_2049,
+		        S.rush2049_full_rate, S.video.replace_textures_2049, S.video.bezel_2049};
 	if (game == kGameRock)
 		return {game, "San Francisco Rush The Rock", "sfrushrk", "rock", "SFRushRock", 9, S.version_rock, S.rom_rock, S.dsw_rock, S.adjustments_rock,
 		        S.rock_full_rate, S.video.replace_textures_rock, S.video.bezel_rock};
@@ -342,6 +348,38 @@ void s_map_inputs_rush(const MachineInputs &mi, const SScript &script, bool star
 	axis(7, mi.wheel);
 }
 
+// The controls to MAME's sf2049 ports (active low): SYSTEM coin 1 / 2, Abort (the START button's place), test, reverse,
+// service, volume; IN1 the three views and the music button; the gear; the keypad's twelve keys (SeattleInputs::keypad);
+// AN2 the gas, AN3 the clutch, AN6 the brake, AN7 the wheel. A game is started with the gas, as in the other two Rush
+// games: START does it too in the attract mode (`start`).
+void s_map_inputs_2049(const MachineInputs &mi, const SScript &script, bool start, uint16_t keypad, SeattleInputs &si)
+{
+	uint16_t sys = 0xffff, in1 = 0xffff;
+	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
+	const bool pressed = !(mi.in0 & in0bit::START);
+	low(sys, !(mi.in0 & in0bit::COIN1), 0x0001);
+	low(sys, !(mi.in0 & in0bit::COIN2), 0x0002);
+	low(sys, pressed && !start, 0x0004);
+	low(sys, !(mi.in0 & in0bit::TEST), 0x0010);
+	low(sys, mi.reverse, 0x0020);
+	low(sys, !(mi.in0 & in0bit::SERVICE), 0x0040);
+	low(sys, !(mi.in0 & in0bit::VOLDN), 0x0800);
+	low(sys, !(mi.in0 & in0bit::VOLUP), 0x1000);
+	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0001);
+	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0002);
+	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0004);
+	low(in1, !(mi.in1 & in1bit::RADIO), 0x0008);
+	si.system = uint16_t(sys & ~script.system);
+	si.in1 = uint16_t(in1 & ~script.in1);
+	si.gear = mi.gear;
+	si.keypad = keypad;
+	auto axis = [&](int n, uint8_t v) { si.analog[n] = script.analog[n] >= 0 ? uint8_t(script.analog[n]) : v; };
+	axis(2, start && pressed ? 0xff : mi.accel);
+	axis(3, mi.clutch);
+	axis(6, mi.brake);
+	axis(7, mi.wheel);
+}
+
 // whether the picture has colour in it: a tenth of its pixels clearly coloured. The power-up's screens are grey with
 // white and red text. (`warm`: red and violet count as well - The Rock's title pictures hardly have another colour, and its
 // power-up went on behind the loading picture until a green place came by)
@@ -360,7 +398,11 @@ bool s_colourful(const Seattle &m, bool warm)
 	return coloured * 10 > n;
 }
 // the power-up is over: Rush's when its game has loaded and shows its first picture of the attract mode
-bool s_up(const Seattle &m) { return (!m.flagstaff() || m.rush_loaded()) && s_colourful(m, m.flagstaff()); }
+bool s_up(const Seattle &m)
+{
+	if (m.denver()) return m.r49_loaded() && s_colourful(m, true);
+	return (!m.flagstaff() || m.rush_loaded()) && s_colourful(m, m.flagstaff());
+}
 
 } // namespace
 
@@ -437,7 +479,17 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// internal resolution, with the widescreen margins and the texture replacement; Vulkan falls back to OpenGL. The CPU
 	// shows MAME's picture (4:3).
 	std::unique_ptr<IVideoBackend> video;
-	VideoOptions vopt = make_video_options(S.video);
+	// (Rush 2049's picture is 640 x 480: a page that wide, and the margin of the same shape - 480 x A columns for aspect A)
+	auto video_options = [&]() {
+		VideoOptions o = make_video_options(S.video);
+		if (G.r2049())
+		{
+			o.page_cols = 640;
+			if (o.wide_margin > 0) o.wide_margin = int(std::ceil((480.0 * double(o.aspect) - 640.0) / 2.0));
+		}
+		return o;
+	};
+	VideoOptions vopt = video_options();
 	if (S.video.renderer != Renderer::Cpu)
 	{
 		std::string e;
@@ -524,8 +576,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		}
 		m.cpu().strict = true;
 		// (Rush's sound CPU, the CAGE's TMS320C31, likewise)
+		// (Rush 2049's, the Denver board's ADSP-2181, is interpreted: its module has the game's program only)
 		if (m.flagstaff()) { auto &d = m.cage()->cpu(); d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true; }
-		else { auto &d = m.dcs()->cpu_debug(); d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true; }
+		else if (!m.denver()) { auto &d = m.dcs()->cpu_debug(); d.jit_enabled = d.recomp_enabled = d.jit_static = d.jit_strict = true; }
 	}
 
 	// The picture's shape (Video page): 4:3 is the cabinet's monitor; 16:9 and 21:9 with "real widescreen" and the GPU
@@ -549,6 +602,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (video)
 	{
 		vgpu.set_margin(vopt.wide_margin);
+		vgpu.set_columns(vopt.page_cols);
 		vgpu.set_hud_spread(hud_spread());
 		vgpu.set_smooth(S.video.no_dither);
 		vgpu.set_upscaled(vopt.scale > 1);
@@ -643,19 +697,22 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// the clean, calibrated save goes in before the start, default_rush_nvram.h, and the wheel test is left out).
 	m.inputs.dips = G.dsw;
 	m.load_nvram(nv_dir);
-	if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
+	if (G.r2049()) rush2049_nvram::prepare(m.cmos_words());
+	else if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
 	auto apply_options = [&]() {
 		auto get = [&](const char *key, int &v) {
 			if (link_unit && std::strcmp(key, "link_unit") == 0) { v = link_unit; return true; }
+			if (link_unit && G.r2049() && std::strcmp(key, "cabinet") == 0) { v = link_unit - 1; return true; }   // (Rush 2049: GAME OPTIONS' cabinet number)
 			auto it = G.adjustments.find(key);
 			if (it == G.adjustments.end()) return false;
 			v = it->second;
 			return true;
 		};
+		if (G.r2049()) return rush2049_options::apply(m.cmos_words(), get);
 		return G.rush() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 	};
 	// (Rush: the cabinet's place is its car's colour, given to the game when it asks: Seattle::link_node)
-	if (link_unit && G.rush()) m.link_node = link_unit - 1;
+	if (link_unit && G.rush() && !G.r2049()) m.link_node = link_unit - 1;
 	if (!apply_options() && link_unit && !G.rush()) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
 	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
@@ -745,7 +802,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 		load_bezel();
 		if (!video) return;
-		VideoOptions o = make_video_options(S.video);
+		VideoOptions o = video_options();
 		o.scale = render_scale(S.video, o.wide_margin);
 		if (std::memcmp(&o, &vopt, sizeof(o)) != 0) { vopt = o; video->set_options(vopt); }
 		m.set_wide_columns(vopt.wide_margin);
@@ -1014,8 +1071,19 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; s_quit = true; }
 			SScript pressed = sc;
 			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start && !G.rush() ? 4 : 0));
-			if (rs.start && G.rush()) pressed.analog[4] = 0xff;   // (started with the gas)
-			if (G.rush())
+			if (rs.start && G.rush()) pressed.analog[G.r2049() ? 2 : 4] = 0xff;   // (started with the gas)
+			if (G.r2049())
+			{
+				// (the dashboard's keypad: a Team Rush driver's number, codes)
+				uint16_t keypad = 0x0fff;
+				static const struct { const char *id; uint16_t bit; } keys[] = {
+					{"keypad1", 0x200}, {"keypad2", 0x400}, {"keypad3", 0x800}, {"keypad4", 0x040}, {"keypad5", 0x080}, {"keypad6", 0x100},
+					{"keypad7", 0x008}, {"keypad8", 0x010}, {"keypad9", 0x020}, {"keypad_star", 0x001}, {"keypad0", 0x002}, {"keypad_hash", 0x004}};
+				if (script_events.empty())
+					for (const auto &k : keys) if (controls.action_active(k.id)) keypad &= uint16_t(~k.bit);
+				s_map_inputs_2049(mi, pressed, m.in_attract(), keypad, m.inputs);
+			}
+			else if (G.rush())
 			{
 				const bool keys = script_events.empty();
 				const bool track[4] = {keys && controls.action_active("keypad1"), keys && controls.action_active("keypad2"),

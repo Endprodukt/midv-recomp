@@ -96,7 +96,8 @@ struct VideoOptions
 	int  scale = 2;              // internal resolution multiplier, 1..16 (above 8: supersampling, see main_win.cpp)
 	bool vsync = true;
 	bool filter_textures = false;   // bilinear texture filtering (off = authentic point sampling)
-	int wide_margin = 0;            // extra arcade pixels on each side of the 512 px wide page (widescreen)
+	int wide_margin = 0;            // extra arcade pixels on each side of the page_cols px wide page (widescreen)
+	int page_cols = 512;            // the 4:3 picture's columns on a page (512; San Francisco Rush 2049's 640 x 480: 640)
 	int look = 0;                   // the finished picture: 0 as rendered, 1 modern (a glow around what is bright, fuller colours), 2 picture tube (scanlines, mask)
 	float look_strength = 0.5f;     // ...how much of it, 0..1
 	bool smooth_output = true;      // linear filtering when scaling the final image to the window
@@ -346,7 +347,8 @@ public:
 	// colour buffer of the Voodoo (0..2), the size of the other pages, with one depth buffer for all (the Voodoo's aux buffer)
 	static constexpr int kVoodooTriWords = 64, kVoodooTexWords = 24, kVoodooLutRows = 1024;
 	virtual bool voodoo_supported() const { return false; }
-	// a TMU's texture memory (4 MB at most), rows of 4 KB [first_row, first_row + rows); `ram` is the memory's start
+	// a TMU's texture memory (4 MB at most; TMU 0's alone up to 16 MB, the Voodoo 3's one memory), rows of 4 KB
+	// [first_row, first_row + rows); `ram` is the memory's start
 	virtual void voodoo_texram(int tmu, const uint8_t *ram, int first_row, int rows) { (void)tmu; (void)ram; (void)first_row; (void)rows; }
 	// a row of 256 values: a texel lookup (0xAARRGGBB, as the rasterizer's) or a fog table (blend | delta << 8)
 	virtual void voodoo_lut(int row, const uint32_t *argb256) { (void)row; (void)argb256; }
@@ -356,12 +358,12 @@ public:
 	// top byte) and the depth (what & 4: 0..0xffff)
 	virtual void voodoo_clear(int page, int x0, int y0, int x1, int y1, int what, uint32_t argb, uint32_t depth)
 	{ (void)page; (void)x0; (void)y0; (void)x1; (void)y1; (void)what; (void)argb; (void)depth; }
-	// pixels the CPU wrote (the linear frame buffer): `w` x `h` arcade pixels over the 4:3 part of a page, those of alpha 0
-	// leave the page as it is
-	virtual void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h) { (void)page; (void)argb; (void)stride; (void)w; (void)h; }
+	// pixels the CPU wrote (the linear frame buffer): `w` x `h` arcade pixels (512 at most each way) over the 4:3 part of
+	// a page from its column x on, those of alpha 0 leave the page as it is
+	virtual void voodoo_blit(int page, const uint32_t *argb, int stride, int w, int h, int x = 0) { (void)page; (void)argb; (void)stride; (void)w; (void)h; (void)x; }
 	// the page the monitor shows, as latch() does for the other pages; its colours through the lookup row lut_row (the
 	// Voodoo's gamma table: r, g, b of the 256 entries) unless it is -1; black_margin > 0: that many columns (the page's,
-	// before the scale) on each side of the 512 shown black, after the table (whose black may be a grey)
+	// before the scale) on each side of the picture's columns shown black, after the table (whose black may be a grey)
 	virtual void voodoo_latch(int page, int visible_rows, int lut_row, int black_margin = 0) { (void)page; (void)visible_rows; (void)lut_row; (void)black_margin; }
 };
 

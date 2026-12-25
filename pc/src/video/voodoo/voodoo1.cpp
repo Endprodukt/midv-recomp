@@ -2,6 +2,20 @@
 #include "voodoo1.h"
 #include "voodoo_banshee.h"
 
+// the Banshee's own members the draw sink's state needs (voodoo_banshee.h: friend)
+struct voodoo3_access
+{
+	static void state(mvd::voodoo_banshee_device &d, ::voodoo_draw_state &st)
+	{
+		// the linear frame buffer: the memory from the tile aperture's base on (lfb_buffer_indirect)
+		st.lfb_offset = d.m_lfb_base * 4;
+		// the picture's table (update): 256 entries, the second 256 with vidProcCfg bit 13; none with bit 11
+		const mvd::u32 config = d.m_io_regs.read(mvd::voodoo::banshee_io_regs::vidProcCfg);
+		st.clut = mvd::BIT(config, 11) ? nullptr : reinterpret_cast<const mvd::u32 *>(&d.m_clut[256 * mvd::BIT(config, 13)]);
+		st.clut_entries = 256;
+	}
+};
+
 namespace mvd {
 
 //-------------------------------------------------
@@ -35,6 +49,20 @@ void voodoo_1_device::sink_state(::voodoo_draw_state &st)
 	st.fogdelta_mask = m_renderer->fogdelta_mask();
 	st.bilinear_mask = m_renderer->bilinear_mask();
 	st.clut = reinterpret_cast<const u32 *>(m_clut.data());
+	st.clut_entries = 33;
+	st.shared_ram = false;
+	st.lfb_offset = 0;
+	st.lfb_rowpixels = 1u << m_lfb_stride;
+	if (m_model >= voodoo::voodoo_model::VOODOO_BANSHEE)
+	{
+		// one memory for everything (voodoo_banshee_device::device_start: the TMUs' RAM is the frame buffer's); what is
+		// drawn goes to the back buffer whatever fbzMode says (draw_buffer_indirect)
+		st.shared_ram = true;
+		st.tmu_ram[0] = st.tmu_ram[1] = m_fbram;
+		st.tmu_mask[0] = st.tmu_mask[1] = m_fbmask;
+		st.draw_offset = m_rgboffs[m_backbuf];
+		::voodoo3_access::state(static_cast<voodoo_banshee_device &>(*this), st);
+	}
 }
 
 // the texture of a TMU as the rasterizer decoded it
@@ -119,6 +147,13 @@ void voodoo_1_device::sink_texture_dest(int tmu, u8 const *dest, u32 bytes)
 {
 	const u8 *base = m_fbram + (m_fbmem_in_mb + (tmu ? m_tmumem0_in_mb : 0)) * 1024 * 1024;
 	if (dest >= base) m_draw_sink->texture_written(tmu, u32(dest - base), bytes);
+}
+
+void voodoo_1_device::sink_fb_written(u32 byte_offset, u32 bytes)
+{
+	::voodoo_draw_state st;
+	sink_state(st);
+	m_draw_sink->fb_written(st, byte_offset, bytes);
 }
 
 void voodoo_1_device::sink_swap()

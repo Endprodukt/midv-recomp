@@ -1,5 +1,6 @@
 #include "rush_telemetry.h"
 #include "rush.h"
+#include "rush2049.h"
 #include "seattle.h"
 
 #include <algorithm>
@@ -122,6 +123,111 @@ bool RushTelemetry::read(Seattle &m, Telemetry &t)
 	if (away) { t.air_front = t.air_rear = 1; t.d_rot = 0; t.speed = t.lat_vel = t.skid = 0; t.surf_amp = 0; t.onroad = 0; }
 	// lying on its side or its roof
 	else if (mx[4] < 0.35f && speed > 15.0f) t.wreck = 1;
+	t.hits_hard = m_hits_hard;
+	t.dist_to_center = m_side * 100.0f;
+	m_yrot = t.y_rot;
+	m_have = true;
+	return true;
+}
+
+// San Francisco Rush 2049. Its model record (r49::kModel, the cabinet's own car r49::kNode) keeps Rush's members, some a few
+// bytes further on; followed over a scripted race, 25 December 2026. Floats unless said otherwise:
+//   +30..+38    the turning rates about the car's axes, radians a second; +38 about the upright one, positive to the left
+//   +3C..+44    the velocity along the car's axes, feet a second: to the front, to the right, downwards
+//   +54 + 12 * i  the force each tyre passes on (pounds; about 1320 downwards standing: the car weighs 5288)
+//   +15C, +160  the force of what the car's body touches: to the front, to the right (8000 rubbing, 24000 and more in a hit)
+//   +35C        how upright the car stands (the last member of its orientation's matrix at +33C): 1 on its wheels
+//   +3A4        gear (16 bits), +3D8 engine speed, radians a second (1125 the limiter)
+//   +7A0 + 2 * i  the ground under each tyre (16 bits): 0 the road, 1 earth and grass, 6 none, in the air
+//   +8B4        -1; 0 and more (16 bits) while a car that was wrecked is put back on the road
+bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
+{
+	constexpr float kRevsTop49 = 1125.0f, kWeight49 = 5288.0f, kLoad49 = kLoad * kWeight49 / kWeight;
+	t = Telemetry{};
+	if (!m.racing() || m.race_over()) { m_have = false; return false; }
+	auto u16 = [&](uint32_t va) { return uint16_t(m.peek32(phys(va) & ~3u) >> (8 * (va & 2))); };
+	auto f = [&](uint32_t va) { const uint32_t w = m.peek32(phys(va)); float v; std::memcpy(&v, &w, 4); return v; };
+	const uint32_t md = r49::kModel + (m.peek32(phys(r49::kNode) & ~3u) >> (8 * (r49::kNode & 3)) & 7) * r49::kModelSize;
+	float vel[3];
+	bool sane = true;
+	for (int i = 0; i < 3; i++) { vel[i] = f(md + 0x3c + 4 * uint32_t(i)); sane = sane && std::isfinite(vel[i]) && std::fabs(vel[i]) < 1000.0f; }
+	const float turning = f(md + 0x38), upright = f(md + 0x35c);
+	if (!sane || !std::isfinite(turning) || !std::isfinite(upright)) { m_have = false; return false; }
+
+	t.valid = true;
+	t.game_force = true;
+	t.feel = true;
+	const float speed = std::sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+	t.speed = speed * kMph * kSpeedScale;
+	t.throttle = float(m.inputs.analog[2]) / 255.0f;
+	t.brake = float(m.inputs.analog[6]) / 255.0f;
+	t.gear = int(int16_t(u16(md + 0x3a4)));
+	const float revs = f(md + 0x3d8);
+	t.rpm = std::isfinite(revs) ? std::clamp(revs * 47.0f / kRevsTop49, 0.0f, 60.0f) : 0.0f;
+	// (the heading: the turning rate summed up, a frame's part of it each time. The direction of travel is given as the
+	// heading: the aligning torque is the game's own)
+	t.d_rot = m_have ? std::clamp(turning, -20.0f, 20.0f) / 60.0f : 0.0f;
+	t.y_rot = t.v_rot = m_have ? float(std::remainder(double(m_yrot) + double(t.d_rot), 6.283185307179586)) : 0.0f;
+	const float right = vel[1], front = vel[0];
+	const float slip = speed > 15.0f ? std::atan2(std::fabs(right), std::max(std::fabs(front), 1.0f)) : 0.0f;
+	t.lat_vel = speed > 1.0f ? right / speed * t.speed * (152.0f / 290.0f) : 0.0f;
+
+	// the wheels in USA's order (1 right front, 2 left front, 3 left rear, 4 right rear)
+	static constexpr int kOrder[5] = { 0, 0, 1, 3, 2 };
+	int ground[5] = {};
+	for (int k = 1; k <= 4; k++)
+	{
+		const uint32_t i = uint32_t(kOrder[k]);
+		const uint16_t kind = u16(md + 0x7a0 + 2 * i);
+		const float load = -f(md + 0x54 + 12 * i + 8);
+		ground[k] = kind;
+		t.susp_dy[k] = std::isfinite(load) && kind != 6 ? std::clamp((kWeight49 * 0.25f - load) / kLoad49, -30.0f, 30.0f) : 0.0f;
+		t.road_poly[k] = kind != 6;
+	}
+	t.air_front = !t.road_poly[1] && !t.road_poly[2];
+	t.air_rear = !t.road_poly[3] && !t.road_poly[4];
+	t.road_poly[0] = !(t.air_front && t.air_rear);
+	t.skid = t.speed > 30.0f && !t.air_front ? std::clamp((slip - 0.09f) / 0.30f, 0.0f, 1.0f) : 0.0f;
+
+	// the ground: the front wheels' the most
+	float weight = 0, heavy[5] = {};
+	t.surf_amp = 0;
+	for (int k = 1; k <= 4; k++)
+	{
+		if (ground[k] != 1 && ground[k] != 2) continue;
+		const bool water = ground[k] == 2;
+		const float share = k <= 2 ? 1.0f : 0.4f;
+		t.surf_amp += share * (water ? 0.50f : 0.70f);
+		t.surf_hz += share * (water ? 9.0f : 18.0f);
+		t.surf_grain += share * (water ? 0.0f : 0.25f);
+		t.surf_drag += share * (water ? 0.80f : 0.25f);
+		weight += share;
+		heavy[k] = water ? 1.0f : 0.6f;
+	}
+	if (weight > 0) { t.surf_hz /= weight; t.surf_grain /= weight; t.surf_drag /= weight; t.surf_amp /= std::max(weight, 1.4f); }
+	t.surf_pull = std::clamp(heavy[1] - heavy[2], -1.0f, 1.0f);
+	const bool front_off = ground[1] == 1 || ground[1] == 2 || ground[2] == 1 || ground[2] == 2;
+	t.onroad = t.air_front ? 0 : front_off ? 0x320 : 0x300;
+	{
+		auto off = [&](int k) { return ground[k] == 1 || ground[k] == 2; };
+		const bool right_off = off(1) || off(4), left_off = off(2) || off(3);
+		if (right_off != left_off) m_side = right_off ? -1.0f : 1.0f;
+	}
+
+	// what the body touches (as Rush's, by the car's weight)
+	const float bx = f(md + 0x15c), by = f(md + 0x160);
+	const bool away = int16_t(u16(md + 0x8b4)) >= 0;
+	if (!away && std::isfinite(bx) && std::isfinite(by))
+	{
+		t.lat_acc = std::clamp(by / kWeight49, -40.0f, 40.0f);
+		t.long_acc = std::clamp(bx / kWeight49 * 0.4f, -12.0f, 12.0f);
+		t.contact = std::fabs(bx) + std::fabs(by) > 1000.0f * kWeight49 / kWeight;
+		if (std::fabs(by) > 1000.0f * kWeight49 / kWeight) m_side = by > 0 ? 1.0f : -1.0f;
+	}
+	if (m_have && away && !m_away) m_hits_hard++;
+	m_away = away;
+	if (away) { t.air_front = t.air_rear = 1; t.d_rot = 0; t.speed = t.lat_vel = t.skid = 0; t.surf_amp = 0; t.onroad = 0; }
+	else if (upright < 0.35f && speed > 15.0f) t.wreck = 1;
 	t.hits_hard = m_hits_hard;
 	t.dist_to_center = m_side * 100.0f;
 	m_yrot = t.y_rot;

@@ -60,7 +60,14 @@ struct voodoo_draw_state
 	const uint8_t *fogdelta;        // ...and their deltas
 	uint8_t fogdelta_mask;          // (0xff on the Voodoo 1)
 	uint8_t bilinear_mask;          // the bits of the bilinear filter's fractions (0xf0 on the Voodoo 1)
-	const uint32_t *clut;           // the gamma table the monitor's picture goes through: 33 entries, 0x00RRGGBB
+	const uint32_t *clut;           // the gamma table the monitor's picture goes through: 33 entries, 0x00RRGGBB (nullptr: none)
+	int clut_entries = 33;          // (256 on the Banshee: an entry a value)
+	// Banshee, Voodoo 3: the TMUs read the frame buffer's memory (tmu_ram both fbram), the colour buffers lie where the
+	// game's registers put them (rgb_offset[0] the one shown, [1] the one drawn to: told apart by their addresses), and
+	// the linear frame buffer is the memory from lfb_offset on
+	bool shared_ram = false;
+	uint32_t lfb_offset = 0;
+	uint32_t lfb_rowpixels = 1024;  // the pixels a row of the linear frame buffer's addresses has (1024 on the Voodoo 1)
 };
 
 class voodoo_draw_sink
@@ -78,6 +85,8 @@ public:
 	virtual void texture_write(const voodoo_draw_state &, int tmu, uint32_t offset, uint32_t data) {}
 	// ...and where it lands: the byte offset in that TMU's memory and its length (after texture_write, once known)
 	virtual void texture_written(int tmu, uint32_t byte_offset, uint32_t bytes) {}
+	// (shared_ram) bytes of the frame buffer's memory were written by the CPU or the 2D blitter: textures, or pixels
+	virtual void fb_written(const voodoo_draw_state &, uint32_t byte_offset, uint32_t bytes) {}
 	// a buffer swap, after the buffers were rotated
 	virtual void swap(const voodoo_draw_state &) {}
 };

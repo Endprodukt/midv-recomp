@@ -1,5 +1,5 @@
 MidV Recomp: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed,
-San Francisco Rush and San Francisco Rush The Rock for Windows
+San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for Windows
 =============================================================================================================
 
 Windows version by Endprodukt, 2026. The original arcade programs are recompiled: the code of both processors of the
@@ -12,6 +12,7 @@ What you need
   * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
   * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them.
   * San Francisco Rush: sfrush.zip with sfrush\sfrush.chd; San Francisco Rush The Rock: sfrushrk.zip with sfrushrk\sfrushrk.chd.
+  * San Francisco Rush 2049: sf2049.zip (version 1.04, not the Special or Tournament Edition) with sf2049\sf2049.chd.
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
     launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
@@ -21,10 +22,10 @@ What you need
 
 Start
   Run MidV Recomp Launcher.exe to choose the game. Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
-  California Speed.exe, San Francisco Rush.exe and San Francisco Rush The Rock.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
+  California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them);
-  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush and The Rock, nvram\sfrush_1_06 and nvram\sfrushrk_1_2.
+  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush, The Rock and Rush 2049, nvram\sfrush_1_06, nvram\sfrushrk_1_2 and nvram\sf2049_1_04.
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 
@@ -37,7 +38,7 @@ Keys in the game (defaults)
   d-pad up / right / down views 1-3, d-pad left radio.
   Cruis'n Exotica also has view 4 (F) and its keypad on the numeric keypad (+ is #, - is *), as in MAME. On its
   transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
-  San Francisco Rush and The Rock start with the accelerator, which also confirms every choice; 1 does it too while no
+  San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice; 1 does it too while no
   game runs, in a race it is the cabinet's Abort button. Space is the clutch (or a pedal, bound under Controls), N
   reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and

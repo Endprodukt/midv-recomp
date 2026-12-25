@@ -1,9 +1,21 @@
 # MidV Recomp: state and what is open
 
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
-RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETWORK.md, TEXTURES.md). Remove what is done.
+RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (25 December 2026)
+- **New game: San Francisco Rush 2049 (1.04, MAME `sf2049`)** (the user: "Nach dem Test 2049 mit rein. Gleiches Prozedere
+  und ordentlich testen"). The Vegas board's Denver form as a third form of the Seattle class (RM7000, Voodoo 3, Denver
+  sound board); the game's program recompiled into a strict module, **the sound board's program interpreted** (ADSP-2181:
+  the translator was never run with one). Starter, launcher, rooms, game options, clean first-start save, keypad,
+  selection by keys and d-pad, force feedback Original and Modern, widescreen with the HUD placement, draw distance, full
+  detail, a picture every frame in the race, internal resolution, smooth colours, outputs, texture export and
+  replacement. Addresses, figures and tests: docs/RUSH2049.md. With a picture every frame the game's waits for the
+  vertical blank took nearly all of the processor's time; they are taken as one step now (same frame hashes).
+  **Open:** no autopilot for this game (tests drive by input scripts: one track, one car), no real wheel, no screen, no
+  picture comparison against MAME, the texture export covers one race. `sf2049se` (Special Edition) and `sf2049te` are
+  other programs and not supported. The texture replacement's messages say "California Speed:" for every Seattle game
+  (`voodoo_texrepl.cpp`).
 - **Two new games: San Francisco Rush (1.06) and San Francisco Rush The Rock (1.2)** (the user: "Vollstaendiger
   decomp. Alle Funktionen von MidV unterstuetzen, Optionen nicht vergessen, Link, Texture Export", "verbessertes FFB, das auf
   das Original aufbaut"). The Seattle board's sister (Flagstaff) with Atari's CAGE for the sound; both processors'
@@ -24,10 +36,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, NETW
   California Speed 5 %. The draw distance is what costs most, then the picture every frame (RUSH.md, "Performance").
 - **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
   Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
-- Not packaged and not released: both games are on the branch `claude/xenodochial-visvesvaraya-e99a2b`. **Before the next
-  package** the main folder's build needs the two modules: its cached list is older, so once
-  `cmake pc/build -DCRUISN_MODULES="4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2"`
-  (`sfrush.zip`, `sfrushrk.zip` and their CHDs in the ROM folder).
+- Not packaged and not released: the three Rush games are on the branch `claude/xenodochial-visvesvaraya-e99a2b`. **Before the next
+  package** the main folder's build needs the three modules: its cached list is older, so once
+  `cmake pc/build -DCRUISN_MODULES="4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04"`
+  (`sfrush.zip`, `sfrushrk.zip`, `sf2049.zip` and their CHDs in the ROM folder).
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
   the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
   measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found

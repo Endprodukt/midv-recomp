@@ -84,7 +84,7 @@ inline int record_words(int bytes)
 inline bool decode_bytes(const uint32_t *cmos, int start, uint8_t *out, int bytes)
 {
 	const int total = record_words(bytes);
-	uint8_t synd[8] = {};
+	uint8_t synd[9] = {};   // (Rush 2049's record has 135 places: one bit more)
 	int k = 0;
 	for (int s = 1; s < total; s++)
 		if (s & (s - 1)) out[k++] = uint8_t(cmos[start + s]);
@@ -92,7 +92,7 @@ inline bool decode_bytes(const uint32_t *cmos, int start, uint8_t *out, int byte
 	{
 		const uint8_t b = uint8_t(cmos[start + s]);
 		synd[0] ^= b;
-		for (int bit = 0; bit < 7; bit++) if (s & (1 << bit)) synd[bit + 1] ^= b;
+		for (int bit = 0; bit < 8; bit++) if (s & (1 << bit)) synd[bit + 1] ^= b;
 	}
 	for (uint8_t x : synd) if (x) return false;
 	return true;
@@ -103,7 +103,7 @@ inline bool decode(const uint32_t *cmos, int start, std::array<uint8_t, kRecordB
 inline void encode_bytes(uint32_t *cmos, int start, const uint8_t *in, int bytes)
 {
 	const int total = record_words(bytes);
-	uint8_t pos[128] = {};
+	uint8_t pos[256] = {};
 	int k = 0;
 	for (int s = 1; s < total; s++)
 		if (s & (s - 1)) pos[s] = in[k++];

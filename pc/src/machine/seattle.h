@@ -188,13 +188,14 @@ public:
 	// with 0x806E3C70 set is not true on Monterey Bay, Highway 1, Yosemite and Mt Shasta and only later in the race on San
 	// Diego and Mojave Desert - no picture every frame, the HUD in the middle, no Modern force feedback there. 0x806E3EF4 is 1
 	// only in a game started from the attract mode, 0x800FA528 stays 0 always.)
-	bool racing() const { if (flagstaff()) { const uint32_t s = rush_state(); return (s == 3 || s == 4 || s == 8 || s == 9) && !rush_demo(); } const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
+	bool racing() const { if (denver()) return r49_racing(); if (flagstaff()) { const uint32_t s = rush_state(); return (s == 3 || s == 4 || s == 8 || s == 9) && !rush_demo(); } const uint32_t p = phase(); return p == 11 || p == 12 || p == 13 || p == 15; }
 	// A selection screen chosen with the wheel is on, and what is chosen there (input/wheel_steps.h). California Speed
 	// 2.1a, found by comparing the RAM with the wheel at several places: phase 4 the track (0x80701D94: 0 to 14, 7 the
 	// middle), 6 the car (0x803B57BC: 0 to 9), 7 the transmission (0x80701D98).
 	WheelChoice wheel_choice() const
 	{
 		if (flagstaff()) return rush_wheel_choice();
+		if (denver()) return r49_wheel_choice();
 		WheelChoice w;
 		const uint32_t p = phase();
 		if (m_version != "calspeed-2.1a" || (p != 4 && p != 6 && p != 7)) return w;
@@ -205,23 +206,28 @@ public:
 	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 11 the start lights, 12 the race, 15 over the finish line and 13 out of time
 	// - racing() stays true in both for some seconds, the 3D picture goes on - 16 the initials, 2 the records, 4 the track
 	// selection.
-	uint32_t phase() const { return flagstaff() ? 0 : ram32(0x80701D80); }
+	uint32_t phase() const { return flagstaff() || denver() ? 0 : ram32(0x80701D80); }
 	// The race's HUD is drawn: racing() and phase 10, which a linked race has before the start lights (it waits for the other
 	// cabinets there, the HUD already up - its first pictures had the HUD at the 4:3 places, the user, 20 Dec 2026). Alone the
 	// game goes from 9 to 11.
-	bool hud_up() const { if (flagstaff()) return racing() || rush_demo(); return racing() || phase() == 10; }
-	bool race_over() const { if (flagstaff()) return rush_state() == 4 && !rush_demo(); return racing() && (phase() == 15 || phase() == 13); }
+	bool hud_up() const { if (denver()) return racing(); if (flagstaff()) return racing() || rush_demo(); return racing() || phase() == 10; }
+	bool race_over() const { if (denver()) return r49_state() == 9; if (flagstaff()) return rush_state() == 4 && !rush_demo(); return racing() && (phase() == 15 || phase() == 13); }
 	// the attract mode is on (a coin and START begin a game): California Speed's phases below the track selection's, Rush's
 	// state 0 (its demo races too)
-	bool in_attract() const { return flagstaff() ? rush_state() == 0 : phase() < 4; }
+	bool in_attract() const { return denver() ? r49_state() == 0 : flagstaff() ? rush_state() == 0 : phase() < 4; }
 	// a screen with a flat picture over a race's end (California Speed's initials: voodoo_gpu.h set_flat_screen)
-	bool flat_screen() const { return !flagstaff() && phase() == 16; }
+	bool flat_screen() const { return !flagstaff() && !denver() && phase() == 16; }
 	// San Francisco Rush, The Rock (rush.cpp, docs/RUSH.md): the game's own state (rush.h rush_state; ~0 while its program
 	// is not in memory), and whether a demo race of the attract mode runs
 	uint32_t rush_state() const;
 	bool rush_demo() const;
 	bool rush_loaded() const;
 	uint8_t rush_pedal(int index) const;   // (while the power-up runs)
+	// San Francisco Rush 2049 (rush2049.cpp, docs/RUSH2049.md): the game's own state (rush2049.h r49::state; ~0 while its
+	// program is not in memory); the player races (the count-down, the race and its end)
+	bool r49_loaded() const;
+	uint32_t r49_state() const;
+	bool r49_racing() const;
 	int rush_pedal_travel(int i) const;
 	bool skip_wheel_test = false;          // (the power-up's wheel test left out when the save has the calibration)
 	// Rush's objects, each with a draw distance of its own: drawn up to this many times it (1: the cabinet's)
@@ -249,10 +255,17 @@ public:
 	void hook_rush_windows();
 	void hook_rush_clipped();
 	void hook_rush_level();
+	void hook_r49_windows();
+	void hook_r49_levels();
+	void hook_r49_wait(uint32_t at, const uint32_t *code, int words);
 
 private:
 	void rush_install();
 	void rush_frame();
+	void r49_install();
+	void r49_frame();
+	WheelChoice r49_wheel_choice() const;
+	bool m_r49_wide = false; int m_r49_sprite = 0; uint32_t m_r49_dust = 0;                                        // (Rush 2049's window has the widescreen's rectangles)
 	uint32_t m_rush_tan = 0, m_rush_cos = 0, m_rush_tan_set = 0;   // (the window's own slope and cosine, and the slope set)
 	uint32_t m_rush_sections = 0, m_rush_section_part = 0, m_rush_section_at = 0;   // (a menu's choices, RawWheelSection's second argument, the vblank they were asked for)
 	WheelChoice rush_wheel_choice() const;
