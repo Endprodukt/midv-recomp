@@ -58,9 +58,9 @@ Keys in the game (defaults)
   every cabinet has its own; can be switched off under Game settings). Rush 2049 has this itself: View 1, "PAINT".
   Also there: "Whole cars in rays of light" keeps the cars whole in the first track's tunnel, where the original game
   cuts them away for a moment.
-  Audio page of the three Rush games: "Output" gives the cabinet's front and rear speakers and the seat's their own
-  channels (Audio page, "Stereo / surround 5.1"; Windows' playback device must be set to 5.1 or 7.1), and in stereo every speaker has a volume and
-  a place between left and right. Rush 2049's "Woofer: bass only" gives clearer stereo on two speakers.
+  Audio page of the three Rush games: "Stereo / surround 5.1" set to Surround 5.1 gives the cabinet's front and rear
+  speakers and the seat's their own channels (Windows' playback device must be set to 5.1 or 7.1), and in stereo every
+  speaker has a volume and a place between left and right. Rush 2049's "Woofer: bass only" gives clearer stereo on two speakers.
   Space is the clutch (or a pedal, bound under Controls), N reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go
