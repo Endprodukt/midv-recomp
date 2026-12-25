@@ -35,6 +35,7 @@
 #include "../machine/default_offroad_nvram.h"
 #include "../machine/nvram_manager.h"
 #include "../outputs/outputs.h"
+#include "../outputs/lamp_names.h"
 #include "../platform/monitors.h"
 #include "../platform/game_log.h"
 #include "../video/png_io.h"
@@ -2581,7 +2582,13 @@ void page_outputs(Launcher &L)
 	else
 	{
 		// (the lists of main_zeus2_win.cpp and main_seattle_win.cpp, as MAME names them)
-		ImGui::SeparatorText("Outputs (as MAME names them)");
+		// and what the lamps are on the cabinet, sent under that name too (outputs/lamp_names.h)
+		ImGui::SeparatorText("Outputs (by name, and as MAME numbers them)");
+		{
+			size_t n = 0;
+			const LampName *named = lamp_names(L.in_game ? game_of_version(L.s.version) : L.settings_game(), n);
+			for (size_t i = 0; i < n; i++) ImGui::BulletText("%s  (also lamp%d)", named[i].name, named[i].lamp);
+		}
 		ImGui::BulletText("lamp0 to lamp%d", g.rushes ? 15 : 7);
 		if (g.exotica) { ImGui::BulletText("digit0 to digit6 (the rev counter's digits)"); ImGui::BulletText("led0 to led31"); }
 		ImGui::BulletText("WHEEL MOTOR");

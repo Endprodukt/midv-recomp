@@ -18,6 +18,7 @@ const RushAddrs kRush = {
 	0x8012EE00, 0x494, 0x801298D0, 0xA9C,
 	{0x80027C88, 0x80027DBC}, 0x80124732, 0x800D5134, 0x8002964C,
 	0x800E9914, 0x800906C4,
+	0x800D6B50,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -28,6 +29,7 @@ const RushAddrs kRock = {
 	0x8012E540, 0x40C, 0x801267E0, 0xA6C,
 	{0x8002ACC4, 0x8002AE08}, 0x8011FC9E, 0x800E2A40, 0x8002D8C4,
 	0x80114B24, 0x8008CFF4,
+	0x800E6340,
 };
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
@@ -56,6 +58,11 @@ int Seattle::rush_pedal_travel(int i) const
 }
 
 bool Seattle::rush_demo() const { return rush_loaded() && ram16(rush_addrs(is_rock()).demo_game) != 0; }
+// The race's HUD is drawn, by the game's own word (ShowHUD sets it, RemoveHUD clears it). demo_game alone is also set
+// behind the attract mode's high score table and its text screens, which have a demo race under them: with the HUD's
+// rule on, the table's rank digits went to the left edge and half of its right column to the right one at 21:9 (the
+// user, 25 December 2026: "die highscores sind in 21:9 zerlegt").
+bool Seattle::rush_hud() const { return rush_loaded() && ram32(rush_addrs(is_rock()).hud_blit) != 0; }
 
 // The power-up's test wants each pedal pressed once ("PRESS GAS TO CALIBRATE") as long as the save has no travel for it: on
 // a first start the program stood there behind the loading picture. The board's test finds pedals that go down and up, half

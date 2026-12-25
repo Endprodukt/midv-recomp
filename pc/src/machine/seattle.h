@@ -212,7 +212,7 @@ public:
 	// The race's HUD is drawn: racing() and phase 10, which a linked race has before the start lights (it waits for the other
 	// cabinets there, the HUD already up - its first pictures had the HUD at the 4:3 places, the user, 20 Dec 2026). Alone the
 	// game goes from 9 to 11.
-	bool hud_up() const { if (denver()) return racing(); if (flagstaff()) return racing() || rush_demo(); return racing() || phase() == 10; }
+	bool hud_up() const { if (denver()) return racing(); if (flagstaff()) return (racing() || rush_demo()) && rush_hud(); return racing() || phase() == 10; }
 	bool race_over() const { if (denver()) return r49_state() == 9; if (flagstaff()) return rush_state() == 4 && !rush_demo(); return racing() && (phase() == 15 || phase() == 13); }
 	// the attract mode is on (a coin and START begin a game): California Speed's phases below the track selection's, Rush's
 	// state 0 (its demo races too)
@@ -223,6 +223,7 @@ public:
 	// is not in memory), and whether a demo race of the attract mode runs
 	uint32_t rush_state() const;
 	bool rush_demo() const;
+	bool rush_hud() const;
 	bool rush_loaded() const;
 	uint8_t rush_pedal(int index) const;   // (while the power-up runs)
 	// San Francisco Rush 2049 (rush2049.cpp, docs/RUSH2049.md): the game's own state (rush2049.h r49::state; ~0 while its

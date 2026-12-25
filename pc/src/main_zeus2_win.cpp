@@ -27,6 +27,7 @@
 #include "machine/zeus2_telemetry.h"
 #include "profiler.h"
 #include "outputs/outputs.h"
+#include "outputs/lamp_names.h"
 #include "platform/audio_wasapi.h"
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
@@ -273,6 +274,10 @@ struct ZOutputNames
 		for (int i = 0; i < 7; i++) text.push_back("digit" + std::to_string(i));
 		for (int i = 0; i < 32; i++) text.push_back("led" + std::to_string(i));
 		text.push_back("WHEEL MOTOR");
+		// (the lamps that are known once more, under what they are on the cabinet: outputs/lamp_names.h)
+		size_t n = 0;
+		const LampName *named = lamp_names(kGameExotica, n);
+		for (size_t i = 0; i < n; i++) text.push_back(named[i].name);
 		for (auto &t : text) ptr.push_back(t.c_str());
 	}
 };
@@ -283,6 +288,9 @@ void z_output_values(const ZeusOutputs &o, std::vector<long> &v)
 	for (int i = 0; i < 7; i++) v.push_back(o.digits[i]);
 	for (int i = 0; i < 32; i++) v.push_back(long((o.leds >> i) & 1));
 	v.push_back(long(int8_t(o.wheel_motor)));
+	size_t n = 0;
+	const LampName *named = lamp_names(kGameExotica, n);
+	for (size_t i = 0; i < n; i++) v.push_back((o.lamps >> named[i].lamp) & 1);
 }
 
 // the shifter of the cabinet: MachineInputs' gear (Controls) to IN1 bits 8-11, active high (MidZeus2 does that)

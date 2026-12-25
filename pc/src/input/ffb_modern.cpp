@@ -125,7 +125,13 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 				// spinning on loose ground California Speed's automatic jumps between two gears from picture to picture
 				if (t.gear != m_gear_new) { m_gear_new = t.gear; m_gear_for = 0; }
 				else m_gear_for += kVblank;
-				if (m_gear_for > 0.1f && m_gear_new != m_gear)
+				// (the Rush games: a gearbox shifted by hand is in no gear while the lever travels - the record's gear is 0 then,
+				// with the clutch too. The gear before stays the one held and the jolt comes as the next goes in: until 25
+				// December 2026 a neutral of more than a tenth of a second became "the gear held" and a change through it
+				// played nothing, which is every change of an H-pattern shifter - the user: "ich konnte kein Schalten
+				// spueren". Their gears do not jump as California Speed's do: half the wait.)
+				const bool between = t.game_force && m_gear_new < 1;
+				if (!between && m_gear_for > (t.game_force ? 0.05f : 0.1f) && m_gear_new != m_gear)
 				{
 					if (m_gear >= 1 && m_gear_new >= 1 && t.speed > 8.0f && (m_shift_t < 0 || m_shift_t > 0.3f))
 					{
@@ -566,10 +572,17 @@ float FfbModern::step(double dt)
 			// "feels like a vibrator", the user, 19 Dec 2026); standing the revving above takes over.
 			const float revs = std::clamp(t.rpm / 47.0f, 0.0f, 1.0f), driving = std::clamp(t.speed / 25.0f, 0.0f, 1.0f);
 			const float pull = m_gas * std::clamp(m_accel / 60.0f, 0.0f, 1.0f);
-			eng = m_c.engine / 0.30f * ((0.006f + 0.010f * revs) * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.030f * pull) * driving * airs;
+			// (The Rush games, t.game_force: the trace lies under the game's own force, 15 to 30 % of the wheel, which moves by
+			// 0.4 to 0.8 % with every step of its byte - at the user's strength 50 the engine was 0.46 % and the grain below
+			// 0.27 %, measured, and the user felt neither: "ich spuere in sf rush keine motor effekte oder untergrund
+			// effekte", 25 December 2026. Six times the revs' part and the grain, twice the pull's there: about 2.5 % and
+			// 1.7 % at that strength, still under a third of what was a vibrator in California Speed. Both stay on their
+			// sliders, "Engine" and "Off-road surface". Not felt on a wheel yet.)
+			const float own_revs = t.game_force ? 6.0f : 1.0f, own_pull = t.game_force ? 2.0f : 1.0f;
+			eng = m_c.engine / 0.30f * ((0.006f + 0.010f * revs) * own_revs * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.030f * own_pull * pull) * driving * airs;
 			// the asphalt's grain, and the tyres at the limit under hard braking
 			const bool road = is_road(t.onroad) && !t.wreck;
-			grit = road ? 0.008f * std::min(v, 1.0f) * m_c.surface / 0.30f * airs : 0.0f;
+			grit = road ? 0.008f * (t.game_force ? 6.0f : 1.0f) * std::min(v, 1.0f) * m_c.surface / 0.30f * airs : 0.0f;
 			brake = road && t.brake > 0.6f ? 0.08f * (t.brake - 0.6f) / 0.4f * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs : 0.0f;
 			m_skid_amp = smooth(m_skid_amp, (t.skid > 0.0f ? 0.06f + 0.22f * t.skid : 0.0f) * std::clamp(v / 0.3f, 0.0f, 1.0f) * m_c.skid / 0.10f * airs, fdt, 0.04f);
 			m_burn_amp = smooth(m_burn_amp, 0.22f * m_burn * m_c.skid / 0.10f, fdt, 0.04f);

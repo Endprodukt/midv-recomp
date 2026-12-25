@@ -33,6 +33,8 @@ struct RushAddrs
 	uint32_t pots;
 	// the power-up's wheel and pedal test, called with the calibration of the save loaded (a0 not 0: return at once)
 	uint32_t wheel_test;
+	// ShowHUD's pointer to the race HUD's pictures (RemoveHUD clears it): not 0 while the HUD is drawn
+	uint32_t hud_blit;
 };
 
 // gstate's values

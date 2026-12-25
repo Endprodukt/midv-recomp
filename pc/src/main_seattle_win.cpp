@@ -34,6 +34,7 @@
 #include "machine/rush_pilot.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
+#include "outputs/lamp_names.h"
 #include "calltrace.h"
 #include "perf.h"
 #include "profiler.h"
@@ -271,23 +272,30 @@ struct SScript
 };
 
 // The cabinet's outputs as MAME names them for calspeed (seattle.cpp): the lamps of output mode 5 and the wheel's motor
-// (the game's byte, signed, as the other games' "WHEEL MOTOR"); Rush's wheel board has sixteen lamps
+// (the game's byte, signed, as the other games' "WHEEL MOTOR"); Rush's wheel board has sixteen lamps. After them the
+// lamps that are known once more, under what they are on the cabinet (outputs/lamp_names.h: ABORT, VIEW 1 ...).
 struct SOutputNames
 {
 	std::vector<std::string> text;
 	std::vector<const char *> ptr;
-	explicit SOutputNames(int lamps)
+	SOutputNames(int lamps, int game)
 	{
 		for (int i = 0; i < lamps; i++) text.push_back("lamp" + std::to_string(i));
 		text.push_back("WHEEL MOTOR");
+		size_t n = 0;
+		const LampName *named = lamp_names(game, n);
+		for (size_t i = 0; i < n; i++) text.push_back(named[i].name);
 		for (auto &t : text) ptr.push_back(t.c_str());
 	}
 };
-void s_output_values(const SeattleOutputs &o, std::vector<long> &v, int lamps)
+void s_output_values(const SeattleOutputs &o, std::vector<long> &v, int lamps, int game)
 {
 	v.clear();
 	for (int i = 0; i < lamps; i++) v.push_back((o.lamps >> i) & 1);
 	v.push_back(long(int8_t(o.wheel_motor)));
+	size_t n = 0;
+	const LampName *named = lamp_names(game, n);
+	for (size_t i = 0; i < n; i++) v.push_back((o.lamps >> named[i].lamp) & 1);
 }
 
 // The controls to MAME's calspeed ports (active low): SYSTEM coin 1 / 2, start, test, service, volume; IN1 radio and the
@@ -870,7 +878,8 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (audio_ok) m.on_audio = [&audio, &sync_speed](const int16_t *lr, int frames, double rate) { audio.push_stereo(lr, frames, rate * sync_speed); };
 	// the cabinet's lamps for MameHooker / Hook Of The Reaper (Outputs page); the game's name is MAME's (calspeed, sfrush, sfrushrk) unless one is set
 	const int lamps = G.rush() ? 16 : 8;
-	static const SOutputNames out_names(lamps);
+	const int lamp_game = game_of_version(S.version);
+	static const SOutputNames out_names(lamps, lamp_game);
 	Outputs outputs;
 	auto outputs_start = [&]() {
 		OutputSettings oc = S.outputs;
@@ -1189,7 +1198,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		// (Modern: nothing from the finish line on - the user, 19 Dec 2026: "schaltet nach rennen nicht instant ab")
 		const bool ffb_off = m.race_over() && S.ffb.mode == FfbMode::Modern;
 		controls.ffb_update(ffb_off ? 0 : uint8_t(m.outputs.wheel_force), tele_ok ? &tele : nullptr, false);
-		s_output_values(m.outputs, out_values, lamps);
+		s_output_values(m.outputs, out_values, lamps, lamp_game);
 		outputs.update_values(out_values.data(), out_values.size());
 		if (prof.on) rec.ffb = float(perf_now_ms() - pr_ffb);
 		if (video)

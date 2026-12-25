@@ -810,9 +810,15 @@ bool Seattle::run_frame()
 	// the board's speed while a race runs: four times for a picture every frame, else twice with a change on (seattle.h
 	// full_rate, auto_overclock, racing)
 	const bool race = enhancements_supported() && racing();
+	// (The Rush games' attract mode has demo races, behind its high score table too, and they are drawn with the same
+	// changes - wide, further, full detail - but ran at the board's own speed: about 20 pictures a second and uneven, 2 to
+	// 6 frames each, where the board makes 30; the user, 25 December 2026: "Attract irgendwie komisch, vielleicht falsche
+	// Geschwindigkeit?" - the game's clock was right, measured. They get the race's help; their rate stays the game's.)
+	const bool changed = no_lod || m_wide_columns > 0 || draw_distance > 1.0f;
+	const bool demo = enhancements_supported() && !race && (flagstaff() || denver()) && in_attract() && changed;
 	if (flagstaff()) rush_frame();
 	if (denver()) r49_frame();
-	m_cpu->overclock_q4 = race && full_rate ? 16 : race && auto_overclock && (no_lod || m_wide_columns > 0 || draw_distance > 1.0f) ? 8 : 4;
+	m_cpu->overclock_q4 = (race || demo) && full_rate ? 16 : (race || demo) && auto_overclock && changed ? 8 : 4;
 	// and the Voodoo with it: the margins' pixels take none of its time (1 pixel a clock: at 21:9 a picture's pixels alone
 	// took longer than a frame, and one race picture in seven stayed three frames instead of two)
 	const uint32_t cols = denver() ? 640 : 512;
