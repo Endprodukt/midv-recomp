@@ -67,8 +67,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **California Speed**: what comes from the link waits outside the Ethernet chip while its buffers are short (NETWORK.md, "San
   Francisco Rush"); 6,000 frames without a link are as before, picture by picture.
 - **In main and packaged, not pushed and not released** (the user, 25 December: "auf jeden Fall muss das auf Main und
-  dann neu bauen"): main is 02c0919 plus this note (Special Edition, count-down), `F:\cruisin-usa-pc\RELEASE` was rebuilt
-  on 25 December 14:36 with all eleven modules (the main build's `CRUISN_MODULES` names
+  dann neu bauen"): main is 0344ce4 plus this note (Special Edition, count-down, no keypad rows in Rush and The Rock), `F:\cruisin-usa-pc\RELEASE` was rebuilt
+  on 25 December 15:53 (the launcher and the five Seattle-board modules; the others are of 14:36) with all eleven modules (the main build's `CRUISN_MODULES` names
   `4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00`).
   Checked from a copy of the package: the eight games and the Special Edition started hidden and ran with their modules,
   no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
