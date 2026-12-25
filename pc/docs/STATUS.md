@@ -239,9 +239,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   dann neu bauen"): main is the commit of this note (bindings, tabs, issue 16, tunnel, View 3, surround and mixer), `F:\cruisin-usa-pc\RELEASE` is rebuilt
   from it (25 December, evening) with all eleven modules (the main build's `CRUISN_MODULES` names
   `4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00`).
-  Checked from a copy of the package: the eight games and the Special Edition started hidden and ran with their modules,
-  no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
-  user's copy of the package of 25 December 11:18 (without the Abort binding, the count-down fix and the Special Edition).
+  Checked from a copy of the package of 20:13: the eight games and the Special Edition started hidden and ran with their
+  modules, no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
+  package of 25 December 17:15 (without what this note's commit names in brackets above, and without the evening's fixes).
   `RELEASE\roms` holds the three V-Unit sets only: the Rush games need their zips and CHD folders there, or the ROM
   folder set under Home. `pc/assets/version.h` still says 0.6.1: raise it at the next release.
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
