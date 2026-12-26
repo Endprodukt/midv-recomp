@@ -58,6 +58,7 @@ Only these versions run. Rush 2049's "Tournament Edition" (`sf2049te`) and other
 2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip`, `calspeed.zip`, `sfrush.zip`, `sfrushrk.zip`
    and / or `sf2049se.zip` (MAME ROM sets) into the `roms` folder. The last four also need their hard disk, as MAME keeps it:
    `roms/calspeed/calspeed.chd`, `roms/sfrush/sfrush.chd`, `roms/sfrushrk/sfrushrk.chd`, `roms/sf2049se/sf2049se.chd`.
+   (`roms/calspeed.chd` and so on, right beside the zip, works from the next release on; v0.6.0 needs the subfolder.)
    For Rush 2049 1.04 instead: `sf2049.zip` and `roms/sf2049/sf2049.chd`; the version is chosen on the game's page.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 

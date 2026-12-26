@@ -155,6 +155,15 @@ const char *to_string(FfbMode m) { return kFfbMode[int(m)]; }
 const char *to_string(OutputMode o) { return kOutput[int(o)]; }
 const char *to_string(ShifterMode m) { return kShifter[int(m)]; }
 
+std::string seattle_chd_path(const std::string &zip, const char *set)
+{
+	const size_t cut = zip.find_last_of("/\\");
+	const std::string folder = cut == std::string::npos ? std::string() : zip.substr(0, cut + 1), name = std::string(set) + ".chd";
+	const std::string mame = folder + set + "/" + name;
+	auto there = [](const std::string &p) { return GetFileAttributesA(exe_relative(p).c_str()) != INVALID_FILE_ATTRIBUTES; };
+	return !there(mame) && there(folder + name) ? folder + name : mame;
+}
+
 std::string exe_relative(const std::string &path)
 {
 	if (path.empty() || (path.size() > 1 && path[1] == ':') || path[0] == '/' || path[0] == '\\') return path;

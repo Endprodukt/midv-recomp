@@ -783,7 +783,7 @@ void page_home(Launcher &L)
 			std::string pth = exe_relative(L.s.rom_folder);
 			if (browse_folder(GetActiveWindow(), pth, "Choose the folder with crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip and sf2049.zip or sf2049se.zip")) { L.s.rom_folder = pth; L.s.resolve_roms(); L.dirty = true; }
 		}
-		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip or sf2049se.zip (merged, non-merged or split sets; the last four also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd, sfrushrk\\sfrushrk.chd and sf2049\\sf2049.chd, in the same folder as MAME keeps them). "
+		help("The folder that holds the games' ROM sets as MAME names them: crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip or sf2049se.zip (merged, non-merged or split sets; the last four also need their hard disks, calspeed\\calspeed.chd, sfrush\\sfrush.chd, sfrushrk\\sfrushrk.chd and sf2049\\sf2049.chd, in the same folder as MAME keeps them, or the .chd files right beside the zips). "
 		     "\"roms\" is a folder of that name beside the programs; any other folder can be chosen. A game whose set is missing cannot be started.");
 		struct RomRow { int game; const char *name; const std::string *path; } const roms[] = {
 			{kGameUsa, "Cruis'n USA", &L.s.rom_usa}, {kGameWorld, "Cruis'n World", &L.s.rom_world},
@@ -800,10 +800,11 @@ void page_home(Launcher &L)
 			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, zip);
 			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : r.game == kGame2049 ? L.s.set_2049() : nullptr)
 			{
-				// (and its hard disk, a folder of the set's name beside the zip)
-				if (GetFileAttributesA(exe_relative(seattle_chd_path(*r.path, set)).c_str()) == INVALID_FILE_ATTRIBUTES)
-					ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s\\%s.chd (the hard disk) is not in this folder", r.name, set, set);
-				else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s\\%s.chd found", r.name, set, set);
+				// (and its hard disk, in a folder of the set's name beside the zip or right beside it)
+				const std::string chd = seattle_chd_path(*r.path, set);
+				if (GetFileAttributesA(exe_relative(chd).c_str()) == INVALID_FILE_ATTRIBUTES)
+					ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: the hard disk is not in this folder: %s\\%s.chd, or %s.chd beside the zip", r.name, set, set, set);
+				else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s%s.chd found", r.name, chd.find(std::string(set) + "/" + set) != std::string::npos ? (std::string(set) + "\\").c_str() : "", set);
 			}
 		}
 	}

@@ -10,7 +10,8 @@ games' source.  https://github.com/Endprodukt/midv-recomp
 What you need
   * crusnusa.zip for USA, crusnwld.zip for World and offroadc.zip for Off Road Challenge. ROM sets are NOT included (MAME sets: merged, non-merged or split).
   * Cruis'n Exotica: crusnexo.zip (the 2.4 revision).
-  * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them.
+  * California Speed: calspeed.zip (the 2.1a revision) and its hard disk beside it, calspeed\calspeed.chd, as MAME keeps them
+    (this and the disks below are found right beside the zip too: calspeed.chd).
   * San Francisco Rush: sfrush.zip with sfrush\sfrush.chd; San Francisco Rush The Rock: sfrushrk.zip with sfrushrk\sfrushrk.chd.
   * San Francisco Rush 2049: the Special Edition, sf2049se.zip with sf2049se\sf2049se.chd (what a new installation
     starts), or version 1.04, sf2049.zip with sf2049\sf2049.chd (chosen under Game settings, "Version", or in Big

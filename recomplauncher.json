@@ -31,25 +31,25 @@
     {
       "id": "calspeed",
       "label": "Your California Speed ROM set (calspeed.zip, MAME) with its hard disk beside it (calspeed/calspeed.chd)",
-      "help": "The MAME set with the 2.1a revision and its CHD in the folder calspeed next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "help": "The MAME set with the 2.1a revision and its CHD in the folder calspeed next to the zip, as MAME keeps them, or right beside the zip. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     },
     {
       "id": "rush",
       "label": "Your San Francisco Rush ROM set (sfrush.zip, MAME) with its hard disk beside it (sfrush/sfrush.chd)",
-      "help": "The MAME set (1.06) and its CHD in the folder sfrush next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "help": "The MAME set (1.06) and its CHD in the folder sfrush next to the zip, as MAME keeps them, or right beside the zip. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     },
     {
       "id": "rock",
       "label": "Your San Francisco Rush The Rock ROM set (sfrushrk.zip, MAME) with its hard disk beside it (sfrushrk/sfrushrk.chd)",
-      "help": "The MAME set (1.2, not the Wavenet ones) and its CHD in the folder sfrushrk next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "help": "The MAME set (1.2, not the Wavenet ones) and its CHD in the folder sfrushrk next to the zip, as MAME keeps them, or right beside the zip. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     },
     {
       "id": "rush2049",
       "label": "Your San Francisco Rush 2049 ROM set (sf2049.zip or sf2049se.zip, MAME) with its hard disk beside it (sf2049/sf2049.chd, sf2049se/sf2049se.chd)",
-      "help": "The MAME set 1.04 (sf2049) or the Special Edition (sf2049se), not the Tournament Edition, and its CHD in the folder of the same name next to the zip, as MAME keeps them. Both stay where they are: the game reads them from there.",
+      "help": "The MAME set 1.04 (sf2049) or the Special Edition (sf2049se), not the Tournament Edition, and its CHD in the folder of the same name next to the zip, as MAME keeps them, or right beside the zip. Both stay where they are: the game reads them from there.",
       "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],

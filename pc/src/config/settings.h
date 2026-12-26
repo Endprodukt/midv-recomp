@@ -380,12 +380,9 @@ std::string exe_relative(const std::string &path);
 
 // World revisions have different CMOS checksums/layouts; keep their calibration separate.
 std::string default_nvram_for_version(const std::string &version);
-// A Seattle or Flagstaff game's hard disk (MAME's CHD) beside its zip, where MAME looks for it: <folder>/<set>/<set>.chd
-inline std::string seattle_chd_path(const std::string &zip, const char *set)
-{
-	const size_t cut = zip.find_last_of("/\\");
-	return (cut == std::string::npos ? std::string() : zip.substr(0, cut + 1)) + set + "/" + set + ".chd";
-}
+// A Seattle, Flagstaff or Denver game's hard disk (MAME's CHD): where MAME looks for it, <folder>/<set>/<set>.chd, or right
+// beside the zip, <folder>/<set>.chd, if it is only there
+std::string seattle_chd_path(const std::string &zip, const char *set);
 inline std::string calspeed_chd_path(const std::string &zip) { return seattle_chd_path(zip, "calspeed"); }
 
 // the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a", "sfrush-1.06", "sfrushrk-1.2", "sf2049-1.04",

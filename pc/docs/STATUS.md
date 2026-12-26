@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **A game's hard disk is found beside its zip too** (`seattle_chd_path`: MAME's `<set>/<set>.chd` first, then `<set>.chd`;
+  a player's report on RecompLauncher, v0.6.0: "ROM set missing" with calspeed.zip and calspeed.chd side by side).
+  California Speed and the Rush games; seen in hidden runs. **At a release** take the remark on v0.6.0 out of the README's
+  quick start. The report is not answered by us.
 - **main is on GitHub** (26 December, the user's word: README, pictures), with everything below; the download is still v0.6.0.
   `RELEASE` (launcher exe of 13:53) and `RELEASE-LINUX` (13:54) hold this state.
 - **Cruis'n USA and World, views 2 and 3: the camera turns evenly** (issue 17; `smooth_camera`, launcher "Smooth camera
