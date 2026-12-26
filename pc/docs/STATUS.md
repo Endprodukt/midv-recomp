@@ -4,6 +4,16 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Rush 2049 stuttered in its menus** (the user: "sf2049 hat schon im menue performance probleme"): the disk image was
+  read on the game's thread. With the image out of Windows' file cache, 9 single frames of the selection screens (1.04)
+  took 51 to 73 ms, every 16th one while the music streams; with it in the cache none. The game programs with a disk
+  image now read it through once in the background at the start (`platform/read_ahead.h`, 710 MB in 0.3 s here; not where
+  less than twice the image is free in memory; `--no-read-ahead` for tests). recomp.log says at the end how many frames
+  outside the race were over 21 ms. The selection screens draw a picture every second frame, as the board does: at
+  every frame the turning car, the map's dot and the pedal ran twice as fast (tried, taken out).
+- **Rush 2049, HUD at the edges:** the best times' owners, the Special Edition's second line of time and name and the
+  street's name at the bottom stayed at the 4:3 picture's place; they go with the left side now (voodoo_gpu.cpp).
+  Seen in 1.04 on track 2 and in the Special Edition on track 1; not in the other tracks.
 - **Rush games: the wheel was centred twice** (the user: "sfrush ffb scheint sehr stark auch bei 40%, warum? berechnen wir
   was doppelt?"). Modern put our self-centring spring on the game's own force, which is the front tyres' aligning torque
   and centres by itself. Taken out for the three Rush games (`FfbModern::step`), its slider with it there; a saved value

@@ -41,6 +41,7 @@
 #include "platform/audio_wasapi.h"
 #include "platform/cpu_cores.h"
 #include "platform/monitors.h"
+#include "platform/read_ahead.h"
 #include "platform/recomp_build.h"
 #include "platform/splash.h"
 #include "platform/game_log.h"
@@ -471,6 +472,9 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		                      set + "\\" + set + ".chd beside it:\n" + rom + "\n" + chd + "\n\n" + err).c_str(), game_name, MB_ICONERROR);
 		return 1;
 	}
+
+	ReadAhead read_ahead;   // (the disk image into Windows' file cache; --no-read-ahead for tests)
+	if (a.find("--no-read-ahead") == std::string::npos) read_ahead.start(chd);
 
 	timeBeginPeriod(1);
 	WNDCLASSA wc{};
@@ -954,6 +958,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// a frame longer than the board's 16.6 ms is a picture shown twice)
 	std::array<uint32_t, 8> race_machine_ms{}, race_loop_ms{};
 	double race_machine_max = 0, race_loop_max = 0, t_loop = now_sec();
+	struct { int frames = 0, late = 0, machine = 0; double longest = 0; } menus;   // (outside the race, from the first ten seconds on: over 21 ms, of these the machine)
 	uint32_t race_slow_core = 0;   // (race frames that ended on one of the processor's slower cores: cpu_cores.h)
 	// (and the display's refreshes between two presents in the race, from the compositor's count: 1 = every picture shown
 	// for one refresh; 0 = a picture replaced before it was shown, 2 and more = a picture held - a visible hitch)
@@ -1325,6 +1330,12 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			const double tl = now_sec(), lms = (tl - t_loop) * 1000.0;
 			t_loop = tl;
 			if (in_race) { race_loop_ms[size_t(ms_bin(lms))]++; race_loop_max = std::max(race_loop_max, lms); }
+			else if (frame > 600)
+			{
+				menus.frames++;
+				menus.longest = std::max(menus.longest, lms);
+				if (lms > 21.0) { menus.late++; if ((t_run_end - t_run) * 1000.0 > 21.0) menus.machine++; }
+			}
 			// (recomp.log: how the game went on after the pause menu, three seconds of it)
 			if (after_pause.frame >= 0)
 			{
@@ -1434,6 +1445,8 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		if (frame > 0)
 		{
 			const VoodooGpu::Stats &g = vgpu.stats();
+			std::fprintf(f, "%s frames outside the race: %d, %d of them over 21 ms (%d by the machine), longest %.1f ms; disk image: %.0f MB read ahead in %.1f s%s\n", version.c_str(),
+			             menus.frames, menus.late, menus.machine, menus.longest, read_ahead.megabytes(), read_ahead.seconds(), read_ahead.done() ? "" : ", not all of it");
 			std::fprintf(f, "%s graphics: %.0f triangles and %.1f batches a frame; the attract mode went to a picture every second frame %d times\n", version.c_str(), double(g.triangles) / frame, double(g.batches) / frame, attract_halves);
 		}
 		std::fclose(f);

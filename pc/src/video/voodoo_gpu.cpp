@@ -412,8 +412,20 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 			const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
 			const float low = std::min({svy[0], svy[1], svy[2]}), top = std::max({svy[0], svy[1], svy[2]});
 			const int shift = int(std::lround(float(m) * m_hud));
+			// (Rush 2049's left side also has the best times' owners behind the times, a line of small letters each from x 112
+			// or 117 on, and in the Special Edition a second line of time and name under the first (from x 70, down to y 429);
+			// the speed begins at x 282. The street's name at the bottom is a line from x 10 on, as long as it gets: its
+			// letters are told from a word in the middle by following one another from there. "in SE gibts in Stage One Teile
+			// von der linken HUD, die in 21:9 noch mittig sitzen", the user, 26 December 2026)
+			const bool small = hi - lo <= 16.0f && top - low <= 18.0f;
+			bool street = false;
+			if (m_cols == 640 && low >= 8.0f && top <= 32.0f && hi - lo <= 24.0f && hi <= 545.0f)
+			{
+				street = (lo >= 8.0f && lo <= 13.0f) || (m_street_x > 0.0f && lo >= 8.0f && lo <= m_street_x + 24.0f);
+				if (street) m_street_x = std::max(m_street_x, hi);
+			}
 			if (m_cols == 640)
-				dx = (lo >= 0.0f && hi <= 116.0f && low >= 440.0f) || (lo >= 0.0f && hi <= 92.0f && low >= 72.0f && top <= 408.0f) ? -shift
+				dx = street || (small && lo >= 0.0f && hi <= 280.0f && low >= 410.0f) || (lo >= 0.0f && hi <= 116.0f && low >= 440.0f) || (lo >= 0.0f && hi <= 92.0f && low >= 72.0f && top <= 408.0f) ? -shift
 				   : hi <= 660.0f && ((lo >= 456.0f && low >= 196.0f) || (lo >= 550.0f && top <= 92.0f)) ? shift : 0;
 			else
 				// (The first track's map reaches further down than the others': its start straight is a picture 8 wide on the
@@ -771,6 +783,7 @@ void VoodooGpu::swap(const voodoo_draw_state &st)
 	m_screen_area = m_margin_area = 0;
 	m_slide_before = m_slide_now;
 	m_slide_now = false;
+	m_street_x = 0;
 }
 
 void VoodooGpu::latch(voodoo1_device &v, int vis_w, int vis_h)

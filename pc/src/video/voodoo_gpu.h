@@ -95,6 +95,7 @@ private:
 	bool m_blit_hud = false;
 	// the flag woman (triangle): where she is drawn, drawn in this picture, in the one before
 	bool m_smooth_slide = false, m_slide_now = false, m_slide_before = false;
+	float m_street_x = 0;   // (Rush 2049: how far the street's name at the bottom reaches in this picture)
 	float m_slide_shown = 0.0f;
 	bool m_flat_screen = false;
 	double margin_limit() const { return (m_flat_screen ? 0.5 : 0.1) * 2 * m_margin * (m_cols * 3 / 4); }   // (pixels of the margins: see m_margin_area)
