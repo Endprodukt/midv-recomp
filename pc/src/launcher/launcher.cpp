@@ -2513,6 +2513,13 @@ void page_game_rush(Launcher &L, bool rock)
 	help("The game draws the rays of light in the first track's tunnel before the cars and lets them hide what lies behind "
 	     "them: where a ray passes between you and a car, the car's body is cut away for a few pictures and only its rear "
 	     "window is left (in MAME too). On: the cars are drawn first and the rays are laid over them. Off: as the game does it.");
+	if (!rock)
+	{
+		ui::SeparatorText("Sound");
+		edited(L, ui::Checkbox("Announcer finishes his comment", &L.s.rush_full_announcer));
+		help("At the start of a race an announcer comments for eight to ten seconds. The game stops him four seconds after \"go\", in "
+		     "the middle of a sentence. On: he is heard to the end. Off: as the game does it.");
+	}
 	ui::SeparatorText("Game options");
 	ImGui::TextWrapped("The game's Game Options and Coin Options, so you never need the service menu. They are written into the save "
 	                   "at the next start and then stay; a change made later in the service menu is replaced by them at the start after. "

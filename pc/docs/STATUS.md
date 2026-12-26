@@ -4,6 +4,12 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **San Francisco Rush: the announcer at the start was cut off** (the user: "der kommentator wird in stereo
+  abgeschnitten"). Not the stereo mix: the game starts one of three comments with "go" (80A1, 80A3, 80A5; 8.2 to 9.5 s,
+  measured on the sound board alone) and stops it at 4000 ms (800287DC), at 30 and at 60 pictures a second. New switch
+  "Announcer finishes his comment" (Game settings, `[game] rush_full_announcer`; Modern on, Original off): the stop
+  comes after 12 s. The voice's level in a race's recording, by correlation: gone after 5 s without it, the same to the
+  end with it. The Rock has the code and no announcer, Rush 2049 stops nothing. Not compared with MAME, not heard by us.
 - **Rush 2049 stuttered in its menus** (the user: "sf2049 hat schon im menue performance probleme"): the disk image was
   read on the game's thread. With the image out of Windows' file cache, 9 single frames of the selection screens (1.04)
   took 51 to 73 ms, every 16th one while the music streams; with it in the cache none. The game programs with a disk

@@ -25,6 +25,7 @@ const RushAddrs kRush = {
 	0x80124A58, 0x80124A60, 0x80124B04, 0x801B0720, {0x80124AF4, 0x80124AFC, 0x80124AF8, 0x80124AE0, 0x80124B0C},
 	0x80070150,
 	0x8007036C, 0x27BDFFC8, 0x800707A8,
+	0x800287DC, 0x2C420FA1,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -41,6 +42,7 @@ const RushAddrs kRock = {
 	0x80120030, 0x80120038, 0x801200DC, 0x801AFB90, {0x801200CC, 0x801200D4, 0x801200D0, 0x801200B8, 0x801200E4},
 	0x80076DE0,
 	0x80077004, 0x27BDFFC8, 0x80077438,
+	0, 0,
 };
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
@@ -110,6 +112,12 @@ void Seattle::rush_install()
 	// linked cabinets: the car's colour is the cabinet's place among them (0 to 7), each needs its own
 	m_cpu->add_pc_hook(r.this_node_options, [this](mips::Mips3 &c) {
 		if (link_node >= 0 && rush_loaded()) c.r[2] = uint64_t(int64_t(int32_t((uint32_t(c.r[2]) & ~0x380u) | uint32_t(link_node & 7) << 7)));
+	});
+	// The announcer at the start (rush_full_announcer): one of three comments of 8 to 10 seconds, and the game stops it four
+	// seconds after "go", in the middle of a sentence - "der Kommentator wird in Stereo abgeschnitten", the user, 26 December
+	// 2026. The stop comes when every comment is over.
+	if (r.announcer_stop) m_cpu->add_pc_hook(r.announcer_stop, [this, &r](mips::Mips3 &c) {
+		if (rush_full_announcer && uint32_t(c.r[2]) < 12000 && ram32(r.announcer_stop) == r.announcer_stop_word) c.r[2] = 0;
 	});
 	// the car's colour (colour_pick, below)
 	m_cpu->add_pc_hook(r.car_sel, [this](mips::Mips3 &) { hook_rush_car_sel(); });

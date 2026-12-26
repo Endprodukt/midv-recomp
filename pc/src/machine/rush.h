@@ -51,6 +51,9 @@ struct RushAddrs
 	// DrawObject (a0 the matrix, the object's place at +24h; a1 the level of detail; a2 the instance, its model at +3Ch):
 	// every object, drawn at once or out of the sorted list; and where it ends, the return
 	uint32_t draw_object, draw_object_word, draw_object_end;
+	// game(), in the race: the time since the start (v0, ms) against the 4000 after which the start's announcer is stopped
+	// (San Francisco Rush; The Rock has the code and no announcer: 0)
+	uint32_t announcer_stop, announcer_stop_word;
 };
 
 // gstate's values

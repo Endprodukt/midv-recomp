@@ -254,6 +254,9 @@ struct Settings
 	// San Francisco Rush, The Rock: a car stays whole where a ray of light lies between it and the camera (the first
 	// track's tunnel; the game cuts the car away there for a few pictures, in MAME too: Seattle::rush_solid_first)
 	bool rush_solid_first = true, rock_solid_first = true;
+	// San Francisco Rush: the announcer at the start finishes his comment; the game stops him four seconds after
+	// "go" (Seattle::rush_full_announcer)
+	bool rush_full_announcer = true;
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on

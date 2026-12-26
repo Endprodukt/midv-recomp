@@ -613,6 +613,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	m.full_rate = G.full_rate;
 	if (std::string v = s_arg(a, "--full-rate"); !v.empty()) m.full_rate = v != "0";
 	// Rush, The Rock: the cars before the other sorted objects (Game page, [game] rush_solid_first; --solid-first 0|1 for tests)
+	m.rush_full_announcer = S.rush_full_announcer;   // (the start's announcer finishes, [game] rush_full_announcer)
 	m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 	if (std::string v = s_arg(a, "--solid-first"); !v.empty()) m.rush_solid_first = v != "0";
 	// Rush's objects drawn further out (Video page, [video] draw_distance: 100 the game's own distances, which below 100 % stay)
@@ -825,6 +826,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	auto apply_live = [&]() {
 		m.no_lod = S.video.no_lod;
 		m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
+		m.rush_full_announcer = S.rush_full_announcer;
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
 		m.distance_fade = S.video.distance_fade;
 		load_bezel();

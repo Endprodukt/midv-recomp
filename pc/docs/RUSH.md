@@ -119,6 +119,9 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   Rush 2049's woofer channel is no bass channel: 60 % of its energy lies above 120 Hz, about 12 dB louder than the front
   pair in a race; "Woofer: bass only" puts it through the same low-pass and gives stereo its width back.
   Tests: `--audio-n`, `--mix`, `--mix-out` of the headless tool.
+- **The announcer at the start** (`Seattle::rush_full_announcer`, San Francisco Rush alone; `[game] rush_full_announcer`):
+  game() stops his comment four seconds after "go" (800287DC compares the race's time with 4001 ms), a comment takes 8.2
+  to 9.5 s. On, the comparison sees 0 until 12 s. The Rock stores "none" as its announcer, so the setting is not there.
 - **Whole cars in rays of light** (`Seattle::rush_solid_first`, `hook_rush_sort`; `[game] rush_solid_first` /
   `rock_solid_first`): on the first track the rays of light at the tunnel's openings cut the cars away for a few
   pictures where one lies between the camera and a car; only the rear window stayed. The game draws objects with

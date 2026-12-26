@@ -123,7 +123,7 @@ int main(int argc, char **argv)
 	std::string audio_n;
 	surround::Settings mix_settings;
 	std::vector<std::pair<std::string, surround::Settings>> mix_outs;
-	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false;
+	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false, full_announcer = false;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
@@ -191,6 +191,7 @@ int main(int argc, char **argv)
 		else if (a == "--distance-fade") distance_fade = true;   // (Seattle::distance_fade)
 		else if (a == "--draw-distance") draw_distance = float(std::atof(next()));   // (Seattle::draw_distance, times the game's)
 		else if (a == "--solid-first") solid_first = true;   // (Seattle::rush_solid_first: Rush's cars before the other sorted objects)
+		else if (a == "--full-announcer") full_announcer = true;   // (Seattle::rush_full_announcer)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
 		else if (a == "--autopilot") autopilot = 1;          // (machine/calspeed_pilot.h: the car follows the opponents; START outside a race)
@@ -249,6 +250,7 @@ int main(int argc, char **argv)
 	m.serial_offset = serial_offset;
 	m.no_lod = no_lod;
 	m.rush_solid_first = solid_first;
+	m.rush_full_announcer = full_announcer;
 	m.draw_distance = draw_distance;
 	m.distance_fade = distance_fade;
 	m.set_wide_columns(wide_columns);
