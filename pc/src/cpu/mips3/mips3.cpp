@@ -732,7 +732,12 @@ block_fn Mips3::find_block(uint32_t bpc)
 	}
 	const Block *found = nullptr;
 	for (BlockRef *ref = &it->second; ref; ref = ref->alt >= 0 ? &m_alt[size_t(ref->alt)] : nullptr)
-		if (check_block(*ref)) { found = ref->b; break; }
+		if (check_block(*ref))
+		{
+			// (the same words twice, one of them left to the interpreter: the one with a function; their order is the linker's)
+			if (!found || ref->b->fn) found = ref->b;
+			if (found->fn) break;
+		}
 	if (!found)
 	{
 		blocks_missing++;
