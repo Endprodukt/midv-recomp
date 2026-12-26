@@ -9,7 +9,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   California Speed and the Rush games; seen in hidden runs. **At a release** take the remark on v0.6.0 out of the README's
   quick start. The report is not answered by us.
 - **main is on GitHub** (26 December, the user's word: README, pictures), with everything below; the download is still v0.6.0.
-  `RELEASE` (launcher exe of 13:53) and `RELEASE-LINUX` (13:54) hold this state.
+  `RELEASE` and `RELEASE-LINUX` (both 14:43) hold this state and the next entry's, which is not on GitHub yet.
 - **Cruis'n USA and World, views 2 and 3: the camera turns evenly** (issue 17; `smooth_camera`, launcher "Smooth camera
   behind the car", on in Modern, off in Original). The games turned it in steps of 0.35 degrees. GRAPHICS.md, "The camera
   behind the car". Seen in hidden runs only; **the issue is not answered.** Off Road Challenge has no such steps.
