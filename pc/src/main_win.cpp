@@ -1056,6 +1056,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	m.car_depth = S.video.car_depth || a.find("--car-depth") != std::string::npos;
 	m.subpixel = S.video.subpixel && S.video.renderer != Renderer::Cpu && arg_value(a, "--subpixel") != "0";
 	m.scene_depth = S.video.scene_depth && S.video.renderer != Renderer::Cpu && arg_value(a, "--scene-depth") != "0";
+	m.smooth_camera = S.video.smooth_camera && arg_value(a, "--smooth-camera") != "0";
 	m.perspective = S.video.perspective && arg_value(a, "--perspective") != "0";
 	// pictures in between (vunit_interp.cpp); --interpolate 0 | 1, and for tests --interp-t <0..1>: where between the two pictures
 	if (std::string v = arg_value(a, "--interpolate"); !v.empty()) S.video.interpolate = v != "0";

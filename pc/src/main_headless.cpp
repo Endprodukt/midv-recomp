@@ -294,6 +294,7 @@ int main(int argc, char **argv)
 	// (the sound program too: <path>_dcs_<k>.cpp, RECOMP_DCS_PARTS files)
 	if (getenv("RECOMP_OUT") && m.dcs()) { m.dcs()->cpu_debug().jit_enabled = true; m.dcs()->cpu_debug().recomp_collect = true; m.dcs()->cpu_debug().recomp_enabled = false; }
 	if (const char *il = getenv("INTROLONG")) m.intro_long_window = atoi(il) != 0;   // INTROLONG=0: the original active window during the drive out of the garage
+	m.smooth_camera = getenv("SMOOTHCAM") != nullptr;
 	m.clean_sky = getenv("CLEANSKY") != nullptr;
 	m.dbg_sky_log = getenv("SKYLOG") != nullptr;
 	if (const char *tw = getenv("TEXWHY")) m.dbg_tex = uint32_t(strtoul(tw, nullptr, 16));   // TEXWHY=<hex texel>: who writes that byte of the texture RAM

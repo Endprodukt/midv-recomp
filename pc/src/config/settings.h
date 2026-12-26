@@ -60,6 +60,7 @@ struct VideoSettings
 	bool interpolate = false;                 // pictures in between the game's own, drawn from its polygons (MidVUnit::interpolate, vunit_interp.cpp)
 	bool subpixel = true;                     // polygon corners where the game computed them, not on the arcade's pixel grid (MidVUnit::subpixel)
 	bool scene_depth = true;                  // cars are hidden by the ground and the scenery in front of them (MidVUnit::scene_depth)
+	bool smooth_camera = true;                // USA, World: the camera behind the car turns by the exact angle, not in steps of 0.35 degrees (MidVUnit::camera_hook)
 
 	// reserved for the widescreen / rendering stage (stored now, applied when implemented)
 	bool clean_cutouts = true;                // cars: texels of neighbouring parts at the edge of a cut-out part are not drawn (MidVUnit::cutout_clip)

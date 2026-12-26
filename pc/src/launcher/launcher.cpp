@@ -1091,6 +1091,9 @@ void page_video(Launcher &L)
 	     "roadside wobbles as it comes nearer. On: the corners lie where the game computed them, before it rounded. All three games; "
 	     "at 1x and with the software renderer it does nothing. Applies when the game is started. Cruis'n Exotica's board keeps the exact "
 	     "corners itself: there the setting changes nothing.");
+	if (g.usa || g.world) edited(L, ui::Checkbox("Smooth camera behind the car", &v.smooth_camera));
+	if (g.usa || g.world) help("Views 2 and 3: the games turn this camera in steps of a third of a degree, so the background stands still for a few pictures and "
+	     "then jerks sideways. On: it turns evenly, as in view 1. Only the picture changes, not the way the car drives. Applies when the game is started.");
 	if (g.vunit || g.exotica) edited(L, ui::Checkbox("Fade in at the draw distance", &v.distance_fade));
 	if (g.vunit || g.exotica) help("Scenery and cars fade in over the last part of the draw distance instead of appearing at once. Applies when the game is started. "
 	     "Cruis'n Exotica: what the game brings in at its draw distance fades in over half a second, with the game's own see-through "

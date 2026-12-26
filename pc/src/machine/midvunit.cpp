@@ -836,6 +836,129 @@ void MidVUnit::nr_find_sites()
 	}
 }
 
+// smooth_camera. The camera behind the car (views 2 and 3) looks where the car travels. The games round that angle three times:
+// _SINE / _COSI make the car's motion of its direction and round it to 1/1024 of a turn, ARCTANF looks the angle of that
+// motion up in a table of 128 steps to 45 degrees, and _SINE / _COSI round again as they make the camera's matrix. So the
+// camera stood still for some pictures and then turned by 0.35 degrees at once: several pixels at the horizon, while driving
+// straight ahead showed nothing (issue 17, 26 December 2026). View 1 blends each
+// matrix with the one before, which hides it. Here the exact angle is worked out beside the game's, and the matrix and the
+// camera's place behind the car follow it while the 3D world is drawn; then the game gets its own back: how the
+// car drives is not touched (the time the drawing takes the CPU changes a little, so a race is not bit for bit the same).
+// The places are found by the instructions, which USA 4.4 / 4.5 and World 1.3 / 2.4 / 2.5 share:
+// CALL ARCTANF .. MPYF 0.2,R0 / ADDF (angle),R0 .. STF R0,(angle) .. LDF *+AR4(1),R0 / SUBF *AR3,R0 / LDI (place),AR0.
+void MidVUnit::camera_find()
+{
+	m_cam = SmoothCam{};
+	m_cpu->hook_pc[70] = m_cpu->hook_pc[71] = m_cpu->hook_pc[72] = ~0u;
+	if (m_offroad || m_tw_entry == ~0u) return;
+	const auto &c = m_ram0;
+	for (uint32_t i = 0x200; i + 0x80 < 0x20000; i++)
+	{
+		if (c[i] != 0x0A60D4CDu || (c[i + 1] & 0xffff0000u) != 0x01A00000u) continue;
+		const uint32_t low = c[i + 1] & 0xffff;
+		SmoothCam m;
+		for (uint32_t k = i - 1; k > i - 10 && m.atan_pc == ~0u; k--) if ((c[k] & 0xffff0000u) == 0x17A00000u) for (uint32_t j = k - 1; j > k - 3; j--) if ((c[j] & 0xff000000u) == 0x62000000u) { m.atan_pc = j + 1; break; }
+		for (uint32_t k = i + 2; k < i + 0x30 && m.set_pc == ~0u; k++) if (c[k] == (0x14200000u | low)) m.set_pc = c[k - 1] == 0x50700080u ? k - 1 : k;
+		if (m.atan_pc == ~0u || m.set_pc == ~0u) continue;
+		// (USA's camera is in the CPU's own RAM: LDP @_CAMERARAD before it)
+		m.yaw = c[m.set_pc] == 0x50700080u ? 0x800000u | low : low;
+		for (uint32_t k = m.set_pc; k < m.set_pc + 6 && !m.mat_ptr; k++) if ((c[k] & 0xffff0000u) == 0x082A0000u) m.mat_ptr = c[k] & 0xffff;
+		for (uint32_t k = m.set_pc; k < m.set_pc + 0x30 && !m.pos_ptr; k++)
+			if (c[k] == 0x07400401u && c[k + 1] == 0x17C0C300u && (c[k + 2] & 0xffff0000u) == 0x08280000u) m.pos_ptr = c[k + 2] & 0xffff;
+		if (!m.mat_ptr || !m.pos_ptr) continue;
+		// (the drawing routine first turns the camera back by its angle, for the pictures that always face it: NEGF (angle),R2 .. CALL)
+		for (uint32_t k = m_tw_entry; k < m_tw_entry + 0x10 && m.face_pc == ~0u; k++)
+			if (c[k] == (0x0BA20000u | low)) for (uint32_t j = k + 1; j < k + 4; j++) if ((c[j] & 0xff000000u) == 0x62000000u) { m.face_pc = j + 1; break; }
+		m_cam = m;
+		m_cpu->hook_pc[70] = m.atan_pc;
+		m_cpu->hook_pc[71] = m.set_pc;
+		m_cpu->hook_pc[72] = m.face_pc;
+		break;
+	}
+	if (std::getenv("ROMPATCH_LOG")) std::fprintf(stderr, "smooth camera: %X %X angle %X matrix %X place %X%c", m_cam.atan_pc, m_cam.set_pc, m_cam.yaw, m_cam.mat_ptr, m_cam.pos_ptr, 10);
+}
+
+namespace {
+constexpr double kCamTurn = 6.283185307179586;
+double cam_wrap(double a) { return a - kCamTurn * std::floor(a / kCamTurn + 0.5); }
+// (FIND_YMATRIX, MATH.ASM)
+void cam_matrix(double a, double *m) { m[0] = m[8] = std::cos(a); m[6] = std::sin(a); m[2] = -m[6]; m[4] = 1.0; m[1] = m[3] = m[5] = m[7] = 0.0; }
+}
+
+// How far the exact camera is turned from the game's angle, in radians: 0 where another camera is on - its matrix is not
+// the one FIND_YMATRIX makes of that angle, or something else has set the angle since.
+double MidVUnit::camera_error()
+{
+	if (!smooth_camera || m_cam.set_pc == ~0u) return 0.0;
+	const double yaw = c3x_to_double(ram_peek(m_cam.yaw));
+	if (!(std::fabs(yaw) < 100.0) || std::fabs(cam_wrap(yaw - m_cam.angle)) > 1e-3) return 0.0;
+	double q[9];
+	cam_matrix(yaw, q);
+	const uint32_t mat = m_ram0[m_cam.mat_ptr];
+	for (uint32_t k = 0; k < 9; k++) if (!(std::fabs(c3x_to_double(ram_peek(mat + k)) - q[k]) < 7e-3)) return 0.0;
+	return m_cam.err;
+}
+
+void MidVUnit::camera_hook(uint32_t pc)
+{
+	auto cell = [&](uint32_t a) -> uint32_t & { return a >= 0x809000u && a < 0x80A000u ? m_iram_page[a - 0x809000u] : m_ram0[a & 0x1ffffu]; };
+	if (pc == m_cam.atan_pc)
+	{
+		// (R3, R2: the car's motion; R0: its angle by the table. The car's direction, which the motion was made of, counts the other way.)
+		const double table = m_cpu->reg_float(0), old = c3x_to_double(cell(m_cam.yaw));
+		Telemetry t;
+		double off = read_telemetry(t) ? cam_wrap(-double(t.v_rot) - table) : 1.0;
+		if (!(std::fabs(off) < 0.02)) off = cam_wrap(std::atan2(m_cpu->reg_float(3), m_cpu->reg_float(2)) - table);
+		if (std::fabs(cam_wrap(old - m_cam.angle)) > 1e-3) m_cam.err = 0;   // (another camera has turned it since)
+		m_cam.step = std::fabs(off) < 0.02 ? off : 0.0;
+		m_cam.wanted = old + 0.2 * cam_wrap(table - old);
+		m_cam.stepped = true;
+	}
+	else if (pc == m_cam.set_pc)
+	{
+		m_cam.angle = m_cpu->reg_float(0);
+		// (the same smoothing for the error; an angle the game corrected on its own is taken as it is)
+		if (m_cam.stepped) m_cam.err = 0.8 * m_cam.err + (std::fabs(cam_wrap(m_cam.angle - m_cam.wanted)) < 1e-3 ? 0.2 * m_cam.step : 0.0);
+		m_cam.stepped = false;
+		const uint32_t car = m_cpu->reg(12);
+		m_cam.car_x = c3x_to_double(ram_peek(car + 1)); m_cam.car_z = c3x_to_double(ram_peek(car + 3));
+	}
+	else if (pc == m_tw_entry)
+	{
+		m_cam.swapped = false;
+		const double err = camera_error();
+		if (err == 0.0) return;
+		const uint32_t mat = m_ram0[m_cam.mat_ptr], pos = m_ram0[m_cam.pos_ptr];
+		m_cam.exact = c3x_to_double(cell(m_cam.yaw)) + err;
+		const double made = std::atan2(c3x_to_double(cell(mat + 6)), c3x_to_double(cell(mat + 8))), by = cam_wrap(m_cam.exact - made);
+		// (the camera stands straight behind the car by the matrix it has: else it is not this camera's place)
+		const double dx = c3x_to_double(cell(pos)) - m_cam.car_x, dz = c3x_to_double(cell(pos + 2)) - m_cam.car_z;
+		const double behind = -dx * std::sin(made) - dz * std::cos(made), beside = dz * std::sin(made) - dx * std::cos(made);
+		if (!(behind > 0.0 && behind < 20000.0 && std::fabs(beside) < 0.02 * behind)) return;
+		double e[9];
+		cam_matrix(m_cam.exact, e);
+		for (uint32_t k = 0; k < 9; k++) { m_cam.mat_was[k] = cell(mat + k); cell(mat + k) = c3x_float(e[k]); }
+		m_cam.x_was = cell(pos); m_cam.z_was = cell(pos + 2);
+		cell(pos) = c3x_float(m_cam.car_x + dx * std::cos(by) + dz * std::sin(by));
+		cell(pos + 2) = c3x_float(m_cam.car_z + dz * std::cos(by) - dx * std::sin(by));
+		m_cam.swapped = true;
+	}
+	else if (!m_cam.swapped) return;
+	else if (pc == m_cam.face_pc)
+	{
+		double e[9];
+		cam_matrix(-m_cam.exact, e);
+		for (uint32_t k = 0; k < 9; k++) cell(m_cpu->reg(10) + k) = c3x_float(e[k]);
+	}
+	else if (pc == m_tw_exit[0] || pc == m_tw_exit[1] || pc == m_tw_exit[2] || pc == m_tw_exit[3])
+	{
+		const uint32_t mat = m_ram0[m_cam.mat_ptr], pos = m_ram0[m_cam.pos_ptr];
+		for (uint32_t k = 0; k < 9; k++) cell(mat + k) = m_cam.mat_was[k];
+		cell(pos) = m_cam.x_was; cell(pos + 2) = m_cam.z_was;
+		m_cam.swapped = false;
+	}
+}
+
 bool MidVUnit::nr_correct(uint8_t kind)
 {
 	if (kind == kNrCollide)
@@ -5073,11 +5196,13 @@ void MidVUnit::setup_world_feedback_hooks()
 	m_sync_in_addr = wait_vbl_addr; m_sync_rate_addr = 0; m_sync_rate_imm = 1;
 	m_sync_ready = wait_vbl_pc != ~0u && wait_swap_pc != ~0u;
 	proj_find_loops();
+	camera_find();
 	m_cpu->refresh_hooks();
 	const uint32_t clipl0 = clipl_pc[0], clipl1 = clipl_pc[1];
 	m_cpu->on_hook = [this, carhit_pc, object_pc, wall_pc, objinit_pc, free_count_addr, player_addr, loader_pc, section_ptr_addr, reject_pc, clipl0, clipl1,
 	                  wait_vbl_pc, wait_vbl_addr, wait_swap_pc, wait_swap_addr, sort_pc, sort_head_addr, sort_busy_addr, swap_more, a2d_pc, a2d_addr]() -> bool {
 		const uint32_t pc = m_cpu->pc();
+		camera_hook(pc);
 		if (const int tw = tween_hook(pc)) return tw == 2;
 		if (proj_loop_hook(pc)) return false;
 		const bool native = steady_cadence == 3 && m_sync_chunk > 0;
@@ -5096,7 +5221,7 @@ void MidVUnit::setup_world_feedback_hooks()
 			m_cpu->skip_rest_of_slice();
 			return true;
 		}
-		if (pc == m_bd_fix_pc) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v)); return false; }
+		if (pc == m_bd_fix_pc) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v) + 244.4375 * camera_error()); return false; }   // (MPYF 244.4375,R2)
 		if (pc == sort_pc)
 		{
 			if (m_ram0[sort_busy_addr] == 0) { m_sort_wait = false; return false; }   // the swap has happened: the pass leaves
@@ -5542,10 +5667,12 @@ void MidVUnit::setup_idle_hooks()
 	// (the routine that draws the 3D world: DIRQ, called once from the main loop - see tween_find)
 	m_tw_entry = usa_label("DIRQ") ? usa_label("DIRQ") : ~0u;
 	proj_find_loops();
+	camera_find();
 	m_cpu->refresh_hooks();
 	m_zsort_first = true;
 	m_cpu->on_hook = [this, usa_bd_first, sync_pc, sort_entry, sort_top, dact_pc, dact_skip, snd_pc, objinit_pc, ofreecnt, debris_ptr, routine_pc, routine_tab, wdog_pc, palq_pc, palq_free, palq_active, hit_pc, text_pc, textend_pc, carhit_pc, mapfull_pc, mwait_pc, cwait_pc, commw_pc, a2d_pc, clipl0, clipl1, side_pc, side_max]() -> bool {
 		uint32_t pc = m_cpu->pc();
+		camera_hook(pc);
 		if (const int tw = tween_hook(pc)) return tw == 2;
 		if (proj_loop_hook(pc)) return false;
 		if (side_pc != ~0u && (pc == side_pc + 5 || pc == side_pc + 9 || pc == side_pc + 13))
@@ -5867,7 +5994,7 @@ void MidVUnit::setup_idle_hooks()
 			if (hold) { m_cpu->set_pc(dact_skip); return true; }
 			return false;
 		}
-		if (pc == m_bd_fix_pc || pc == usa_bd_first) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v)); return false; }
+		if (pc == m_bd_fix_pc || pc == usa_bd_first) { const double v = m_cpu->reg_float(2); m_bd_frac = float(v - std::floor(v) + c3x_to_double(m_ram0[m_ram0[pc - 1] & 0xffff]) * camera_error()); return false; }   // (MPYF (factor),R2)
 		if (pc == sync_pc)
 		{
 			// R0 still equals the polled word: nothing changes until the next interrupt

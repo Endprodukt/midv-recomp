@@ -233,6 +233,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(v.interpolate, modern && VideoSettings::kInterpolateAvailable);
 	field(v.subpixel, modern);
 	field(v.scene_depth, modern);
+	field(v.smooth_camera, modern);
 	field(v.draw_distance, modern ? 400 : 100);   // (Modern 400: the user, 18 Dec 2026)
 	field(v.no_lod, modern);
 	field(v.shadows, modern ? ShadowMode::Modern : ShadowMode::Original);
@@ -515,6 +516,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("video", "no_lod", video.no_lod);
 	r.boolean("video", "car_depth", video.car_depth);
 	r.boolean("video", "subpixel", video.subpixel);
+	r.boolean("video", "smooth_camera", video.smooth_camera);
 	r.boolean("video", "scene_depth", video.scene_depth);
 	r.boolean("video", "clean_cutouts", video.clean_cutouts);
 	r.choice("video", "hud", video.hud, kHud);
@@ -861,6 +863,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; car_depth: the parts of a car hide each other by their depth (the games paint them in a fixed order: a wheel can show over the body)\ncar_depth = " << b(video.car_depth)
 	  << "\n; subpixel: polygon corners where the game computed them (the cabinet puts each on a whole pixel of its 512x400: edges tremble at a higher resolution)\nsubpixel = " << b(video.subpixel)
 	  << "\n; scene_depth: a car is hidden by ground and scenery that lie in front of it (the games paint it over them where their order of painting says so)\nscene_depth = " << b(video.scene_depth)
+	  << "\n; smooth_camera: Cruis'n USA and World, the views from behind the car: the camera turns evenly (the games turn it in steps of 0.35 degrees: the background jerks sideways)\nsmooth_camera = " << b(video.smooth_camera)
 	  << "\n; clean_cutouts: cars' cut-out parts (wing mirrors) without the stray texels of the parts next to them on the texture sheet\nclean_cutouts = " << b(video.clean_cutouts)
 	  << "\nhud = " << to_string(video.hud) << "\ndraw_distance = " << video.draw_distance
 	  << "\n; shadows: original (the arcade's dithered quads) | modern (soft blended) | off\nshadows = " << to_string(video.shadows)

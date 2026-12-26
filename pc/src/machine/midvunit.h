@@ -189,6 +189,9 @@ public:
 	// near wheel show over the body when the car rolls or turns: on the cabinet as well). See MidVUnit::car_quad_z.
 	bool car_depth = false;
 	bool subpixel = false;                 // polygon corners at the places the game computed, not rounded to its pixels (gpu_add_quad, quad_z)
+	// The camera behind the car (views 2 and 3 of Cruis'n USA and World) turns by the exact angle, not in the arcade's steps
+	// of 0.35 degrees. For the picture only: the game keeps its own camera. See MidVUnit::camera_hook.
+	bool smooth_camera = false;
 	bool subpixel_log = false;             // (tests, --subpixel-log 1) every 300 frames: how many polygons of the 3D world have exact corners, to stderr
 	uint64_t m_sub_all = 0, m_sub_exact = 0, m_sub_backdrop = 0, m_sub_corners = 0, m_sub_frame = 0;
 	bool scene_depth = false;              // cars are tested against the depth of the ground and scenery painted before them (car_occluders)
@@ -294,6 +297,24 @@ public:
 	std::unordered_map<uint32_t, uint32_t> m_nr_text;        // texts added by a process at the original's pace: times drawn
 	uint32_t m_nr_cam_round[9] = {};   // the camera matrix the game made, while the picture is drawn with the exact one
 	bool m_nr_cam_swapped = false;
+	// smooth_camera (camera_hook): where the camera behind the car gets its angle, and what is kept of it
+	struct SmoothCam
+	{
+		uint32_t atan_pc = ~0u, set_pc = ~0u;       // behind the CALL of the arctangent; where the angle is stored
+		uint32_t face_pc = ~0u;                     // in the drawing routine: behind the CALL that makes the matrix against the camera's turn
+		uint32_t yaw = 0, mat_ptr = 0, pos_ptr = 0; // the angle; where the pointers to the camera's matrix and place lie
+		double exact = 0;                           // the angle the picture is being drawn with
+		double wanted = 0, step = 0;                // the angle the smoothing gives, and how far the table's angle was off
+		bool stepped = false;
+		double err = 0, angle = 1e9;                // the smooth angle less the game's, and the game's it belongs to
+		double car_x = 0, car_z = 0;                // where the car was when the camera was placed behind it
+		bool swapped = false;                       // the picture is being drawn with the exact camera
+		uint32_t mat_was[9] = {}, x_was = 0, z_was = 0;
+	} m_cam;
+	void camera_find();
+	double camera_error();
+	void camera_hook(uint32_t pc);
+
 	void nr_find_sites();
 	bool nr_correct(uint8_t kind);   // true: the program goes on elsewhere
 	uint64_t sync_frames = 0, sync_unheld = 0;   // mode 3: vblanks run that way / of which the program did not reach a wait in

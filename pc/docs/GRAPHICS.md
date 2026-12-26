@@ -11,10 +11,11 @@ default except the picture tube. Two buttons at the top of the Video page set al
 | Picture: Picture tube | `look = 2`, `look_strength` | the cabinet's monitor; off by default | all |
 | Pictures in between | `interpolate` | **switched off since 11 December 2026** (below). A picture for every refresh between the game's own, drawn from its polygons: 60 a second instead of 30 | none at present |
 | Exact polygon corners | `subpixel` | a polygon's corners where the game computed them, not on whole pixels of the 512x400 | all, OpenGL and Vulkan |
+| Smooth camera behind the car | `smooth_camera` | views 2 and 3 turn by the exact angle, not in steps of 0.35 degrees | Cruis'n USA, Cruis'n World |
 | Hide cars behind ground and scenery | `scene_depth` | a car's pixels are tested against the depth of what was painted before it | all, OpenGL and Vulkan |
 
 Command line of a game program: `--perspective 0`, `--distance-fade 0`, `--look 0|2`, `--supersampling 1|2`,
-`--interpolate 0|1`, `--subpixel 0`, `--scene-depth 0`, `--preset original|modern`.
+`--interpolate 0|1`, `--subpixel 0`, `--smooth-camera 0`, `--scene-depth 0`, `--preset original|modern`.
 
 ## The depth of a polygon (`MidVUnit::quad_z`)
 
@@ -585,6 +586,35 @@ picture's pixels - taken for "pixels at polygons' edges, which the graphics card
 MAME"). The preset still takes the software renderer. Cruis'n World's
 two runs could not be compared pixel by pixel: with the cabinet's timing its frames are not the same from run to
 run. Not looked at: the launcher's page itself (its window is drawn by OpenGL, which a window capture does not see).
+
+## The camera behind the car (`MidVUnit::camera_hook`, 26 December 2026)
+
+Issue 17: in views 2 and 3 of Cruis'n USA and Cruis'n World the background jerks sideways, while view 1 is smooth. The
+camera looks where the car travels, and the games round that angle three times: `_SINE` / `_COSI` (1/1024 of a turn,
+0.35 degrees) make the car's motion of its direction, `ARCTANF` looks the motion's angle up in a table of 128 steps to
+45 degrees, and `_SINE` / `_COSI` round once more for the camera's matrix. So the matrix stood still for several
+pictures and then turned by 0.35 degrees, several pixels at the horizon. View 1 blends each matrix with the last one.
+
+With `smooth_camera` the exact angle (the car block's direction of travel, through the game's own smoothing of 0.2 a
+picture) is kept beside the game's. While the 3D world is drawn the camera has the exact matrix and stands exactly
+behind the car by that angle; afterwards the game gets its own matrix and place back. The sky gets the rest that is
+missing to the exact angle on top of `subpixel`'s fraction. The places are found by their instructions (USA 4.4 / 4.5,
+World 1.3 / 2.4 / 2.5); the hooks lie where blocks begin anyway, so modules made before have them.
+
+Measured: how much the turn changes from one picture to the next, 450 pictures of a race with the autopilot -
+
+| | the game's matrix | exact |
+|---|---|---|
+| Cruis'n USA 4.5, view 2 / view 3 | 0.176 / 0.181 degrees | 0.036 / 0.036 |
+| Cruis'n World 1.3 / 2.4 / 2.5, view 2 | 0.175 / 0.176 / 0.194 | 0.041 / 0.033 / 0.042 |
+
+(what is left is real: bends and knocks). A bend that turned by 0.70, 0.35, 0.70, 0.35, 0.35, 0 degrees turns by 0.64,
+0.63, 0.59, 0.52, 0.40, 0.27. In pictures of the game program (21:9, 2x) the sky follows the exact angle to 0.06 pixels.
+With the option off memory, picture and sound are the same as before, bit for bit. With it on the way the game drives
+is not touched, but a race is not bit for bit the same one: how long the drawing takes the processor changes a little.
+
+Off Road Challenge does not have the fault: its camera's matrix turns evenly by itself (3.06, 2.77, 2.46, 2.16, 1.91
+degrees a picture in a turn).
 
 ## Exact polygon corners (`MidVUnit::subpixel`, `quad_points`, 29 November 2026)
 
