@@ -15,8 +15,9 @@ exception so far: its sound board's program is interpreted, only the game's prog
 instruction; around it are a GPU renderer, widescreen, force feedback and a launcher.
 
 > **New: the three San Francisco Rush games** - San Francisco Rush, The Rock and Rush 2049 (with its Special Edition). They are
-> playable, but still **beta**: they were tested far less than the other five. If you play them, we
-> are grateful for every report, also for "everything works": [write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Rush%20beta%3A%20).
+> playable, but still **beta: they have not been tested extensively yet**, and I am counting on feedback from the
+> community. What works, what does not, on which track, with which wheel or pad - every report helps, also
+> "everything works": **[write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Rush%20beta%3A%20)**.
 >
 > **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
 > You need your own ROM sets - none are included.
