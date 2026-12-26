@@ -342,8 +342,8 @@ picture every frame), unpaced, 2,500 frames, one game at a time, RTX 3060, fast 
    240 draws a picture in Rush, each a render pass with barriers. Now (a) a triangle whose alpha is 255 all over reads
    nothing (the same picture to the bit; 240 to 101), and (b) with "Smooth colours" (`no_dither`) the graphics card's own
    blend does "alpha, one minus alpha", in the triangles' order: 2 draws a picture. **(b) rounds differently:** against the
-   program before, 9 to 18 % of a race picture's pixels are off by one or two steps of 255, 0.03 % by three to seven, none by
-   more, no drift (mean 0.02 to 0.06 steps). With the Voodoo's dithered colours (Original) the shader blends as before and
+   program before, 9 to 24 % of a race picture's pixels are off by one or two steps of 255, 0.03 % by three to seven (California Speed with
+   its texture pack 1 %), none by more, no drift (mean 0.02 to 0.06 steps). With the Voodoo's dithered colours (Original) the shader blends as before and
    the pictures are the same to the bit.
 2. **"Is the Voodoo still busy?"** (`exec_device::local_before`): asked at every register write; compared in cycles now, not
    by working out the time.
@@ -356,7 +356,7 @@ picture every frame), unpaced, 2,500 frames, one game at a time, RTX 3060, fast 
 **What is left** is spread thin (game code 40 %, the FIFO 10 %, the sound program 6 to 8 %); the draw distance stays the first
 thing to take down. A thread of its own for the renderer's part would take about a tenth off (not built).
 
-**Checked:** headless, five programs (the three Rush games, both Rush 2049, California Speed), 2,700 frames each: picture and memory
+**Checked:** headless, five programs (Rush, The Rock, both Rush 2049, California Speed), 2,700 frames each: picture and memory
 numbers of every frame and the sound equal. Real program, old against new, 6 to 10 pictures a case: Vulkan and OpenGL
 at 4x, supersampling at 16:9, California Speed with its texture pack (rounding as above); dithered colours, 1x at 4:3
 (equal). Vulkan's validation layer with the synchronization check: no message. Not played by hand.
