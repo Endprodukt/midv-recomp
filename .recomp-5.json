@@ -1,0 +1,32 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "California Speed",
+  "wikidata": "Q2933987",
+  "system": "Arcade",
+  "type": "recomp",
+  "original": {
+    "revision": "2.1a"
+  },
+  "project": "MidV Recomp",
+  "status": "released",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "MidV Recomp",
+  "approach": "Static recompilation: the programs of the game's and the sound board's processors translated to C++, with an OpenGL and Vulkan renderer around them",
+  "maintainers": [
+    {
+      "name": "Endprodukt",
+      "link": "https://github.com/Endprodukt"
+    }
+  ],
+  "help": [
+    "Testing linked races between PCs over the internet"
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "notes": "MAME set calspeed and its hard disk calspeed.chd. Midway Seattle board (3dfx Voodoo). New in December 2026, expect rough edges."
+}
