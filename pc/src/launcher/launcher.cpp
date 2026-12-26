@@ -2096,7 +2096,7 @@ void controls_ffb(Launcher &L)
 			if (g.usa || g.world) fxl("Roadside objects", f.fx_object, f.ms_object, "Running into signs, posts, lamps, bushes, barrels, barriers, cones and animals: a knock and a push from the side the object stood on.");
 			fx("Standstill resistance", f.fx_standstill, "Weight of the wheel while the car stands or crawls: a smooth resistance against turning (the wheel's own damper effect) and a soft pull to the centre. Fades out by about 20 mph.");
 			if (!g.offroad) fxl("Kerb tug", f.fx_kerb, f.ms_kerb, "A sideways tug when a wheel drops off the edge of the road.");
-			fxl("Bumps", f.fx_bump, f.ms_bump, "Bumps, road seams and rails.");
+			fxl("Bumps", f.fx_bump, f.ms_bump, "Bumps, road seams and rails. In the Rush games also the waves, crests and dips of the road.");
 			fxl("Collisions", f.fx_collision, f.ms_collision, "Other cars hitting the car from any side (also from behind), walls, trees and poles.");
 			fx("Spin-out", f.fx_spin, "The wheel goes with the car while it turns about itself on the road (a spin-out, or a slide that turns it round): "
 			                       "thrown into counter-steer and held there as long as it turns, harder the faster. Torn from side to side while it somersaults.");

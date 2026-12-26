@@ -16,6 +16,7 @@
 //   model +15C, +160    the force of what the car's body touches: to the front, to the right. 2500 to 12000 rubbing along
 //                       a wall or a car, 20000 to 80000 in a hit
 //   model +3BC          gear (16 bits), +3F0 engine speed, radians a second (about 800 the limiter)
+//   model +650 + 4 * i  how far each tyre's spring is pressed in, feet (0.245 in front, 0.21 behind, standing; 0 off the ground)
 //   model +798 + 2 * i  the ground under each tyre (16 bits): 0 the road, 1 earth and grass, 2 water, 6 none, in the air
 //                       (the game's own noises go by it: DoCarSounds)
 //   model +8A8 (+8AC)   -1; 0 and more (16 bits) while a car that was wrecked is put back on the road
@@ -27,6 +28,14 @@ constexpr float kWeight = 3400.0f;               // the car's weight, pounds: it
 constexpr float kLoad = 450.0f;                  // pounds of a tyre's load to one step of Telemetry's wheel travel
 
 uint32_t phys(uint32_t va) { return va & 0x1fffffffu; }
+
+// the road's shape under the front wheels: the loads on them (pounds) and their springs' travel (feet), right and left
+void front_springs(Telemetry &t, float load_r, float load_l, float travel_r, float travel_l, float weight)
+{
+	if (!std::isfinite(load_r + load_l + travel_r + travel_l)) return;
+	t.front_load = std::clamp((load_r + load_l) / (weight * 0.5f), 0.0f, 8.0f);
+	t.front_roll = std::clamp((travel_l - travel_r) * 304.8f, -300.0f, 300.0f);
+}
 }
 
 bool RushTelemetry::read(Seattle &m, Telemetry &t)
@@ -76,6 +85,7 @@ bool RushTelemetry::read(Seattle &m, Telemetry &t)
 		t.susp_dy[k] = std::isfinite(load) && kind != 6 ? std::clamp((kWeight * 0.25f - load) / kLoad, -30.0f, 30.0f) : 0.0f;
 		t.road_poly[k] = kind != 6;
 	}
+	front_springs(t, -f(md + 0x54 + 8), -f(md + 0x60 + 8), f(md + 0x650), f(md + 0x650 + 4), kWeight);
 	t.air_front = !t.road_poly[1] && !t.road_poly[2];
 	t.air_rear = !t.road_poly[3] && !t.road_poly[4];
 	t.road_poly[0] = !(t.air_front && t.air_rear);
@@ -138,10 +148,11 @@ bool RushTelemetry::read(Seattle &m, Telemetry &t)
 //   +15C, +160  the force of what the car's body touches: to the front, to the right (8000 rubbing, 24000 and more in a hit)
 //   +35C        how upright the car stands (the last member of its orientation's matrix at +33C): 1 on its wheels
 //   +3A4        gear (16 bits), +3D8 engine speed, radians a second (1125 the limiter)
+//   +658 + 4 * i  how far each tyre's spring is pressed in, feet (0.367 in front, 0.315 behind, standing)
 //   +7A0 + 2 * i  the ground under each tyre (16 bits): 0 the road, 1 earth and grass, 6 none, in the air
 //   +8B4        -1; 0 and more (16 bits) while a car that was wrecked is put back on the road
 // The Special Edition's record has some of them elsewhere (r49::Table: +2B0 upright, +3C8 gear, +3FC engine speed, +7A4
-// the ground, +150 the body's force, +8B0 the wrecked car's word); found by the code that uses them, and read over a race.
+// the ground, +65C the springs, +150 the body's force, +8B0 the wrecked car's word); found by the code that uses them, and read over a race.
 bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 {
 	constexpr float kRevsTop49 = 1125.0f, kWeight49 = 5288.0f, kLoad49 = kLoad * kWeight49 / kWeight;
@@ -187,6 +198,7 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 		t.susp_dy[k] = std::isfinite(load) && kind != 6 ? std::clamp((kWeight49 * 0.25f - load) / kLoad49, -30.0f, 30.0f) : 0.0f;
 		t.road_poly[k] = kind != 6;
 	}
+	front_springs(t, -f(md + 0x54 + 8), -f(md + 0x60 + 8), f(md + a.kTravel), f(md + a.kTravel + 4), kWeight49);
 	t.air_front = !t.road_poly[1] && !t.road_poly[2];
 	t.air_rear = !t.road_poly[3] && !t.road_poly[4];
 	t.road_poly[0] = !(t.air_front && t.air_rear);

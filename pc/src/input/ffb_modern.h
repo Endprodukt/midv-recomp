@@ -57,6 +57,7 @@ public:
 	float rev_shake() const { return m_rev_amp_s + m_limit_s; }   // the revved engine's shake now
 	bool shifting() const { return m_shift_t >= 0 && m_shift_t < 0.1f; }   // a gear change's jolt plays
 	float terrain() const { return m_terrain; }   // (the part that follows the front wheels' suspension)
+	float wave() const { return m_wave; }         // (the part that follows the road's waves)
 	// 0..1 resistance against turning, for the wheel's own damper effect (standing / crawling car)
 	float damper() const { return m_damper; }
 
@@ -99,6 +100,9 @@ private:
 	float m_grain = 0, m_drag = 0;
 	float m_terrain_target = 0, m_terrain = 0; // ...and moved by the ground: the two front wheels' suspension against each other
 	float m_lean_ref = 0;                      // Off Road Challenge: the slope across the track the lean has got used to (frame())
+	float m_wave_target = 0, m_wave = 0;       // the Rush games: the road's waves, crests and dips (frame())
+	float m_load_ref = 1, m_wave_side = 1;     // ...the load on the front wheels they are measured from, the side they press to
+	bool m_wave_new = true;
 	float m_duck = 0;                          // seconds for which a hit stands alone: the ground's effects are held down
 	bool m_rotating = false;                   // the car turns about itself (frame())
 	int m_turn_frames = 0;                     // ...for how many of the game's frames in a row it has turned so

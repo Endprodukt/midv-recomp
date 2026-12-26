@@ -402,6 +402,32 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 				m_rut_cool = 0.07f;
 			}
 			else if (rear > 4.0f && m_rut_cool <= 0) { add_jolt(m_c.bump * std::clamp(rear / 30.0f, 0.1f, 0.5f) * sv, 26.0f, 12.0f / m_c.len_bump); m_rut_cool = 0.07f; }
+			// The Rush games: the road's waves. Their roads rise and fall in long swells, which the game's own force (the
+			// tyres' torque) does not know and which are far too slow for the knocks above, set for a truck in the dirt:
+			// "sowas wie Bodenwellen spuert man nicht" (the user, 26 December 2026). Two parts, both from the front springs:
+			// the load on the wheels against its own mean of the last second and a half - the wheel is pressed to one side
+			// in a dip and let off over the crest, to the side whose spring was pressed in further as the wave began - and
+			// one spring worked harder than the other, which turns the wheel to its side. A flat road gives nothing.
+			// Between them a single edge, too small for the knocks above, is a light tap.
+			m_wave_target = 0;
+			if (t.front_load >= 0)
+			{
+				if (t.air_front || t.wreck || p.air_front) m_wave_new = true;   // (the touch-down has its own knock)
+				else
+				{
+					if (m_wave_new) { m_wave_new = false; m_load_ref = 1.0f; }
+					m_load_ref += (std::min(t.front_load, 2.0f) - m_load_ref) * (1.0f - std::exp(-(2.0f / per2) / 58.0f / 1.5f));
+					const float wave = t.front_load - m_load_ref, roll = (t.front_roll - p.front_roll) * per2;   // (millimetres in two vblanks)
+					if (std::fabs(wave) < 0.04f && std::fabs(t.front_roll) > 1.0f) m_wave_side = t.front_roll > 0 ? -1.0f : 1.0f;
+					const float share = std::min(m_c.bump / 0.30f, 3.0f) * (0.30f + 0.70f * std::min(v, 1.0f)) * std::min(v / 0.05f, 1.0f);
+					m_wave_target = share * (0.25f * m_wave_side * std::tanh(wave * 1.6f) - 0.17f * std::tanh(roll / 9.0f));
+					if (worst_front > 0.35f && worst_front <= 2.2f && m_rut_cool <= 0)
+					{
+						add_jolt(share * 0.07f * (0.4f + 0.6f * worst_front / 2.2f), 24.0f, 14.0f / m_c.len_bump, std::fabs(dr) > std::fabs(dl) ? 1.0f : -1.0f);
+						m_rut_cool = 0.07f;
+					}
+				}
+			}
 			// Hits. The game keeps the truck's acceleration sideways (below 1 in a drive, 15 to 35 when a wall or a truck
 			// meets it) and along its length (-4 to -9 in a hit from the front). The wheel is torn to the side the truck
 			// was hit on: pushed to the right means the wall or the other truck is on the left, and the left front wheel
@@ -558,7 +584,8 @@ float FfbModern::step(double dt)
 		m_duck = std::max(0.0f, m_duck - fdt);
 		const float under = m_duck > 0 ? 0.20f : 1.0f;   // (a hit stands alone)
 		surf *= under;
-		out += m_c.master * (m_scrape + m_pull + m_terrain * under) * airs;
+		m_wave = smooth(m_wave, m_wave_target, fdt, 0.03f);
+		out += m_c.master * (m_scrape + m_pull + (m_terrain + m_wave) * under) * airs;
 		m_damper = std::max(m_damper, m_drag * 0.5f * std::clamp(v / 0.1f, 0.0f, 1.0f) * m_c.surface) * airs;
 		m_surface_amp = smooth(m_surface_amp, surf * airs, fdt, 0.06f);
 		m_surface_hz = hz;
@@ -672,7 +699,7 @@ float FfbModern::step(double dt)
 		m_kick *= std::exp(-m_kick_decay * fdt);
 		if (std::fabs(m_kick) < 0.002f) m_kick = 0;
 		out += m_c.master * std::clamp(m_kick, -0.45f, 0.45f);
-		vib += std::fabs(m_kick) * 0.5f + std::fabs(m_impact) * 0.5f + std::fabs(m_thud) * 0.5f + std::fabs(m_wreck_force) * 0.6f;
+		vib += std::fabs(m_kick) * 0.5f + std::fabs(m_impact) * 0.5f + std::fabs(m_thud) * 0.5f + std::fabs(m_wreck_force) * 0.6f + std::fabs(m_wave) * 0.5f;
 
 		// jolts (summed and limited so that several at once do not slam the wheel)
 		float jolt_sum = 0;
@@ -690,7 +717,8 @@ float FfbModern::step(double dt)
 	{
 		m_sat = m_surface_amp = m_skid_amp = m_engine_amp = m_air = m_light = 0;
 		m_kick = m_impact = m_thud = m_wreck_force = m_damper = 0;
-		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = m_lean_ref = 0;
+		m_scrape = m_scrape_target = m_pull = m_pull_target = m_grain = m_drag = m_terrain = m_terrain_target = m_lean_ref = m_wave = m_wave_target = 0;
+		m_wave_new = true;
 		m_steer_s = m_steer;
 		m_spin_force = m_spin_target = m_spin_dir = 0;
 		m_boost = m_boost_target = 0;

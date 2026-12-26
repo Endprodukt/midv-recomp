@@ -164,6 +164,23 @@ its slider on the force feedback page.
 The game's force centres the wheel; our self-centring spring is not added to it (it was until 26 December 2026, up to a
 quarter of the wheel's force on top of the game's 62 %).
 
+**The road's waves** (26 December 2026, the user: "sowas wie Bodenwellen spuert man nicht"). The game's force is made
+from the front tyres' torque alone (swtorque in ModelSteerForce), so a crest or a dip that takes both front wheels alike
+is not in it, and our own rule for the ground, made for Off Road Challenge, needs a change of some 500 pounds within a
+frame. The model does have the road's shape: the disk's program (`tools/rush_syms.py`; forces1, dotireforce, tiresurf)
+keeps how far each tyre's spring is pressed in at model +650 (feet, right front first; Rush 2049 +658, its Special
+Edition +65C). While the car drives, the load on the wheels is 5 to 45 % off its mean in half of the frames, 40 to
+100 % in a tenth. From it (`front_springs` in rush_telemetry.cpp, `m_wave` in ffb_modern.cpp, all four programs):
+
+- the front wheels' load against its mean of the last second and a half presses the wheel to one side in a dip and lets
+  it off over a crest, to the side whose spring was pressed in further as the wave began;
+- one front spring worked harder than the other turns the wheel to its side;
+- an edge in the road too small for the knocks is a light tap.
+
+Measured over eight drives (two a program; the pilot or an input script), at strength 50 and the default "Bumps" of 30 %:
+the new part is 3 to 9 % of the wheel's force in the stronger tenth of the frames, 17 % at most, and next to nothing on
+a flat road. It scales with "Bumps" and stays off in the air, in a wreck and in **Original**. Not felt on a wheel yet.
+
 Seen in test drives by the values: road, earth and air in Rush, road, earth, water and air in The Rock. **Not felt on a
 real wheel yet.**
 

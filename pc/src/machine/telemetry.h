@@ -57,6 +57,9 @@ struct Telemetry
 	bool feel = false;
 	float slide = 0;             // feel: the car slides, its travel to the left (+) or right (-) of its nose: 0 grip .. 1 far out
 	float scrape = 0;            // feel: the side the car grinds along a wall with (+1 right .. -1 left, 0 none)
+	// the road's shape as the front springs feel it (the Rush games)
+	float front_load = -1;       // the load on the front wheels, 1 = a quarter of the car's weight on each; below 0 = not given
+	float front_roll = 0;        // how much further the left front spring is pressed in than the right one, millimetres
 };
 
 double c3x_to_double(uint32_t w);   // TMS320C3x 32-bit short float

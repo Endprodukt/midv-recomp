@@ -64,8 +64,9 @@ uint32_t kSelectScreen, kSelectEntry, kSelectIdle;
 // (80057E0C). The record's members are Rush's with small shifts (rush_telemetry.cpp).
 uint32_t kModel, kModelSize, kNode;
 // (the model's members that lie elsewhere in the Special Edition: how upright the car is, the gear, the revs, the four
-// wheels' ground, what the body touches - two floats -, the word that counts while the car is taken away)
-uint32_t kUpright, kGear, kRevs, kGround, kBody, kAway;
+// wheels' ground, what the body touches - two floats -, the word that counts while the car is taken away, how far each
+// wheel's spring is pressed in - four floats, feet)
+uint32_t kUpright, kGear, kRevs, kGround, kBody, kAway, kTravel;
 };
 
 inline const Table &table(bool se)
@@ -80,7 +81,7 @@ inline const Table &table(bool se)
 		{0x8C623074, 0x1202FFFE, 0x0200882D}, {0x8C823074, 0x00501023, 0x0043102B, 0x1440FFFC, 0x00000000}, {0x8C823074, 0x1062FFFE, 0x0200882D},
 		0x806A3288, 0x806A322C, (1u << 3) | (1u << 4),
 		0x81245F00, 0xA88, 0x81213026,
-		0x35c, 0x3a4, 0x3d8, 0x7a0, 0x15c, 0x8b4,
+		0x35c, 0x3a4, 0x3d8, 0x7a0, 0x15c, 0x8b4, 0x658,
 	};
 	// (Special Edition 1.00: the sprite function begins two instructions earlier, with the picture's half width in $a3)
 	static const Table special = {
@@ -93,7 +94,7 @@ inline const Table &table(bool se)
 		{0x8C62709C, 0x1202FFFE, 0x0200882D}, {0x8C82709C, 0x00501023, 0x0043102B, 0x1440FFFC, 0x00000000}, {0x8C82709C, 0x1062FFFE, 0x0200882D},
 		0x80F2E1CC, 0x80F2E154, 0,
 		0x8109AAB0, 0xA7C, 0x8106704E,
-		0x2b0, 0x3c8, 0x3fc, 0x7a4, 0x150, 0x8b0,
+		0x2b0, 0x3c8, 0x3fc, 0x7a4, 0x150, 0x8b0, 0x65c,
 	};
 	return se ? special : first;
 }

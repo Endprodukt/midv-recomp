@@ -4,6 +4,11 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Rush games, force feedback: the road's waves are felt** (the user: "Sowas wie Bodenwellen spuert man nicht"). Crests,
+  dips, a wheel that works harder than the other, small edges, from the front springs' travel and load in the game's own
+  car model; on the slider "Bumps", Modern only, San Francisco Rush, The Rock and both Rush 2049. RUSH.md, "Force
+  feedback". At strength 50 up to 17 % of the wheel, about nothing on a flat road. Off Road Challenge's and California
+  Speed's force the same to the last printed digit, old against new. **Not felt on a wheel by us.**
 - **San Francisco Rush, The Rock, Rush 2049 run faster** (the user: "weil ich die Performance immer noch nicht so gut
   finde"): at their settings the processor's part of a race frame about 10 % less, the graphics card's 20 to 50 % less, Rush 2049
   1.04's frames over 16.6 ms 51 to 3 of 381. RUSH.md, "A second run". With "Smooth colours" see-through things are

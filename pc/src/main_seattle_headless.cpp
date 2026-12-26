@@ -794,9 +794,9 @@ int main(int argc, char **argv)
 			{
 				const float mean = osum / float(std::max(1, on));
 				if (ok)
-					std::fprintf(stderr, "T f%d spd=%.1f turn=%+.3f slip=%+.3f drot=%+.4f skid=%.2f rpm=%.1f gear=%d on=%X slide=%+.2f surf=%.2f/%.0f pull=%+.2f air=%d%d wreck=%d rot=%d scrape=%+.0f hits=%u (%.0f, side %+.0f) rev=%.3f/%.3f shift=%d out=%+.3f sd=%.3f (%+.2f..%+.2f) vib=%.2f damp=%.2f motor=%d lat=%+.1f long=%+.1f dy=%.1f/%.1f\n",
+					std::fprintf(stderr, "T f%d spd=%.1f turn=%+.3f slip=%+.3f drot=%+.4f skid=%.2f rpm=%.1f gear=%d on=%X slide=%+.2f surf=%.2f/%.0f pull=%+.2f air=%d%d wreck=%d rot=%d scrape=%+.0f hits=%u (%.0f, side %+.0f) rev=%.3f/%.3f shift=%d out=%+.3f sd=%.3f (%+.2f..%+.2f) vib=%.2f damp=%.2f motor=%d lat=%+.1f long=%+.1f dy=%.1f/%.1f load=%.2f roll=%.1f wave=%+.3f\n",
 					             f, t.speed, t.turn, fx.slip(), t.d_rot, t.skid, t.rpm, t.gear, t.onroad, t.slide, t.surf_amp, t.surf_hz, t.surf_pull, t.air_front, t.air_rear, t.wreck, int(fx.rotating()),
-					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper(), int(m.outputs.wheel_force), t.lat_acc, t.long_acc, t.susp_dy[2], t.susp_dy[1]);
+					             t.scrape, t.car_hits, t.car_hit_speed, t.car_hit_side, fx.rev_kick(), fx.rev_shake(), int(fx.shifting()), mean, std::sqrt(std::max(0.0f, sq / float(std::max(1, on)) - mean * mean)), omin, omax, fx.vibration(), fx.damper(), int(m.outputs.wheel_force), t.lat_acc, t.long_acc, t.susp_dy[2], t.susp_dy[1], t.front_load, t.front_roll, fx.wave());
 				osum = sq = 0; on = 0; omin = 1; omax = -1;
 			}
 		}
