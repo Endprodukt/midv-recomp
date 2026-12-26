@@ -1306,7 +1306,8 @@ public:
 		glDepthFunc(GL_NEVER + GLenum(b.depth_func & 7));
 		glDepthMask(b.depth_write ? GL_TRUE : GL_FALSE);
 		glColorMask(b.rgb_write, b.rgb_write, b.rgb_write, b.alpha_write);
-		glDisable(GL_BLEND);   // (the shader blends, reading the page under the pixel it writes)
+		if (b.mix) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_SRC_ALPHA); }
+		else glDisable(GL_BLEND);   // (the shader blends, reading the page under the pixel it writes)
 		// A blended batch reads the page it draws to (u_dst): each of its pixels once, at the place it writes, as the
 		// batches never hold two triangles over one pixel (VoodooGpu) - the texture barrier makes what the batches before
 		// wrote visible to it. (In place of a copy of the page under the batch: at 8x the copies were most of a race's

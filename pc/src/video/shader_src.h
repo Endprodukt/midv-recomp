@@ -1291,10 +1291,20 @@ void main()
 		}
 		color.rgb = fc;
 	}
+	// (word 62 bit 28: the card blends this triangle, VoodooGpu::triangle - the colour times alpha + 1 and, as the output's
+	// alpha, the page's share 256 - alpha; half a step less, for the Voodoo cuts off what the card rounds)
+	if (bit(T(62u), 28u))
+	{
+		o_color = vec4((vec3(color.rgb * (color.a + 1)) - 127.5) / 65280.0, float(256 - color.a) / 256.0);
+		o_prefog = vec4(prefog) / 255.0;
+		return;
+	}
 	if (bit(alphamode, 4u))
 	{
 		// alpha_blend: the destination as the frame buffer holds it, with the dither subtraction
-		ivec4 dst = ivec4(round(DST_TEXEL() * 255.0));
+		// (word 62 bit 27: the triangle's alpha is 255 all over, and nothing of the page is left under it - it is not read,
+		// a triangle under this one may be of the same draw: VoodooGpu::solid)
+		ivec4 dst = bit(T(62u), 27u) ? ivec4(0) : ivec4(round(DST_TEXEL() * 255.0));
 		if (!no_dither()) dst.rgb = rgb565_near(dst.rgb);
 		if (!bit(fbzmode, 18u)) dst.a = 255;
 		if (bit(fbzmode, 19u) && bit(fbzmode, 8u) && !no_dither())
@@ -1310,6 +1320,8 @@ void main()
 		if (!no_dither()) color.rgb = rgb565(color.rgb, fbzmode, xy);
 	}
 	o_color = vec4(color) / 255.0;
+	// (without alpha planes the page keeps no alpha: none of the page is left under it where the card blends the draw)
+	if (!bit(fbzmode, 10u) || !bit(fbzmode, 18u)) o_color.a = 0.0;
 	o_prefog = vec4(prefog) / 255.0;
 }
 )GLSL";

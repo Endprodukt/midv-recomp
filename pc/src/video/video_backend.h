@@ -79,10 +79,10 @@ struct GpuVoodooBatch
 	bool alpha_write = false;    // the aux buffer holds alpha (alpha planes) and takes it: kept in the page's alpha
 	bool blend = false;          // alphaMode's blend and its factors as the Voodoo numbers them (src 15: saturate, dst 15:
 	int src_rgb = 4, dst_rgb = 0, src_a = 4, dst_a = 0;   // the colour before fog, the shader's second output)
+	bool mix = false;            // the card blends (source one, page the shader's alpha): kVoodooFrag's word 62 bit 28
 	bool dst_alpha = false;      // the destination alpha is the page's (alpha planes); without them it is 255
-	// a blended batch: the shader blends (MAME's alpha_blend) and reads the page from a copy of this rectangle (page pixels
-	// at 1x as the clip; x1, y1 exclusive), made before the draw; its triangles do not overlap (not part of the state)
-	int dst_x0 = 0, dst_y0 = 0, dst_x1 = 0, dst_y1 = 0;
+	// (a blended batch: the shader blends - MAME's alpha_blend - and reads the page under the triangle; one that reads it lies
+	// over no triangle before it in the batch; mix, that some of the batch are blended by the card, is not part of the state)
 	bool operator==(const GpuVoodooBatch &o) const
 	{
 		return clip_x0 == o.clip_x0 && clip_y0 == o.clip_y0 && clip_x1 == o.clip_x1 && clip_y1 == o.clip_y1 && depth_func == o.depth_func &&

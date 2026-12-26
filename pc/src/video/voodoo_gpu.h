@@ -81,6 +81,8 @@ private:
 	void sync_texram(const voodoo_draw_state &st);
 	int lut_row(const uint32_t *values, int &last);
 	uint32_t texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut);
+	bool solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const uint32_t *repl, const int *lut) const;
+	bool over_batch(const float *corners, const float *box) const;
 	int page_of(const voodoo_draw_state &st, uint32_t offset);
 	uint32_t page_base(const voodoo_draw_state &st, int page) const { return st.shared_ram ? m_page_addr[page] : st.rgb_offset[page]; }
 
@@ -111,9 +113,9 @@ private:
 	std::vector<uint32_t> m_tris, m_tex;
 	GpuVoodooBatch m_batch;
 	int m_page = -1;
-	int m_box[4] = {0, 0, 0, 0};                           // a blended batch: what its triangles cover (x0, y0, x1, y1)
-	std::vector<float> m_blend_tris;                       // ...and its triangles' corners (x, y three times), page pixels
-	std::vector<float> m_blend_boxes;                      // ...and the box round each of them (x0, y0, x1, y1)
+	std::vector<float> m_corners;                          // its triangles' corners (x, y three times), page pixels
+	std::vector<float> m_boxes;                            // ...the box round each of them (x0, y0, -x1, -y1)...
+	std::vector<float> m_box_groups;                       // ...and round every sixteen, in the same form
 	uint32_t m_last_tex[2][IVideoBackend::kVoodooTexWords] = {};   // the last texture of each TMU in the batch, and its index + 1
 	uint32_t m_last_tex_index[2] = {0, 0};
 
@@ -129,6 +131,7 @@ private:
 	std::vector<uint64_t> m_lut_hash;                       // each row's hash (0: none)...
 	std::unordered_map<uint64_t, int> m_lut_rows;           // ...and the row by its hash
 	std::vector<bool> m_lut_used;
+	std::vector<uint8_t> m_lut_solid;                       // (the row's 256 values all have alpha 255)
 	int m_lut_next = 0;
 	int m_lut_last[3] = {-1, -1, -1};                       // the row last used per TMU, and for the fog table
 	uint32_t m_gamma[256] = {};                             // the gamma table as the backend has it (the last row)

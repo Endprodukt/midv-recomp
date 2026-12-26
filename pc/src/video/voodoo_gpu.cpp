@@ -5,8 +5,10 @@
 #include "../perf.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
+#include <emmintrin.h>
 
 namespace {
 constexpr int kTriWords = IVideoBackend::kVoodooTriWords, kTexWords = IVideoBackend::kVoodooTexWords, kLutRows = IVideoBackend::kVoodooLutRows;
@@ -34,6 +36,7 @@ enum VoodooTri : uint32_t
 	kFlags = 62,         // bit 0: smooth colours, no dither (set_smooth); bit 1: the place is kept in the rectangle of the
 	                     // pixels the Voodoo covers (bits 2-11 its first row, 12-21 the row after it, in the Voodoo's y)
 	kClampX = 63,        // ...and its first column (low 16 bits) and the column after it (high 16 bits), page pixels at 1x
+	                     // bit 27: solid, the page under it is not read (solid()); bit 28: the card blends it (triangle())
 	                     // bits 22-26: how much of the triangle is missing, 1/31 steps (the fade at the draw distance, voodoo_triangle_setup::mark)
 	                     // without bit 1: kFlags bits 2, 3 a cut-out picture kept inside its texture (s, t), kClampX the repeat it lies in
 };
@@ -108,8 +111,9 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_be = be && be->voodoo_supported() ? be : nullptr;
 	m_tris.clear();
 	m_tex.clear();
-	m_blend_tris.clear();
-	m_blend_boxes.clear();
+	m_corners.clear();
+	m_boxes.clear();
+	m_box_groups.clear();
 	m_page = -1;
 	for (int i = 0; i < 3; i++) { m_page_addr[i] = ~0u; m_page_used[i] = 0; }
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
@@ -119,6 +123,7 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_lut_hash.assign(kLutRows, 0);
 	m_lut_rows.clear();
 	m_lut_used.assign(kLutRows, false);
+	m_lut_solid.assign(kLutRows, 0);
 	m_lut_next = 0;
 	m_lut_last[0] = m_lut_last[1] = m_lut_last[2] = -1;
 	m_gamma_sent = false;
@@ -181,20 +186,17 @@ void VoodooGpu::flush()
 {
 	if (m_be && !m_tris.empty())
 	{
-		if (m_batch.blend)
-		{
-			m_batch.dst_x0 = m_box[0]; m_batch.dst_y0 = m_box[1]; m_batch.dst_x1 = m_box[2]; m_batch.dst_y1 = m_box[3];
-		}
 		m_be->voodoo_draw(m_page, m_batch, m_tris.data(), int(m_tris.size() / kTriWords), m_tex.data(), int(m_tex.size() / kTexWords));
 		m_stats.batches++;
 	}
 	m_tris.clear();
 	m_tex.clear();
-	// (the batch's blended triangles with it: left in, the list grew by every blended triangle ever drawn - three million
+	// (the batch's corners with it: left in, the list grew by every blended triangle ever drawn - three million
 	// after four minutes - each new one was compared with all of them, single frames took 30 to 80 ms, and a triangle
 	// over one of an earlier frame started a batch of its own)
-	m_blend_tris.clear();
-	m_blend_boxes.clear();
+	m_corners.clear();
+	m_boxes.clear();
+	m_box_groups.clear();
 	m_last_tex_index[0] = m_last_tex_index[1] = 0;
 	std::fill(m_lut_used.begin(), m_lut_used.end(), false);
 }
@@ -257,6 +259,9 @@ int VoodooGpu::lut_row(const uint32_t *values, int &last)
 	std::memcpy(&m_lut[size_t(r) * 256], values, 256 * 4);
 	m_lut_hash[r] = h;
 	m_lut_rows[h] = r;
+	uint32_t alpha = 0xffffffffu;
+	for (int i = 0; i < 256; i++) alpha &= values[i];
+	m_lut_solid[r] = (alpha >> 24) == 255;
 	m_be->voodoo_lut(r, values);
 	return last = r;
 }
@@ -286,6 +291,73 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 	std::memcpy(m_last_tex[tmu], w, sizeof(w));
 	m_last_tex_index[tmu] = uint32_t(m_tex.size() / kTexWords);
 	return m_last_tex_index[tmu];
+}
+
+// A blended triangle whose alpha is 255 all over, with the factors "alpha, one minus alpha" (or "one, zero"): its colour
+// alone is what the blend gives ((c * 256 + d) >> 8), nothing of the page under it. San Francisco Rush and Rush 2049 draw
+// everything with the blend on, the road and the houses too: taken as see-through, each of those over another triangle
+// was a batch of its own - 240 a picture in Rush, each with the card waiting for the one before.
+// The alpha as the shader makes it (kVoodooFrag: the TMUs' combine, then the colour path's), with the values that are the
+// same all over the triangle; false where it is not known.
+bool VoodooGpu::solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const uint32_t *repl, const int *lut) const
+{
+	const uint32_t am = s.alphamode, src = (am >> 8) & 15, dst = (am >> 12) & 15;
+	if (!((src == 1 && dst == 5) || (src == 4 && dst == 0)) || ((am >> 16) & 15) != 4 || ((am >> 20) & 15) != 0) return false;
+	if (((s.fbzmode >> 19) & 1) && !m_smooth) return false;   // (the dither subtraction may take the page's value over 255)
+	if (src == 4) return true;
+	constexpr int any = INT_MIN;   // (not known)
+	// (the two combine units' alpha: other - local, times a factor, plus local)
+	auto combine = [](bool zero_other, bool sub_local, int factor, bool reverse, bool add_local, bool invert, int other, int local)
+	{
+		int b = zero_other ? 0 : other;
+		if (sub_local) b = b == any || local == any ? any : b - local;
+		int r = 0;
+		if (b != 0)
+		{
+			if (b == any || factor == any) return any;
+			r = (b * ((reverse ? factor : factor ^ 255) + 1)) >> 8;
+		}
+		if (add_local) { if (local == any) return any; r += local; }
+		r = std::clamp(r, 0, 255);
+		return invert ? r ^ 255 : r;
+	};
+	int texel = 0;
+	for (int t = 1; t >= 0; t--)
+	{
+		if (!s.tmu[t].enabled) continue;
+		const uint32_t mode = st.tmu_regs[t] ? st.tmu_regs[t][kRegTextureMode] : s.texmode0, fmt = (mode >> 8) & 15, m = (mode >> 23) & 7;
+		const int local = !repl[t] && (fmt == 10 || (fmt < 8 && lut[t] >= 0 && m_lut_solid[size_t(lut[t])])) ? 255 : any;
+		texel = combine((mode >> 21) & 1, (mode >> 22) & 1, m == 1 || m == 3 ? local : m == 2 ? texel : m == 4 || m == 5 ? any : 0,
+		                (mode >> 26) & 1, ((mode >> 27) & 3) != 0, (mode >> 29) & 1, texel, local);
+	}
+	const uint32_t p = s.fbzcp, sel = (p >> 2) & 3, ls = (p >> 5) & 3, m = (p >> 19) & 7;
+	int iter = any;
+	if (s.dadx == 0 && s.dady == 0)
+	{
+		// (clamped_argb)
+		const int r = int((uint32_t(s.starta) << 8) >> 20);
+		iter = ((p >> 28) & 1) ? std::min(r, 255) : r == 0xfff ? 0 : r == 0x100 ? 0xff : (r & 0xff);
+	}
+	const int other = sel == 0 ? iter : sel == 1 ? texel : sel == 2 ? int(s.color1 >> 24) : 0;
+	const int local = ls == 0 ? iter : ls == 1 ? int(s.color0 >> 24) : any;
+	return combine((p >> 17) & 1, (p >> 18) & 1, m == 1 || m == 3 ? local : m == 2 ? other : m == 4 ? texel : 0,
+	               (p >> 22) & 1, ((p >> 23) & 3) != 0, (p >> 25) & 1, other, local) == 255;
+}
+
+// Does this triangle share a pixel with one of the batch? First the boxes round them, sixteen at a time and one by one: apart
+// for most; the sides are looked at only for the few that are left. (Boxes as x0, y0, -x1, -y1: two meet where each
+// value is below the other's opposite one, one comparison of four numbers.)
+bool VoodooGpu::over_batch(const float *corners, const float *box) const
+{
+	const __m128 far_side = _mm_set_ps(-box[1], -box[0], -box[3], -box[2]);
+	const size_t n = m_boxes.size() / 4;
+	for (size_t g = 0; g * 16 < n; g++)
+	{
+		if (_mm_movemask_ps(_mm_cmplt_ps(_mm_loadu_ps(&m_box_groups[g * 4]), far_side)) != 15) continue;
+		for (size_t i = g * 16, e = std::min(n, i + 16); i < e; i++)
+			if (_mm_movemask_ps(_mm_cmplt_ps(_mm_loadu_ps(&m_boxes[i * 4]), far_side)) == 15 && s_tris_overlap(corners, &m_corners[i * 6])) return true;
+	}
+	return false;
 }
 
 // of a triangle's area the part left of a column
@@ -473,54 +545,59 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	}
 
 	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
-	// which reads the page as the ones before left it
-	int box[4] = {0, 0, 0, 0};
+	// which reads the page as the ones before left it. A solid one reads nothing, and is a triangle without the blend.
+	const bool is_solid = b.blend && solid(st, s, repl, lut);
 	if (b.blend)
 	{
+		int box[4];
 		const float off = float(m + dx);
 		box[0] = std::max(b.clip_x0, int(std::floor(std::min({vx[0], vx[1], vx[2]}) + off)) - 1);
 		box[2] = std::min(b.clip_x1, int(std::ceil(std::max({vx[0], vx[1], vx[2]}) + off)) + 1);
 		box[1] = std::max(b.clip_y0, int(std::floor(std::min({vy[0], vy[1], vy[2]}))) - 1);
 		box[3] = std::min(b.clip_y1, int(std::ceil(std::max({vy[0], vy[1], vy[2]}))) + 1);
 		if (box[2] <= box[0] || box[3] <= box[1]) return;
+		// (Smooth colours, "alpha, one minus alpha", no alpha planes: the card's own blend gives the shader's colour but
+		// for its rounding - one or two steps of 255 in a race's picture, seldom more, 7 at most measured - and it takes the triangles one after the other by itself. With the dithered RGB565 of the Voodoo
+		// the shader has to do it.)
+		b.mix = !is_solid && m_smooth && b.src_rgb == 1 && b.dst_rgb == 5 && !b.alpha_write;   // (fbzMode's dither subtraction is not done with smooth colours)
+		if (is_solid || b.mix) { b.blend = false; b.src_rgb = b.src_a = 4; b.dst_rgb = b.dst_a = 0; }
 	}
 	// (the batch's own triangles: one over a pixel of another - not a quad's other half, beside it)
 	float corners[6];
 	for (int i = 0; i < 3; i++) { corners[2 * i] = vx[i] + float(m + dx); corners[2 * i + 1] = vy[i]; }
-	float cb[4] = {corners[0], corners[1], corners[0], corners[1]};   // (the box round them: x0, y0, x1, y1)
+	float cb[4] = {corners[0], corners[1], -corners[0], -corners[1]};   // (the box round them: x0, y0, -x1, -y1)
 	for (int i = 1; i < 3; i++)
 	{
-		cb[0] = corners[2 * i] < cb[0] ? corners[2 * i] : cb[0]; cb[1] = corners[2 * i + 1] < cb[1] ? corners[2 * i + 1] : cb[1];
-		cb[2] = corners[2 * i] > cb[2] ? corners[2 * i] : cb[2]; cb[3] = corners[2 * i + 1] > cb[3] ? corners[2 * i + 1] : cb[3];
+		cb[0] = std::min(cb[0], corners[2 * i]); cb[1] = std::min(cb[1], corners[2 * i + 1]);
+		cb[2] = std::min(cb[2], -corners[2 * i]); cb[3] = std::min(cb[3], -corners[2 * i + 1]);
 	}
-	bool overlap = b.blend && !m_tris.empty() && box[0] < m_box[2] && m_box[0] < box[2] && box[1] < m_box[3] && m_box[1] < box[3];
-	if (overlap && page == m_page && b == m_batch)
+	// (triangles with and without the blend share a batch: which factors the shader takes is in each triangle's words)
+	const bool mix = b.mix;
+	bool joins = page == m_page && !m_tris.empty() && m_tris.size() / kTriWords < kMaxTris;
+	if (joins)
 	{
-		overlap = false;
-		// (first the boxes round the two: apart for most of a batch's triangles, and then no pixel is shared; the sides
-		// are looked at only for the few that are left - a slow processor spent 2.5 % of a race here)
-		for (size_t i = 0; i < m_blend_tris.size() && !overlap; i += 6)
-		{
-			const float *q = &m_blend_boxes[i / 6 * 4];
-			if (q[2] <= cb[0] || cb[2] <= q[0] || q[3] <= cb[1] || cb[3] <= q[1]) continue;
-			overlap = s_tris_overlap(corners, &m_blend_tris[i]);
-		}
+		GpuVoodooBatch c = b;
+		if (!b.blend || !m_batch.blend) { c.blend = m_batch.blend; c.src_rgb = m_batch.src_rgb; c.dst_rgb = m_batch.dst_rgb; c.src_a = m_batch.src_a; c.dst_a = m_batch.dst_a; }
+		joins = c == m_batch && !(b.blend && over_batch(corners, cb));
 	}
-	if (page != m_page || !(b == m_batch) || overlap || m_tris.size() / kTriWords >= kMaxTris)
+	if (!joins)
 	{
 		flush();
 		m_page = page;
 		m_batch = b;
 	}
-	if (b.blend && m_tris.empty()) std::copy(box, box + 4, m_box);   // (a lookup row written above may have drawn the batch)
-	else if (b.blend)
+	else
 	{
-		m_box[0] = std::min(m_box[0], box[0]); m_box[1] = std::min(m_box[1], box[1]);
-		m_box[2] = std::max(m_box[2], box[2]); m_box[3] = std::max(m_box[3], box[3]);
+		if (b.blend && !m_batch.blend) { b.mix = m_batch.mix; m_batch = b; }
+		m_batch.mix |= mix;
 	}
 	for (int r : lut)
 		if (r >= 0) m_lut_used[r] = true;
-	if (b.blend) { m_blend_tris.insert(m_blend_tris.end(), corners, corners + 6); m_blend_boxes.insert(m_blend_boxes.end(), cb, cb + 4); }
+	if (m_boxes.size() % 64 == 0) m_box_groups.insert(m_box_groups.end(), cb, cb + 4);
+	else
+		for (int i = 0; i < 4; i++) { float &q = m_box_groups[m_box_groups.size() - 4 + size_t(i)]; q = std::min(q, cb[i]); }
+	m_corners.insert(m_corners.end(), corners, corners + 6);
+	m_boxes.insert(m_boxes.end(), cb, cb + 4);
 
 	const size_t at = m_tris.size();
 	m_tris.resize(at + kTriWords, 0);
@@ -596,7 +673,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	w[kYOrigin] = uint32_t(st.yorigin);
 	w[kFogRow] = uint32_t(std::max(lut[2], 0));
 	w[kStipple] = s.stipple;
-	w[kFlags] = (m_smooth ? 1u : 0u) | uint32_t(s.mark & 31) << 22;
+	w[kFlags] = (m_smooth ? 1u : 0u) | uint32_t(s.mark & 31) << 22 | (is_solid ? 1u << 27 : 0u) | (mix ? 1u << 28 : 0u);
 	// a snapped rectangle's values are taken inside the pixels the Voodoo covers with it: above 1x the places between its
 	// last pixel's and the edge went up to a texel past what the Voodoo shows (the other edge of a repeating picture)
 	if (snapped)

@@ -2420,7 +2420,13 @@ private:
 		{
 			cba.colorWriteMask = (b->rgb_write ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT : 0) |
 			                     (b->alpha_write ? VK_COLOR_COMPONENT_A_BIT : 0);
-			// (no blend state: a blended batch is blended by the shader, from the page as its input attachment)
+			// (a blended batch is blended by the shader, from the page as its input attachment; mix: by the card)
+			if (b->mix)
+			{
+				cba.blendEnable = VK_TRUE;
+				cba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE; cba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; cba.colorBlendOp = VK_BLEND_OP_ADD;
+				cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; cba.alphaBlendOp = VK_BLEND_OP_ADD;
+			}
 			dss.depthTestEnable = VK_TRUE;
 			dss.depthWriteEnable = b->depth_write ? VK_TRUE : VK_FALSE;
 			dss.depthCompareOp = VkCompareOp(b->depth_func & 7);   // (the Voodoo's order is Vulkan's: never, less, equal ... always)
@@ -2484,7 +2490,7 @@ private:
 		if (count <= 0 || !voodoo_ready()) return;
 		CallPhase ph("voodoo triangles", page, (long long)count * kVoodooTriWords * 4);
 		// the pipeline of this state (made the first time it is used)
-		const uint64_t key = uint64_t(b.depth_func & 7) | uint64_t(b.depth_write) << 3 | uint64_t(b.rgb_write) << 4 | uint64_t(b.alpha_write) << 5;
+		const uint64_t key = uint64_t(b.depth_func & 7) | uint64_t(b.depth_write) << 3 | uint64_t(b.rgb_write) << 4 | uint64_t(b.alpha_write) << 5 | uint64_t(b.mix) << 6;
 		VkPipeline &pipe = m_vd_pipes[key];
 		if (!pipe)
 		{
