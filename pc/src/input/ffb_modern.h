@@ -31,6 +31,7 @@ struct FfbModernConfig
 	float understeer = 1.0f;  // the wheel lightens when the tyres slide
 	float boost = 1.0f;       // the wheel shakes while the car speeds up after a double press of the accelerator
 	float rev = 1.0f;         // the engine revved standing or slow (the start line): the wheel shakes with the revs and jerks as they rise
+	float strength = 1.0f;    // the "Strength" everything is multiplied with after this (Controls' effect thread): the Rush games' engine makes up for it
 	// Length of the one-off effects, relative to their default (1 = as designed; 2 = twice as long). The effects fade
 	// exponentially; "length" is the time until a tenth is left. The defaults in milliseconds, for the effect's main
 	// event (FfbSettings::ms_*): impact 290, kerb 255, bump 190, collision 190, object 190, landing 330.

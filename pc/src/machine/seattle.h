@@ -169,6 +169,8 @@ public:
 	bool rush_full_announcer = false;
 	// San Francisco Rush, The Rock: the level of what the announcer says in a race, 100 to 400 % of the game's (rush.cpp); after load
 	void set_rush_announcer_level(int percent);
+	// Rush 2049: the level of the music, percent of the game's; heard from the next piece on (Dcs2::music_level)
+	void set_music_level(int percent);
 	// The extra work of these changes (more cars, more detail, more of the world at the sides) takes the board's CPU longer
 	// than its frame: the race drew 40 % fewer pictures with no_lod at the board's clock. While a race runs with a change
 	// on, the CPU gets twice its instructions in the same time (Mips3::overclock_q4; 1.5 times was enough, measured

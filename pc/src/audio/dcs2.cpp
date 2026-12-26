@@ -770,7 +770,11 @@ void Dcs2::data_w(uint16_t data)
 	if (m_last_input_empty && on_input_empty)
 		set_input_empty_line(0);
 	m_latch_control &= ~LCTRL_INPUT_EMPTY;
-	m_input_data = data;
+	// Command 5513h sets the level of the music streamed from the disk; the game sends 0 to FFh (F5h in a race). The program
+	// takes nine bits of it: twice the value is 6.0 dB more (measured on all five channels), 200h begins at silence again.
+	const bool music = m_denver && m_last_host_word == 0x5513 && data <= 0xff;
+	m_last_host_word = data;
+	m_input_data = music ? uint16_t(std::min(int(data) * music_level / 100, 0x1ff)) : data;
 }
 
 void Dcs2::input_latch_ack_w()

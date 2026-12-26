@@ -83,7 +83,8 @@ public:
 	bool ffb_begin(int device, const std::string &steer_axis, int device_gain_pct, HWND game_window, std::string &err);
 	void ffb_set(float force);        // -1..+1, call every frame
 	std::string ffb_report() const;   // what the running force feedback has sent so far (for recomp.log)
-	// the main thread, every frame: takes the wheel back when Windows has taken its exclusive access away (true: done)
+	// the main thread, every frame: takes the wheel back when Windows has taken its exclusive access away, on a thread of its
+	// own (true: begun)
 	bool ffb_recover();
 	// resistance against turning the wheel, 0..1: a damper effect that the wheel's own electronics compute from the wheel's
 	// speed (smooth at any speed, unlike a force computed here from 60 position samples a second). No-op if unsupported.
@@ -99,6 +100,7 @@ public:
 	void tick();                                // advances a running test pulse
 
 private:
+	bool recover(void *device);                 // (ffb_recover's thread)
 	struct Impl;
 	struct Dev
 	{

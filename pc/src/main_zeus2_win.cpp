@@ -31,6 +31,7 @@
 #include "platform/audio_wasapi.h"
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
+#include "platform/cursor.h"
 #include "platform/splash.h"
 #include "platform/game_log.h"
 #include "audio/dcs2.h"
@@ -816,6 +817,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				}
 			}
 		}
+		hide_pointer_over(hwnd);
 		// (with a script only the script plays: the devices attached do not take part in a test)
 		if (script_events.empty())
 		{
@@ -837,7 +839,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				audio.clear();
 				controls.ffb_update(0, nullptr);
 				GameMenu::Action act = GameMenu::Action::Continue;
-				bool changed = false;   // (the settings)
+				const OutputSettings outputs_before = S.outputs;
 				if (menu.available())
 				{
 					// OpenGL and Vulkan: the menu over the game's last picture, drawn by the backend with each present
@@ -852,7 +854,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 						controls.update(pin, GetForegroundWindow() == hwnd);
 						const bool p2 = controls.action_active("pause");
 						act = menu.frame();
-						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) act = GameMenu::Action::Continue;
+						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) menu.leave();
 						if (!pause_do.empty() && n == 120) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 						held = p2;
 						apply_live();
@@ -869,7 +871,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 						video->present(m.screen_w(), m.screen_h());
 						if (!S.video.vsync) Sleep(10);
 					}
-					changed = menu.close();
+					menu.close();
 					if (z_quit) act = GameMenu::Action::Exit;
 				}
 				else
@@ -902,7 +904,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 								o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
 							}
 					}
-					act = pause_window_run(hwnd, S, ini, hub, controls, bg, z_arg(a, "--pause-do"), z_arg(a, "--pause-shot"), &changed);
+					act = pause_window_run(hwnd, S, ini, hub, controls, bg, z_arg(a, "--pause-do"), z_arg(a, "--pause-shot"));
 					if (!hidden) SetForegroundWindow(hwnd);
 					apply_live();
 				}
@@ -910,15 +912,10 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				audio.set_latency_ms(S.audio.latency_ms);
 				if (!video) m.set_display(1, wide_margin_for(S.video));   // (the Video page's aspect, at once: the CPU's picture)
 				m.set_hud_spread(hud_spread());
-				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Not
-				// after a pause that changed nothing: the game goes on at once)
-				if (changed)
-				{
-					controls.ffb_stop();
-					controls.ffb_start(hwnd);
-					outputs.stop();
-					outputs_start();
-				}
+				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Only
+				// where that is so: the game goes on at once)
+				controls.ffb_restart_if_changed(hwnd);
+				if (S.outputs != outputs_before) { outputs.stop(); outputs_start(); }
 				if (act == GameMenu::Action::Exit) break;
 				if (act == GameMenu::Action::Attract)
 				{

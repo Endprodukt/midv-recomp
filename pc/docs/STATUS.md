@@ -4,6 +4,14 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **The launcher's list of pages is no longer covered by the buttons** (issue 18: a picture of the launcher before 0.7, with a
+  Play button per game, at 3840 x 2002 scaled up). v0.7.0 has one PLAY, but in a window lower than about 720 lines (at
+  100 %; so 1080 lines at 150 %) "Local network" and "About" were still behind it. `draw_ui`: the launcher's logo goes first,
+  then the game's, then the lines move together, at last the list scrolls. Seen at five sizes from 1120 x 760 to 900 x 400
+  and in the pause window of Rush at 800 x 450. The issue is not answered.
+- **Branch `claude/rush-und-save-zusammen`**: the evening's two pieces of work together, the Rush one (worktree
+  den-rush-audio-gameplay-2e18a7, not committed there) and SAVE with the camera's fault. Not in `main`, not pushed. After it: all eight
+  games start (hidden), SAVE and the question's answers in launcher and pause menu checked by their files, the Linux program builds.
 - **SAVE carries only what was changed over to all games** (the user: "SAVE bitte so umbauen"). Before, a game with settings of
   its own made all of them everyone's, and its file went. Now `save_all` (launcher.cpp) compares with the settings as they
   were when the game's pages were first shown or last saved (`g_saved_state`; the menu closed or another game chosen is no
@@ -16,11 +24,26 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   key's row on the Controls page is cut off, and "+" and bin could not be reached with the d-pad in the test.
 - **Cruis'n USA and World looked backwards for single pictures** with the smooth camera (the user: World, Egypt, right after
   the start). A rounding fault in `c3x_float`, corrected; GRAPHICS.md, "The camera behind the car". **v0.7.0 on GitHub has it**
-  (way round it: "Smooth camera behind the car" off). In `RELEASE` and in the user's folder, not pushed.
+  (way round it: "Smooth camera behind the car" off). Not pushed.
   Then every game searched for single pictures unlike their neighbours (hidden): all 14 tracks of World and USA from the garage
   into the race, two of Off Road Challenge, one race of each Rush game and Exotica, the attract mode of California Speed and
   Exotica. Found one more, corrected: Exotica at 21:9 showed one wide picture while the attract's panel fades into the demo
   race (`zeus2_device::vsync_start`, `m_full2d_before`). Only every second or third frame was looked at outside World's Egypt.
+- **The user's five points on the Rush games** (26 December, evening):
+  - Sound: RUSH.md, "Against MAME". New sinc resampler and 20 Hz high-pass for every game; Rush 2049 "Woofer: bass only"
+    on and "Music" 200 % by default, both off in Original. Old key `woofer_lowpass`: true is honoured, false ignored.
+    **Open:** not judged by ear.
+  - The hitch after the menu: a changed setting restarted the wheel, Windows refused it, and every recovery held the game
+    for 0.4 s. The wheel and the outputs are restarted only where their own settings changed, and `ffb_recover` works on a
+    thread of its own. Hidden runs after a pause: 180 frames in 3.0 s, no gap in the sound. **Open:** never tried with a real wheel.
+    Rush 2049 SE at draw distance 400 % has heavy stretches (15 to 17 ms a frame) with or without a pause.
+  - The mouse pointer: `platform/cursor.h`, taken away once a frame while the game is in front. **Open:** hidden windows cannot show it.
+  - The engine in the wheel: RUSH.md, end of the force feedback part. **Open:** not felt yet.
+  - **Leaving the menu with unsaved changes asks once** (`draw_ask`): save for this game, for all games, discard, back.
+    PLAY, Big Picture, the pause menu's CONTINUE, RETURN TO ATTRACT and EXIT, the pause key. Not asked: a room's start and
+    quitting the launcher (saved as before). SAVE in the pause menu keeps a changed renderer now.
+    Checked: every answer by its files (2049, USA, Exotica), pictures of all looks but the pause window's own dialog.
+  Linux: the program builds (WSL 2), not run; no new Linux archive. In RELEASE and (on their word) in the user's game folder.
 - **Texture packs of the three Rush games** (the user: "ja unbedingt anheben. dann pakete bauen"): every texture is
   exported from the disk without playing (`tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk"),
   upscaled and packed: `RELEASE/textures/{rush,rock,rush2049}/replace/pack.ctp`, 301, 473 and 453 MB; work folders
@@ -255,13 +278,12 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   - **Surround and a stereo mixer** (the user: "4.1 erlauben, aber auch einen Stereo-Mixer"; Audio page of the three Rush
     games, desktop, Big Picture and pause menu; `audio/surround.h`, RUSH.md "Speakers"). Output Stereo or Surround (5.1);
     a volume and a place between left and right for every speaker of the cabinet; Rush 2049's "Woofer: bass only".
-    `[audio] surround`, `surround_lfe`, `woofer_lowpass`, `level_*`, `position_*`; in no preset. As it starts nothing
+    `[audio] surround`, `surround_lfe`, `woofer_bass_only`, `level_*`, `position_*`; in no preset. As it starts nothing
     changes: stereo is sample for sample the mix before (headless, all five runs, 0 frames differ), and California Speed
     does not go through it. Surround opens 5.1 only where Windows' playback device has six channels or more, else stereo;
     recomp.log says which. Checked: every channel on its own speaker (headless), the pages (hidden pictures), Rush and
     Rush 2049 in the hidden game program muted, with the fallback on this PC's two-channel device. **Not checked:** a
     5.1 device (that stream was never opened), anything by ear, the change between stereo and surround in the pause menu.
-    **Open:** Rush 2049's woofer channel is loud and carries the whole sound; the default leaves it as MAME has it.
   - **Lamps by name:** `outputs/lamp_names.h` - Rush / The Rock ABORT, RADIO, VIEW 1-3, LEADER, WINNER; Rush 2049
     ABORT, RADIO, VIEW 1-3, LEADER; California Speed and Exotica START, VIEW 1-3 (Exotica MARQUEE 1-2) - sent
     beside MAME's `lampN`, which stay, so existing lamp files keep working. The user's MameHooker files in

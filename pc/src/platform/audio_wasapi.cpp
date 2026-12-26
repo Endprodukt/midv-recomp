@@ -1,4 +1,5 @@
 #include "audio_wasapi.h"
+#include "../audio/resampler.h"
 
 #include <windows.h>
 #include <audioclient.h>
@@ -49,7 +50,13 @@ struct AudioOut::Impl
 	// frame of the game brought, near empty, and the 2 % of the rate control needed some eight seconds to fill it up: any
 	// frame a little late was a gap in the sound (25 December 2026, "wenn man ins Pausemenue geht und wieder raus, stottert").
 	bool filling = false;
+	// ...and after a stall: with nothing to play for DRY_REFILL samples it waits likewise - one gap, where it went on near
+	// empty after a stall of 400 ms and was without sound for as long again in pieces (26 December 2026)
+	static constexpr int DRY_REFILL = OUT_RATE / 50;
+	int dry_run = 0;
 	float last[MAX_CH] = {};
+	Resampler resampler;
+	HighPass20 high[MAX_CH];
 	std::string note;          // (surround_note)
 	size_t frame_mask() const { return RING_FRAMES - 1; }
 	// (before the stream runs)
@@ -61,6 +68,7 @@ struct AudioOut::Impl
 		rd = wr = 0;
 		frac = 0;
 		for (float &l : last) l = 0;
+		for (HighPass20 &h : high) h.set(OUT_RATE);
 	}
 	double ratio_adj = 1.0;
 	std::atomic<float> volume{1.0f};
@@ -104,17 +112,16 @@ struct AudioOut::Impl
 		const size_t mask = frame_mask();
 
 		if (filling && have >= target) filling = false;
-		const bool wait = filling;
+		bool wait = filling;
 		const size_t n = size_t(ch);
 		for (UINT32 i = 0; i < frames; i++)
 		{
-			if (!wait && available() >= 2)
+			if (!wait && available() > size_t(Resampler::AFTER))
 			{
-				const size_t p = (rd & mask) * n, q = ((rd + 1) & mask) * n;
-				for (size_t c = 0; c < n; c++)
-					last[c] = ring[p + c] + (ring[q + c] - ring[p + c]) * float(frac);
+				resampler.frame(ring.data(), mask, rd, frac, ch, last);
+				dry_run = 0;
 				frac += step;
-				while (frac >= 1.0 && available() >= 2)
+				while (frac >= 1.0 && available() > size_t(Resampler::AFTER))
 				{
 					frac -= 1.0;
 					rd++;
@@ -123,11 +130,15 @@ struct AudioOut::Impl
 			else
 			{
 				// underrun: fade to silence
-				if (!wait) dry++;
+				if (!wait)
+				{
+					dry++;
+					if (++dry_run >= DRY_REFILL) { filling = wait = true; dry_run = 0; }
+				}
 				for (size_t c = 0; c < n; c++) last[c] *= 0.995f;
 			}
 			for (size_t c = 0; c < n; c++)
-				out[i * n + c] = int16_t(std::lround(std::clamp(last[c] * vol, -1.0f, 1.0f) * 32767.0f));
+				out[i * n + c] = int16_t(std::lround(std::clamp(high[c].run(last[c]) * vol, -1.0f, 1.0f) * 32767.0f));
 		}
 	}
 };
@@ -177,6 +188,7 @@ bool AudioOut::start(bool surround)
 	const REFERENCE_TIME buf = 400000;    // 40 ms
 	const DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 	if (d.ch != 2) d.set_channels(2);   // (a start after a 5.1 stream; else the ring stays as it is, as before)
+	for (HighPass20 &h : d.high) h.set(OUT_RATE);
 	d.note.clear();
 	if (surround)
 	{

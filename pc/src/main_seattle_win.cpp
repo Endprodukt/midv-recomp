@@ -43,6 +43,7 @@
 #include "platform/monitors.h"
 #include "platform/read_ahead.h"
 #include "platform/recomp_build.h"
+#include "platform/cursor.h"
 #include "platform/splash.h"
 #include "platform/game_log.h"
 #include "cpu/mips3/mips3.h"
@@ -614,6 +615,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (std::string v = s_arg(a, "--full-rate"); !v.empty()) m.full_rate = v != "0";
 	// Rush, The Rock: the cars before the other sorted objects (Game page, [game] rush_solid_first; --solid-first 0|1 for tests)
 	m.set_rush_announcer_level(G.game == kGameRock ? S.rock_announcer_level : S.rush_announcer_level);
+	m.set_music_level(S.audio.music_level);
 	m.rush_full_announcer = S.rush_full_announcer;   // (the start's announcer finishes, [game] rush_full_announcer)
 	m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 	if (std::string v = s_arg(a, "--solid-first"); !v.empty()) m.rush_solid_first = v != "0";
@@ -827,6 +829,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	auto apply_live = [&]() {
 		m.no_lod = S.video.no_lod;
 		m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
+		m.set_music_level(S.audio.music_level);
 		m.rush_full_announcer = S.rush_full_announcer;
 		m.set_rush_announcer_level(G.game == kGameRock ? S.rock_announcer_level : S.rush_announcer_level);
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);
@@ -1005,6 +1008,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			if (s_h != g_view_h) { g_view_h = s_h; apply_live(); }
 		}
 		frame++;
+		hide_pointer_over(hwnd);
 		if (!wshot.empty() && frame == wshot_at) wshot_now = true;
 		// (with a script only the script plays: the devices attached do not take part in a test)
 		const double pr_in = prof.on ? perf_now_ms() : 0.0;
@@ -1028,7 +1032,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				audio.clear();
 				controls.ffb_update(0, nullptr);
 				GameMenu::Action act = GameMenu::Action::Continue;
-				bool changed = false;   // (the settings)
+				const OutputSettings outputs_before = S.outputs;
 				if (menu.available())
 				{
 					// OpenGL and Vulkan: the menu over the game's last picture, drawn by the backend with each present
@@ -1045,7 +1049,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 						controls.update(pin, GetForegroundWindow() == hwnd);
 						const bool p2 = controls.action_active("pause");
 						act = menu.frame();
-						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) act = GameMenu::Action::Continue;
+						if (act == GameMenu::Action::None && !menu.capturing() && p2 && !held) menu.leave();
 						if (!pause_do.empty() && n == pause_for) act = pause_do == "attract" ? GameMenu::Action::Attract : pause_do == "exit" ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 						held = p2;
 						apply_live();
@@ -1062,7 +1066,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 						video->present(m.frame_w(), m.frame_h());
 						if (!S.video.vsync) Sleep(10);
 					}
-					changed = menu.close();
+					menu.close();
 					if (s_quit) act = GameMenu::Action::Exit;
 				}
 				else
@@ -1095,22 +1099,17 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 								o[0] = uint8_t(p >> 16); o[1] = uint8_t(p >> 8); o[2] = uint8_t(p); o[3] = 255;
 							}
 					}
-					act = pause_window_run(hwnd, S, ini, hub, controls, bg, s_arg(a, "--pause-do"), s_arg(a, "--pause-shot"), &changed);
+					act = pause_window_run(hwnd, S, ini, hub, controls, bg, s_arg(a, "--pause-do"), s_arg(a, "--pause-shot"));
 					if (!hidden) SetForegroundWindow(hwnd);
 					apply_live();
 				}
 				audio.set_volume(float(S.audio.volume) / 100.0f);
 				audio.set_latency_ms(S.audio.latency_ms);
 				mixer_settings();
-				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Not
-				// after a pause that changed nothing: the game goes on at once)
-				if (changed)
-				{
-					controls.ffb_stop();
-					controls.ffb_start(hwnd);
-					outputs.stop();
-					outputs_start();
-				}
+				// (what the menu may have changed and the game reads only at the start: the wheel's motor, the outputs. Only
+				// where that is so: the game goes on at once)
+				controls.ffb_restart_if_changed(hwnd);
+				if (S.outputs != outputs_before) { outputs.stop(); outputs_start(); }
 				if (act == GameMenu::Action::Exit) break;
 				if (act == GameMenu::Action::Attract)
 				{

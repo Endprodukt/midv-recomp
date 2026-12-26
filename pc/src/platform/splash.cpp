@@ -110,6 +110,7 @@ LRESULT CALLBACK splash_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 	}
 	case WM_ERASEBKGND: return 1;
 	case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+	case WM_SETCURSOR: SetCursor(nullptr); return TRUE;   // (no pointer over the loading picture, as over the game)
 	}
 	return DefWindowProcA(h, msg, wp, lp);
 }

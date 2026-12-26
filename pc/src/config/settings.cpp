@@ -262,6 +262,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(s.rush_solid_first, modern); field(s.rock_solid_first, modern);
 	field(s.rush_full_announcer, modern);
 	field(s.rush_announcer_level, modern ? 300 : 100); field(s.rock_announcer_level, modern ? 200 : 100);
+	field(s.audio.woofer_lowpass, modern); field(s.audio.music_level, modern ? 200 : 100);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -547,7 +548,12 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.integer("audio", "latency_ms", audio.latency_ms, 20, 400);
 	r.boolean("audio", "surround", audio.surround);
 	r.boolean("audio", "surround_lfe", audio.surround_lfe);
-	r.boolean("audio", "woofer_lowpass", audio.woofer_lowpass);
+	r.integer("audio", "music_level", audio.music_level, 25, 200);
+	r.boolean("audio", "woofer_bass_only", audio.woofer_lowpass);
+	// (a file from before these two: "woofer_lowpass" stood there with its default, off, without anybody's choice; on was one)
+	bool lowpass_before = false;
+	r.boolean("audio", "woofer_lowpass", lowpass_before);
+	if (lowpass_before && !r.get("audio", "woofer_bass_only")) audio.woofer_lowpass = true;
 	for (int i = 0; i < AudioSettings::kSpeakers; i++)
 	{
 		const std::string k = AudioSettings::kSpeakerKey[i];
@@ -803,6 +809,14 @@ bool Settings::load_text(const std::string &text, bool own_only)
 				if (auto it = old.find(from); it != old.end()) adjustments_world[to] = it->second;
 		}
 	}
+	if (!own_only && !r.get("audio", "music_level"))
+	{
+		// (a file from before the music's level: who has the preset Original keeps the game's own mix)
+		Settings as_before = *this;
+		as_before.audio.woofer_lowpass = false;
+		as_before.audio.music_level = 100;
+		if (as_before.is_preset(kPresetOriginal)) audio = as_before.audio;
+	}
 	return true;
 }
 
@@ -938,9 +952,10 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms
 	  << "\n; the San Francisco Rush games' speakers: surround = 5.1 where Windows' playback device has it (else stereo), surround_lfe = the seat's"
-	     "\n; speaker on the subwoofer channel, woofer_lowpass = only the bass of Rush 2049's woofer channel, level_* in percent (0 to 200),"
+	     "\n; speaker on the subwoofer channel, woofer_bass_only = only the bass of Rush 2049's woofer channel, music_level = Rush 2049's"
+	     "\n; music in percent of the game's own level (25 to 200), level_* in percent (0 to 200),"
 	     "\n; position_* in stereo: -100 left, 0 both sides, 100 right"
-	  << "\nsurround = " << b(audio.surround) << "\nsurround_lfe = " << b(audio.surround_lfe) << "\nwoofer_lowpass = " << b(audio.woofer_lowpass);
+	  << "\nsurround = " << b(audio.surround) << "\nsurround_lfe = " << b(audio.surround_lfe) << "\nwoofer_bass_only = " << b(audio.woofer_lowpass) << "\nmusic_level = " << audio.music_level;
 	for (int i = 0; i < AudioSettings::kSpeakers; i++)
 		o << "\nlevel_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_level[i] << "\nposition_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_position[i];
 	o << "\n\n";

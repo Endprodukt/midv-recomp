@@ -127,7 +127,13 @@ struct Launcher
 	// (the launcher) the games' logos, for the Games page and above the list of pages: loaded when first shown
 	struct Logo { unsigned tex = 0; int w = 0, h = 0; bool tried = false; } logos[9], maker;   // (maker: the Endprodukt logo)
 	bool dirty = false;
-	bool saved = false;           // (the pause menu) the settings were saved since the menu was opened: something was changed
+	// Changes on the way into the game (the user, 26 December 2026): asked once what becomes of them - draw_ask. What was
+	// asked to happen waits: starting ask_game (the launcher), or ask_action (the pause menu). clean, clean_renderer: the
+	// settings as they were before the first change (the pause menu), what "discard" goes back to.
+	bool ask = false, ask_back = false;
+	int ask_game = 0, ask_action = 0;
+	Settings clean;
+	Renderer clean_renderer = Renderer::OpenGL;
 	// A game's own settings (SAVE FOR THIS GAME: its own file, Settings::game_ini_path, which the game program lays over
 	// the common one). The launcher's pages are the chosen game's: with such a file they show what is in it (own_shown),
 	// and the common settings' own sections wait as text (common_text) until another game is chosen.
@@ -273,7 +279,6 @@ bool save_common(Launcher &L) { return common_settings(L).save(L.ini_path); }
 // with settings of its own gets them into its file, everything else - the family's bindings too - goes into the common file
 bool save_settings(Launcher &L)
 {
-	L.saved = true;
 	if (L.in_game) return file_there(L.game_ini) ? L.s.save_game(L.game_ini) && save_common(L) : L.s.save(L.ini_path);
 	if (L.own_shown && !L.s.save_game(own_ini(L))) return false;
 	return save_common(L);
@@ -283,7 +288,6 @@ bool save_settings(Launcher &L)
 // all of the game's own settings became everyone's, and its file went). changed: how many values, -1 where all are common.
 bool save_all(Launcher &L, int *changed = nullptr)
 {
-	L.saved = true;
 	if (changed) *changed = -1;
 	const std::string own = own_ini(L);
 	if (!(L.in_game ? file_there(own) : L.own_shown))
@@ -313,7 +317,6 @@ bool save_for_game(Launcher &L)
 {
 	const std::string own = own_ini(L);
 	if (own.empty()) return save_all(L);
-	L.saved = true;
 	Settings common = L.s;
 	if (!L.in_game && L.own_shown) common.load_own_text(L.common_text);
 	else common.load(L.ini_path);   // (what the file holds: what was changed here since belongs to the game now)
@@ -1348,6 +1351,10 @@ void page_audio(Launcher &L)
 			help("The game's woofer channel carries the whole sound and is far louder than the other four. On an ordinary pair of "
 			     "speakers it covers them and hardly any stereo is left. On: only its bass (below 120 Hz) is played, and left and "
 			     "right are heard again. Off: as the board gives it, and as MAME plays it.");
+			ImGui::SetNextItemWidth(300);
+			edited(L, ui::SliderInt("Music", &a.music_level, 25, 200, "%d%%"));
+			help("How loud the music is. The game mixes it far below the engines in a race. 100 %: as the game does it, and as MAME "
+			     "plays it. A change is heard from the next piece of music on.");
 		}
 		ui::SeparatorText("Mixer");
 		static const char *const rush_names[] = {"Front left", "Front right", "Rear left", "Rear right", "Seat"};
@@ -1379,9 +1386,10 @@ void page_audio(Launcher &L)
 			const AudioSettings d;
 			for (int i = 0; i < AudioSettings::kSpeakers; i++) { a.mix_level[i] = d.mix_level[i]; a.mix_position[i] = d.mix_position[i]; }
 			a.woofer_lowpass = d.woofer_lowpass;
+			a.music_level = d.music_level;
 			L.dirty = true;
 		}
-		help("Every speaker at 100 % and in its own place: the mix the game had before there was a mixer.");
+		help(g.r2049 ? "Every speaker at 100 % and in its own place, the woofer with its bass only, the music at 200 %." : "Every speaker at 100 % and in its own place: the mix the game had before there was a mixer.");
 	}
 	else
 	{
@@ -3124,7 +3132,7 @@ bool room_join_address(const std::string &address, int port, const std::string &
 	return true;
 }
 
-void choose_game(Launcher &L, int game, HWND hwnd);
+void choose_game(Launcher &L, int game, HWND hwnd, bool room = false);
 
 // every frame: the room's messages, and when the host has started, this launcher's game
 void room_tick(Launcher &L, HWND hwnd)
@@ -3158,7 +3166,7 @@ void room_tick(Launcher &L, HWND hwnd)
 	const std::string own_2049 = L.s.version_2049;
 	if (game == 7 && (host_version == "sf2049-1.04" || host_version == "sf2049se-1.00") && host_version != own_2049) { L.s.version_2049 = host_version; L.s.resolve_roms(false); }
 	g_room.close(true);   // (the router's port stays open: the game needs it now)
-	choose_game(L, game == 7 ? kGame2049 : game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd);
+	choose_game(L, game == 7 ? kGame2049 : game == 6 ? kGameRock : game == 5 ? kGameRush : game == 4 ? kGameCalspeed : game == 3 ? kGameExotica : game == 2 ? kGameOffroad : game == 1 ? kGameWorld : kGameUsa, hwnd, true);
 	L.s.version_world = own_world;
 	if (L.s.version_2049 != own_2049) { L.s.version_2049 = own_2049; L.s.resolve_roms(false); }
 	if (!L.play) { n.room_mode = 0; L.page = P_ONLINE; }   // (the game's ROM set is missing here: choose_game has said so)
@@ -3642,6 +3650,7 @@ bool feed_nav(Launcher &L)
 	L.menu_held = n.menu;
 	if (L.tab && L.big) { L.tab = false; L.menu_pressed = true; }
 	if (!L.big) L.menu_pressed = false;
+	if (L.ask) { L.tab = false; L.menu_pressed = false; if (edge) L.ask_back = true; return false; }   // (the question: back to the menu)
 	if (L.tab) { L.tab = false; if (L.cap == Launcher::Cap::None) L.focus_req = L.page_focused ? 1 : 2; }
 	if (!edge || L.busy || L.cap != Launcher::Cap::None) return false;
 	if (L.big || L.big_return || (L.in_game && !L.s.pause_window)) menu_sound::play(menu_sound::Back);   // (Big Picture and its menus, the pause menu)
@@ -3696,8 +3705,10 @@ void set_ui_scale(float scale, bool big, bool clear)
 	ImGui::GetStyle().ScaleAllSizes(scale);
 }
 
-void choose_game(Launcher &L, int game, HWND hwnd)
+void choose_game(Launcher &L, int game, HWND hwnd, bool room)
 {
+	// (a room's game starts for all of its players at once: no question then, the changes are saved)
+	if (L.dirty && !room) { L.ask = true; L.ask_game = game; return; }
 	std::string &path = L.s.game_rom(game);
 	if (path.empty() || GetFileAttributesA(exe_relative(path).c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
@@ -3768,7 +3779,78 @@ void save_pressed(Launcher &L, bool for_game)
 	else if (changed < 0) L.status = "Saved for all games.";
 	else if (changed == 0) L.status = "Saved. No changes here for the other games.";
 	else L.status = "Saved for all games: " + std::to_string(changed) + (changed == 1 ? " change." : " changes.");
-	L.s.video.renderer = running;
+	if (L.in_game) L.s.video.renderer = running;
+}
+
+// the settings as they were before the changes: in the pause menu as it was opened (or last saved), in the launcher as
+// the files have them, with the chosen game's own where it has any
+void discard_changes(Launcher &L)
+{
+	if (L.in_game) { L.s = L.clean; L.pending_renderer = L.clean_renderer; }
+	else
+	{
+		Settings saved;
+		saved.load(L.ini_path);
+		saved.big_picture = L.s.big_picture; saved.menu_sounds = L.s.menu_sounds;   // (chosen in the menu itself: mode_changed)
+		L.s = saved;
+		L.own_shown = false;
+		L.pending_renderer = L.s.video.renderer;
+		L.nv_loaded = L.nv_dirty = false;
+		enter_own(L);
+	}
+	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
+	L.dirty = false;
+	L.status = "Changes discarded.";
+}
+
+// (the pause menu, before the pages are drawn and after) what the settings were before the first change; leaving with
+// changes: the question first
+void ask_keep(Launcher &L) { if (!L.dirty) { L.clean = L.s; L.clean_renderer = L.pending_renderer; } }
+void ask_leaving(Launcher &L)
+{
+	if (!L.game_action || !L.dirty) return;
+	if (!L.ask) { L.ask = true; L.ask_action = L.game_action; }
+	L.game_action = 0;
+}
+
+bool con_entry(const char *label, bool opens);
+// The question, over whatever menu is shown: as large lines in Big Picture and the pause menu, as buttons in the windows
+void draw_ask(Launcher &L, float scale, HWND hwnd, bool console)
+{
+	if (!L.ask) return;
+	if (!ImGui::IsPopupOpen("##ask")) { ImGui::OpenPopup("##ask"); L.ask_back = false; }
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(std::min(vp->Size.x * 0.9f, 460 * scale), 0));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 18 * scale));
+	int choice = 0;   // 1 this game, 2 all games, 3 discard, 4 back
+	if (ImGui::BeginPopupModal("##ask", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		const char *const game = game_title(L.in_game ? game_of_version(L.s.version) : L.ask_game);
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(con_accent()), "Settings changed");
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::Text("Keep the changes for %s alone, for all games, or not at all?", game);
+		ImGui::PopTextWrapPos();
+		ImGui::Dummy(ImVec2(1, 6 * scale));
+		static const char *const names[] = {"SAVE FOR THIS GAME", "SAVE FOR ALL GAMES", "DISCARD", "BACK TO THE MENU"};
+		for (int i = 0; i < 4; i++)
+		{
+			if (i == 0 && ImGui::IsWindowAppearing()) { ImGui::SetKeyboardFocusHere(); ImGui::SetNavCursorVisible(true); }
+			if (console ? con_entry(names[i], false) : ImGui::Button(names[i], ImVec2(-1, 34 * scale))) choice = i + 1;
+		}
+		if (L.ask_back) choice = 4;
+		if (choice) ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+	}
+	ImGui::PopStyleVar();
+	if (!choice) return;
+	L.ask = L.ask_back = false;
+	if (console) menu_sound::play(choice == 4 ? menu_sound::Back : menu_sound::Start);
+	if (choice == 4) { if (!L.big) L.focus_next = 1; return; }
+	if (choice == 3) discard_changes(L); else save_pressed(L, choice == 1);
+	L.dirty = false;
+	if (L.in_game) L.game_action = L.ask_action;
+	else choose_game(L, L.ask_game, hwnd);
 }
 
 // the navigation column and the page beside it: the launcher's window and the game's pause menu
@@ -3780,7 +3862,11 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	// behind it). In the game's menu the game's logo is inside the list's panel - and in the launcher the chosen game's,
 	// so that it is plain whose settings the pages show (a game's starter opens the launcher with its game: no logo above then).
 	// (not above Big Picture's pages either: their list needs the height, and Big Picture has it in its corner)
-	const bool logo_above = logo && !L.in_game && g_app_kind == 0 && !L.big_return;
+	// (a low window - a small screen, or one scaled up in Windows - needs the height for the list of pages: the launcher's
+	// logo goes first, then the game's, then the list's lines move together, and at last the list scrolls; issue 18)
+	const float room = ImGui::GetContentRegionAvail().y / scale;
+	const bool logo_above = logo && !L.in_game && g_app_kind == 0 && !L.big_return && room >= 720;
+	const bool game_logo = L.in_game || room >= 540;
 	ImGui::BeginGroup();
 	if (logo_above)
 	{
@@ -3789,8 +3875,8 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	ImGui::BeginChild("nav", ImVec2(250 * scale, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
 	if (L.focus_req == 1 || L.focus_req == 3) { ImGui::SetWindowFocus(); ImGui::SetNavCursorVisible(true); }
-	L.nav_focused = ImGui::IsWindowFocused();
-	if (!L.in_game)
+	L.nav_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+	if (!L.in_game && game_logo)
 	{
 		// the chosen game's logo, in a box of one height for all of them; a click goes to the Games page
 		const Launcher::Logo &lg = logo_of(L, L.settings_game());
@@ -3808,6 +3894,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s - another game: the Games page", game_title(L.settings_game()));
 		ImGui::Separator();
 	}
+	else if (!L.in_game) {}
 	else if (logo)
 	{
 		const float lw = ImGui::GetContentRegionAvail().x * 0.86f, lh = lw * float(logo_h) / float(logo_w);
@@ -3816,21 +3903,30 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	}
 	else ImGui::TextDisabled("%s", game_of_version(L.s.version) == kGame2049 ? "SAN FRANCISCO RUSH 2049" : game_of_version(L.s.version) == kGameRock ? "SAN FRANCISCO RUSH THE ROCK" : game_of_version(L.s.version) == kGameRush ? "SAN FRANCISCO RUSH" : game_of_version(L.s.version) == kGameCalspeed ? "CALIFORNIA SPEED" : game_of_version(L.s.version) == kGameExotica ? "CRUIS'N EXOTICA" : game_of_version(L.s.version) == kGameOffroad ? "OFF ROAD CHALLENGE" : L.s.version.rfind("world-", 0) == 0 ? "CRUIS'N WORLD" : "CRUIS'N USA");
 	if (L.in_game) ImGui::Separator();
-	for (int i = 0; i < P_COUNT; i++)
-	{
-		if (L.in_game && (i == P_HOME || i == P_GAME || i == P_ONLINE || i == P_LAN)) continue;
-		if (!L.in_game && L.big_return && (i == P_HOME || i == P_ABOUT)) continue;   // (from Big Picture: the chosen game's settings alone)
-		if (L.focus_req == 1 && L.page == i) ImGui::SetKeyboardFocusHere();
-		// (ten pages since Online and Local network are two, 24 Dec 2026: the list's lines and the buttons below a little
-		// lower, so that About and the line "unsaved changes" under it are not behind the first button)
-		if (ImGui::Selectable(kPageNames[i], L.page == i, 0, ImVec2(0, (L.in_game ? 30 : 27) * scale))) { L.page = Page(i); if (!ImGui::IsMouseReleased(0)) L.focus_req = 2; }
-		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
-		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
-	}
 	// the buttons at the bottom: PLAY (the chosen game) / SAVE / QUIT, in the game CONTINUE / SAVE / RETURN TO ATTRACT / EXIT GAME
 	// (until 25 December 2026 a Play button per game stood here: eight of them covered the end of the list of pages)
 	const float bh = (L.in_game ? 36 : 32) * scale, gap = ImGui::GetStyle().ItemSpacing.y, play_h = 46 * scale;
 	const float nb = L.in_game ? 5.0f : 3.0f + (play_h + gap) / (bh + gap);
+	auto listed = [&](int i) {
+		if (L.in_game) return i != P_HOME && i != P_GAME && i != P_ONLINE && i != P_LAN;
+		return !(L.big_return && (i == P_HOME || i == P_ABOUT));   // (from Big Picture: the chosen game's settings alone)
+	};
+	// (what is left for the list above them and their line of text)
+	int lines = 0;
+	for (int i = 0; i < P_COUNT; i++) lines += listed(i);
+	const float list_h = ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - nb * (bh + gap) - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y;
+	const float line_min = ImGui::GetTextLineHeight(), line_h = std::clamp(list_h / float(lines) - gap, line_min, (L.in_game ? 30 : 27) * scale);
+	const bool list_scrolls = float(lines) * (line_min + gap) > list_h;
+	if (list_scrolls) ImGui::BeginChild("pages", ImVec2(0, std::max(list_h - gap, 2 * (line_min + gap))), ImGuiChildFlags_NavFlattened);
+	for (int i = 0; i < P_COUNT; i++)
+	{
+		if (!listed(i)) continue;
+		if (L.focus_req == 1 && L.page == i) ImGui::SetKeyboardFocusHere();
+		if (ImGui::Selectable(kPageNames[i], L.page == i, 0, ImVec2(0, line_h))) { L.page = Page(i); if (!ImGui::IsMouseReleased(0)) L.focus_req = 2; }
+		// moving through the list with the keys or the pad shows each page as it is passed; accept goes into it
+		if (L.focus_req == 0 && ImGui::IsItemFocused() && !ImGui::IsMouseDown(0) && L.page != i) L.page = Page(i);
+	}
+	if (list_scrolls) ImGui::EndChild();
 	const float extra = 0.0f;
 	ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - nb * (bh + gap) - extra - 2 * ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y));
 	if (L.dirty) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "unsaved changes");
@@ -4240,7 +4336,7 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 	const float W = vp->Size.x, H = vp->Size.y, u = H / 760.0f, dt = ImGui::GetIO().DeltaTime;
 	ImDrawList *dl = ImGui::GetWindowDrawList();
 	auto place = [](int i) { return ((i % 8) + 8) % 8; };
-	const bool ready = ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
+	const bool ready = !L.ask && ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
 
 	// what was pressed: left / right (the wheel of the mouse too), up / down (the game's versions), accept, Start, back
 	int step = 0, rev_step = 0;
@@ -4548,8 +4644,8 @@ void GameMenu::open()
 	m_notice = false;
 	m_impl->fit();
 	m_impl->L.game_action = 0;
+	m_impl->L.ask = false;
 	m_impl->L.status.clear();
-	m_impl->L.saved = false;
 	m_impl->L.focus_req = 1;          // the list of pages has the focus: the menu can be worked without the mouse
 	m_impl->L.back_held = true;       // (a back button that is down while the menu opens has to come up first)
 	// (the menu slides in anew, with its sounds - not from a hidden window)
@@ -4560,16 +4656,17 @@ void GameMenu::open()
 	if (const char *tb = std::getenv("CRUISN_TAB")) m_impl->L.ctl_tab = std::atoi(tb);
 }
 
-bool GameMenu::close()
+void GameMenu::close()
 {
-	if (!m_impl || !m_open) return false;
+	if (!m_impl || !m_open) return;
 	m_open = false;
 	if (m_impl->draw_by) m_impl->draw_by->set_menu(nullptr);
 	end_capture(m_impl->L);
 	m_impl->L.s.video.renderer = m_impl->L.pending_renderer;
 	if (m_impl->L.dirty) { save_settings(m_impl->L); m_impl->L.dirty = false; }
-	return m_impl->L.saved;
 }
+
+void GameMenu::leave() { if (m_impl && m_open && !m_impl->L.ask) m_impl->L.game_action = 1; }
 
 bool GameMenu::capturing() const { return m_impl && m_impl->L.cap != Launcher::Cap::None; }
 
@@ -4588,6 +4685,7 @@ GameMenu::Action GameMenu::frame()
 	Launcher &L = m_impl->L;
 	L.hub.tick();
 	if (feed_nav(L)) L.game_action = 1;        // back, with the focus on the list of pages: continue the game
+	ask_keep(L);
 	if (!m_impl->draw_by) ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
@@ -4601,6 +4699,8 @@ GameMenu::Action GameMenu::frame()
 		ImGui::SetNextWindowSize(vp->Size);
 		ImGui::Begin("##game_root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
 		draw_console(L, m_impl->scale, m_impl->hwnd, m_impl->logo, m_impl->logo_w, m_impl->logo_h);
+		ask_leaving(L);
+		draw_ask(L, m_impl->scale, m_impl->hwnd, true);
 		ImGui::End();
 	}
 	else
@@ -4610,6 +4710,8 @@ GameMenu::Action GameMenu::frame()
 		ImGui::SetNextWindowSize(size);
 		ImGui::Begin("##game_menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 		draw_ui(L, m_impl->scale, m_impl->logo, m_impl->logo_w, m_impl->logo_h, m_impl->hwnd);
+		ask_leaving(L);
+		draw_ask(L, m_impl->scale, m_impl->hwnd, false);
 		ImGui::End();
 	}
 	ImGui::Render();
@@ -4707,8 +4809,6 @@ bool browse_folder(void *owner_hwnd, std::string &path, const char *title)
 	path = folder;
 	return true;
 }
-
-static bool g_window_saved = false;   // (the last window saved the settings: something was changed in it)
 
 static int run_window(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls, bool in_game,
 	const std::string &test_action = {}, HWND owner = nullptr, const std::string &test_shot = {},
@@ -4920,6 +5020,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			}
 		}
 
+		if (in_game) ask_keep(L);
 		ImGui_ImplOpenGL3_NewFrame();
 		ImGui_ImplWin32_NewFrame();
 		ImGui::NewFrame();
@@ -4964,6 +5065,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		else if (L.big) draw_big(L, hwnd, logo, logo_w, logo_h, backdrop, bg_w, bg_h);
 		else if (L.big_return) draw_big_settings(L, ui_scale, hwnd, backdrop, bg_w, bg_h);
 		else draw_ui(L, ui_scale, logo, logo_w, logo_h, hwnd);
+		if (in_game) ask_leaving(L);
+		draw_ask(L, ui_scale, hwnd, large_shown);
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;
@@ -5006,7 +5109,6 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	else settings.video.renderer = L.pending_renderer;
 	if (L.dirty || L.play || L.mode_changed) save_settings(L);
 	if (!in_game) leave_own(L);   // (the game that starts lays its own settings over the common ones itself)
-	g_window_saved = L.saved;
 	if (logo) glDeleteTextures(1, &logo);
 	bezel_free(L);
 	if (backdrop) glDeleteTextures(1, &backdrop);
@@ -5028,9 +5130,8 @@ LauncherResult launcher_run(Settings &settings, const std::string &ini_path, Inp
 }
 
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const PauseBackdrop &backdrop, const std::string &test_action, const std::string &test_shot, bool *changed)
+	const PauseBackdrop &backdrop, const std::string &test_action, const std::string &test_shot)
 {
 	const int action = run_window(settings, ini_path, hub, controls, true, test_action, static_cast<HWND>(owner_hwnd), test_shot, &backdrop);
-	if (changed) *changed = g_window_saved;
 	return action == 2 ? GameMenu::Action::Attract : action == 3 ? GameMenu::Action::Exit : GameMenu::Action::Continue;
 }

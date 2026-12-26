@@ -103,6 +103,8 @@ public:
 	// The Denver board polls program memory: at this address and nine words on, every read eats 1000 cycles (MAME's
 	// dcs_polling32_r). The constructor sets DENVER_POLLING_OFFSET for it; another value is set before attach(), 0 is none.
 	uint32_t polling_offset = POLLING_OFFSET;
+	// Rush 2049 (Denver board): the level of the music from the disk, percent of what the game asks for (data_w)
+	int music_level = 100;
 
 	bool halted() const { return m_halted; }
 	// (inside a time slice: what has run of it, the cycles the program ate included, the ones taken by an abort not)
@@ -264,6 +266,7 @@ private:
 	bool     m_halted = false;
 	uint16_t m_latch_control = 0;
 	uint16_t m_input_data = 0, m_output_data = 0, m_pre_output_data = 0;
+	uint16_t m_last_host_word = 0;   // (data_w: the word before, for the music's level)
 	uint16_t m_output_control = 0;
 	uint64_t m_output_control_cycles = 0;
 	int      m_last_output_full = 0, m_last_input_empty = 0;

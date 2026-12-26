@@ -110,7 +110,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 			m_rev_kick = std::clamp(m_rev_kick * std::exp(-kVblank / 0.12f), 0.0f, 0.25f);
 			m_rev_amp = air ? 0.0f : (0.03f + 0.07f * m_rev_s + 0.04f * gas) * slow;
 			// (the fuller set: the kick carries the revving, the shaking stays under it)
-			if (t.feel && !air) m_rev_amp = (0.015f + 0.065f * m_rev_s + 0.02f * gas) * slow;
+			if (t.feel && !air) m_rev_amp = ((t.game_force ? 0.030f : 0.015f) + 0.065f * m_rev_s + 0.02f * gas) * slow;
 			m_gas = gas;
 			if (t.feel)
 			{
@@ -141,7 +141,7 @@ void FfbModern::frame(const Telemetry &t, float arcade, float steer, float pedal
 					m_gear = m_gear_new;
 				}
 			}
-			m_rev_hz = 12.0f + 38.0f * m_rev_s;
+			m_rev_hz = t.feel && t.game_force ? 10.0f + 18.0f * m_rev_s : 12.0f + 38.0f * m_rev_s;   // (step(): the Rush games' engine)
 			m_limit = own && !air && revs > 0.96f && gas > 0.5f ? 0.06f * std::min((revs - 0.96f) / 0.04f, 1.0f) : 0.0f;
 		}
 	}
@@ -608,7 +608,11 @@ float FfbModern::step(double dt)
 			// 0.27 %, measured, and the user felt neither: "ich spuere in sf rush keine motor effekte oder untergrund
 			// effekte", 25 December 2026. Six times the revs' part and the grain, twice the pull's there: about 2.5 % and
 			// 1.7 % at that strength, still under a third of what was a vibrator in California Speed. Both stay on their
-			// sliders, "Engine" and "Off-road surface". Not felt on a wheel yet.)
+			// sliders, "Engine" and "Off-road surface".
+			// Still "nicht oder kaum spuerbar" on the ClubSport V2.5 (26 December 2026), at 40 to 49 % strength: the engine was
+			// 2 % of the wheel, a third of that lost to the blur below, and at 30 to 50 Hz, which a belt drive swallows. Now it
+			// makes up for the strength (own_strength, at the wheel only) - 3 to 5 % of the wheel driving, some 10 % pulling away - keeps seven
+			// tenths under the other effects, and runs at 10 to 28 Hz.)
 			const float own_revs = t.game_force ? 6.0f : 1.0f, own_pull = t.game_force ? 2.0f : 1.0f;
 			eng = m_c.engine / 0.30f * ((0.006f + 0.010f * revs) * own_revs * (1.0f - 0.5f * std::min(v, 1.0f)) + 0.030f * own_pull * pull) * driving * airs;
 			// the asphalt's grain, and the tyres at the limit under hard braking
@@ -619,7 +623,7 @@ float FfbModern::step(double dt)
 			m_burn_amp = smooth(m_burn_amp, 0.22f * m_burn * m_c.skid / 0.10f, fdt, 0.04f);
 			// several at once blur into one another: the strongest whole, the others at two fifths
 			const float most = std::max({eng, m_surface_amp, m_skid_amp, grit, brake, 0.001f});
-			eng *= 0.4f + 0.6f * eng / most; grit *= 0.4f + 0.6f * grit / most; brake *= 0.4f + 0.6f * brake / most;
+			eng *= t.game_force ? 0.7f + 0.3f * eng / most : 0.4f + 0.6f * eng / most; grit *= 0.4f + 0.6f * grit / most; brake *= 0.4f + 0.6f * brake / most;
 		}
 		m_grit_amp = smooth(m_grit_amp, grit, fdt, 0.10f);
 		m_brake_amp = smooth(m_brake_amp, brake, fdt, 0.06f);
@@ -631,7 +635,7 @@ float FfbModern::step(double dt)
 		const float rev = std::clamp(t.rpm / 50.0f, 0.0f, 1.0f);
 		double eng_ms = std::clamp(double(m_c.engine_ms_idle + (m_c.engine_ms_max - m_c.engine_ms_idle) * rev), 2.0, 500.0);
 		// (the fuller set: the revving's pitch, 12 to 50 Hz, so that nothing jumps as the car starts; the two settings move it)
-		if (t.feel) eng_ms *= 1000.0 / (12.0 + 38.0 * rev) / (130.0 - 70.0 * rev);
+		if (t.feel) eng_ms *= 1000.0 / (t.game_force ? 10.0 + 18.0 * rev : 12.0 + 38.0 * rev) / (130.0 - 70.0 * rev);
 		m_ph_engine += TWO_PI * (1000.0 / eng_ms) * dt;
 		// (one tone, its strength wandering slowly between 70 and 100 %: uneven ground, no edge in it)
 		float s = m_surface_amp * float(std::sin(m_ph_surface)) * (0.85f + 0.15f * float(std::sin(m_ph_surface * 0.29 + 0.7)));
@@ -643,7 +647,9 @@ float FfbModern::step(double dt)
 			s = s * (1.0f - m_grain) + m_surface_amp * knock * m_grain;
 		}
 		float k = t.feel ? 0.0f : m_skid_amp * float(std::sin(m_ph_skid));   // (the fuller set: below)
-		float e = m_engine_amp * float(std::sin(m_ph_engine));
+		// (the Rush games' engine is felt alike at every strength from 25 % up: above, "own_revs")
+		const float own_strength = t.feel && t.game_force ? 1.0f / std::clamp(m_c.strength, 0.25f, 1.0f) : 1.0f;
+		float e = m_engine_amp * own_strength * float(std::sin(m_ph_engine));
 		out += m_c.master * (s + k + e) * (m_rotating ? 0.5f : 1.0f);   // a spin is felt as the held throw, not as rattle
 		if (t.feel)
 		{
@@ -691,7 +697,7 @@ float FfbModern::step(double dt)
 		m_limit_s = smooth(m_limit_s, m_limit * m_c.rev, fdt, 0.05f);
 		m_ph_rev += TWO_PI * m_rev_hz * dt;
 		m_ph_limit += TWO_PI * 18.0 * dt;
-		out += m_c.master * (-m_rev_kick_s + m_rev_amp_s * float(std::sin(m_ph_rev)) + m_limit_s * float(std::sin(m_ph_limit))) * airs;
+		out += m_c.master * (-m_rev_kick_s + m_rev_amp_s * own_strength * float(std::sin(m_ph_rev)) + m_limit_s * float(std::sin(m_ph_limit))) * airs;
 		vib += m_c.master * (m_rev_amp_s + m_limit_s + 0.5f * m_rev_kick_s);
 		vib += m_c.master * (std::fabs(m_surface_amp) + m_skid_amp + m_engine_amp);
 

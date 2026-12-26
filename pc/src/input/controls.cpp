@@ -700,6 +700,7 @@ std::string Controls::ffb_start(HWND game_window)
 	m_game_window = game_window;
 	m_hub.ffb_end();
 	m_ffb_dev = -1;
+	m_ffb_started = ffb_start_settings();
 	if (!m_s.ffb.enabled) return m_ffb_status = "disabled";
 	const std::vector<int> cand = ffb_candidates();
 	if (cand.empty()) return m_ffb_status = m_s.controls.steer.bound() ? "steering device not attached" : "no wheel with a motor found";
@@ -789,6 +790,7 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 		FfbModernConfig cfg;
 		auto p = [](int v) { return float(v) / 100.0f; };
 		cfg.aligning = p(c.fx_aligning); cfg.centering = p(c.fx_centering); cfg.menu = p(c.fx_menu); cfg.impact = p(c.fx_impact);
+		cfg.strength = p(c.game_strength());
 		cfg.master = 1.0f;   /* the Strength slider is the only master */ cfg.surface = p(c.fx_offroad); cfg.object = p(c.fx_object); cfg.standstill = p(c.fx_standstill);
 		cfg.engine_ms_idle = float(c.engine_ms_idle); cfg.engine_ms_max = float(c.engine_ms_max); cfg.kerb = p(c.fx_kerb); cfg.bump = p(c.fx_bump);
 		cfg.collision = p(c.fx_collision); cfg.spin = p(c.fx_spin); cfg.landing = p(c.fx_landing); cfg.engine = p(c.fx_engine);
@@ -818,6 +820,21 @@ void Controls::ffb_update(uint8_t motor, const Telemetry *telemetry, bool world)
 	}
 	else
 		m_hub.rumble_all(0, 0);
+}
+
+std::string Controls::ffb_start_settings() const
+{
+	const FfbSettings &f = m_s.ffb;
+	const AxisBinding &s = m_s.controls.steer;
+	return std::to_string(int(f.enabled)) + "|" + f.device + "|" + std::to_string(int(f.mode)) + "|" + std::to_string(f.device_gain) + "|" + s.device + "|" + s.axis;
+}
+
+void Controls::ffb_restart_if_changed(HWND game_window)
+{
+	// (the menu's test pulse and its test of the direction may have ended the running one)
+	if (m_ffb_started == ffb_start_settings() && (m_ffb_dev < 0 || (m_hub.ffb_active() && m_hub.ffb_device() == m_ffb_dev && (m_s.ffb.mode != FfbMode::Modern || (m_fx && m_fx->run))))) return;
+	ffb_stop();
+	ffb_start(game_window);
 }
 
 void Controls::ffb_stop()

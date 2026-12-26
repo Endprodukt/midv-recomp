@@ -89,7 +89,11 @@ struct AudioSettings
 	static constexpr const char *kSpeakerKey[kSpeakers] = {"front_left", "front_right", "rear_left", "rear_right", "woofer"};
 	bool surround = false;        // 5.1 where the playback device has it, else stereo
 	bool surround_lfe = true;     // surround: the seat's speaker on the subwoofer channel
-	bool woofer_lowpass = false;  // Rush 2049: only the low part of the woofer's channel
+	// Rush 2049, in Modern (26 December 2026, "musik hört man in 2049 fast gar nicht"; MAME plays it the same way): only the low
+	// part of the woofer's channel, which else covers the other four on two speakers, and the music from the disk louder - in
+	// a race the game mixes it 6 to 26 dB below everything else
+	bool woofer_lowpass = true;
+	int music_level = 200;        // percent of the game's own (Seattle::set_music_level)
 	int mix_level[kSpeakers] = {100, 100, 100, 100, 100};      // percent
 	int mix_position[kSpeakers] = {-100, 100, -100, 100, 0};   // stereo: -100 left .. 100 right
 };
@@ -198,6 +202,7 @@ struct OutputSettings
 	OutputMode mode = OutputMode::Off;
 	int port = 8000;           // network output port
 	std::string game_name = "crusnusa";
+	bool operator==(const OutputSettings &) const = default;
 };
 
 struct Settings

@@ -37,6 +37,7 @@
 #include "machine/offroad_pilot.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
+#include "platform/cursor.h"
 #include "platform/splash.h"
 #ifndef _WIN32
 #include "platform/linux/base.h"
@@ -1558,6 +1559,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		return bg;
 	};
 	bool pause_held = false;
+	OutputSettings outputs_before;   // (as the pause menu found them)
 	bool vchanged_size = false;   // the window's height has changed: the render scale may (supersampling)
 	while (!g_quit)
 	{
@@ -1566,6 +1568,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const double pr0 = prof.on ? perf_now_ms() : 0.0;
 		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
 		if (prof.on) rec.msg = float(perf_now_ms() - pr0);
+		if (g_hide_mouse && !menu.is_open()) hide_pointer_over(hwnd);
 		if (g_toggle_fs)
 		{
 			g_toggle_fs = false;
@@ -1579,7 +1582,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		// ---- pause (the "pause" action, P by default): the machine stands still, no sound, no force.
 		// OpenGL and Vulkan draw the settings over the game; the CPU's picture shows the same pages in a separate window.
 		int external_choice = 0;
-		bool external_changed = false;   // (the settings, in the window of its own)
 		if (!menu.is_open())
 		{
 			// (testing: --pause-at <frame> opens the menu by itself)
@@ -1591,12 +1593,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			{
 				audio.clear();
 				controls.ffb_update(0, nullptr);
+				outputs_before = S.outputs;
 				if (menu.available()) { menu.open(); SetCursor(LoadCursor(nullptr, IDC_ARROW)); }
 				else
 				{
 					const PauseBackdrop bg = pause_backdrop();
 					const GameMenu::Action act = pause_window_run(hwnd, S, ini, hub, controls,
-						bg, arg_value(a, "--pause-do"), arg_value(a, "--pause-shot"), &external_changed);
+						bg, arg_value(a, "--pause-do"), arg_value(a, "--pause-shot"));
 					external_choice = act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 1;
 					if (!g_hidden) SetForegroundWindow(hwnd);
 					apply_live();
@@ -1616,7 +1619,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			{
 				const GameMenu::Action act = menu.frame();
 				choice = act == GameMenu::Action::Continue ? 1 : act == GameMenu::Action::Attract ? 2 : act == GameMenu::Action::Exit ? 3 : 0;
-				if (!menu.capturing() && ph && !pause_held) choice = 1;
+				if (!choice && !menu.capturing() && ph && !pause_held) menu.leave();
 				apply_live();
 			}
 			{   // (testing: --pause-do continue|attract|exit chooses by itself two seconds after --pause-at opened the menu;
@@ -1640,14 +1643,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				if (!video || !S.video.vsync) Sleep(10);
 				continue;
 			}
-			const bool changed = menu.close() || external_changed;   // (the settings)
+			menu.close();
 			if (choice == 3) { g_quit = true; continue; }
-			if (changed)
+			// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs.
+			// (Only where that is so: the game goes on at once.)
+			controls.ffb_restart_if_changed(hwnd);
+			if (S.outputs != outputs_before)
 			{
-				// what the menu may have changed and the game does not read every frame: the wheel's motor, the cabinet outputs.
-				// (Not after a pause that changed nothing: the game goes on at once.)
-				controls.ffb_stop();
-				controls.ffb_start(hwnd);
 				outputs.stop();
 				if (S.outputs.mode != OutputMode::Off) outputs.start(S.outputs);
 			}

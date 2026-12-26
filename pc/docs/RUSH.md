@@ -118,6 +118,14 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   Rush 2049's woofer or from the four through a low-pass at 120 Hz (our choice; the amplifier's value is not known).
   Rush 2049's woofer channel is no bass channel: 60 % of its energy lies above 120 Hz, about 12 dB louder than the front
   pair in a race; "Woofer: bass only" puts it through the same low-pass and gives stereo its width back.
+  **Against MAME** (26 December 2026, the user: "nicht gut verteilt im stereo ... bitte genau auf mame level bringen"):
+  every channel's level and place equals MAME's in all four games (its wav and ours correlated channel by channel), and
+  two things were worse than MAME: the change to the device's rate was linear (13 dB down at 31 kHz's top; now a 128 tap
+  windowed sinc, `src/audio/resampler.h`, -104 dB error at 8 kHz) and there was no 20 Hz high-pass. What the user
+  heard in 2049 is the cabinet's mix folded to two speakers, in MAME alike: so by default (Modern; not Original) the woofer
+  is bass only and the music's volume 200 % (`[audio] woofer_bass_only`, `music_level`; `Dcs2::music_level` scales the
+  word after the host's command 5513h, at most 1FFh: 200h wraps to silence). In a race the music rises from 26 to 8 dB below
+  the rest to 7 below to 4 above (Special Edition), side against middle from -21 to -10 dB.
   Tests: `--audio-n`, `--mix`, `--mix-out` of the headless tool.
 - **The bonnet in View 2, widescreen** (`Seattle::hook_rush_bonnet`): the player's car is a list of objects (800DA508 +
   114h a car, The Rock 8010C740: the body, the bonnet, the wheels' parts); while one of them is drawn the window's record has
@@ -189,6 +197,12 @@ Under the game's own force the common sizes of engine and road grain were far be
 0.27 % of the wheel): in the Rush games they are six times as strong (ffb_modern.cpp, `t.game_force`), about 2.6 % and
 1.7 %. The gear change's jolt plays through neutral there - with an H-pattern shifter the stick passes neutral between
 two gears, and the jolt had waited for a gear and never came.
+
+The engine was still "nicht oder kaum spuerbar" (26 December 2026, ClubSport V2.5 at 40 to 50 %): 2.6 to 2.9 % of the wheel
+at 31 to 47 Hz. In the Rush games it now makes up for the strength (`FfbModernConfig::strength`, from 25 % up), gives way
+less to other effects, and runs at 10 to 28 Hz: at 45 % strength 4 % idling, 6 % driving, 10 % pulling away and revving
+(computed with the effects' code, engine on and off). Slider "Engine" as before; the other games unchanged. **Not felt on
+a wheel yet.**
 
 ## Game options (`src/machine/rush_options.h`)
 

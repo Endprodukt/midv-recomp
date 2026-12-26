@@ -1,3 +1,4 @@
+#include <thread>
 #include <atomic>
 #include <mutex>
 #include "devices.h"
@@ -282,9 +283,15 @@ struct InputHub::Impl
 	unsigned sent = 0, refused = 0, nan = 0, restarts = 0;
 	// Windows takes the exclusive access away by itself (measured 17 Dec 2026, Fanatec ClubSport V2.5: at the game program's
 	// third OpenGL picture, the device still "acquired" but no longer exclusively, every force refused with
-	// DIERR_NOTEXCLUSIVEACQUIRED); the effect thread marks it, ffb_recover takes it back on the main thread
+	// DIERR_NOTEXCLUSIVEACQUIRED); the effect thread marks it, ffb_recover takes it back
 	std::atomic<bool> lost{false};
-	std::mutex mtx;   // the effect thread's forces against the main thread's recovery
+	std::mutex mtx;   // the effect thread's forces against the recovery
+	// The recovery runs on a thread of its own: the wheel's driver takes some 400 ms for it (the same wheel), which the game
+	// stood still for (26 December 2026). Meanwhile no force is sent, and poll gives the wheel's state from before.
+	std::thread recovery;
+	std::atomic<bool> recovering{false};
+	DeviceState recovery_state;
+	void recovery_join() { if (recovery.joinable()) recovery.join(); }
 	HWND game_window = nullptr;
 	float peak = 0;
 	HRESULT last_err = S_OK;
@@ -606,6 +613,7 @@ bool InputHub::same_hardware(int a, int b) const
 bool InputHub::poll(int i, DeviceState &out)
 {
 	if (i < 0 || i >= count()) return false;
+	if (m_impl->recovering && i == m_impl->ffb_dev) { out = m_impl->recovery_state; return true; }
 	Dev &d = m_dev[size_t(i)];
 	out.axis.assign(d.info.axes.size(), 0.0f);
 	out.button.assign(size_t(d.info.buttons), 0);
@@ -824,6 +832,7 @@ bool InputHub::ffb_begin(int device, const std::string &steer_axis, int gain_pct
 
 void InputHub::ffb_set_damper(float amount)
 {
+	if (m_impl->recovering) return;
 	std::lock_guard<std::mutex> lk(m_impl->mtx);
 	if (!m_impl->damper || m_impl->lost) return;
 	amount = std::clamp(amount, 0.0f, 1.0f);
@@ -841,6 +850,7 @@ void InputHub::ffb_set_damper(float amount)
 
 void InputHub::ffb_set(float force)
 {
+	if (m_impl->recovering) return;
 	std::lock_guard<std::mutex> lk(m_impl->mtx);
 	if (!m_impl->effect || m_impl->lost) return;
 	force = std::clamp(force, -1.0f, 1.0f);
@@ -867,11 +877,21 @@ void InputHub::ffb_set(float force)
 
 bool InputHub::ffb_recover()
 {
-	if (!m_impl->lost || !m_impl->effect) return false;
+	if (!m_impl->lost || !m_impl->effect || m_impl->recovering) return false;
+	auto *dev = static_cast<IDirectInputDevice8A *>(m_dev[size_t(m_impl->ffb_dev)].di);
+	if (!dev) { m_impl->lost = false; return false; }
+	m_impl->recovery_join();
+	if (!poll(m_impl->ffb_dev, m_impl->recovery_state)) poll(m_impl->ffb_dev, m_impl->recovery_state);   // (acquired again by the first)
+	m_impl->recovering = true;
+	m_impl->recovery = std::thread([this, dev] { recover(dev); m_impl->recovering = false; });
+	return true;
+}
+
+bool InputHub::recover(void *device)
+{
 	std::lock_guard<std::mutex> lk(m_impl->mtx);
 	m_impl->lost = false;
-	auto *dev = static_cast<IDirectInputDevice8A *>(m_dev[size_t(m_impl->ffb_dev)].di);
-	if (!dev) return false;
+	auto *dev = static_cast<IDirectInputDevice8A *>(device);
 	// the access again as ffb_begin takes it, then the effects started anew (they are unloaded from the wheel with the access)
 	dev->Unacquire();
 	if (FAILED(dev->SetCooperativeLevel(m_impl->game_window ? m_impl->game_window : m_impl->owner, DISCL_EXCLUSIVE | DISCL_BACKGROUND)) || FAILED(dev->Acquire()))
@@ -897,6 +917,7 @@ std::string InputHub::ffb_report() const
 
 void InputHub::ffb_end()
 {
+	m_impl->recovery_join();
 	std::lock_guard<std::mutex> lk(m_impl->mtx);
 	if (m_impl->damper)
 	{

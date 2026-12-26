@@ -872,6 +872,8 @@ void Seattle::set_irq(int line, int state)
 	m_exec->set_input_line(line, state ? msched::ASSERT : msched::CLEAR);
 }
 
+void Seattle::set_music_level(int percent) { if (m_dcs) m_dcs->music_level = std::clamp(percent, 0, 200); }
+
 uint32_t Seattle::peek32(uint32_t pa)
 {
 	if (pa < m_ram.size()) { uint32_t v; std::memcpy(&v, &m_ram[pa], 4); return v; }

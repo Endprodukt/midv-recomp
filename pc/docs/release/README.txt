@@ -63,11 +63,14 @@ Keys in the game (defaults)
   cuts them away for a moment.
   Audio page of the three Rush games: "Stereo / surround 5.1" set to Surround 5.1 gives the cabinet's front and rear
   speakers and the seat's their own channels (Windows' playback device must be set to 5.1 or 7.1), and in stereo every
-  speaker has a volume and a place between left and right. Rush 2049's "Woofer: bass only" gives clearer stereo on two speakers.
+  speaker has a volume and a place between left and right. Rush 2049's "Woofer: bass only" (on by default)
+  gives clearer stereo on two speakers, and "Music" makes its quiet music louder (200 % by default). Off and
+  100 %, as in the Original preset: the cabinet's own mix.
   Space is the clutch (or a pedal, bound under Controls), N reverse (pad: the right stick pressed), R the music.
   P pauses the game and opens the options over the picture: video, audio, controls, force feedback, DIP switches and
   outputs can be changed there and apply at once (a few video settings need a restart and say so). CONTINUE, P or Esc go
-  back to the game; RETURN TO ATTRACT and EXIT GAME are there too. The pause button can be bound to a wheel or pad button
+  back to the game (with settings changed and not saved it asks once: save for this game, save for all games, discard;
+  so does PLAY in the launcher); RETURN TO ATTRACT and EXIT GAME are there too. The pause button can be bound to a wheel or pad button
   (Controls).
   The menu works without the mouse: arrow keys or any device's hat / d-pad move, Enter (pad: A) accepts, Esc or Backspace
   (pad: B) goes back, from the list of pages out of the menu; Tab jumps between the list of pages and the page. The Xbox

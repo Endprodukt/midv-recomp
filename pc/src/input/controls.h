@@ -103,6 +103,9 @@ public:
 	// start (or restart) the motor on the right device; returns a status text for the UI
 	std::string ffb_start(HWND game_window);
 	void ffb_update(uint8_t motor_byte, const struct Telemetry *telemetry = nullptr, bool world = false);   // call every emulated frame with the wheel latch
+	// after the pause menu: starts the motor again when a setting has changed that it is started with (a restart takes the
+	// wheel's driver some 400 ms, and Windows may take the wheel away once more after it); the strengths are read all along
+	void ffb_restart_if_changed(HWND game_window);
 	void ffb_stop();
 	bool ffb_detect_direction(HWND owner, bool &invert_out, std::string &msg);   // wheel must be free to move
 	const std::string &ffb_status() const { return m_ffb_status; }
@@ -147,6 +150,8 @@ private:
 	FxState *m_fx = nullptr;
 
 	std::string m_ffb_status = "off";
+	std::string ffb_start_settings() const;
+	std::string m_ffb_started;   // (the settings the motor was started with)
 	HWND m_game_window = nullptr;
 	int m_ffb_dev = -1;
 };

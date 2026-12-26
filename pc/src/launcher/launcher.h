@@ -37,7 +37,8 @@ public:
 	bool available() const { return m_impl != nullptr; }
 	bool is_open() const { return m_open; }
 	void open();
-	bool close();                 // saves the settings when something was changed; true: something was, since open()
+	void close();                 // (settings still changed - the program is ending - are saved)
+	void leave();                 // as CONTINUE: frame() returns it, after the question about changed settings where there are any
 	bool capturing() const;       // a key or button is being learnt: the keyboard belongs to that
 	bool message(void *hwnd, unsigned msg, unsigned long long wp, long long lp);   // window messages while open; true = taken
 	Action frame();               // builds this frame's menu; what was chosen
@@ -63,7 +64,6 @@ extern RoomReturn g_room_return;
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);
 // Same settings pages in a separate window when the active renderer cannot draw the menu itself (the CPU's picture).
-// changed: whether the settings were changed in it.
 struct PauseBackdrop { std::vector<uint8_t> rgba; int width = 0, height = 0; };
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,
-	const PauseBackdrop &backdrop, const std::string &test_action = {}, const std::string &test_shot = {}, bool *changed = nullptr);
+	const PauseBackdrop &backdrop, const std::string &test_action = {}, const std::string &test_shot = {});
