@@ -15,6 +15,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Tested hidden: the real way from GitHub (v0.7.0 over a pretended 0.6.0) on Windows, afterwards byte-equal to the package,
   and on Linux; with a server of its own wrong checksum, broken download, 404, cancel, window closed meanwhile, a file in
   use, names that point out of the folder, a start through a game's starter. Not seen on a real Steam Deck.
+  In `main`, `RELEASE` and (on their word) the user's game folder since the night of 26 December; not pushed, in no release.
   Test aids: `CRUISN_UPDATE_HAVE=<version>`, `CRUISN_UPDATE_FEED=http://127.0.0.1:<port>/feed`.
   **What a release needs for it:** `assets/version.h` raised (the tag's number is compared with it, a build with the number of the
   release is never asked), packages named `...-Windows-x64.zip` and `...-Linux-x64.tar.gz`, not marked as a pre-release, and in the
