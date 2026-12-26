@@ -1,6 +1,7 @@
 // The Linux build's wheels, pedals and plain joysticks (win32/dinput.h) through SDL3: read from the kernel's event devices,
 // the force feedback through the kernel's (a wheel's driver in the kernel, or one like hid-fanatecff, has to offer it).
 // The pads SDL knows as gamepads are read by src/input/sdl_pads.cpp; they are not listed here.
+#include "base.h"
 #include "win32/dinput.h"
 
 #include <SDL3/SDL.h>
@@ -176,4 +177,14 @@ HRESULT DirectInput8Create(HINSTANCE, DWORD, REFIID, void **out, void *)
 	SDL_InitSubSystem(SDL_INIT_HAPTIC);   // (without it the wheels are read all the same)
 	*out = static_cast<IDirectInput8A *>(new Root);
 	return S_OK;
+}
+
+unsigned midv_joysticks()
+{
+	int n = 0;
+	unsigned sum = 0;
+	SDL_JoystickID *ids = SDL_GetJoysticks(&n);
+	for (int i = 0; ids && i < n; i++) sum = sum * 31 + ids[i];
+	SDL_free(ids);
+	return sum;
 }

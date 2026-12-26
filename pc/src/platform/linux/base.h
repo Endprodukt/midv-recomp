@@ -14,3 +14,5 @@ bool midv_http(const std::string &verb, const std::string &url, const std::strin
 std::vector<std::string> midv_adapter_ips();
 // a starter on the desktop and in the menu for the program (kind 0) or a game (its number in the launcher, --app)
 bool midv_desktop_entry(const char *name, int kind);
+// a number that changes when a pad or wheel comes or goes (input.cpp)
+unsigned midv_joysticks();

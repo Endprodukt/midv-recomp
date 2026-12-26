@@ -63,6 +63,7 @@ public:
 	bool init(HWND owner, const std::string &ignore, bool unused_allow_duplicates = false, bool sdl = true, bool known_pads = true);
 	void shutdown();
 	void refresh();                   // re-enumerate (hot-plug)
+	void watch();                     // every frame: Linux re-enumerates when a pad comes or goes (XInput needs no such thing)
 	// "SDL3 3.4.10", or why the pads are not read through it ("off", "SDL3.dll not beside the program", ...)
 	std::string sdl_status() const;
 

@@ -280,6 +280,7 @@ float pedal_response(float p, int deadzone, int full, int linearity)
 
 void Controls::update(MachineInputs &out, bool focused, bool menu)
 {
+	m_hub.watch();
 	m_states.assign(size_t(m_hub.count()), DeviceState{});
 	for (int i = 0; i < m_hub.count(); i++) m_hub.poll(i, m_states[size_t(i)]);
 

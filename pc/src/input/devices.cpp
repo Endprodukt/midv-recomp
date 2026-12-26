@@ -1,6 +1,9 @@
 #include <atomic>
 #include <mutex>
 #include "devices.h"
+#ifndef _WIN32
+#include "platform/linux/base.h"
+#endif
 #include "sdl_pads.h"
 
 #define DIRECTINPUT_VERSION 0x0800
@@ -267,6 +270,8 @@ struct InputHub::Impl
 
 	// force feedback
 	int ffb_dev = -1;
+	unsigned joysticks = 0;     // (Linux: watch)
+	DWORD watched = 0;
 	IDirectInputEffect *effect = nullptr;
 	IDirectInputEffect *damper = nullptr;
 	float last_damper = -1.0f;
@@ -341,8 +346,25 @@ bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates
 		                                reinterpret_cast<void **>(&m_impl->di), nullptr);
 		if (FAILED(hr)) m_impl->di = nullptr;
 	}
+#ifndef _WIN32
+	m_impl->joysticks = midv_joysticks();
+#endif
 	refresh();
 	return true;
+}
+
+void InputHub::watch()
+{
+#ifndef _WIN32
+	const DWORD now = GetTickCount();
+	if (now - m_impl->watched < 1000) return;
+	m_impl->watched = now;
+	// (not while a wheel's force feedback runs: it would end with the old list)
+	const unsigned there = midv_joysticks();
+	if (there == m_impl->joysticks || ffb_active()) return;
+	m_impl->joysticks = there;
+	refresh();
+#endif
 }
 
 const DeviceInfo &InputHub::info(int i) const { return m_dev[size_t(i)].info; }

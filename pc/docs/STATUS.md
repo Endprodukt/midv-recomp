@@ -1,9 +1,17 @@
 # MidV Recomp: state and what is open
 
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
-RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
+RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Linux build, for the Steam Deck above all** (the user: "Wir brauchen eine Linux-Version. Stream Deck waere auch gut").
+  The same sources over SDL3, `src/platform/linux`; LINUX.md has how it is made, built and tested, `release/README-Linux.txt` is
+  the player's. All games draw, sound and compute as on Windows to the bit (test tools, 900 to 1500 frames); launcher, Big
+  Picture, pause menu, loading picture, texture packs, OpenGL and Vulkan, a linked Rush race between a Linux and a Windows
+  program: seen in hidden runs under WSL 2 with software rendering. **Not tried:** a Steam Deck, a real graphics card, a
+  visible window, sound to hear, real pads and wheels (force feedback), the speed on the Deck. Package:
+  `ninja package_linux`, not released. **At a release** name it in the `.recomp.json` files too, if their format has a place
+  for a platform.
 - **Rush games, force feedback: the road's waves are felt** (the user: "Sowas wie Bodenwellen spuert man nicht"). Crests,
   dips, a wheel that works harder than the other, small edges, from the front springs' travel and load in the game's own
   car model; on the slider "Bumps", Modern only, San Francisco Rush, The Rock and both Rush 2049. RUSH.md, "Force
