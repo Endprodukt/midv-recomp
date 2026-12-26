@@ -4,28 +4,32 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **v0.7.0 released** (26 December, the user: "mach einfach mal 2 neue Pakete mit Linux und Windows"), the first with the
+  San Francisco Rush games and the first for Linux: `MidV-Recomp-0.7-Windows-x64.zip` (190 MB) and
+  `MidV-Recomp-0.7-Linux-x64.tar.gz` (226 MB), everything below down to "v0.6.0 released". The Windows archive is made as
+  before (programs, modules, SDL3.dll, texts, recomplauncher.json, an empty `roms`), the Linux one is `ninja
+  package_linux`'s, renamed; it carries `recomplauncher.json` now, which names both programs. Tested from the unpacked
+  archives, hidden: Windows all eight games and both Rush 2049 versions, Linux (WSL 2) all eight; the setup check in
+  both. Not tested: a Steam Deck, a real screen, wheels, RecompLauncher itself. RecompLauncher prefers an AppImage, built on an
+  older system (ours needs glibc 2.38); it takes an archive too.
 - **A game's hard disk is found beside its zip too** (`seattle_chd_path`: MAME's `<set>/<set>.chd` first, then `<set>.chd`;
   a player's report on RecompLauncher, v0.6.0: "ROM set missing" with calspeed.zip and calspeed.chd side by side).
-  California Speed and the Rush games; seen in hidden runs. **At a release** take the remark on v0.6.0 out of the README's
-  quick start. The report is not answered by us.
-- **main is on GitHub** (26 December, the user's word: README, pictures), with everything below; the download is still v0.6.0.
-  `RELEASE` and `RELEASE-LINUX` (both 14:43) hold this state and the next entry's, which is not on GitHub yet.
+  California Speed and the Rush games; seen in hidden runs. The report is not answered by us.
+- **main is on GitHub** (26 December, the user's word: README, pictures), with everything below.
 - **Cruis'n USA and World, views 2 and 3: the camera turns evenly** (issue 17; `smooth_camera`, launcher "Smooth camera
   behind the car", on in Modern, off in Original). The games turned it in steps of 0.35 degrees. GRAPHICS.md, "The camera
   behind the car". Seen in hidden runs only; **the issue is not answered.** Off Road Challenge has no such steps.
 - **All eight games are compared with MAME's pictures now** (GRAPHICS.md, "Against MAME: the other boards";
   tools/mamecmp has the recorder and the replay for the Voodoo boards). **Open:** one race each in the newer five games,
   no other tracks; the graphics card's picture of them only at two moments each.
-- **README: the three San Francisco Rush games as beta**, with pictures and a request for reports; it says that the download
-  v0.6.0 does not have them. **At a release** take that sentence out.
+- **README: the three San Francisco Rush games as beta**, with pictures and a request for reports.
 - **Linux build, for the Steam Deck above all** (the user: "Wir brauchen eine Linux-Version. Stream Deck waere auch gut").
   The same sources over SDL3, `src/platform/linux`; LINUX.md has how it is made, built and tested, `release/README-Linux.txt` is
   the player's. All games draw, sound and compute as on Windows to the bit (test tools, 900 to 1500 frames); launcher, Big
   Picture, pause menu, loading picture, texture packs, OpenGL and Vulkan, a linked Rush race between a Linux and a Windows
   program: seen in hidden runs under WSL 2 with software rendering. **Not tried:** a Steam Deck, a real graphics card, a
   visible window, sound to hear, real pads and wheels (force feedback), the speed on the Deck. Package:
-  `ninja package_linux` (first one: `RELEASE-LINUX/` in the main folder, ignored by git), not released. **At a release** name it in the `.recomp.json` files too, if their format has a place
-  for a platform.
+  `ninja package_linux` (first one: `RELEASE-LINUX/` in the main folder, ignored by git).
 - **Rush games, force feedback: the road's waves are felt** (the user: "Sowas wie Bodenwellen spuert man nicht"). Crests,
   dips, a wheel that works harder than the other, small edges, from the front springs' travel and load in the game's own
   car model; on the slider "Bumps", Modern only, San Francisco Rush, The Rock and both Rush 2049. RUSH.md, "Force
@@ -41,9 +45,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   nothing differs. California Speed has the same renderer. Not played by hand.
 - **`.recomp.json`, one per game, at the top of the repository** (`.recomp.json` USA, `-2` World, `-3` Off Road, `-4`
   Exotica, `-5` California Speed, `-6` Rush, `-7` The Rock, `-8` Rush 2049): what recomp.board and other lists read, by
-  https://recomp.fyi/spec. **At a release:** set the three Rush files' `status` from "playable" to "released" and take
-  "Not in a release yet." out of their notes; change a file when a game's versions change. Commit 7a3dc9d holds the five
-  released games alone on top of origin/main 88b7a66, and is pushed (origin/main); the Rush files are not.
+  https://recomp.fyi/spec. Change a file when a game's versions change.
 - **San Francisco Rush at 21:9: a "3" stood alone in the picture** (the user: "sfrush hat ne drei einfach im screen"). It is
   the track's number beside the map's start line, the one thing of the map the game writes into the picture pixel by
   pixel; it goes to the edge with the map now (`VoodooGpu::put_lfb`). Seen on track 1 in the real program at the user's
@@ -391,7 +393,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   modules, no block missing. origin/main is still 88b7a66, GitHub's release still v0.6.0, `D:\Recomps\MidwayVUnit` holds the
   package of 25 December 17:15 (without what this note's commit names in brackets above, and without the evening's fixes).
   `RELEASE\roms` holds the three V-Unit sets only: the Rush games need their zips and CHD folders there, or the ROM
-  folder set under Home. `pc/assets/version.h` still says 0.6.1: raise it at the next release.
+  folder set under Home. `pc/assets/version.h`: raise it at every release.
 - **Cruis'n Exotica: pieces of mountain in Tibet's sky** (github issue 15, by a player; "sometimes", 4:3 too). Ours, not
   the board's: for the widescreen margins the sky band is drawn again one repeat to either side, and the repeat is
   measured from the band itself. Tibet's tiles are 254 to 259 columns wide, the measuring wanted them equal, found
@@ -406,8 +408,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   new, in the game program itself too (OpenGL 21:9, Vulkan 4:3). The other ten tracks and Tibet, 21:9, 77 pictures each,
   against a build without any copies: the 4:3 middle is the same to the pixel on all eleven. The old build changed it on
   seven of them - in Las Vegas visibly (other stars and hills over the game's own). Strips of old picture in the margins
-  of Hong Kong went as well. Every race was driven for 65 seconds, not to the end; not seen on a real screen. Not
-  released: v0.6.0 and `RELEASE` have the fault.
+  of Hong Kong went as well. Every race was driven for 65 seconds, not to the end; not seen on a real screen. In v0.7.0.
 
 ## State (24 December 2026)
 - **Online play made dependable** (the user's report: Cruis'n World over the internet, the guest went to the selection
