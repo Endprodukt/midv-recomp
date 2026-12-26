@@ -1,0 +1,37 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "San Francisco Rush 2049",
+  "wikidata": "Q1632811",
+  "system": "Arcade",
+  "type": "recomp",
+  "original": [
+    {
+      "revision": "Special Edition 1.00"
+    },
+    {
+      "revision": "1.04"
+    }
+  ],
+  "project": "MidV Recomp",
+  "status": "playable",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "MidV Recomp",
+  "approach": "Static recompilation of the game's program to C++, its sound board's program interpreted, with an OpenGL and Vulkan renderer around them",
+  "maintainers": [
+    {
+      "name": "Endprodukt",
+      "link": "https://github.com/Endprodukt"
+    }
+  ],
+  "help": [
+    "Testing linked races between PCs over the internet"
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "notes": "MAME sets sf2049se or sf2049, each with its hard disk (.chd). Midway Vegas board (3dfx Voodoo 3). The Tournament Edition is not supported. Not in a release yet."
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "San Francisco Rush: The Rock",
+  "wikidata": "Q93122679",
+  "system": "Arcade",
+  "type": "recomp",
+  "original": {
+    "revision": "1.2"
+  },
+  "project": "MidV Recomp",
+  "status": "playable",
+  "targets": [
+    "Windows"
+  ],
+  "toolchain": "MidV Recomp",
+  "approach": "Static recompilation: the programs of the game's and the sound board's processors translated to C++, with an OpenGL and Vulkan renderer around them",
+  "maintainers": [
+    {
+      "name": "Endprodukt",
+      "link": "https://github.com/Endprodukt"
+    }
+  ],
+  "help": [
+    "Testing linked races between PCs over the internet"
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "notes": "MAME set sfrushrk and its hard disk sfrushrk.chd. Atari Flagstaff board (3dfx Voodoo). Not in a release yet."
+}
