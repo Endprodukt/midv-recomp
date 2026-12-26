@@ -407,7 +407,23 @@ Speed's (above). What differs:
 - **Tested** on one PC: two and four test tools (`calspeed_headless --link ... --serial N --autopilot`, `LINKLOG=<n>` prints
   the state, the place, who is in the game and the eight cars) in both games, one common race with the cars at the
   same places on every cabinet; two game programs started as a room starts them, both games. The guest is told
-  when the host is gone. Not tested: two real PCs, a bad line, more than one race in a row while linked.
+  when the host is gone. Not tested: two real PCs, the internet, people at the wheels.
+- **A bad line and several races** (26 December 2026; the test tools of this PC in real time with `VUNITCOMM_NET=<delay
+  ms>,<jitter ms>,<loss %>`, `LINKLOG=15`; the same car's way as its own cabinet and as another cabinet has it).
+  Everybody came into one race each time, no program stopped, no block missing:
+
+  | | line | cabinets | |
+  |---|---|---|---|
+  | Rush | good | 2 | one race of four minutes: 5 feet apart (median), 18 (90 %) |
+  | Rush | 80, 60, 5 | 2 | 7 to 9 feet, 55 to 62 |
+  | The Rock | 50, 30, 2 | 4 | 10 to 43 feet, 30 to 205 |
+  | The Rock | 50, 30, 2 | 2 | a race of 3.7 minutes and the next one together; 22 to 28 feet, 156 |
+  | The Rock | good; 50, 30, 2 | 2 | two races one after the other each |
+  | Rush 2049 Special Edition | 50, 30, 2 | 2 | one race, by the pictures |
+
+  Each cabinet's race runs up to a second before or behind the others' (they start one after the other); every
+  cabinet shows the same car by that much earlier or later, both ways round alike, so the order is the same on all.
+  Good and bad line do not differ in that.
 
 ## Tested
 

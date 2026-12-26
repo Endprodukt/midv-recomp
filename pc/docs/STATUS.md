@@ -9,6 +9,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   car model; on the slider "Bumps", Modern only, San Francisco Rush, The Rock and both Rush 2049. RUSH.md, "Force
   feedback". At strength 50 up to 17 % of the wheel, about nothing on a flat road. Off Road Challenge's and California
   Speed's force the same to the last printed digit, old against new. **Not felt on a wheel by us.**
+- **Rush games, linked play over a bad line** (the user asked how far it is tested): two and four cabinets with 50 to 80 ms,
+  jitter and 2 to 5 % loss made by the test tool, races in a row, Rush 2049's Special Edition too: all in one race every time
+  (NETWORK.md). **Open:** two real PCs, the internet, people; Rush 2049 1.04 was not in this round.
 - **San Francisco Rush, The Rock, Rush 2049 run faster** (the user: "weil ich die Performance immer noch nicht so gut
   finde"): at their settings the processor's part of a race frame about 10 % less, the graphics card's 20 to 50 % less, Rush 2049
   1.04's frames over 16.6 ms 51 to 3 of 381. RUSH.md, "A second run". With "Smooth colours" see-through things are
