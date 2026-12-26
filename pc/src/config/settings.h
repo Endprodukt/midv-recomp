@@ -334,6 +334,12 @@ struct Settings
 	// text, key and button bindings always with them, and such a text laid over these - the way back to the common ones)
 	std::string text() const { return ini_text(true, true); }
 	bool load_own_text(const std::string &text) { return load_text(text, true); }
+	// SAVE carries only what was changed over to all games (the user, 26 December 2026): the sections as text once before
+	// and once after - a game's own ones (text()), or the rest of the common file without the bindings (rest_text()) - and a
+	// third text of the same kind that gets each value in which the two differ. changed: how many.
+	std::string rest_text() const;
+	static std::string carry_changes(const std::string &before, const std::string &now, const std::string &onto, int *changed = nullptr);
+	bool load_rest_text(const std::string &text);   // (rest_text() laid over these settings)
 
 	// Two sets of key and button bindings (the user, 25 December 2026: what is bound in one Rush game holds in all
 	// three, likewise among the Cruis'n games, Off Road Challenge and California Speed, "ausser man speichert nur fuer

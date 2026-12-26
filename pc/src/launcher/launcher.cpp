@@ -199,11 +199,24 @@ struct Launcher
 void nv_save(struct Launcher &L);
 void prepare_selected_nvram(Launcher &L);
 
+// What SAVE measures the changes from, per game: the settings as they were when its pages were first shown, or when they
+// were last saved with one of the two buttons. (Not when they were kept by themselves - the menu closed, another game
+// chosen: that is no SAVE yet.) For the program's run: the pause menu as a window is a new launcher each time.
+struct SavedState { std::string own, rest; };
+std::map<int, SavedState> g_saved_state;
+void note_saved(const Launcher &L, bool only_first = false)
+{
+	const int game = L.in_game ? game_of_version(L.s.version) : L.settings_game();
+	if (only_first && g_saved_state.count(game)) return;
+	g_saved_state[game] = {L.s.text(), L.s.rest_text()};
+}
+
 // the pause menu: which game, and whether it has settings of its own
 void set_in_game(Launcher &L)
 {
 	L.in_game = true;
 	L.game_ini = Settings::game_ini_path(L.ini_path, game_of_version(L.s.version));
+	note_saved(L, true);
 }
 
 // (the file of the shown game's own settings, and whether there is one)
@@ -233,14 +246,21 @@ void enter_own(Launcher &L)
 	if (!L.s.load_game(own_ini(L))) return;
 	L.common_text = common;
 	L.own_shown = true;
+	note_saved(L, true);
 	std::snprintf(L.ignore_buf, sizeof(L.ignore_buf), "%s", L.s.controls.ignore_devices.c_str());
 }
 // (the common settings as they are to be saved: while a game's own are shown, its own sections are the ones that wait in
-// common_text - with the bindings of now, where those are not the game's own)
+// common_text - with the bindings of now, where those are not the game's own. In a game they are the file's, with what was
+// changed here of the settings that no game has of its own: the game options, the link)
 Settings common_settings(Launcher &L)
 {
 	Settings common = L.s;
-	if (L.in_game) common.load(L.ini_path);
+	if (L.in_game)
+	{
+		common.load(L.ini_path);
+		if (const auto was = g_saved_state.find(game_of_version(L.s.version)); was != g_saved_state.end())
+			common.load_rest_text(Settings::carry_changes(was->second.rest, L.s.rest_text(), common.rest_text()));
+	}
 	else if (L.own_shown) common.load_own_text(L.common_text);
 	else return common;
 	if (!L.s.own_bindings) { common.controls.key = L.s.controls.key; common.controls.pad = L.s.controls.pad; }
@@ -258,14 +278,32 @@ bool save_settings(Launcher &L)
 	if (L.own_shown && !L.s.save_game(own_ini(L))) return false;
 	return save_common(L);
 }
-// SAVE: these settings for all games - the common file; the shown game's own file goes, so that it takes them too
-bool save_all(Launcher &L)
+// SAVE: for all games - the common file. Where the shown game has settings of its own, only what was changed here goes over
+// to the others, key by key, and the game keeps its own file with the changes in it (the user, 26 December 2026; until then
+// all of the game's own settings became everyone's, and its file went). changed: how many values, -1 where all are common.
+bool save_all(Launcher &L, int *changed = nullptr)
 {
 	L.saved = true;
-	L.s.own_bindings = false;
-	if (!L.s.save(L.ini_path)) return false;
-	if (const std::string own = own_ini(L); file_there(own)) DeleteFileA(own.c_str());
-	L.own_shown = false;
+	if (changed) *changed = -1;
+	const std::string own = own_ini(L);
+	if (!(L.in_game ? file_there(own) : L.own_shown))
+	{
+		L.s.own_bindings = false;
+		if (!L.s.save(L.ini_path)) return false;
+		note_saved(L);
+		return true;
+	}
+	Settings common = common_settings(L);
+	int n = 0;
+	if (const auto was = g_saved_state.find(L.in_game ? game_of_version(L.s.version) : L.settings_game()); was != g_saved_state.end())
+	{
+		common.load_own_text(Settings::carry_changes(was->second.own, L.s.text(), common.text(), &n));
+		common.own_bindings = false;
+	}
+	if (!common.save(L.ini_path) || (n && !L.s.save_game(own))) return false;   // (nothing changed: its file stays as it is)
+	if (!L.in_game) L.common_text = common.text();
+	if (changed) *changed = n;
+	note_saved(L);
 	return true;
 }
 // SAVE FOR THIS GAME: picture, sound, controls, force feedback and outputs into the shown game's own file - key and
@@ -281,8 +319,9 @@ bool save_for_game(Launcher &L)
 	else common.load(L.ini_path);   // (what the file holds: what was changed here since belongs to the game now)
 	L.s.own_bindings = !L.s.same_bindings(common);
 	if (!L.in_game && !L.own_shown) { L.common_text = common.text(); L.own_shown = true; }
-	if (!L.s.save_game(own)) return false;
-	return L.in_game || save_common(L);
+	if (!L.s.save_game(own) || !save_common(L)) return false;
+	note_saved(L);
+	return true;
 }
 
 // The game the pages are for: in the launcher the one chosen on the Games page, in the pause menu the one that runs.
@@ -574,7 +613,7 @@ void own_settings_note(Launcher &L)
 	if (L.in_game || !L.own_shown) return;
 	ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s has its own settings: these pages show them.", game_title(L.settings_game()));
 	ui::SameLine();
-	if (ImGui::SmallButton("Use the common settings")) { DeleteFileA(own_ini(L).c_str()); L.s.own_bindings = true; leave_own(L); }
+	if (ImGui::SmallButton("Use the common settings")) { DeleteFileA(own_ini(L).c_str()); L.s.own_bindings = true; g_saved_state.erase(L.settings_game()); leave_own(L); }
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Removes this game's own settings: it takes the ones of all games again.");
 }
 
@@ -3720,8 +3759,16 @@ void save_pressed(Launcher &L, bool for_game)
 	const char *const shown_game = game_title(L.in_game ? game_of_version(L.s.version) : L.settings_game());
 	L.dirty = false;
 	if (!L.in_game) nv_save(L);
+	// (a renderer chosen in the pause menu waits until the menu is closed: saved as chosen)
+	const Renderer running = L.s.video.renderer;
+	if (L.in_game) L.s.video.renderer = L.pending_renderer;
+	int changed = -1;
 	if (for_game) L.status = save_for_game(L) ? std::string("Saved for ") + shown_game + " alone." : "Saving failed.";
-	else L.status = save_all(L) ? "Saved for all games." : "Saving failed.";
+	else if (!save_all(L, &changed)) L.status = "Saving failed.";
+	else if (changed < 0) L.status = "Saved for all games.";
+	else if (changed == 0) L.status = "Saved. No changes here for the other games.";
+	else L.status = "Saved for all games: " + std::to_string(changed) + (changed == 1 ? " change." : " changes.");
+	L.s.video.renderer = running;
 }
 
 // the navigation column and the page beside it: the launcher's window and the game's pause menu
@@ -3807,7 +3854,7 @@ void draw_ui(Launcher &L, float scale, GLuint logo, int logo_w, int logo_h, HWND
 	const char *const shown_game = game_title(L.in_game ? game_of_version(L.s.version) : L.settings_game());
 	if (ImGui::Button("SAVE", ImVec2(-1, bh))) save_pressed(L, false);
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride))
-		ImGui::SetTooltip("These settings for all games.\n%s's own settings, if it has any, are removed: it takes these too.", shown_game);
+		ImGui::SetTooltip("For all games. Where %s has settings of its own, only what you changed here goes over to\nthe others. A game with settings of its own keeps them.", shown_game);
 	if (ImGui::Button("SAVE FOR THIS GAME", ImVec2(-1, bh))) save_pressed(L, true);
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_NoNavOverride))
 		ImGui::SetTooltip("Picture, sound, controls, force feedback and outputs for %s alone.\nThe other games keep theirs.", shown_game);

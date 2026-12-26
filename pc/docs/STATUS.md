@@ -4,9 +4,19 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **SAVE carries only what was changed over to all games** (the user: "SAVE bitte so umbauen"). Before, a game with settings of
+  its own made all of them everyone's, and its file went. Now `save_all` (launcher.cpp) compares with the settings as they
+  were when the game's pages were first shown or last saved (`g_saved_state`; the menu closed or another game chosen is no
+  SAVE), puts the values that differ into the common file (`Settings::carry_changes`), and the game keeps its own file with
+  them in it. The line under the menu says how many. A game without a file of its own: as before. Other games' own files are never
+  touched. Two faults found on the way, corrected: in the pause menu of a game with its own file, changes to what no
+  game has of its own (the DIP switches) were lost; a renderer chosen there was not saved by the two buttons.
+  Tested hidden with copies of the user's files, launcher and pause menu: video, sound, DIP switch, renderer, a key in USA,
+  Exotica (keys of its own) and Rush: one value in the common file each time. **Open:** in Big Picture at 1280 x 800 the bin of a
+  key's row on the Controls page is cut off, and "+" and bin could not be reached with the d-pad in the test.
 - **Cruis'n USA and World looked backwards for single pictures** with the smooth camera (the user: World, Egypt, right after
   the start). A rounding fault in `c3x_float`, corrected; GRAPHICS.md, "The camera behind the car". **v0.7.0 on GitHub has it**
-  (way round it: "Smooth camera behind the car" off). In `RELEASE`, not in the user's folder, not pushed.
+  (way round it: "Smooth camera behind the car" off). In `RELEASE` and in the user's folder, not pushed.
   Then every game searched for single pictures unlike their neighbours (hidden): all 14 tracks of World and USA from the garage
   into the race, two of Off Road Challenge, one race of each Rush game and Exotica, the attract mode of California Speed and
   Exotica. Found one more, corrected: Exotica at 21:9 showed one wide picture while the attract's panel fades into the demo
@@ -326,8 +336,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     as that game's settings alone (no Games and About page; BACK or "back" on the list returns, FULL MENU leaves the
     mode). A game started from Big Picture opens the launcher again when it ends (main_win.cpp, the restart a room's
     game uses). Start is `Controls::MenuNav::menu`: the "start" or the "pause" binding.
-  - **SAVE and SAVE FOR THIS GAME**, two buttons in the launcher and in the pause menu (the tick is gone). SAVE: these
-    settings for all games, the shown game's own file removed. SAVE FOR THIS GAME: picture, sound, controls, force
+  - **SAVE and SAVE FOR THIS GAME**, two buttons in the launcher and in the pause menu (the tick is gone). SAVE: for all
+    games (since 26 December only what was changed, above). SAVE FOR THIS GAME: picture, sound, controls, force
     feedback and outputs into the game's own file (`midvunit.<game>.ini`). The launcher now shows a game's own settings
     where it has them (`enter_own` / `leave_own`; the common ones wait as text) and says so; leaving with changes saves
     each where it is from.

@@ -808,12 +808,68 @@ bool Settings::load_text(const std::string &text, bool own_only)
 
 bool Settings::save(const std::string &path) const { return write_file(path, ini_text()); }
 
+std::string Settings::rest_text() const
+{
+	std::istringstream in(ini_text());
+	std::string line, out;
+	bool keep = false;
+	while (std::getline(in, line))
+	{
+		if (!line.empty() && line[0] == '[')
+		{
+			const std::string sec = lower(trim(line.substr(1, line.find(']') - 1)));
+			keep = !own_section(sec) && sec != "digital_rush" && sec != "gamepad_rush";
+		}
+		if (keep) out += line + "\n";
+	}
+	return out;
+}
+
+bool Settings::load_rest_text(const std::string &text)
+{
+	// (as a whole file made of these settings with that text in it: every key is there, nothing is taken for an old file)
+	Settings t = *this;
+	if (!t.load_text(ini_text() + "\n" + text, false)) return false;
+	t.own_bindings = own_bindings;
+	*this = t;
+	return true;
+}
+
+std::string Settings::carry_changes(const std::string &before, const std::string &now, const std::string &onto, int *changed)
+{
+	const Ini a = parse_ini(before), b = parse_ini(now);
+	auto value = [](const Ini &ini, const std::string &sec, const std::string &key) -> const std::string * {
+		const auto s = ini.find(sec);
+		if (s == ini.end()) return nullptr;
+		const auto k = s->second.find(key);
+		return k == s->second.end() ? nullptr : &k->second;
+	};
+	std::istringstream in(onto);
+	std::string line, section, out;
+	int n = 0;
+	while (std::getline(in, line))
+	{
+		const std::string t = trim(line);
+		const size_t eq = t.find('=');
+		if (!t.empty() && t[0] == '[') section = lower(trim(t.substr(1, t.find(']') - 1)));
+		else if (!t.empty() && t[0] != ';' && t[0] != '#' && eq != std::string::npos)
+		{
+			const std::string key = lower(trim(t.substr(0, eq)));
+			const std::string *was = value(a, section, key), *is = value(b, section, key);
+			if (was && is && *was != *is) { line = key + " = " + *is; n++; }
+		}
+		out += line + "\n";
+	}
+	if (changed) *changed = n;
+	return out;
+}
+
 bool Settings::save_game(const std::string &path) const
 {
 	// the text with the game's bindings as [digital] / [gamepad], of it only the game's own sections
 	std::istringstream in(ini_text(true, own_bindings));
 	std::string line, out = "; MidV Recomp -- this game's own settings (SAVE FOR THIS GAME in the launcher or the pause menu), laid over midvunit.ini.\n"
-	                        "; Delete the file (or press SAVE there: these settings for all games) and the game takes the common settings again.\n\n";
+	                        "; Delete the file (or press \"Use the common settings\" in the launcher) and the game takes the common settings again.\n\n";
 	bool keep = false;
 	while (std::getline(in, line))
 	{

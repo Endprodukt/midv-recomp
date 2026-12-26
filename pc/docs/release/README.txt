@@ -33,6 +33,8 @@ Start
   the same menu as its pause menu. The menu sounds can be switched off in that list ("Menu sounds").
   To have the launcher's pages in a window as the pause menu instead: Games page, "Pause menu as a window".
   SAVE keeps the settings for all games, SAVE FOR THIS GAME for the chosen game alone (also in a game's pause menu).
+  In a game that has settings of its own, SAVE carries only what you changed over to the others; every game that has
+  settings of its own keeps them ("Use the common settings" on its Video page drops them).
   Keys and buttons are bound per family: what you bind in San Francisco Rush holds in The Rock and Rush 2049 too, what
   you bind in a Cruis'n game also in the other Cruis'n games, Off Road Challenge and California Speed - unless you
   save them for one game alone.
