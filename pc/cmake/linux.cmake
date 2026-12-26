@@ -20,7 +20,10 @@ find_package(Threads REQUIRED)
 target_link_libraries(linux_base PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
 # SDL3 (third_party/SDL3/lib, built from the release's source with tools/linux/sdl3.sh): beside the programs
-set(CMAKE_BUILD_RPATH "$ORIGIN")
+# (the program looks for libSDL3.so.0 beside itself, and names no folder of the machine it was built on)
+set(CMAKE_INSTALL_RPATH "$ORIGIN")
+set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+file(COPY "${CMAKE_SOURCE_DIR}/third_party/SDL3/lib/libSDL3.so.0" DESTINATION "${CMAKE_BINARY_DIR}/bin")
 add_library(SDL3 SHARED IMPORTED)
 set_target_properties(SDL3 PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/third_party/SDL3/lib/libSDL3.so.0"
   INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/SDL3/include")

@@ -39,6 +39,9 @@ A Linux with GCC 13 or newer, CMake 3.25, Ninja, `libgl-dev`. In `pc`:
 makes `package/MidV-Recomp-Linux` and the archive beside it, the modules included (GCC takes about a minute and a gigabyte
 for each generated file, two to four minutes a module; as many at a time as the memory holds - use `ninja -j 1` for
 `cruisn_modules`). `third_party/SDL3/lib/libSDL3.so.0` is SDL 3.4.18, made with `tools/linux/sdl3.sh`.
+A change to the machine makes the test tools newer than the modules and Ninja would make them all again. Where what the
+recompiler writes has not changed: `touch modules/*.so`, then `ninja -t restat` with the modules (their relative and
+absolute names), and look with `ninja -n package_linux`.
 The binaries need the glibc of the system they are built on: Ubuntu 24.04 gives 2.38 or newer.
 On Windows WSL 2 does it (sources on `/mnt/...`, the build folder in the Linux file system).
 
