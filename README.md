@@ -195,7 +195,7 @@ not race each other, and a slave's game says so.
 **Picture**
 - OpenGL and Vulkan at up to 8x the arcade's resolution, with supersampling
 - Real widescreen (16:9, 21:9): the 3D view is widened, not stretched
-- Draw distance from 25 % to 600 % (the San Francisco Rush games: up to 200 %; not in California Speed), full-detail models at any distance
+- Draw distance from 25 % to 600 % (not in California Speed), full-detail models at any distance
 - Soft shadows, exact polygon corners, cars hidden correctly behind ground and scenery
 - An evenly turning camera in the views from behind the car (Cruis'n USA, Cruis'n World)
 - Texture packs (upscaled replacements of the games' pictures; [how to build one](pc/docs/TEXTURES.md))
