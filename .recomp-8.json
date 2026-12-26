@@ -13,9 +13,10 @@
     }
   ],
   "project": "MidV Recomp",
-  "status": "playable",
+  "status": "released",
   "targets": [
-    "Windows"
+    "Windows",
+    "Linux"
   ],
   "toolchain": "MidV Recomp",
   "approach": "Static recompilation of the game's program to C++, its sound board's program interpreted, with an OpenGL and Vulkan renderer around them",
@@ -33,5 +34,5 @@
       "path": "recomplauncher.json"
     }
   ],
-  "notes": "MAME sets sf2049se or sf2049, each with its hard disk (.chd). Midway Vegas board (3dfx Voodoo 3). The Tournament Edition is not supported. Not in a release yet."
+  "notes": "MAME sets sf2049se or sf2049, each with its hard disk (.chd). Midway Vegas board (3dfx Voodoo 3). The Tournament Edition is not supported. Beta: new in December 2026, reports are welcome."
 }

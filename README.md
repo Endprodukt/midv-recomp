@@ -5,7 +5,7 @@
 <a href="https://recomplauncher.com/game/midv-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 **Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San
-Francisco Rush The Rock and San Francisco Rush 2049** - eight arcade racers by Midway and Atari Games, 1994 to 1999 - as standalone Windows programs, statically recompiled from the original ROMs.
+Francisco Rush The Rock and San Francisco Rush 2049** - eight arcade racers by Midway and Atari Games, 1994 to 1999 - as standalone programs for Windows and Linux, statically recompiled from the original ROMs.
 
 No emulator runs underneath: the programs of each board's processors (the one that runs the game and the one of the
 sound board) are translated to C++ and compiled when the package is built. A game runs that code
@@ -17,7 +17,6 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 > **New: the three San Francisco Rush games** - San Francisco Rush, The Rock and Rush 2049 (with its Special Edition). They are
 > playable, but still **beta**: they were tested far less than the other five. If you play them, we
 > are grateful for every report, also for "everything works": [write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Rush%20beta%3A%20).
-> The current download (v0.6.0) does not have them yet; they come with the next release.
 >
 > **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
 > You need your own ROM sets - none are included.
@@ -58,17 +57,17 @@ Only these versions run. Rush 2049's "Tournament Edition" (`sf2049te`) and other
 2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip`, `calspeed.zip`, `sfrush.zip`, `sfrushrk.zip`
    and / or `sf2049se.zip` (MAME ROM sets) into the `roms` folder. The last four also need their hard disk, as MAME keeps it:
    `roms/calspeed/calspeed.chd`, `roms/sfrush/sfrush.chd`, `roms/sfrushrk/sfrushrk.chd`, `roms/sf2049se/sf2049se.chd`.
-   (`roms/calspeed.chd` and so on, right beside the zip, works from the next release on; v0.6.0 needs the subfolder.)
+   (`roms/calspeed.chd` and so on, right beside the zip, works too.)
    For Rush 2049 1.04 instead: `sf2049.zip` and `roms/sf2049/sf2049.chd`; the version is chosen on the game's page.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
-**Linux and Steam Deck:** a package of its own, `MidV-Recomp-Linux.tar.gz` - the same games, settings and saves. Unpack it, put
+**Linux and Steam Deck:** a package of its own, `MidV-Recomp-<version>-Linux-x64.tar.gz` - the same games, settings and saves. Unpack it, put
 your ROM sets into `roms`, add `MidV Recomp Launcher` to Steam ("Add a Non-Steam Game") and start it in gaming mode: it opens
 as Big Picture and is played with the Deck's controls ([its README](pc/docs/release/README-Linux.txt), [how it is
-built](pc/docs/LINUX.md)). Tested without a screen on a PC so far, not on a Steam Deck. New as well: it comes with
-the next release, v0.6.0 is for Windows only.
+built](pc/docs/LINUX.md)). Tested without a screen on a PC so far, not on a Steam Deck. If you
+try it, please [tell us how it runs](https://github.com/Endprodukt/midv-recomp/issues/new?title=Linux%3A%20).
 
 **With [RecompLauncher](https://recomplauncher.com/game/midv-recomp):** the package carries a `recomplauncher.json`. The launcher shows
 the eight games as eight tiles and asks for each game's ROM set (the zip stays where it is). Its setup step

@@ -54,10 +54,10 @@
     }
   ],
   "start": {
-    "program": ["MidV Recomp Launcher.exe"]
+    "program": ["MidV Recomp Launcher.exe", "MidV Recomp Launcher"]
   },
   "prepare": {
-    "program": ["MidV Recomp Launcher.exe"],
+    "program": ["MidV Recomp Launcher.exe", "MidV Recomp Launcher"],
     "args": ["--prepare", "--check-usa={input:usa}", "--check-world={input:world}", "--check-offroad={input:offroad}"],
     "label": "Checking your ROM sets against MAME's"
   },
@@ -224,6 +224,7 @@
     { "id": "textures", "label": "Open Texture Packs Folder", "open": "textures" }
   ],
   "system": {
-    "windows": { "version": "10", "graphics": { "opengl": "4.5" } }
+    "windows": { "version": "10", "graphics": { "opengl": "4.5" } },
+    "linux": { "glibc": "2.38", "graphics": { "opengl": "4.5" } }
   }
 }

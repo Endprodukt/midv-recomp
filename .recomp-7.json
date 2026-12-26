@@ -8,9 +8,10 @@
     "revision": "1.2"
   },
   "project": "MidV Recomp",
-  "status": "playable",
+  "status": "released",
   "targets": [
-    "Windows"
+    "Windows",
+    "Linux"
   ],
   "toolchain": "MidV Recomp",
   "approach": "Static recompilation: the programs of the game's and the sound board's processors translated to C++, with an OpenGL and Vulkan renderer around them",
@@ -28,5 +29,5 @@
       "path": "recomplauncher.json"
     }
   ],
-  "notes": "MAME set sfrushrk and its hard disk sfrushrk.chd. Atari Flagstaff board (3dfx Voodoo). Not in a release yet."
+  "notes": "MAME set sfrushrk and its hard disk sfrushrk.chd. Atari Flagstaff board (3dfx Voodoo). Beta: new in December 2026, reports are welcome."
 }

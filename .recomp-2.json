@@ -18,7 +18,8 @@
   "project": "MidV Recomp",
   "status": "released",
   "targets": [
-    "Windows"
+    "Windows",
+    "Linux"
   ],
   "toolchain": "MidV Recomp",
   "approach": "Static recompilation: the programs of the game's and the sound board's processors translated to C++, with an OpenGL and Vulkan renderer around them",
