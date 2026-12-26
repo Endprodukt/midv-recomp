@@ -64,6 +64,9 @@ Only these versions run. Rush 2049's "Tournament Edition" (`sf2049te`) and other
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
+**Updates:** releases after 0.7 tell you when there is a newer one, show what it brings and install it if you say yes; settings, saves,
+ROMs and textures stay. The question can be switched off on the launcher's **About** page.
+
 **Linux and Steam Deck:** a package of its own, `MidV-Recomp-<version>-Linux-x64.tar.gz` - the same games, settings and saves. Unpack it, put
 your ROM sets into `roms`, add `MidV Recomp Launcher` to Steam ("Add a Non-Steam Game") and start it in gaming mode: it opens
 as Big Picture and is played with the Deck's controls ([its README](pc/docs/release/README-Linux.txt), [how it is

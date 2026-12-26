@@ -242,6 +242,9 @@ struct Settings
 	bool big_picture = false;     // the launcher opens as Big Picture (the row of games, for a pad), not as the menu
 	bool menu_sounds = true;      // Big Picture and its menus and the games' pause menu make sounds
 	bool pause_window = false;    // the pause menu as the launcher's pages in a window, not as the game's own menu from the right edge
+	// the launcher looks for a new release when it opens (src/update/update.h), and the one it is not to ask about again ("0.8.0")
+	bool update_check = true;
+	std::string update_skip;
 	bool show_launcher = false;   // the game programs start their game; the launcher is MidV Recomp Launcher (or Shift at the start)
 	bool fast_boot = true;
 	bool smooth_frames = false; // experimental, command line only (--smooth 1): frame governor off, breaks the game's timing

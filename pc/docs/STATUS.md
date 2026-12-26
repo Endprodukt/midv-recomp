@@ -4,6 +4,22 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **The launcher looks for a new release when it opens and installs it** (the user: "New update available, update now?", yes,
+  no, later, with what it brings). `src/update/update.cpp` asks GitHub's list of releases, `draw_update` (launcher.cpp) shows it, in the
+  window and in Big Picture (left / right scroll the notes). Yes: download into `midv-update` beside the programs, size and
+  SHA-256 as GitHub names them, unpacked, then all files renamed into place or none; the launcher starts anew and
+  removes the old files. No: `[game] update_skip`. Later: the next start. The About page has the switch (`update_check`,
+  on) and a button. Never touched: `*.ini`, `*.log`, roms, nvram, textures, bezels, screenshots. Not asked: a game started
+  without the launcher, a room's game that ended, started by RecompLauncher (`RECOMPLAUNCHER=1`; it updates by itself and
+  stops when it finds changed files).
+  Tested hidden: the real way from GitHub (v0.7.0 over a pretended 0.6.0) on Windows, afterwards byte-equal to the package,
+  and on Linux; with a server of its own wrong checksum, broken download, 404, cancel, window closed meanwhile, a file in
+  use, names that point out of the folder, a start through a game's starter. Not seen on a real Steam Deck.
+  Test aids: `CRUISN_UPDATE_HAVE=<version>`, `CRUISN_UPDATE_FEED=http://127.0.0.1:<port>/feed`.
+  **What a release needs for it:** `assets/version.h` raised (the tag's number is compared with it, a build with the number of the
+  release is never asked), packages named `...-Windows-x64.zip` and `...-Linux-x64.tar.gz`, not marked as a pre-release, and in the
+  notes a part "## New since ..." (that part is what the window shows; without it all of the notes). v0.7.0 and older
+  do not have it: their players install the next release by hand once.
 - **The launcher's list of pages is no longer covered by the buttons** (issue 18: a picture of the launcher before 0.7, with a
   Play button per game, at 3840 x 2002 scaled up). v0.7.0 has one PLAY, but in a window lower than about 720 lines (at
   100 %; so 1080 lines at 150 %) "Local network" and "About" were still behind it. `draw_ui`: the launcher's logo goes first,

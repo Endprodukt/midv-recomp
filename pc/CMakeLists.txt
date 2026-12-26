@@ -84,6 +84,7 @@ set(CRUISN_GUI_SOURCES
   src/config/settings.cpp
   src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp src/input/sdl_pads.cpp
   src/outputs/outputs.cpp
+  src/update/update.cpp
   src/launcher/launcher.cpp)
 if(NOT WIN32)   # (their Linux counterparts: src/platform/linux)
   list(REMOVE_ITEM CRUISN_GUI_SOURCES src/platform/splash.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp)

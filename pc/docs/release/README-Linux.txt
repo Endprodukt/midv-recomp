@@ -50,6 +50,8 @@ Where things are
   midvunit.ini settings (a file from the Windows version works)      nvram saves (likewise)
   roms   textures (texture packs, textures/<game>/replace)   recomp.log what was done at each start
   Online rooms and local links work together with Windows players of the same version.
+  Updates: the launcher says when there is a newer release and installs it if you want (needs the system's libcurl).
+  Settings, saves, ROMs and textures stay. The About page has the switch for it.
 
 Force feedback, settings, texture packs and everything else are described in README.txt of the Windows version; menus
 and settings are the same. Licences: LICENSES.txt, fonts/OFL.txt.

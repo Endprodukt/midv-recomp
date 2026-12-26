@@ -41,6 +41,7 @@
 #include "../platform/audio_wasapi.h"
 #include "../platform/monitors.h"
 #include "../platform/game_log.h"
+#include "../update/update.h"
 #include "../video/png_io.h"
 #include "../video/bezel.h"
 #include "../video/video_backend.h"
@@ -132,6 +133,8 @@ struct Launcher
 	// settings as they were before the first change (the pause menu), what "discard" goes back to.
 	bool ask = false, ask_back = false;
 	int ask_game = 0, ask_action = 0;
+	// The question about a new release (draw_update): looked for at the start (or from the About page), shown, "back"
+	bool update_wanted = false, update_ask = false, update_back = false, update_restart = false;   // (update_restart: it is installed, the program starts anew)
 	Settings clean;
 	Renderer clean_renderer = Renderer::OpenGL;
 	// A game's own settings (SAVE FOR THIS GAME: its own file, Settings::game_ini_path, which the game program lays over
@@ -3483,6 +3486,33 @@ void page_lan(Launcher &L)
 	network_trouble(L);
 }
 
+// (About page) this program's release, and whether there is a newer one
+void updates_part(Launcher &L)
+{
+	ImGui::Spacing();
+	ui::SeparatorText("Updates");
+	ImGui::Text("This is version %s.", update::own_version());
+	if (!update::allowed()) { ImGui::TextWrapped("RecompLauncher has started this program and installs its updates."); return; }
+	const update::Info i = update::info();
+	if (i.state == update::State::Available)
+	{
+		if (ui::Button(("Update to " + i.version + " ...").c_str())) L.update_ask = true;
+	}
+	else
+	{
+		ImGui::BeginDisabled(i.state == update::State::Checking);
+		if (ui::Button("Look for a new version")) update::check();
+		ImGui::EndDisabled();
+		ui::SameLine();
+		if (i.state == update::State::Checking) ImGui::TextDisabled("Asking GitHub ...");
+		else if (i.state == update::State::UpToDate) ImGui::TextDisabled("There is no newer one.");
+		else if (i.state == update::State::Failed && !i.installing) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", i.error.c_str());
+	}
+	if (ui::Checkbox("Look for a new version when the launcher opens", &L.s.update_check)) L.mode_changed = true;
+	help("The launcher asks GitHub which releases there are, and asks you before it installs one. Nothing about you or this PC is sent. "
+	     "Your settings, saves, ROMs and textures stay as they are.");
+}
+
 void page_about(Launcher &L)
 {
 	auto head = [](const char *t) { ImGui::Spacing(); ui::SeparatorText(t); };
@@ -3500,6 +3530,7 @@ void page_about(Launcher &L)
 		ImGui::Spacing();
 		ImGui::Image(ImTextureID(intptr_t(m.tex)), ImVec2(w, w * float(m.h) / float(m.w)));
 	}
+	if (!L.in_game) updates_part(L);
 	ImGui::Spacing();
 	ImGui::TextWrapped("The original game programs are recompiled: the code of both processors of the arcade board (Midway V-Unit: "
 	                   "TMS320C31 CPU, ADSP-2105 of the DCS sound board) runs as x86 code made from the ROMs - with a GPU renderer, "
@@ -3651,6 +3682,7 @@ bool feed_nav(Launcher &L)
 	if (L.tab && L.big) { L.tab = false; L.menu_pressed = true; }
 	if (!L.big) L.menu_pressed = false;
 	if (L.ask) { L.tab = false; L.menu_pressed = false; if (edge) L.ask_back = true; return false; }   // (the question: back to the menu)
+	if (L.update_ask) { L.tab = false; L.menu_pressed = false; if (edge) L.update_back = true; return false; }
 	if (L.tab) { L.tab = false; if (L.cap == Launcher::Cap::None) L.focus_req = L.page_focused ? 1 : 2; }
 	if (!edge || L.busy || L.cap != Launcher::Cap::None) return false;
 	if (L.big || L.big_return || (L.in_game && !L.s.pause_window)) menu_sound::play(menu_sound::Back);   // (Big Picture and its menus, the pause menu)
@@ -3792,6 +3824,7 @@ void discard_changes(Launcher &L)
 		Settings saved;
 		saved.load(L.ini_path);
 		saved.big_picture = L.s.big_picture; saved.menu_sounds = L.s.menu_sounds;   // (chosen in the menu itself: mode_changed)
+		saved.update_check = L.s.update_check; saved.update_skip = L.s.update_skip;
 		L.s = saved;
 		L.own_shown = false;
 		L.pending_renderer = L.s.video.renderer;
@@ -3851,6 +3884,106 @@ void draw_ask(Launcher &L, float scale, HWND hwnd, bool console)
 	L.dirty = false;
 	if (L.in_game) L.game_action = L.ask_action;
 	else choose_game(L, L.ask_game, hwnd);
+}
+
+// The question about a new release, over whatever the launcher shows (the user, 26 December 2026: 'Beim Start kommt dann ein
+// "New update available, update now?". Ja, nein, später. In dem Fenster was das Update bringt.'): yes downloads and
+// installs it and starts the launcher anew, no does not ask about this release again, later asks at the next start.
+void draw_update(Launcher &L, float scale, bool console)
+{
+	const update::Info i = update::info();
+	using update::State;
+	// (it comes when nothing else is going on: no other question or list open, no key being learnt, no room)
+	if (L.update_wanted && i.state != State::Checking && i.state != State::Idle)
+	{
+		if (i.state != State::Available || i.version == L.s.update_skip) L.update_wanted = false;
+		else if (!L.ask && L.cap == Launcher::Cap::None && !g_room.active() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+		{
+			L.update_wanted = false;
+			L.update_ask = true;
+		}
+	}
+	if (!L.update_ask) return;
+	if (!ImGui::IsPopupOpen("##update")) { ImGui::OpenPopup("##update"); L.update_back = false; }
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(std::min(vp->Size.x * 0.94f, 620 * scale), 0));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 18 * scale));
+	bool close = false, start = false;
+	if (ImGui::BeginPopupModal("##update", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		const ImVec4 accent = ImGui::ColorConvertU32ToFloat4(con_accent());
+		static State shown = State::Idle;   // (the cursor goes to the first line of what is shown newly)
+		const bool fresh = ImGui::IsWindowAppearing() || shown != i.state;
+		shown = i.state;
+		auto entry = [&](const char *name, bool first) {
+			if (first && fresh) { ImGui::SetKeyboardFocusHere(); ImGui::SetNavCursorVisible(true); }
+			return console ? con_entry(name, false) : ImGui::Button(name, ImVec2(-1, 32 * scale));
+		};
+		auto bar = [&](const char *what) {
+			char text[96];
+			std::snprintf(text, sizeof text, "%d of %d MB", int(i.done >> 20), int(i.total >> 20));
+			ImGui::Text("%s version %s ...", what, i.version.c_str());
+			ImGui::Dummy(ImVec2(1, 4 * scale));
+			ImGui::ProgressBar(i.total ? std::min(1.0f, float(double(i.done) / double(i.total))) : 0.0f, ImVec2(-1, 0), text);
+			ImGui::Dummy(ImVec2(1, 6 * scale));
+			if (entry("CANCEL", true) || L.update_back) update::cancel();
+		};
+		if (i.state == State::Available)
+		{
+			ImGui::TextColored(accent, "New update available, update now?");
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::Text("Version %s (you have %s), a download of %d MB. Your settings, saves, ROMs and textures stay as they are.", i.version.c_str(), update::own_version(), int((i.total + (1 << 19)) >> 20));
+			ImGui::PopTextWrapPos();
+			ImGui::Dummy(ImVec2(1, 4 * scale));
+			// what it brings: scrolled with the mouse's wheel, or with left and right (up and down choose the answer)
+			const float below = (console ? (g_head_font ? g_head_font->FontSize * 0.75f * 1.4f : ImGui::GetFontSize() * 1.4f) : 32 * scale) + ImGui::GetStyle().ItemSpacing.y;
+			const float used = ImGui::GetCursorPosY() + 18 * scale + below * 3 + ImGui::GetTextLineHeightWithSpacing() + 16 * scale;
+			ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, std::clamp(vp->Size.y * 0.92f - used, 60 * scale, 340 * scale)));   // (as high as the notes, up to that)
+			ImGui::BeginChild("news", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoNav);
+			for (size_t n = 0; n < i.news.size(); n++)
+			{
+				const update::Line &l = i.news[n];
+				if (l.kind == update::Line::Heading) { if (n) ImGui::Spacing(); ImGui::PushTextWrapPos(0.0f); ImGui::TextColored(accent, "%s", l.text.c_str()); ImGui::PopTextWrapPos(); }
+				else if (l.kind == update::Line::Bullet) { ImGui::Bullet(); ImGui::SameLine(); ImGui::TextWrapped("%s", l.text.c_str()); }
+				else ImGui::TextWrapped("%s", l.text.c_str());
+			}
+			if (i.news.empty()) ImGui::TextDisabled("(no notes were written for this release)");
+			const float turn = (ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyDown(ImGuiKey_RightArrow) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyDown(ImGuiKey_LeftArrow) ? 1.0f : 0.0f);
+			if (turn != 0.0f) ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + turn * 420 * scale * ImGui::GetIO().DeltaTime, 0.0f, ImGui::GetScrollMaxY()));
+			const bool more = ImGui::GetScrollMaxY() > 0;
+			ImGui::EndChild();
+			if (more) ImGui::TextDisabled("Left / right or the mouse wheel: read on"); else ImGui::Dummy(ImVec2(1, 4 * scale));
+			if (entry("YES, UPDATE NOW", true)) { update::install(); if (console) menu_sound::play(menu_sound::Start); }
+			if (entry("NO, SKIP THIS VERSION", false)) { L.s.update_skip = i.version; L.mode_changed = true; close = true; }
+			if (entry("LATER, ASK AT THE NEXT START", false) || L.update_back) close = true;
+		}
+		else if (i.state == State::Downloading) bar("Downloading");
+		else if (i.state == State::Unpacking) bar("Installing");
+		else if (i.state == State::Ready) { ImGui::Text("Version %s is installed. The launcher starts again ...", i.version.c_str()); start = true; }
+		else
+		{
+			ImGui::TextColored(accent, "The update was not installed");
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::Text("%s%s. Nothing was changed.", i.error.empty() ? "" : std::string(1, char(std::toupper((unsigned char)i.error[0]))).c_str(), i.error.empty() ? "It did not work" : i.error.c_str() + 1);
+			ImGui::PopTextWrapPos();
+			ImGui::Dummy(ImVec2(1, 6 * scale));
+			if (entry("TRY AGAIN", true)) update::install();
+			if (entry("OPEN THE DOWNLOAD PAGE", false)) { ShellExecuteA(nullptr, "open", i.page.c_str(), nullptr, nullptr, SW_SHOWNORMAL); close = true; }
+			if (entry("CLOSE", false) || L.update_back) close = true;
+		}
+		L.update_back = false;
+		if (close) ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+	}
+	ImGui::PopStyleVar();
+	if (close)
+	{
+		L.update_ask = false;
+		if (console) menu_sound::play(menu_sound::Back);
+		if (!L.big) L.focus_next = 1;
+	}
+	if (start) { L.quit = true; L.update_restart = true; }
 }
 
 // the navigation column and the page beside it: the launcher's window and the game's pause menu
@@ -4336,7 +4469,7 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 	const float W = vp->Size.x, H = vp->Size.y, u = H / 760.0f, dt = ImGui::GetIO().DeltaTime;
 	ImDrawList *dl = ImGui::GetWindowDrawList();
 	auto place = [](int i) { return ((i % 8) + 8) % 8; };
-	const bool ready = !L.ask && ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
+	const bool ready = !L.ask && !L.update_ask && ImGui::GetTime() - L.big_since > 0.3;   // (a key still held from before does nothing)
 
 	// what was pressed: left / right (the wheel of the mouse too), up / down (the game's versions), accept, Start, back
 	int step = 0, rev_step = 0;
@@ -4975,6 +5108,12 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	bool big_shown = false, full_shown = false, large_shown = false;
 	WINDOWPLACEMENT placement{};
 	if (!in_game && L.page == P_HOME) L.focus_req = 2;   // (the Games page's chosen tile: accept goes on to PLAY, accept again starts the game)
+	// (a new release: looked for once, not when a room's game has just ended, nor for a hidden test's picture)
+	if (!in_game && update::allowed())
+	{
+		update::clean_up();
+		if (settings.update_check && !room_returned && (!page_shot || update::testing())) { L.update_wanted = true; update::check(); }
+	}
 	MachineInputs scratch;
 	g_launcher_tab = &L.tab;
 	bool running = true;
@@ -5067,6 +5206,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		else draw_ui(L, ui_scale, logo, logo_w, logo_h, hwnd);
 		if (in_game) ask_leaving(L);
 		draw_ask(L, ui_scale, hwnd, large_shown);
+		if (!in_game) draw_update(L, ui_scale, large_shown);
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;
@@ -5104,6 +5244,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	}
 
 	g_launcher_tab = nullptr;
+	if (!in_game) { update::cancel(); update::finish(); }   // (the window closed while it downloads: nothing is left half done)
 	controls.game_override = -1;   // (the Controls page's choice: the game that is started reads its own inputs)
 	if (!in_game) nv_save(L);
 	else settings.video.renderer = L.pending_renderer;
@@ -5121,12 +5262,13 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	ReleaseDC(hwnd, dc);
 	DestroyWindow(hwnd);
 	UnregisterClassA("CruisnLauncher", hi);
-	return in_game ? (L.game_action ? L.game_action : 1) : (L.play ? 1 : 0);
+	return in_game ? (L.game_action ? L.game_action : 1) : L.update_restart ? 2 : L.play ? 1 : 0;
 }
 
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls)
 {
-	return run_window(settings, ini_path, hub, controls, false) ? LauncherResult::Play : LauncherResult::Quit;
+	const int end = run_window(settings, ini_path, hub, controls, false);
+	return end == 2 ? LauncherResult::Restart : end ? LauncherResult::Play : LauncherResult::Quit;
 }
 
 GameMenu::Action pause_window_run(void *owner_hwnd, Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls,

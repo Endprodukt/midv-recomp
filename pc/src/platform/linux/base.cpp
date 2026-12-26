@@ -384,9 +384,9 @@ HMODULE system_module() { return reinterpret_cast<HMODULE>(&g_system_module); }
 }
 std::string exe_path()
 {
-	char p[4096];
-	const ssize_t n = ::readlink("/proc/self/exe", p, sizeof p - 1);
-	return n > 0 ? std::string(p, size_t(n)) : std::string();
+	// (as it was at the first question: after an update the running program's file lies in another folder)
+	static const std::string file = [] { char p[4096]; const ssize_t n = ::readlink("/proc/self/exe", p, sizeof p - 1); return n > 0 ? std::string(p, size_t(n)) : std::string(); }();
+	return file;
 }
 void midv_offer(const char *name, void (*fn)()) { named().emplace_back(name, fn); }
 

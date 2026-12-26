@@ -33,18 +33,24 @@ struct Curl
 };
 // (the numbers of curl.h, part of the library's fixed interface)
 constexpr int kWriteData = 10001, kUrl = 10002, kPostFields = 10015, kUserAgent = 10018, kHttpHeader = 10023, kCustomRequest = 10036, kWriteFunction = 20011,
-              kFollow = 52, kPostFieldSize = 60, kNoSignal = 99, kTimeoutMs = 155, kConnectTimeoutMs = 156, kResponseCode = 0x200002;
+              kLowSpeedLimit = 19, kLowSpeedTime = 20, kFailOnError = 45, kFollow = 52, kPostFieldSize = 60, kNoSignal = 99, kTimeoutMs = 155, kConnectTimeoutMs = 156, kResponseCode = 0x200002;
 size_t take(char *data, size_t one, size_t n, void *to)
 {
 	auto *body = static_cast<std::string *>(to);
 	body->append(data, one * n);
 	return body->size() > 65536 ? 0 : one * n;
 }
+size_t pass_on(char *data, size_t one, size_t n, void *to)
+{
+	return (*static_cast<const std::function<bool(const char *, size_t)> *>(to))(data, one * n) ? one * n : 0;
 }
+}
+
+static const Curl &curl() { static const Curl c; return c; }
 
 bool midv_http(const std::string &verb, const std::string &url, const std::string &headers, const std::string &send, std::string &body, int &status)
 {
-	static const Curl c;
+	const Curl &c = curl();
 	status = 0;
 	void *h = c.ok ? c.init() : nullptr;
 	if (!h) return false;
@@ -74,6 +80,30 @@ bool midv_http(const std::string &verb, const std::string &url, const std::strin
 	if (list) c.free_list(list);
 	status = int(code);
 	return code != 0;
+}
+
+bool midv_download(const std::string &url, const std::function<bool(const char *, size_t)> &take, int &status)
+{
+	const Curl &c = curl();
+	status = 0;
+	void *h = c.ok ? c.init() : nullptr;
+	if (!h) return false;
+	c.setopt(h, kUrl, url.c_str());
+	c.setopt(h, kUserAgent, "MidVRecomp");
+	c.setopt(h, kNoSignal, 1L);
+	c.setopt(h, kFollow, 1L);
+	c.setopt(h, kFailOnError, 1L);
+	c.setopt(h, kConnectTimeoutMs, 6000L);
+	c.setopt(h, kLowSpeedLimit, 1000L);   // (no limit for the whole: a line that gives nothing for 15 seconds is dead)
+	c.setopt(h, kLowSpeedTime, 15L);
+	c.setopt(h, kWriteFunction, pass_on);
+	c.setopt(h, kWriteData, &take);
+	const int result = c.perform(h);
+	long code = 0;
+	c.getinfo(h, kResponseCode, &code);
+	c.cleanup(h);
+	status = int(code);
+	return result == 0 || (code != 0 && code != 200);
 }
 
 std::vector<std::string> midv_adapter_ips()

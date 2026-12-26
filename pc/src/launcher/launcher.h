@@ -9,7 +9,7 @@
 #include "../input/controls.h"
 #include "../input/devices.h"
 
-enum class LauncherResult { Play, Quit };
+enum class LauncherResult { Play, Quit, Restart };   // (Restart: an update is in place, the new program is to be started)
 class IVideoBackend;
 
 // Which program is running: 0 the launcher's, 1 Cruis'n USA's, 2 Cruis'n World's, 3 Off Road Challenge's (--app, given by

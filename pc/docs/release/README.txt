@@ -38,6 +38,13 @@ Start
   Keys and buttons are bound per family: what you bind in San Francisco Rush holds in The Rock and Rush 2049 too, what
   you bind in a Cruis'n game also in the other Cruis'n games, Off Road Challenge and California Speed - unless you
   save them for one game alone.
+
+Updates
+  When the launcher opens it asks GitHub whether there is a newer release. If there is, it shows what the release brings:
+  YES downloads and installs it and starts the launcher again, NO does not ask about this version any more, LATER asks at
+  the next start. Settings, saves, ROMs, textures and bezels stay as they are; a download that is not complete or not
+  the one GitHub names changes nothing. Nothing about you or your PC is sent. About page: look for a new version at
+  any time, or switch the question off. (Started by RecompLauncher it does not ask: that installs updates itself.)
   Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
   California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.

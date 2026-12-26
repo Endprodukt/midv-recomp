@@ -43,6 +43,7 @@
 #include "platform/linux/base.h"
 #endif
 #include "platform/game_log.h"
+#include "update/update.h"
 #include "platform/recomp_build.h"
 #include "video/video_backend.h"
 #include "video/png_io.h"
@@ -885,7 +886,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	RoomBack room_back;
 	if (want_launcher)
 	{
-		if (launcher_run(S, ini, hub, controls) == LauncherResult::Quit) return 0;
+		const LauncherResult end = launcher_run(S, ini, hub, controls);
+		if (end == LauncherResult::Restart)   // (an update: the new program opens the same launcher)
+		{
+			update::restart("--launcher" + (app.empty() ? "" : " --app " + app) + (arg_value(a, "--ini").empty() ? "" : " --ini \"" + ini + "\""));
+			return 0;
+		}
+		if (end == LauncherResult::Quit) return 0;
 		if (S.network.room_mode)
 		{
 			const int g = game_of_version(S.version);
