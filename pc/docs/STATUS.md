@@ -10,7 +10,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Picture, pause menu, loading picture, texture packs, OpenGL and Vulkan, a linked Rush race between a Linux and a Windows
   program: seen in hidden runs under WSL 2 with software rendering. **Not tried:** a Steam Deck, a real graphics card, a
   visible window, sound to hear, real pads and wheels (force feedback), the speed on the Deck. Package:
-  `ninja package_linux`, not released. **At a release** name it in the `.recomp.json` files too, if their format has a place
+  `ninja package_linux` (first one: `RELEASE-LINUX/` in the main folder, ignored by git), not released. **At a release** name it in the `.recomp.json` files too, if their format has a place
   for a platform.
 - **Rush games, force feedback: the road's waves are felt** (the user: "Sowas wie Bodenwellen spuert man nicht"). Crests,
   dips, a wheel that works harder than the other, small edges, from the front springs' travel and load in the game's own
