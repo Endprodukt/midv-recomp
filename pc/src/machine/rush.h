@@ -54,6 +54,10 @@ struct RushAddrs
 	// game(), in the race: the time since the start (v0, ms) against the 4000 after which the start's announcer is stopped
 	// (San Francisco Rush; The Rock has the code and no announcer: 0)
 	uint32_t announcer_stop, announcer_stop_word;
+	// the view chosen (a byte: 2 is View 2, from behind the bonnet), the eight cars' objects (114h bytes a car, by its place
+	// among them, this_node the player's: the numbers of the instances: the body, the bonnet, from +10h on
+	// the wheels' parts) and the instances (60h each)
+	uint32_t view, car_objects, instances;
 };
 
 // gstate's values

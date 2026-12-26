@@ -4,6 +4,15 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Rush and The Rock, View 2 at 21:9: the bonnet fills the picture's width** (the user: "in View zwei ist die Schnauze
+  nicht auf 21:9 gezogen"). It is made for the 4:3 picture and ended before the wide one's edges; the player's car
+  is now drawn in that view as at 4:3 and pulled to the width (`Seattle::hook_rush_bonnet`). Pictures of four cars and
+  of the real program at the user's settings; 4:3 and View 1 the same to the byte (Rush). The camera after a crash was
+  not caught in a picture: the rule there is that a car more than 8 units from the camera is left as it is. Rush 2049's
+  bonnets fill the width by themselves (five cars looked at).
+- **Rush 2049 at 21:9: the left frame's right line stayed in the middle in corners.** The whole display wanders with the
+  car's lateral force (the frame by -17 to +3 pixels), over the limits of the rule that moves it out; they have room
+  for it now. No line left behind in 12,320 drawn, hard corners in both versions.
 - **San Francisco Rush: the announcer at the start was cut off** (the user: "der kommentator wird in stereo
   abgeschnitten"). Not the stereo mix: the game starts one of three comments with "go" (80A1, 80A3, 80A5; 8.2 to 9.5 s,
   measured on the sound board alone) and stops it at 4000 ms (800287DC), at 30 and at 60 pictures a second. New switch

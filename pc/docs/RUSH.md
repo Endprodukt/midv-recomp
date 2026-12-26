@@ -119,6 +119,10 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   Rush 2049's woofer channel is no bass channel: 60 % of its energy lies above 120 Hz, about 12 dB louder than the front
   pair in a race; "Woofer: bass only" puts it through the same low-pass and gives stereo its width back.
   Tests: `--audio-n`, `--mix`, `--mix-out` of the headless tool.
+- **The bonnet in View 2, widescreen** (`Seattle::hook_rush_bonnet`): the player's car is a list of objects (800DA508 +
+  114h a car, The Rock 8010C740: the body, the bonnet, the wheels' parts); while one of them is drawn the window's record has
+  the cabinet's view again (+14, +24) and its horizontal scale (+3C) times the picture's widening. Widening the object's
+  matrix instead looks the same but loses faces: the engine finds the ones turned away with it. Part of widescreen.
 - **The announcer at the start** (`Seattle::rush_full_announcer`, San Francisco Rush alone; `[game] rush_full_announcer`):
   game() stops his comment four seconds after "go" (800287DC compares the race's time with 4001 ms), a comment takes 8.2
   to 9.5 s. On, the comparison sees 0 until 12 s. The Rock stores "none" as its announcer, so the setting is not there.

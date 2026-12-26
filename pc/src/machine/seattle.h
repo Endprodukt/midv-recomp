@@ -281,6 +281,8 @@ public:
 	void hook_rush_windows();
 	void hook_rush_clipped();
 	void hook_rush_level();
+	void hook_rush_bonnet(); void rush_bonnet_off();
+	bool m_rush_bonnet = false; uint32_t m_rush_wide[3] = {};   // (the bonnet is being drawn, and the window's words as they were)
 	void hook_rush_draw();
 	void hook_r49_draw();
 	void fade_object(float x, float y, float z, float own);

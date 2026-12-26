@@ -417,15 +417,18 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 			// the speed begins at x 282. The street's name at the bottom is a line from x 10 on, as long as it gets: its
 			// letters are told from a word in the middle by following one another from there. "in SE gibts in Stage One Teile
 			// von der linken HUD, die in 21:9 noch mittig sitzen", the user, 26 December 2026)
+			// All of it wanders sideways with the car's lateral force, by a few pixels at rest and beyond the screen's left edge
+			// in a hard corner: the limits on the left leave room for that (with the frame's own columns as the limit its
+			// right line stayed in the middle of the picture in corners, 26 December 2026).
 			const bool small = hi - lo <= 16.0f && top - low <= 18.0f;
 			bool street = false;
 			if (m_cols == 640 && low >= 8.0f && top <= 32.0f && hi - lo <= 24.0f && hi <= 545.0f)
 			{
-				street = (lo >= 8.0f && lo <= 13.0f) || (m_street_x > 0.0f && lo >= 8.0f && lo <= m_street_x + 24.0f);
+				street = (lo >= -32.0f && lo <= 17.0f) || (m_street_x > 0.0f && lo >= -32.0f && lo <= m_street_x + 24.0f);
 				if (street) m_street_x = std::max(m_street_x, hi);
 			}
 			if (m_cols == 640)
-				dx = street || (small && lo >= 0.0f && hi <= 280.0f && low >= 410.0f) || (lo >= 0.0f && hi <= 116.0f && low >= 440.0f) || (lo >= 0.0f && hi <= 92.0f && low >= 72.0f && top <= 408.0f) ? -shift
+				dx = street || (small && lo >= -32.0f && hi <= 280.0f && low >= 410.0f) || (lo >= -32.0f && hi <= 120.0f && low >= 440.0f) || (lo >= -32.0f && hi <= 104.0f && low >= 72.0f && top <= 408.0f) ? -shift
 				   : hi <= 660.0f && ((lo >= 456.0f && low >= 196.0f) || (lo >= 550.0f && top <= 92.0f)) ? shift : 0;
 			else
 				// (The first track's map reaches further down than the others': its start straight is a picture 8 wide on the

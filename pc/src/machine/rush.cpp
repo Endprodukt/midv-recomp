@@ -26,6 +26,7 @@ const RushAddrs kRush = {
 	0x80070150,
 	0x8007036C, 0x27BDFFC8, 0x800707A8,
 	0x800287DC, 0x2C420FA1,
+	0x801245A0, 0x800DA508, 0x80175420,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -43,7 +44,11 @@ const RushAddrs kRock = {
 	0x80076DE0,
 	0x80077004, 0x27BDFFC8, 0x80077438,
 	0, 0,
+	0x8011FABC, 0x8010C740, 0x80178950,
 };
+
+// (the window's words the bonnet is drawn with: hook_rush_bonnet)
+constexpr uint32_t kBonnetWindow[3] = {0x14, 0x24, 0x3c};
 
 float f_of(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
 uint32_t w_of(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
@@ -98,8 +103,8 @@ void Seattle::rush_install()
 	m_cpu->add_pc_hook(r.clipped, [this](mips::Mips3 &) { hook_rush_clipped(); });
 	m_cpu->add_pc_hook(r.level, [this](mips::Mips3 &) { hook_rush_level(); });
 	m_cpu->add_pc_hook(r.add_sort, [this](mips::Mips3 &) { hook_rush_sort(); });
-	m_cpu->add_pc_hook(r.draw_object, [this](mips::Mips3 &) { hook_rush_draw(); });
-	m_cpu->add_pc_hook(r.draw_object_end, [this](mips::Mips3 &) { fade_off(); });
+	m_cpu->add_pc_hook(r.draw_object, [this](mips::Mips3 &) { hook_rush_bonnet(); hook_rush_draw(); });
+	m_cpu->add_pc_hook(r.draw_object_end, [this](mips::Mips3 &) { fade_off(); rush_bonnet_off(); });
 	for (int i = 0; i < 2; i++)
 	{
 		m_cpu->add_pc_hook(r.section[i], [this, i](mips::Mips3 &c) { m_rush_sections = uint32_t(c.r[4]); m_rush_section_part = i ? uint32_t(c.r[5]) : 0; m_rush_section_at = m_vblanks; });
@@ -328,6 +333,37 @@ void Seattle::fade_off()
 {
 	if (m_faded) m_voodoo->set_draw_mark(0);
 	m_faded = false;
+}
+
+// DrawObject, widescreen, in View 2: the player's bonnet is a part made to fill the cabinet's picture from corner to corner,
+// and at 21:9 the road showed on both sides of it ("in View zwei ist die Schnauze nicht auf 21:9 gezogen", the user,
+// 26 December 2026). The player's car - the bonnet, the body behind it, the wheels - is drawn there as in the cabinet's
+// picture and that picture pulled to the width: the window's view as it was and its scale (+3C) times (512 + the columns on
+// both sides) / 512, until the object is drawn. (Not the object's matrix: the faces turned away are found with it, and one
+// of The Rock's bonnet went missing.)
+void Seattle::hook_rush_bonnet()
+{
+	const RushAddrs &r = rush_addrs(is_rock());
+	if (!m_rush_tan_set || m_rush_bonnet || ram8(r.view) != 2 || !rush_loaded()) return;
+	const uint32_t objects = r.car_objects + 0x114 * uint32_t(ram16(r.this_node) & 7), inst = uint32_t(m_cpu->r[6]);
+	bool own = false;
+	for (uint32_t i = 0; i < 0x40 && !own; i += 4) if (const int n = ram16(objects + i); n > 0) own = inst == r.instances + 0x60 * uint32_t(n);
+	if (!own) return;
+	// (seen from outside - after a crash, while the camera is still on its way into the car - it is a car as any other)
+	const uint32_t at = uint32_t(m_cpu->r[4]) + 0x24;
+	const float x = f_of(ram32(at)), y = f_of(ram32(at + 4)), z = f_of(ram32(at + 8));
+	if (!(x * x + y * y + z * z < 64.0f)) return;
+	m_rush_bonnet = true;
+	for (int i = 0; i < 3; i++) m_rush_wide[i] = ram32(r.window + kBonnetWindow[i]);
+	set_ram32(r.window + 0x14, m_rush_tan); set_ram32(r.window + 0x24, m_rush_cos);
+	set_ram32(r.window + 0x3c, w_of(f_of(m_rush_wide[2]) * (512.0f + 2.0f * float(m_wide_columns)) / 512.0f));
+}
+
+void Seattle::rush_bonnet_off()
+{
+	if (!m_rush_bonnet) return;
+	for (int i = 0; i < 3; i++) set_ram32(rush_addrs(is_rock()).window + kBonnetWindow[i], m_rush_wide[i]);
+	m_rush_bonnet = false;
 }
 
 // DrawObject: the object's draw distance is its model's (the record do_obj_level hands to objectClipped)
