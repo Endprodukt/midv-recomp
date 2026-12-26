@@ -4,11 +4,15 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
-- **Every texture of the Rush games from the disk, without playing** (the user: "bitte exportiere die rush texturen. guck
-  ob das auf einmal geht"): `tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk". Exported to
-  `texwork/rush`, `rock`, `rush2049` (main folder, not in git): 2,657, 3,841 and 3,583 textures in `dump/`, the films'
-  frames in `dump/movies/`. **Next, when a pack is wanted:** a pack holds 2,048 pictures at most, so raise that limit
-  (`voodoo_texrepl.cpp`, `mkpack_cs.py`) or leave some out; nothing is upscaled yet.
+- **Texture packs of the three Rush games** (the user: "ja unbedingt anheben. dann pakete bauen"): every texture is
+  exported from the disk without playing (`tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk"),
+  upscaled and packed: `RELEASE/textures/{rush,rock,rush2049}/replace/pack.ctp`, 301, 473 and 453 MB; work folders
+  `texwork/<game>` (main folder, not in git). A pack holds up to 4 x 2,048 pictures now (four arrays, pack version 2), so
+  **v0.7.0 cannot read these packs: program and packs go together.** TEXTURES.md, "The Rush games' packs". **Open:** seen
+  in one race each only (both Rush 2049 versions); where two different road pieces meet, the edge is a little sharper
+  than the original's; the films stay as they are; no release and no push with it yet.
+- **Pictures for our page at RecompLauncher** in `docs/images/recomplauncher`, to be uploaded by the user; their issue 1907
+  asks for art for the Rush games and for Linux in the listing. No answer yet.
 - **v0.7.0 released** (26 December, the user: "mach einfach mal 2 neue Pakete mit Linux und Windows"), the first with the
   San Francisco Rush games and the first for Linux: `MidV-Recomp-0.7-Windows-x64.zip` (190 MB) and
   `MidV-Recomp-0.7-Linux-x64.tar.gz` (226 MB), everything below down to "v0.6.0 released". The Windows archive is made as

@@ -397,5 +397,4 @@ at 4x, supersampling at 16:9, California Speed with its texture pack (rounding a
 - Not played by hand: no real wheel, pad, pedals or screen; not over the internet or between two PCs.
 - The Rock's and Rush's tracks: the autopilot drives the one the wheel points at; not every track was driven to the finish.
 - Only MAME's parent sets. The Rock's two "Wavenet" sets (`sfrushrkw`, `sfrushrkwo`) are not supported.
-- No upscaled texture pack yet. A pack holds 2,048 pictures (`voodoo_texrepl.cpp`, `mkpack_cs.py`), the disks have more:
-  choose, or raise the limit first.
+- The films' frames are not in the texture packs (TEXTURES.md, "The Rush games' packs").

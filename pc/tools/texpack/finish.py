@@ -10,12 +10,17 @@ import os, sys
 from multiprocessing import Pool
 import numpy as np, cv2
 
+def gradient(src):
+    # (the 8 bit formats leave a few steps between the rows of one)
+    down, across = np.ptp(src, axis=0).max(), np.ptp(src, axis=1).max()
+    return min(down, across) == 0 or (min(down, across) <= 16 and max(down, across) >= 64)
+
 def one(job):
     a, b = job
     src, up = cv2.imread(a, cv2.IMREAD_UNCHANGED), cv2.imread(b, cv2.IMREAD_UNCHANGED)
     if src is None or up is None or src.ndim != 3 or src.shape[2] != 4 or up.shape[2] != 4: return 'bad'
     (h, w), (H, W) = src.shape[:2], up.shape[:2]
-    if h > 1 and w > 1 and ((src == src[:1]).all() or (src == src[:, :1]).all()):
+    if h > 1 and w > 1 and gradient(src):
         cv2.imwrite(b, cv2.resize(cv2.copyMakeBorder(src, 4, 4, 4, 4, cv2.BORDER_WRAP), None, fx=W / w, fy=H / h, interpolation=cv2.INTER_LINEAR)[4 * H // h:4 * H // h + H, 4 * W // w:4 * W // w + W])
         return 'gradient'
     a8 = src[:, :, 3]

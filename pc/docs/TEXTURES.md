@@ -501,16 +501,23 @@ the two next to the edge take its colours, no fringe), `BATCH`, `HALF`. The film
 
 Then `finish.py` (new), once over `upscaled/`: the local mean back to the export's (a model shifts flat colours: 2.7 steps
 in the mean, 0.3 after it), black stays black (a black of 2 shows as dots through the Voodoo's 565 dither), plain gradients
-resized instead of drawn by a model, and smoke, glows and shadows with the export's own transparency (the alpha model is
+(30 more of them have a few steps between their rows, up to 16) resized instead of drawn by a model, and smoke, glows and shadows with the export's own transparency (the alpha model is
 made for cut-outs: a cloud got corners).
 
 **The packs** (`mkpack_cs.py texwork/<game>`, all pictures, `texwork/<game>/replace/pack.ctp`):
 
 | | pictures | on disk | graphics memory |
 | --- | --- | --- | --- |
-| San Francisco Rush | 2,657 | @1 MB | 375 MB |
-| The Rock | 3,841 | @2 MB | 582 MB |
-| Rush 2049, both versions | 3,583 | @3 MB | 602 MB |
+| San Francisco Rush | 2,657 | 301 MB | 375 MB |
+| The Rock | 3,841 | 473 MB | 582 MB |
+| Rush 2049, both versions | 3,583 | 453 MB | 602 MB |
+
+**In the games** (hidden, one race each; Rush, The Rock, Rush 2049 Special Edition and 1.04): the picture's mean brightness stays
+within 0.6 of 255, OpenGL and Vulkan agree (0.001 % of the pixels more than 40 apart, Rush). The user's settings (Vulkan, 4x,
+21:9, 3440 x 1440), without and with the pack, milliseconds for a frame of the game, mean and 99th percentile: Rush
+10.6 / 14.2 and 11.6 / 15.5, The Rock 8.7 / 12.9 and 9.3 / 12.9, Rush 2049 SE 8.6 / 13.6 and 8.9 / 14.3; the number of
+draws is the same. Measured in the card's memory: 0.4 to 0.6 GB more. **Left:** where two different pieces of road meet, the
+original blends over one of its texels, the pack over a quarter of that, so the edge is a little sharper.
 
 **Checked:** Rush with a pack of its own original pictures against no pack: equal but for the filter (0.13 to 0.7 % of the
 pixels more than 40 apart), OpenGL and Vulkan; California Speed's pack in the old and the new program: equal (46 of
