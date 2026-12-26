@@ -864,7 +864,10 @@ static const char *const kVoodooFrag = R"GLSL(
 layout(location = 0) flat in uint f_tri;
 layout(BIND(0)) uniform usampler2D u_texram;      // the TMUs' memory, 1024 words a row: TMU 0 rows 0-1023, TMU 1 from 1024
 layout(BIND(1)) uniform sampler2D u_lut;          // texel lookups and fog tables, a row each (voodoo_lut)
-layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a layer each (voodoo_texrepl.h)
+layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a layer each (voodoo_texrepl.h), in four
+layout(BIND(7)) uniform sampler2DArray u_repl1;   // arrays: a card takes 2048 layers in one
+layout(BIND(8)) uniform sampler2DArray u_repl2;
+layout(BIND(9)) uniform sampler2DArray u_repl3;
 // pa: the page's width in arcade pixels, 512, the scale, the margin; pb: 1 above 1x (the bilinear filter's full fractions),
 // the LOD's shift for the scale (256 * log2 of it)
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
@@ -1049,7 +1052,12 @@ ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, 
 		vec2 uv = vec2(float(s), float(t)) / 256.0 / vec2(float(wmask + 1), float(hmask + 1));
 		vec2 gx = dFdx(uv), gy = dFdy(uv);
 		vec2 wuv = vec2(bit(mode, 6u) ? clamp(uv.x, 0.0, 1.0) : fract(uv.x), bit(mode, 7u) ? clamp(uv.y, 0.0, 1.0) : fract(uv.y));
-		rc = textureGrad(u_repl, vec3(wuv, float(repl - 1u)), gx, gy);
+		// (the word: layer + 1, 12 bits; the array, 2 bits; bit 31: a texture without transparency - so is its picture)
+		vec3 at = vec3(wuv, float((repl & 0xfffu) - 1u));
+		uint set = bits(repl, 12u, 2u);
+		rc = set == 0u ? textureGrad(u_repl, at, gx, gy) : set == 1u ? textureGrad(u_repl1, at, gx, gy) :
+		     set == 2u ? textureGrad(u_repl2, at, gx, gy) : textureGrad(u_repl3, at, gx, gy);
+		if (bit(repl, 31u)) rc.a = 1.0;
 	}
 	lod += lodbias;
 	if (bit(mode, 4u)) lod += no_dither() ? 120 : kDither4[((xy.y & 3) << 2) | (xy.x & 3)] << 4;   // (120: the dither's mean)

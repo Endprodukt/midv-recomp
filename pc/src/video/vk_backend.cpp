@@ -279,6 +279,7 @@ public:
 		destroy_swapchain();
 		destroy_pages();
 		for (Img *i : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref, &m_bezel_img, &m_ztex_wave, &m_ztex_pal, &m_ztex_blit}) destroy_img(*i);
+		for (Repl &r : m_repl_more) destroy_img(r.img);
 		for (VkPipeline &zp : m_pipe_zeus) vkDestroyPipeline(m_dev, zp, nullptr);
 		vkDestroyPipeline(m_dev, m_pipe_zblit, nullptr);
 		voodoo_destroy();
@@ -352,8 +353,23 @@ public:
 		copy_rows_to_image(m_tex_pal, argb + r0 * 256, 256 * 4, 256, r0, r1 - r0 + 1);
 	}
 
-	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips) override
+	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips, int set) override
 	{
+		if (set > 0 && set < kReplSets)
+		{
+			Repl &r = m_repl_more[set - 1];
+			submit_wait();
+			vkDeviceWaitIdle(m_dev);
+			destroy_img(r.img);
+			std::string err;
+			bool ok = (!bc7 || m_has_bc) && make_array_image(r.img, w, h, layers, err, bc7 ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM, std::max(1, mips));
+			if (!ok) { destroy_img(r.img); if (!make_array_image(r.img, 1, 1, 1, err)) return false; }
+			r.w = ok ? w : 0; r.h = ok ? h : 0; r.mips = ok ? std::max(1, mips) : 1; r.bc7 = ok && bc7;
+			first_layout(r.img, r.mips, ok ? layers : 1);
+			submit_wait();
+			rewrite_sets();
+			return ok;
+		}
 		m_repl_mips = std::max(1, mips);
 		submit_wait();
 		vkDeviceWaitIdle(m_dev);
@@ -368,19 +384,23 @@ public:
 			m_repl_w = m_repl_h = m_ref_w = m_ref_h = 0; m_repl_bc7 = false; m_repl_mips = 1;
 		}
 		else { m_repl_w = w; m_repl_h = h; m_ref_w = ref_w; m_ref_h = ref_h; }
-		begin_cb();
-		for (Img *im : {&m_repl, &m_ref})
-		{
-			VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-			b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-			b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			b.image = im->img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(im == &m_repl ? m_repl_mips : 1), 0, uint32_t(m_repl_w ? layers : 1)};
-			vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-		}
+		first_layout(m_repl, m_repl_mips, m_repl_w ? layers : 1);
+		first_layout(m_ref, 1, m_repl_w ? layers : 1);
 		submit_wait();
 		rewrite_sets();
 		return m_repl_w > 0;
+	}
+
+	// a new array image to the layout the shaders read
+	void first_layout(const Img &im, int mips, int layers)
+	{
+		begin_cb();
+		VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+		b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+		b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		b.image = im.img; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(mips), 0, uint32_t(layers)};
+		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 	}
 
 	// one layer of an array image through the staging buffer, in bands that fit it (a layer of 1024 x 4096 RGBA8 is half a
@@ -418,8 +438,19 @@ public:
 		vkCmdPipelineBarrier(m_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 	}
 
-	void upload_replacement(int layer, const uint8_t *data) override
+	void upload_replacement(int layer, const uint8_t *data, int set) override
 	{
+		if (set > 0 && set < kReplSets)
+		{
+			Repl &r = m_repl_more[set - 1];
+			for (int l = 0; l < r.mips && r.w > 0; l++)
+			{
+				const int w = r.w >> l, h = r.h >> l;
+				upload_layer(r.img, w, h, size_t(w) * (r.bc7 ? 1 : 4), layer, data, l);
+				data += size_t(w) * h * (r.bc7 ? 1 : 4);
+			}
+			return;
+		}
 		const size_t row = size_t(m_repl_w) * (m_repl_bc7 ? 1 : 4);
 		CallPhase ph("replace", layer, (long long)(row * size_t(m_repl_h)));
 		if (m_repl_w <= 0) return;
@@ -1564,6 +1595,11 @@ private:
 		if (!make_image(m_tex_ovl, 512, 512, VK_FORMAT_R16_UINT, u, err)) return false;
 		if (!make_array_image(m_repl, 1, 1, 1, err)) return false;   // placeholders until a replacement pack is loaded
 		if (!make_array_image(m_ref, 1, 1, 1, err)) return false;
+		for (Repl &r : m_repl_more)
+		{
+			if (!make_array_image(r.img, 1, 1, 1, err)) return false;
+			first_layout(r.img, 1, 1);
+		}
 		begin_cb();
 		for (Img *im : {&m_tex_ram, &m_tex_pal, &m_tex_ovl, &m_repl, &m_ref})
 			barrier(im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -2234,19 +2270,20 @@ private:
 			barrier(im->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
 			        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_ACCESS_SHADER_READ_BIT);
 		// the descriptors: the three textures, the parameters, the triangles and their textures, the page drawn to
-		VkDescriptorSetLayoutBinding b[7]{};
+		VkDescriptorSetLayoutBinding b[7 + kReplSets - 1]{};
 		for (uint32_t i = 0; i < 3; i++) b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[3] = {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		b[6] = {6, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-		li.bindingCount = 7; li.pBindings = b;
+		for (uint32_t i = 7; i < 6u + kReplSets; i++) b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};   // the further arrays of replacements
+		li.bindingCount = 6 + kReplSets; li.pBindings = b;
 		if (vkCreateDescriptorSetLayout(m_dev, &li, nullptr, &m_vd_dsl) != VK_SUCCESS) return false;
 		VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 		pli.setLayoutCount = 1; pli.pSetLayouts = &m_vd_dsl;
 		if (vkCreatePipelineLayout(m_dev, &pli, nullptr, &m_vd_pl) != VK_SUCCESS) return false;
-		VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * kVdSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kVdSets},
+		VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (2 + kReplSets) * kVdSets}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kVdSets},
 		                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 2 * kVdSets}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, kVdSets}};
 		VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 		pi.maxSets = kVdSets; pi.poolSizeCount = 4; pi.pPoolSizes = ps;
@@ -2282,15 +2319,18 @@ private:
 			const VkDescriptorImageInfo i1{m_samp_nearest, m_vd_lut.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			const VkDescriptorImageInfo i2{m_samp_rep, m_repl.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			const VkDescriptorImageInfo i6{VK_NULL_HANDLE, page, VK_IMAGE_LAYOUT_GENERAL};
-			VkWriteDescriptorSet w[7]{};
-			for (int i = 0; i < 7; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].dstBinding = uint32_t(i); w[i].descriptorCount = 1; }
+			VkDescriptorImageInfo more[kReplSets - 1];
+			for (int i = 0; i < kReplSets - 1; i++) more[i] = {m_samp_rep, m_repl_more[i].img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+			VkWriteDescriptorSet w[6 + kReplSets]{};
+			for (int i = 0; i < 6 + kReplSets; i++) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].dstBinding = uint32_t(i); w[i].descriptorCount = 1; }
 			w[0].descriptorType = w[1].descriptorType = w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			w[0].pImageInfo = &i0; w[1].pImageInfo = &i1; w[2].pImageInfo = &i2;
 			w[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; w[3].pBufferInfo = &ubo;
 			w[4].descriptorType = w[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
 			w[4].pBufferInfo = &tri; w[5].pBufferInfo = &tex;
 			w[6].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; w[6].pImageInfo = &i6;
-			vkUpdateDescriptorSets(m_dev, 7, w, 0, nullptr);
+			for (int i = 7; i < 6 + kReplSets; i++) { w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &more[i - 7]; }
+			vkUpdateDescriptorSets(m_dev, 6 + kReplSets, w, 0, nullptr);
 		};
 		for (int i = 0; i < 4; i++) write(m_vd_set_draw[i], m_vd_ram.view, m_vd_page[i].view);
 		write(m_vd_set_blit, m_vd_blit.view, m_vd_page[0].view);
@@ -2656,6 +2696,8 @@ private:
 	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0, m_repl_mips = 1;
 	bool m_has_aniso = false;
 	bool m_repl_bc7 = false, m_has_bc = false;
+	struct Repl { Img img; int w = 0, h = 0, mips = 1; bool bc7 = false; };
+	Repl m_repl_more[kReplSets - 1];   // the Voodoo's further arrays of replacement pictures
 	Img m_page[3], m_depth[3], m_disp;
 	// pages 0 and 1 are the board's; page 2 is for the pictures in between (VideoOptions::interpolate)
 	int pages() const { return m_opt.interpolate ? 3 : 2; }

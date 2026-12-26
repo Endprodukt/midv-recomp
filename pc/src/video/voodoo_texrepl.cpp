@@ -6,10 +6,12 @@
 #include "video_backend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 namespace {
 constexpr uint64_t kSettle = 30;   // frames a texture's memory stays as it is before it is written
@@ -151,8 +153,19 @@ std::string VoodooTexRepl::load(IVideoBackend *be)
 		}
 	}
 	if (!m_cfg.replace || !be || m_cfg.repl_dir.empty()) return std::string();
-	// pack.ctp (tools/texpack/mkpack_cs.py): the pictures BC7-compressed, a layer each - Cruis'n Exotica's file
-	// (zeus2_texrepl.cpp) with every picture over its whole layer and no places. Where it lies, the PNGs are not read.
+	// The pictures lie in up to four arrays (video_backend.h), a layer each: a graphics card takes 2048 layers an array, and
+	// San Francisco Rush alone has 2,650 textures. An array a shape, so a wide picture does not fill a square one's memory.
+	struct Set { uint32_t w, h, layers, levels; };
+	const uint32_t kSets = uint32_t(IVideoBackend::kReplSets), kMaxLayers = 2048;
+	const auto set_bytes = [](const Set &t, uint32_t levels, uint32_t pixel) {
+		size_t n = 0;
+		for (uint32_t l = 0; l < levels; l++) n += size_t(std::max(t.w >> l, 1u)) * std::max(t.h >> l, 1u) * pixel;
+		return n;
+	};
+	const auto word = [](uint32_t set, uint32_t layer) { return (layer + 1) | set << 12; };   // (the shader's: kVoodooFrag, fetch_texel)
+	// pack.ctp (tools/texpack/mkpack_cs.py): the pictures BC7-compressed. Version 2: up to four arrays. Version 1 (California
+	// Speed's packs of 23 December): one, of square layers - Cruis'n Exotica's file (zeus2_texrepl.cpp) with every picture
+	// over its whole layer and no places. Where it lies, the PNGs are not read.
 	{
 		std::ifstream in(m_cfg.repl_dir + "/pack.ctp", std::ios::binary | std::ios::ate);
 		if (in)
@@ -163,44 +176,94 @@ std::string VoodooTexRepl::load(IVideoBackend *be)
 			const auto u16 = [&](size_t o) { return uint32_t(file[o]) | (uint32_t(file[o + 1]) << 8); };
 			const auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
 			const auto u64 = [&](size_t o) { return uint64_t(u32(o)) | (uint64_t(u32(o + 4)) << 32); };
-			if (!in || file.size() < 32 || std::memcmp(file.data(), "CTPZ", 4) != 0 || u32(4) != 1 || u32(8) != 1)
-				return "California Speed: pack.ctp is not a pack of this version (build it again with tools/texpack/mkpack_cs.py)";
-			const uint32_t L = u32(12), layers = u32(16), levels = u32(20), npics = u32(24);
-			if (L < 32 || L > 2048 || (L & (L - 1)) || layers < 1 || layers > 2048 || levels < 1 || (L >> (levels - 1)) < 4 || npics != layers || u32(28) != 0 ||
-			    file.size() < 32 + size_t(npics) * 16)
-				return "California Speed: pack.ctp: bad header";
-			const uint32_t mips = m_cfg.mipmaps ? levels : 1;
-			size_t lbytes = 0, use_bytes = 0;   // BC7: a byte per pixel
-			for (uint32_t l = 0; l < levels; l++) { lbytes += size_t(L >> l) * (L >> l); if (l < mips) use_bytes += size_t(L >> l) * (L >> l); }
-			if (size_t(layers) * use_bytes > (size_t(m_cfg.budget_mb) << 20))
-				return "California Speed: pack.ctp needs " + std::to_string((size_t(layers) * use_bytes) >> 20) + " MB of graphics memory; texture_pack_mb is " + std::to_string(m_cfg.budget_mb);
-			size_t o = 32 + size_t(npics) * 16;
-			std::vector<std::pair<size_t, size_t>> parts;
-			for (uint32_t i = 0; i < layers; i++)
+			if (!in || file.size() < 32 || std::memcmp(file.data(), "CTPZ", 4) != 0 || u32(4) < 1 || u32(4) > 2 || u32(8) != 1)
+				return "Textures: pack.ctp is not a pack of this version (build it again with tools/texpack/mkpack_cs.py)";
+			std::vector<Set> sets;
+			uint32_t npics;
+			size_t o;
+			if (u32(4) == 1)
 			{
-				if (o + 4 > file.size() || o + 4 + u32(o) > file.size() || u16(32 + size_t(i) * 16 + 8) != i) return "California Speed: pack.ctp: cut short";
+				npics = u32(24);
+				if (npics != u32(16) || u32(28) != 0) return "Textures: pack.ctp: bad header";
+				sets.push_back({u32(12), u32(12), u32(16), u32(20)});
+				o = 32;
+			}
+			else
+			{
+				const uint32_t nsets = u32(12);
+				npics = u32(16);
+				if (nsets < 1 || nsets > kSets || file.size() < 32 + size_t(nsets) * 16) return "Textures: pack.ctp: bad header";
+				for (uint32_t i = 0; i < nsets; i++) sets.push_back({u32(32 + i * 16), u32(36 + i * 16), u32(40 + i * 16), u32(44 + i * 16)});
+				o = 32 + size_t(nsets) * 16;
+			}
+			size_t layers = 0, use = 0;   // BC7: a byte per pixel
+			const auto mips = [&](const Set &t) { return m_cfg.mipmaps ? t.levels : 1u; };
+			for (const Set &t : sets)
+			{
+				const uint32_t m = std::min(t.w, t.h);
+				if (m < 32 || std::max(t.w, t.h) > 2048 || (t.w & (t.w - 1)) || (t.h & (t.h - 1)) || t.layers < 1 || t.layers > kMaxLayers || t.levels < 1 || t.levels > 10 ||
+				    (m >> (t.levels - 1)) < 4)
+					return "Textures: pack.ctp: bad header";
+				layers += t.layers;
+				use += t.layers * set_bytes(t, mips(t), 1);
+			}
+			if (layers != npics || file.size() < o + size_t(npics) * 16) return "Textures: pack.ctp: bad header";
+			if (use > (size_t(m_cfg.budget_mb) << 20))
+				return "Textures: pack.ctp needs " + std::to_string(use >> 20) + " MB of graphics memory; texture_pack_mb is " + std::to_string(m_cfg.budget_mb);
+			// the pictures in the order of the arrays and their layers; then their data in the same order
+			const size_t pictures = o;
+			std::vector<std::pair<size_t, size_t>> parts;
+			o += size_t(npics) * 16;
+			for (uint32_t i = 0; i < npics; i++)
+			{
+				if (o + 4 > file.size() || o + 4 + u32(o) > file.size()) return "Textures: pack.ctp: cut short";
 				parts.push_back({o + 4, u32(o)});
 				o += 4 + u32(o);
 			}
-			if (!be->init_replacements(int(L), int(L), int(layers), true, 1, 1, int(mips))) return "California Speed: the texture pack did not fit into the graphics memory";
-			std::vector<uint8_t> blocks(lbytes);
-			for (uint32_t i = 0; i < layers; i++)
+			for (size_t i = 0; i < sets.size(); i++)
+				if (!be->init_replacements(int(sets[i].w), int(sets[i].h), int(sets[i].layers), true, 1, 1, int(mips(sets[i])), int(i)))
+					return "Textures: the texture pack did not fit into the graphics memory";
+			// (unpacked by several threads, a batch at a time: two thousand pictures and more are half a gigabyte)
+			const size_t threads = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 8), batch = threads * 8;
+			std::vector<std::vector<uint8_t>> blocks(batch);
+			size_t pic = 0;
+			for (uint32_t i = 0; i < sets.size(); i++)
 			{
-				mz_ulong n = mz_ulong(blocks.size());
-				if (mz_uncompress(blocks.data(), &n, file.data() + parts[i].first, mz_ulong(parts[i].second)) != MZ_OK || n != blocks.size())
+				const size_t bytes = set_bytes(sets[i], sets[i].levels, 1);
+				for (uint32_t first = 0; first < sets[i].layers; first += uint32_t(batch))
 				{
-					m_layer.clear();
-					return "California Speed: pack.ctp: damaged";
+					const size_t n = std::min<size_t>(batch, sets[i].layers - first);
+					std::atomic<size_t> next{0};
+					std::atomic<bool> good{true};
+					const auto work = [&]() {
+						for (size_t k; (k = next++) < n;)
+						{
+							blocks[k].resize(bytes);
+							mz_ulong len = mz_ulong(bytes);
+							const auto &part = parts[pic + k];
+							if (mz_uncompress(blocks[k].data(), &len, file.data() + part.first, mz_ulong(part.second)) != MZ_OK || len != bytes) good = false;
+						}
+					};
+					std::vector<std::thread> pool;
+					for (size_t t = 1; t < threads; t++) pool.emplace_back(work);
+					work();
+					for (std::thread &t : pool) t.join();
+					if (!good) { m_layer.clear(); return "Textures: pack.ctp: damaged"; }
+					for (size_t k = 0; k < n; k++)
+					{
+						be->upload_replacement(int(first + k), blocks[k].data(), int(i));
+						m_layer[u64(pictures + (pic + k) * 16)] = word(i, uint32_t(first + k));
+					}
+					pic += n;
 				}
-				be->upload_replacement(int(i), blocks.data());
-				m_layer[u64(32 + size_t(i) * 16)] = i + 1;
 			}
-			return "California Speed: loaded pack.ctp: " + std::to_string(layers) + " replacement textures in layers of " + std::to_string(L) + " x " + std::to_string(L) + ", " +
-			       std::to_string(mips) + " levels (" + std::to_string((size_t(layers) * use_bytes) >> 20) + " MB)";
+			std::string sizes;
+			for (const Set &t : sets) sizes += (sizes.empty() ? "" : ", ") + std::to_string(t.layers) + " of " + std::to_string(t.w) + " x " + std::to_string(t.h);
+			return "Textures: loaded pack.ctp: " + std::to_string(npics) + " replacement textures, " + sizes + " (" + std::to_string(use >> 20) + " MB)";
 		}
 	}
-	// tex_<hash>.png: each a layer of its own, all layers the size of the largest picture (a power of two, 2048 at most;
-	// smaller while the budget would be passed)
+	// tex_<hash>.png: each a layer of its own. The arrays: the size of the largest picture (a power of two, 2048 at most;
+	// smaller while the budget would be passed), half its height, half its width, half of both
 	struct Pic { uint64_t hash; int w, h; std::vector<uint8_t> rgba; };
 	std::vector<Pic> pics;
 	std::error_code ec;
@@ -213,53 +276,73 @@ std::string VoodooTexRepl::load(IVideoBackend *be)
 		if (png_read_rgba(f.path().string(), p.w, p.h, p.rgba) && p.w > 0 && p.h > 0) pics.push_back(std::move(p));
 	}
 	if (pics.empty()) return std::string();
-	if (pics.size() > 2048) pics.resize(2048);
-	int L = 8;
-	for (const Pic &p : pics) while (L < std::max(p.w, p.h) && L < 2048) L *= 2;
-	const auto bytes = [&](int l) {
-		size_t b = 0;
-		for (int s = l; s >= 1 && (s == l || m_cfg.mipmaps); s /= 2) b += size_t(s) * s * 4;
-		return b;
-	};
-	while (L > 8 && pics.size() * bytes(L) > (size_t(m_cfg.budget_mb) << 20)) L /= 2;
-	int mips = 1;
-	if (m_cfg.mipmaps) for (int s = L; s > 1; s /= 2) mips++;
-	if (!be->init_replacements(L, L, int(pics.size()), false, 1, 1, mips)) return "California Speed: the replacement textures did not fit into the graphics memory";
-	std::vector<uint8_t> data(bytes(L));
+	int full = 8;
+	for (const Pic &p : pics) while (full < std::max(p.w, p.h) && full < 2048) full *= 2;
+	std::vector<std::vector<size_t>> in_set(kSets);
 	for (size_t i = 0; i < pics.size(); i++)
 	{
-		const Pic &p = pics[i];
-		// the picture over the whole layer (bilinear), then each smaller level from the one before (2 x 2 average)
-		uint8_t *d = data.data();
-		for (int y = 0; y < L; y++)
-			for (int x = 0; x < L; x++)
-			{
-				const float fx = std::clamp((float(x) + 0.5f) * float(p.w) / float(L) - 0.5f, 0.0f, float(p.w - 1));
-				const float fy = std::clamp((float(y) + 0.5f) * float(p.h) / float(L) - 0.5f, 0.0f, float(p.h - 1));
-				const int x0 = int(fx), y0 = int(fy), x1 = std::min(x0 + 1, p.w - 1), y1 = std::min(y0 + 1, p.h - 1);
-				const float ax = fx - float(x0), ay = fy - float(y0);
-				for (int c = 0; c < 4; c++)
-				{
-					const auto at = [&](int xx, int yy) { return float(p.rgba[(size_t(yy) * p.w + xx) * 4 + c]); };
-					const float v = (at(x0, y0) * (1 - ax) + at(x1, y0) * ax) * (1 - ay) + (at(x0, y1) * (1 - ax) + at(x1, y1) * ax) * ay;
-					d[(size_t(y) * L + x) * 4 + c] = uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f));
-				}
-			}
-		for (int s = L; s > 1 && mips > 1; s /= 2)
+		// (an array that is full gives to a larger shape)
+		static const int others[4][4] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {2, 0, 0, 0}, {3, 1, 2, 0}};
+		for (int k : others[(pics[i].h > full / 2 ? 0 : 1) + (pics[i].w > full / 2 ? 0 : 2)])
+			if (in_set[size_t(k)].size() < kMaxLayers) { in_set[size_t(k)].push_back(i); break; }
+	}
+	std::vector<Set> sets(kSets);
+	size_t use = 0, count = 0;
+	for (uint32_t L = uint32_t(full);; L /= 2)
+	{
+		use = count = 0;
+		for (uint32_t i = 0; i < kSets; i++)
 		{
-			uint8_t *n = d + size_t(s) * s * 4;
-			for (int y = 0; y < s / 2; y++)
-				for (int x = 0; x < s / 2; x++)
+			Set &t = sets[i];
+			t = {i & 2 ? L / 2 : L, i & 1 ? L / 2 : L, uint32_t(in_set[i].size()), 1};
+			if (m_cfg.mipmaps) while ((std::min(t.w, t.h) >> t.levels) > 0) t.levels++;
+			use += t.layers * set_bytes(t, t.levels, 4);
+			count += t.layers;
+		}
+		if (L <= 8 || use <= (size_t(m_cfg.budget_mb) << 20)) break;
+	}
+	for (uint32_t i = 0; i < kSets; i++)
+		if (sets[i].layers && !be->init_replacements(int(sets[i].w), int(sets[i].h), int(sets[i].layers), false, 1, 1, int(sets[i].levels), int(i)))
+			return "Textures: the replacement textures did not fit into the graphics memory";
+	std::vector<uint8_t> data;
+	for (uint32_t i = 0; i < kSets; i++)
+		for (size_t k = 0; k < in_set[i].size(); k++)
+		{
+			const Pic &p = pics[in_set[i][k]];
+			const int W = int(sets[i].w), H = int(sets[i].h);
+			data.resize(set_bytes(sets[i], sets[i].levels, 4));
+			// the picture over the whole layer (bilinear), then each smaller level from the one before (2 x 2 average)
+			uint8_t *d = data.data();
+			for (int y = 0; y < H; y++)
+				for (int x = 0; x < W; x++)
+				{
+					const float fx = std::clamp((float(x) + 0.5f) * float(p.w) / float(W) - 0.5f, 0.0f, float(p.w - 1));
+					const float fy = std::clamp((float(y) + 0.5f) * float(p.h) / float(H) - 0.5f, 0.0f, float(p.h - 1));
+					const int x0 = int(fx), y0 = int(fy), x1 = std::min(x0 + 1, p.w - 1), y1 = std::min(y0 + 1, p.h - 1);
+					const float ax = fx - float(x0), ay = fy - float(y0);
 					for (int c = 0; c < 4; c++)
 					{
-						const auto at = [&](int xx, int yy) { return int(d[(size_t(yy) * s + xx) * 4 + c]); };
-						n[(size_t(y) * (s / 2) + x) * 4 + c] = uint8_t((at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1) + 2) / 4);
+						const auto at = [&](int xx, int yy) { return float(p.rgba[(size_t(yy) * p.w + xx) * 4 + c]); };
+						const float v = (at(x0, y0) * (1 - ax) + at(x1, y0) * ax) * (1 - ay) + (at(x0, y1) * (1 - ax) + at(x1, y1) * ax) * ay;
+						d[(size_t(y) * W + x) * 4 + c] = uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f));
 					}
-			d = n;
+				}
+			for (uint32_t l = 1; l < sets[i].levels; l++)
+			{
+				const int w = W >> (l - 1), h = H >> (l - 1);
+				uint8_t *n = d + size_t(w) * h * 4;
+				for (int y = 0; y < h / 2; y++)
+					for (int x = 0; x < w / 2; x++)
+						for (int c = 0; c < 4; c++)
+						{
+							const auto at = [&](int xx, int yy) { return int(d[(size_t(yy) * w + xx) * 4 + c]); };
+							n[(size_t(y) * (w / 2) + x) * 4 + c] = uint8_t((at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1) + 2) / 4);
+						}
+				d = n;
+			}
+			be->upload_replacement(int(k), data.data(), int(i));
+			m_layer[p.hash] = word(i, uint32_t(k));
 		}
-		be->upload_replacement(int(i), data.data());
-		m_layer[p.hash] = uint32_t(i) + 1;
-	}
-	return "California Speed: " + std::to_string(pics.size()) + " replacement textures in layers of " + std::to_string(L) + " x " + std::to_string(L) + ", " +
-	       std::to_string(mips) + " levels (" + std::to_string((pics.size() * bytes(L)) >> 20) + " MB)";
+	return "Textures: " + std::to_string(count) + " replacement textures in layers of up to " + std::to_string(sets[0].w) + " x " + std::to_string(sets[0].h) + " (" +
+	       std::to_string(use >> 20) + " MB)" + (count < pics.size() ? "; " + std::to_string(pics.size() - count) + " left out: no room (2048 of a shape at most)" : "");
 }

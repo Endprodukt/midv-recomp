@@ -126,8 +126,11 @@ public:
 	// optional texture replacement pack: `layers` pages of w x h, selected per polygon by GpuQuad::edge (layer + 1)
 	// (the pages are BC7 blocks, w * h bytes each, followed by `mips` - 1 smaller levels, each half the one before;
 	// ref_w x ref_h RGBA8 pages of reference colours go with them)
-	virtual bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips) = 0;
-	virtual void upload_replacement(int layer, const uint8_t *data) = 0;
+	// (a graphics card takes 2048 layers an array; the Voodoo's shader reads up to kReplSets arrays, each with a size of its
+	// own: `set`. The reference pages belong to array 0)
+	static constexpr int kReplSets = 4;
+	virtual bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips, int set = 0) = 0;
+	virtual void upload_replacement(int layer, const uint8_t *data, int set = 0) = 0;
 	virtual void upload_reference(int layer, const uint8_t *rgba) = 0;
 	virtual void upload_texture_rows(const uint8_t *ram4mb, int first_row, int last_row) = 0;   // 256-byte rows
 	// CPU-drawn pixels (index | 0x8000 marks a valid pixel) composited into a page

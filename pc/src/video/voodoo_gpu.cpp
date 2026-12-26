@@ -50,7 +50,7 @@ enum VoodooTex : uint32_t
 	kRamMask = 5, kTmuIndex = 6, kLutRow = 7,
 	kDetailMax = 8, kDetailBias = 9, kDetailScale = 10,
 	kLodOffset = 11,     // 9 words: each LOD's byte offset in the TMU's memory
-	kRepl = 20,          // the replacement picture's layer + 1 (0: none)
+	kRepl = 20,          // the replacement picture's word (0: none; VoodooTexRepl::texture), bit 31: the texture has no transparency
 	kBilinearMask = 21,  // the bits of the bilinear filter's fractions (the Voodoo 1's 0xf0)
 };
 static_assert(kBilinearMask < uint32_t(IVideoBackend::kVoodooTexWords) && kClampX < uint32_t(IVideoBackend::kVoodooTriWords), "VoodooTri / VoodooTex layout");
@@ -285,6 +285,13 @@ int VoodooGpu::lut_row(const uint32_t *values, int &last, const uint32_t *ncc)
 	return last = r;
 }
 
+// a texture whose texels are all opaque: by its format, or by the lookup it reads
+bool VoodooGpu::opaque(uint32_t texmode, int lut) const
+{
+	const uint32_t fmt = (texmode >> 8) & 15;
+	return fmt == 10 || (fmt < 8 && lut >= 0 && m_lut_solid[size_t(lut)]);
+}
+
 // a TMU's texture as the shader reads it: its index in the batch + 1
 uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut)
 {
@@ -302,7 +309,7 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 	w[kDetailBias] = uint32_t(t.detailbias);
 	w[kDetailScale] = t.detailscale;
 	for (int i = 0; i < 9; i++) w[kLodOffset + i] = t.lodoffset[i];
-	w[kRepl] = repl;
+	w[kRepl] = repl && opaque(mode, lut) ? repl | 0x80000000u : repl;
 	w[kBilinearMask] = st.bilinear_mask;
 	w[kLutRow] = uint32_t(std::max(lut, 0));
 	if (m_last_tex_index[tmu] && std::memcmp(m_last_tex[tmu], w, sizeof(w)) == 0) return m_last_tex_index[tmu];
@@ -318,7 +325,7 @@ uint32_t VoodooGpu::texture(const voodoo_draw_state &st, const voodoo_triangle_s
 // was a batch of its own - 240 a picture in Rush, each with the card waiting for the one before.
 // The alpha as the shader makes it (kVoodooFrag: the TMUs' combine, then the colour path's), with the values that are the
 // same all over the triangle; false where it is not known.
-bool VoodooGpu::solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const uint32_t *repl, const int *lut) const
+bool VoodooGpu::solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const int *lut) const
 {
 	const uint32_t am = s.alphamode, src = (am >> 8) & 15, dst = (am >> 12) & 15;
 	if (!((src == 1 && dst == 5) || (src == 4 && dst == 0)) || ((am >> 16) & 15) != 4 || ((am >> 20) & 15) != 0) return false;
@@ -344,8 +351,8 @@ bool VoodooGpu::solid(const voodoo_draw_state &st, const voodoo_triangle_setup &
 	for (int t = 1; t >= 0; t--)
 	{
 		if (!s.tmu[t].enabled) continue;
-		const uint32_t mode = st.tmu_regs[t] ? st.tmu_regs[t][kRegTextureMode] : s.texmode0, fmt = (mode >> 8) & 15, m = (mode >> 23) & 7;
-		const int local = !repl[t] && (fmt == 10 || (fmt < 8 && lut[t] >= 0 && m_lut_solid[size_t(lut[t])])) ? 255 : any;
+		const uint32_t mode = st.tmu_regs[t] ? st.tmu_regs[t][kRegTextureMode] : s.texmode0, m = (mode >> 23) & 7;
+		const int local = opaque(mode, lut[t]) ? 255 : any;   // (a replacement picture too: texture)
 		texel = combine((mode >> 21) & 1, (mode >> 22) & 1, m == 1 || m == 3 ? local : m == 2 ? texel : m == 4 || m == 5 ? any : 0,
 		                (mode >> 26) & 1, ((mode >> 27) & 3) != 0, (mode >> 29) & 1, texel, local);
 	}
@@ -566,7 +573,7 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 
 	// a blended triangle reads the page under it (the shader blends): one over a pixel of the batch's starts a new batch,
 	// which reads the page as the ones before left it. A solid one reads nothing, and is a triangle without the blend.
-	const bool is_solid = b.blend && solid(st, s, repl, lut);
+	const bool is_solid = b.blend && solid(st, s, lut);
 	if (b.blend)
 	{
 		int box[4];

@@ -37,7 +37,8 @@ public:
 	std::string load(IVideoBackend *be);
 	// the age of each 4 KB row of the TMUs' memory (VoodooGpu's, bumped where the memory changed)
 	void set_row_gen(int tmu, const std::vector<uint64_t> *gen) { m_row_gen[tmu & 1] = gen; }
-	// a texture a triangle reads (TMU `tmu`, its textureMode, the TMU's memory): its replacement layer + 1 (0: none)
+	// a texture a triangle reads (TMU `tmu`, its textureMode, the TMU's memory): its replacement's word (0: none):
+	// layer + 1 (12 bits), the array (2 bits)
 	uint32_t texture(int tmu, const voodoo_triangle_setup::tmu_setup &t, uint32_t texmode, const uint8_t *ram);
 	void frame_end(bool all = false);   // the export of what has settled (all: of everything still waiting, at the end)
 	void forget() { m_cache.clear(); m_lut_ok[0] = m_lut_ok[1] = false; }
@@ -57,7 +58,7 @@ private:
 	Config m_cfg;
 	const std::vector<uint64_t> *m_row_gen[2] = {nullptr, nullptr};
 	std::unordered_map<uint64_t, Cached> m_cache;      // (place, format, size, lookup) -> the texture's hash, its memory's age then
-	std::unordered_map<uint64_t, uint32_t> m_layer;    // texture hash -> replacement layer + 1
+	std::unordered_map<uint64_t, uint32_t> m_layer;    // texture hash -> the replacement's word (texture)
 	std::unordered_set<uint64_t> m_dumped;
 	std::unordered_map<uint64_t, Pending> m_pending;
 	uint32_t m_lut[2][256] = {};                       // the last palette / NCC lookup seen per TMU, and its hash

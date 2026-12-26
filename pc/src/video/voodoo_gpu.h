@@ -81,7 +81,8 @@ private:
 	void sync_texram(const voodoo_draw_state &st);
 	int lut_row(const uint32_t *values, int &last, const uint32_t *ncc = nullptr);
 	uint32_t texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut);
-	bool solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const uint32_t *repl, const int *lut) const;
+	bool opaque(uint32_t texmode, int lut) const;
+	bool solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const int *lut) const;
 	bool over_batch(const float *corners, const float *box) const;
 	int page_of(const voodoo_draw_state &st, uint32_t offset);
 	uint32_t page_base(const voodoo_draw_state &st, int page) const { return st.shared_ram ? m_page_addr[page] : st.rgb_offset[page]; }

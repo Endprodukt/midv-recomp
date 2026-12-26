@@ -234,8 +234,19 @@ public:
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, r0, 256, r1 - r0 + 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, argb + r0 * 256);
 	}
 
-	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips) override
+	bool init_replacements(int w, int h, int layers, bool bc7, int ref_w, int ref_h, int mips, int set) override
 	{
+		if (set > 0 && set < kReplSets)
+		{
+			Repl &r = m_repl_more[set - 1];
+			if (r.tex) glDeleteTextures(1, &r.tex);
+			while (glGetError()) {}
+			glGenTextures(1, &r.tex);
+			glBindTexture(GL_TEXTURE_2D_ARRAY, r.tex);
+			r.w = w; r.h = h; r.mips = std::max(1, mips); r.bc7 = bc7;
+			replacement_storage(w, h, layers, bc7, r.mips);
+			return glGetError() == 0;
+		}
 		m_repl_mips = std::max(1, mips);
 		if (m_tex_repl) glDeleteTextures(1, &m_tex_repl);
 		if (m_tex_ref) glDeleteTextures(1, &m_tex_ref);
@@ -243,19 +254,8 @@ public:
 		while (glGetError()) {}
 		glGenTextures(1, &m_tex_repl);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
-		glTexStorage3D(GL_TEXTURE_2D_ARRAY, m_repl_mips, bc7 ? GL_COMPRESSED_RGBA_BPTC_UNORM : GL_RGBA8, w, h, layers);
+		replacement_storage(w, h, layers, bc7, m_repl_mips);
 		m_repl_bc7 = bc7;
-		// smaller levels for what is far away, and the anisotropic filter for what is seen at a flat angle (the road)
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, m_repl_mips > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-		if (m_repl_mips > 1)
-		{
-			const bool ok = glGetError() == 0;
-			glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY, 16.0f);
-			if (ok) while (glGetError()) {}   // (a driver without the filter: the levels alone)
-		}
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glGenTextures(1, &m_tex_ref);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_ref);
 		glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA8, ref_w, ref_h, layers);
@@ -265,20 +265,52 @@ public:
 		return glGetError() == 0;
 	}
 
-	void upload_replacement(int layer, const uint8_t *data) override
+	// the bound array's levels and filter
+	void replacement_storage(int w, int h, int layers, bool bc7, int mips)
 	{
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, mips, bc7 ? GL_COMPRESSED_RGBA_BPTC_UNORM : GL_RGBA8, w, h, layers);
+		// smaller levels for what is far away, and the anisotropic filter for what is seen at a flat angle (the road)
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, mips > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+		if (mips > 1)
+		{
+			const bool ok = glGetError() == 0;
+			glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY, 16.0f);
+			if (ok) while (glGetError()) {}   // (a driver without the filter: the levels alone)
+		}
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	}
+
+	void upload_replacement(int layer, const uint8_t *data, int set) override
+	{
+		if (set > 0 && set < kReplSets)
+		{
+			const Repl &r = m_repl_more[set - 1];
+			GpuScope gq(*this, GpuUpload);
+			if (!r.tex) return;
+			glActiveTexture(GL_TEXTURE0 + 2);
+			glBindTexture(GL_TEXTURE_2D_ARRAY, r.tex);
+			replacement_layer(r.w, r.h, r.mips, r.bc7, layer, data);
+			return;
+		}
 		CallPhase ph("replace", layer, (long long)m_repl_w * m_repl_h * (m_repl_bc7 ? 1 : 4));
 		GpuScope gq(*this, GpuUpload);
 		if (!m_tex_repl || m_repl_w <= 0) return;
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		replacement_layer(m_repl_w, m_repl_h, m_repl_mips, m_repl_bc7, layer, data);
+	}
+
+	void replacement_layer(int w0, int h0, int mips, bool bc7, int layer, const uint8_t *data)
+	{
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		for (int l = 0; l < m_repl_mips; l++)
+		for (int l = 0; l < mips; l++)
 		{
-			const int w = m_repl_w >> l, h = m_repl_h >> l;
-			if (m_repl_bc7) glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, l, 0, 0, layer, w, h, 1, GL_COMPRESSED_RGBA_BPTC_UNORM, w * h, data);
+			const int w = w0 >> l, h = h0 >> l;
+			if (bc7) glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, l, 0, 0, layer, w, h, 1, GL_COMPRESSED_RGBA_BPTC_UNORM, w * h, data);
 			else glTexSubImage3D(GL_TEXTURE_2D_ARRAY, l, 0, 0, layer, w, h, 1, GL_RGBA, GL_UNSIGNED_BYTE, data);
-			data += size_t(w) * h * (m_repl_bc7 ? 1 : 4);
+			data += size_t(w) * h * (bc7 ? 1 : 4);
 		}
 	}
 
@@ -1322,6 +1354,11 @@ public:
 		glBindTexture(GL_TEXTURE_2D, m_tex_vlut);
 		glActiveTexture(GL_TEXTURE0 + 2);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, m_tex_repl);
+		for (int i = 1; i < kReplSets; i++)
+		{
+			glActiveTexture(GL_TEXTURE0 + 6 + i);
+			glBindTexture(GL_TEXTURE_2D_ARRAY, m_repl_more[i - 1].tex);   // (0 where the pack has none: never read)
+		}
 		glActiveTexture(GL_TEXTURE0 + 6);
 		glBindTexture(GL_TEXTURE_2D, m_vd_tex[std::clamp(page, 0, 2)]);
 		glActiveTexture(GL_TEXTURE0);
@@ -1618,6 +1655,8 @@ private:
 	GLuint m_tex_repl = 0, m_tex_ref = 0;
 	int m_repl_w = 0, m_repl_h = 0, m_ref_w = 0, m_ref_h = 0, m_repl_mips = 1;
 	bool m_repl_bc7 = false;
+	struct Repl { GLuint tex = 0; int w = 0, h = 0, mips = 1; bool bc7 = false; };
+	Repl m_repl_more[kReplSets - 1];   // the Voodoo's further arrays of replacement pictures
 	// resolution of the shadow masks, as a multiple of the arcade's: a soft shadow needs no more than twice, a hard one the page's
 	static int mask_scale(const VideoOptions &o) { const int sc = std::clamp(o.scale, 1, 16); return o.shadow_soft >= 1.0f ? std::min(sc, 2) : sc; }
 	int mask_w() const { return (m_opt.page_cols + 2 * m_opt.wide_margin) * mask_scale(m_opt); }
