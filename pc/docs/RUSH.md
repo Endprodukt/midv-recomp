@@ -320,6 +320,47 @@ pixels of 4x"), its help and the release README say that these games are the one
 Rush 2049's scale is counted with its own 480 rows (below). **Open, the user's call:** whether Supersampling should be
 off, or limited, in the Voodoo-board games by default.
 
+### A second run (26 December 2026; the user: "weil ich die Performance immer noch nicht so gut finde")
+
+Measured hidden at the user's settings (Vulkan 4x, no supersampling, 21:9, window 3440 x 1440, draw distance 400 %, a
+picture every frame), unpaced, 2,500 frames, one game at a time, RTX 3060, fast cores; the race's frames, in ms.
+"Processor" is the machine and the handing over of the picture:
+
+| | processor mean | 95 % / 99 % | over 16.6 | graphics card median / 95 % |
+|---|---|---|---|---|
+| Rush before | 12.11 | 14.8 / 15.6 | 0 of 1,223 | 7.6 / 12.7 |
+| Rush now | 10.87 | 13.4 / 14.1 | 0 | 3.9 / 7.0 |
+| The Rock before | 9.82 | 12.9 / 13.6 | 0 of 994 | 7.7 / 11.7 |
+| The Rock now | 8.89 | 11.7 / 12.3 | 0 | 6.1 / 8.8 |
+| Rush 2049 SE before | 10.99 | 14.0 / 15.1 | 2 of 396 | 6.6 / 7.2 |
+| Rush 2049 SE now | 9.97 | 12.9 / 13.8 | 1 | 4.4 / 5.4 |
+| Rush 2049 1.04 before | 12.32 | 17.5 / 20.1 | 51 of 381 | 7.7 / 9.5 |
+| Rush 2049 1.04 now | 10.95 | 15.3 / 16.5 | 3 | 5.6 / 7.4 |
+
+1. **One draw for many triangles** (`VoodooGpu::triangle`, `solid`, `over_batch`). These games switch the Voodoo's blend on for
+   every triangle, and the shader blended them all, reading the page: one over another had to wait for a draw of its own,
+   240 draws a picture in Rush, each a render pass with barriers. Now (a) a triangle whose alpha is 255 all over reads
+   nothing (the same picture to the bit; 240 to 101), and (b) with "Smooth colours" (`no_dither`) the graphics card's own
+   blend does "alpha, one minus alpha", in the triangles' order: 2 draws a picture. **(b) rounds differently:** against the
+   program before, 9 to 18 % of a race picture's pixels are off by one or two steps of 255, 0.03 % by three to seven, none by
+   more, no drift (mean 0.02 to 0.06 steps). With the Voodoo's dithered colours (Original) the shader blends as before and
+   the pictures are the same to the bit.
+2. **"Is the Voodoo still busy?"** (`exec_device::local_before`): asked at every register write; compared in cycles now, not
+   by working out the time.
+3. **A known NCC table by its twelve registers** (`VoodooGpu::lut_row`), not by its 256 colours.
+4. **Rush 2049:** the sound program's bank switch sets the bank's own pages only; hunks of the disk image read in a row are decoded
+   ahead on a thread (`ChdReader::start_ahead`): the mean is the same, the longest one in a hundred frames 17.8 to 16.0 ms
+   (1.04, three and four runs, none overlapping).
+
+**Tried and not kept:** the whole program optimised at link time (/GL): 2 % in Rush, nothing in Rush 2049.
+**What is left** is spread thin (game code 40 %, the FIFO 10 %, the sound program 6 to 8 %); the draw distance stays the first
+thing to take down. A thread of its own for the renderer's part would take about a tenth off (not built).
+
+**Checked:** headless, five programs (the three Rush games, both Rush 2049, California Speed), 2,700 frames each: picture and memory
+numbers of every frame and the sound equal. Real program, old against new, 6 to 10 pictures a case: Vulkan and OpenGL
+at 4x, supersampling at 16:9, California Speed with its texture pack (rounding as above); dithered colours, 1x at 4:3
+(equal). Vulkan's validation layer with the synchronization check: no message. Not played by hand.
+
 ## Open
 
 - Not played by hand: no real wheel, pad, pedals or screen; not over the internet or between two PCs.

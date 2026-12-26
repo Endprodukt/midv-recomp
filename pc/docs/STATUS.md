@@ -4,11 +4,16 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **San Francisco Rush, The Rock, Rush 2049 run faster** (the user: "weil ich die Performance immer noch nicht so gut
+  finde"): at their settings the processor's part of a race frame about 10 % less, the graphics card's 20 to 50 % less, Rush 2049
+  1.04's frames over 16.6 ms 51 to 3 of 381. RUSH.md, "A second run". With "Smooth colours" see-through things are
+  blended by the graphics card and differ by a step or two of 255 from before; with the original's dithered colours
+  nothing differs. California Speed has the same renderer. Not played by hand.
 - **`.recomp.json`, one per game, at the top of the repository** (`.recomp.json` USA, `-2` World, `-3` Off Road, `-4`
   Exotica, `-5` California Speed, `-6` Rush, `-7` The Rock, `-8` Rush 2049): what recomp.board and other lists read, by
   https://recomp.fyi/spec. **At a release:** set the three Rush files' `status` from "playable" to "released" and take
   "Not in a release yet." out of their notes; change a file when a game's versions change. Commit 7a3dc9d holds the five
-  released games alone on top of origin/main 88b7a66, so that they can be pushed without the rest.
+  released games alone on top of origin/main 88b7a66, and is pushed (origin/main); the Rush files are not.
 - **San Francisco Rush at 21:9: a "3" stood alone in the picture** (the user: "sfrush hat ne drei einfach im screen"). It is
   the track's number beside the map's start line, the one thing of the map the game writes into the picture pixel by
   pixel; it goes to the edge with the map now (`VoodooGpu::put_lfb`). Seen on track 1 in the real program at the user's

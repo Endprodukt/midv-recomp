@@ -108,7 +108,8 @@ the Voodoo's gamma table (`clutData`) as MAME's screen update does it.
   every 300th frame of 0..5400 (boot, attract, race, high scores): mean difference 0.0..2.3 of 255, at most 0.01 % of
   the pixels more than 24 apart, OpenGL and Vulkan alike. 2x / 4x: sharper edges and textures, 2D text and HUD in place.
 - Blend (17 Dec): the shader blends as MAME's `alpha_blend`, reading the page from a copy made before each blended
-  draw (`GpuVoodooBatch::dst_*`; VoodooGpu starts a new batch when a blended triangle's box overlaps the batch's, so
+  draw (since 24 Dec the page itself; since 26 Dec only what is see-through and not blended by the card: RUSH.md, "A second
+  run"; VoodooGpu starts a new batch when a blended triangle's box overlaps the batch's, so
   stacked layers see each other): the destination as RGB565, the alpha dither subtraction, the (a + 1) / 256 steps,
   the result dithered to RGB565 (4x4 / 2x2, per arcade pixel, so the same at any scale). This is the violet, grainy
   dust and tyre trails; at frame 4500 of the test race the dust area (x 180-215, y 315-335) differs from the CPU
