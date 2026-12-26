@@ -363,7 +363,13 @@ void Dcs2::denver_update_fast_pages()
 	}
 	// data memory: the bank at 0x0000-0x1fff, the RAM above it; the page with the control registers (0x3fe0-0x3fff)
 	// through data_read / data_write
-	for (int p = 0; p < 64; p++)
+	denver_update_bank_pages(64);
+}
+
+// the first pages of the data memory; the bank is 0x20 of them (Rush 2049's sound program changes it all the time)
+void Dcs2::denver_update_bank_pages(int count)
+{
+	for (int p = 0; p < count; p++)
 	{
 		uint16_t *mem = nullptr;
 		if (p < 0x20 && m_ram_bank != 0)
@@ -386,7 +392,7 @@ void Dcs2::denver_set_bank(int bank)
 	if (bank == m_ram_bank)
 		return;
 	m_ram_bank = bank;
-	denver_update_fast_pages();
+	denver_update_bank_pages(0x20);
 }
 
 void Dcs2::dmovlay_remap_memory()
@@ -467,7 +473,7 @@ void Dcs2::denver_w(uint32_t off, uint16_t data)
 		{
 			m_dram_base = base;
 			if (m_ram_bank != 0)
-				denver_update_fast_pages();
+				denver_update_bank_pages(0x20);
 		}
 		break;
 	}

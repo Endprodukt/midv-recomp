@@ -1163,7 +1163,8 @@ u16 *voodoo_1_device::lfb_buffer_indirect(int index)
 void voodoo_1_device::prepare_for_read()
 {
 	// if we have something pending, flush the FIFOs up to the current time
-	if (operation_pending())
+	// (PC port: flush_fifos does nothing while the operation has not ended yet, and is not called then)
+	if (operation_pending() && !machine().before(m_operation_end))
 		flush_fifos(machine().time());
 }
 
@@ -1181,7 +1182,7 @@ bool voodoo_1_device::prepare_for_write()
 
 	// if we have something pending, flush the FIFOs up to the current time
 	bool pending = operation_pending();
-	if (pending)
+	if (pending && !machine().before(m_operation_end))   // (PC port: as in prepare_for_read)
 	{
 		flush_fifos(machine().time());
 		pending = operation_pending();

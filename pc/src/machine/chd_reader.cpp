@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
 #include "miniz.h"
 extern "C" {
@@ -606,6 +609,8 @@ ChdReader::~ChdReader() { close(); }
 
 void ChdReader::close()
 {
+	m_ahead.reset();
+	m_last_hunk = ~0u;
 	if (m_file)
 		std::fclose(m_file);
 	m_file = nullptr;
@@ -664,6 +669,7 @@ bool ChdReader::open(const std::string &path, std::string &err)
 		err = "cannot open " + path;
 		return false;
 	}
+	m_path = path;
 	std::setvbuf(m_file, nullptr, _IOFBF, 1 << 16);
 #ifdef _WIN32
 	_fseeki64(m_file, 0, SEEK_END);
@@ -972,6 +978,83 @@ bool ChdReader::read_hunk_uncached(uint32_t hunk, uint8_t *dst, std::string &err
 	}
 }
 
+struct ChdReader::Ahead
+{
+	static constexpr uint32_t SLOTS = 64, AHEAD = 32;   // (hunks; a hunk's slot is its number modulo SLOTS)
+	enum State { NONE, WANTED, DECODING, READY };
+	struct Slot { uint32_t hunk = ~0u; State state = NONE; std::vector<uint8_t> data; };
+	ChdReader reader;
+	Slot slots[SLOTS];
+	std::mutex mx;
+	std::condition_variable work, done;
+	bool stop = false;
+	std::thread thread;
+
+	~Ahead()
+	{
+		{ std::lock_guard<std::mutex> l(mx); stop = true; }
+		work.notify_all();
+		if (thread.joinable()) thread.join();
+	}
+	void want(uint32_t first, uint32_t end)
+	{
+		bool any = false;
+		{
+			std::lock_guard<std::mutex> l(mx);
+			for (uint32_t h = first; h < end; h++)
+			{
+				Slot &s = slots[h % SLOTS];
+				if (s.hunk == h || s.state == DECODING) continue;
+				s.hunk = h;
+				s.state = WANTED;
+				any = true;
+			}
+		}
+		if (any) work.notify_one();
+	}
+	bool take(uint32_t hunk, uint8_t *dst)
+	{
+		std::unique_lock<std::mutex> l(mx);
+		Slot &s = slots[hunk % SLOTS];
+		if (s.hunk != hunk) return false;
+		done.wait(l, [&] { return s.state != DECODING; });
+		if (s.state == WANTED) { s.state = NONE; s.hunk = ~0u; }   // (its turn has not come: decoded by the caller, sooner)
+		if (s.state != READY) return false;
+		std::memcpy(dst, s.data.data(), s.data.size());
+		return true;
+	}
+	void run()
+	{
+		std::unique_lock<std::mutex> l(mx);
+		while (!stop)
+		{
+			Slot *next = nullptr;
+			for (Slot &s : slots)
+				if (s.state == WANTED && (!next || s.hunk < next->hunk)) next = &s;
+			if (!next) { work.wait(l); continue; }
+			next->state = DECODING;
+			const uint32_t hunk = next->hunk;
+			l.unlock();
+			const bool ok = reader.read_hunk(hunk, next->data.data());
+			l.lock();
+			next->state = ok ? READY : NONE;
+			if (!ok) next->hunk = ~0u;
+			done.notify_all();
+		}
+	}
+};
+
+void ChdReader::start_ahead()
+{
+	if (m_ahead || !m_file || !compressed() || std::thread::hardware_concurrency() < 4) return;
+	auto a = std::make_unique<Ahead>();
+	std::string err;
+	if (!a->reader.open(m_path, err)) return;
+	for (Ahead::Slot &s : a->slots) s.data.resize(m_hunkbytes);
+	a->thread = std::thread([p = a.get()] { p->run(); });
+	m_ahead = std::move(a);
+}
+
 bool ChdReader::read_hunk(uint32_t hunk, uint8_t *dst, std::string *err)
 {
 	std::string local;
@@ -985,6 +1068,12 @@ bool ChdReader::read_hunk(uint32_t hunk, uint8_t *dst, std::string *err)
 	{
 		e = "hunk " + std::to_string(hunk) + " out of range";
 		return false;
+	}
+	const uint32_t asked = hunk;
+	if (m_ahead && hunk != m_last_hunk)
+	{
+		if (hunk == m_last_hunk + 1) m_ahead->want(hunk + 1, std::min(hunk + 1 + Ahead::AHEAD, m_hunkcount));
+		m_last_hunk = hunk;
 	}
 	// follow copies of other hunks first, so the cache holds the hunk they copy (one decode for many references)
 	for (int depth = 0; compressed() && m_map[size_t(hunk) * 12] == COMPRESSION_SELF; depth++)
@@ -1011,7 +1100,7 @@ bool ChdReader::read_hunk(uint32_t hunk, uint8_t *dst, std::string *err)
 			victim = i;
 	uint8_t *slot = &m_cache[size_t(victim) * m_hunkbytes];
 	m_cache_hunk[victim] = ~0u;
-	if (!read_hunk_uncached(hunk, slot, e, 0))
+	if (!(m_ahead && m_ahead->take(asked, slot)) && !read_hunk_uncached(hunk, slot, e, 0))
 		return false;
 	m_cache_hunk[victim] = hunk;
 	m_cache_age[victim] = ++m_cache_clock;

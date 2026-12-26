@@ -179,6 +179,27 @@ attotime exec_device::local_time() const
 	return m_localtime;
 }
 
+// (The same answer as local_time() < t, the time turned into cycles of this slice once and the count compared with it: the
+// Voodoo asks at every register write, some hundred thousand times a picture in a San Francisco Rush race.)
+bool exec_device::local_before(const attotime &t) const
+{
+	const int ran = m_cycles_running - *icountptr;
+	if (!executing() || ran < 0 || uint64_t(ran) * m_clocks_per_cycle >= m_clock) return local_time() < t;
+	if (m_before_time != t || m_before_from != m_localtime)
+	{
+		m_before_time = t;
+		m_before_from = m_localtime;
+		if (t <= m_localtime) m_before_cycles = 0;
+		else
+		{
+			const attotime d = t - m_localtime;
+			const uint64_t cycle = uint64_t(m_attoseconds_per_clock) * m_clocks_per_cycle;
+			m_before_cycles = d.seconds() > 0 ? ~0ull : (uint64_t(d.attoseconds()) + cycle - 1) / cycle;
+		}
+	}
+	return uint64_t(ran) < m_before_cycles;
+}
+
 uint64_t exec_device::total_cycles() const
 {
 	return executing() ? m_totalcycles + uint64_t(m_cycles_running - *icountptr) : m_totalcycles;
@@ -363,6 +384,12 @@ attotime scheduler::time() const
 {
 	if (m_callback_timer) return m_callback_timer_expire_time;
 	return m_executing ? m_executing->local_time() : m_basetime;
+}
+
+bool scheduler::before(const attotime &t) const
+{
+	if (m_callback_timer) return m_callback_timer_expire_time < t;
+	return m_executing ? m_executing->local_before(t) : m_basetime < t;
 }
 
 void scheduler::abort_timeslice()

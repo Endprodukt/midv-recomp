@@ -25,6 +25,10 @@ public:
 	bool open(const std::string &path, std::string &err);
 	void close();
 	bool is_open() const { return m_file != nullptr; }
+	// Hunks read one after the other are decoded ahead on a thread with a reader of its own (Rush 2049 streams its music
+	// from the disk in a race: 5 % of its time went into the lzma decoder). The bytes read are the same; without it, or for a
+	// hunk not ready, read_hunk decodes as ever.
+	void start_ahead();
 
 	uint64_t logical_bytes() const { return m_logical; }
 	uint32_t hunk_bytes() const { return m_hunkbytes; }
@@ -77,6 +81,10 @@ private:
 	std::vector<uint8_t> m_map;   // 12 bytes per hunk when compressed (type, len24, off48, crc16), else 4 bytes
 	std::vector<uint8_t> m_comp;  // compressed-hunk buffer
 	std::unique_ptr<Codecs> m_codecs;
+	struct Ahead;
+	std::unique_ptr<Ahead> m_ahead;
+	std::string m_path;
+	uint32_t m_last_hunk = ~0u;
 	uint64_t m_decoded[7] = {};
 
 	// small LRU cache of decoded hunks (the IDE side reads sector by sector)

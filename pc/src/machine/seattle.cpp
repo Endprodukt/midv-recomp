@@ -612,6 +612,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_chd = std::make_unique<ChdReader>();
 	if (!m_chd->open(chd_path, err)) { err = "cannot open the disk image " + chd_path + ": " + err; return false; }
 	if (!m_ide->attach_disk(m_chd.get(), err)) return false;
+	m_chd->start_ahead();
 	m_version = version;
 	m_set = set;
 	// (MAME's default for sf2049se, whose switches lie elsewhere: 0xc000 the resolution, 0x8000 is 640x480)

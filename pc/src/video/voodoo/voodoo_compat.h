@@ -278,6 +278,7 @@ public:
 	std::function<void(const char *)> log;        // logerror text; nothing is formatted while unset
 
 	attotime time() const { return sched ? sched->time() : attotime::zero; }
+	bool before(const attotime &t) const { return sched ? sched->before(t) : attotime::zero < t; }   // time() < t (PC port)
 	const char *describe_context() const { return "voodoo"; }
 	input_stub input() const { return {}; }
 

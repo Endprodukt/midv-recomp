@@ -1202,6 +1202,7 @@ inline rgbaint_t ATTR_FORCE_INLINE rasterizer_texture::combine_texture(reg_textu
 
 void rasterizer_palette::compute_ncc(u32 const *regs)
 {
+	static_assert(sizeof(rgb_t) == 4);
 	// generate all 256 possibilities
 	// (PC port: the same values as MAME's loop over the 256, made sixteen at a time - Rush sets a new table for nearly
 	// every object, some hundred a frame. The sixteen I/Q colourings are added up once; each intensity then takes them
@@ -1235,14 +1236,12 @@ void rasterizer_palette::compute_ncc(u32 const *regs)
 		// fill in the table
 		__m128i const bg[2] = { _mm_unpacklo_epi8(b, g), _mm_unpackhi_epi8(b, g) };
 		__m128i const ra[2] = { _mm_unpacklo_epi8(r, alpha), _mm_unpackhi_epi8(r, alpha) };
-		u32 argb[16];
+		rgb_t *const argb = &m_texel[16 * yindex];
 		for (int half = 0; half < 2; half++)
 		{
 			_mm_storeu_si128(reinterpret_cast<__m128i *>(&argb[8 * half]), _mm_unpacklo_epi16(bg[half], ra[half]));
 			_mm_storeu_si128(reinterpret_cast<__m128i *>(&argb[8 * half + 4]), _mm_unpackhi_epi16(bg[half], ra[half]));
 		}
-		for (int iq = 0; iq < 16; iq++)
-			m_texel[16 * yindex + iq] = rgb_t(argb[iq]);
 	}
 }
 

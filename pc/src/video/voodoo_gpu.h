@@ -79,7 +79,7 @@ private:
 	void flush();
 	void put_lfb(const voodoo_draw_state &st);
 	void sync_texram(const voodoo_draw_state &st);
-	int lut_row(const uint32_t *values, int &last);
+	int lut_row(const uint32_t *values, int &last, const uint32_t *ncc = nullptr);
 	uint32_t texture(const voodoo_draw_state &st, const voodoo_triangle_setup &s, int tmu, uint32_t repl, int lut);
 	bool solid(const voodoo_draw_state &st, const voodoo_triangle_setup &s, const uint32_t *repl, const int *lut) const;
 	bool over_batch(const float *corners, const float *box) const;
@@ -132,6 +132,10 @@ private:
 	std::unordered_map<uint64_t, int> m_lut_rows;           // ...and the row by its hash
 	std::vector<bool> m_lut_used;
 	std::vector<uint8_t> m_lut_solid;                       // (the row's 256 values all have alpha 255)
+	std::vector<uint32_t> m_lut_age;                        // (counts the row's contents: a new number with each)
+	struct NccRow { uint32_t regs[12]; int row; uint32_t age; };   // an NCC table's twelve registers and the row that holds
+	std::vector<NccRow> m_ncc_rows;                                // its 256 colours, as long as the row has that age
+	uint32_t m_lut_clock = 0;
 	int m_lut_next = 0;
 	int m_lut_last[3] = {-1, -1, -1};                       // the row last used per TMU, and for the fog table
 	uint32_t m_gamma[256] = {};                             // the gamma table as the backend has it (the last row)

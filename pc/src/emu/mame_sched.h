@@ -125,6 +125,7 @@ public:
 	void reset();
 
 	attotime local_time() const;
+	bool local_before(const attotime &t) const;   // local_time() < t
 	attotime cycles_to_attotime(uint64_t cycles) const { return clocks_to_attotime(cycles * m_clocks_per_cycle); }
 	uint64_t attotime_to_cycles(const attotime &d) const { return attotime_to_clocks(d) / m_clocks_per_cycle; }
 	attotime clocks_to_attotime(uint64_t clocks) const;
@@ -164,6 +165,8 @@ private:
 	int m_divshift = 0;
 	int32_t m_divisor = 0;
 	attotime m_localtime;
+	mutable attotime m_before_time, m_before_from;    // (local_before: the last time asked for, the slice's start it was reckoned
+	mutable uint64_t m_before_cycles = 0;             // from, and the cycles of the slice that lie before it)
 	int m_cycles_running = 0, m_cycles_stolen = 0;
 	uint64_t m_totalcycles = 0;
 	uint32_t m_suspend = 0, m_nextsuspend = 0;
@@ -186,6 +189,7 @@ public:
 	void synchronize(timer_cb cb, int32_t param = 0) { timer_set(attotime::zero, std::move(cb), param); }
 
 	attotime time() const;
+	bool before(const attotime &t) const;   // time() < t, for a device that asks at every access whether its work is done
 	void timeslice();
 	void abort_timeslice();
 	void add_quantum(const attotime &quantum, const attotime &duration);

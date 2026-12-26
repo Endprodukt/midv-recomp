@@ -155,6 +155,7 @@ private:
 	uint16_t denver_io_read(uint32_t a);
 	void     denver_io_write(uint32_t a, uint16_t d);
 	void     denver_update_fast_pages();
+	void     denver_update_bank_pages(int count);
 	void     denver_set_bank(int bank);
 	void     denver_reset();
 	void     denver_alloc_dmadac();

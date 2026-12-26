@@ -13,8 +13,9 @@
 namespace {
 constexpr int kTriWords = IVideoBackend::kVoodooTriWords, kTexWords = IVideoBackend::kVoodooTexWords, kLutRows = IVideoBackend::kVoodooLutRows;
 constexpr size_t kMaxTris = 8192;
+constexpr int kNccRows = 4096;            // (a power of two)
 constexpr int kGammaRow = kLutRows - 1;   // the lookup row of the gamma table (the others: round)
-constexpr uint32_t kRegFbiInit1 = 0x214 / 4, kRegFbzMode = 0x110 / 4, kRegLfbMode = 0x114 / 4, kRegTextureMode = 0x300 / 4;
+constexpr uint32_t kRegFbiInit1 = 0x214 / 4, kRegFbzMode = 0x110 / 4, kRegLfbMode = 0x114 / 4, kRegTextureMode = 0x300 / 4, kRegNccTable = 0x324 / 4;
 
 // A triangle's words (kVoodooVert / kVoodooFrag read them by these numbers)
 enum VoodooTri : uint32_t
@@ -124,6 +125,8 @@ void VoodooGpu::attach(IVideoBackend *be)
 	m_lut_rows.clear();
 	m_lut_used.assign(kLutRows, false);
 	m_lut_solid.assign(kLutRows, 0);
+	m_lut_age.assign(kLutRows, 0);
+	m_ncc_rows.assign(kNccRows, NccRow{});
 	m_lut_next = 0;
 	m_lut_last[0] = m_lut_last[1] = m_lut_last[2] = -1;
 	m_gamma_sent = false;
@@ -246,8 +249,22 @@ void VoodooGpu::sync_texram(const voodoo_draw_state &st)
 
 // A lookup row of the backend holding these 256 values: one that holds them already, or the next one round (a row the
 // batch reads is drawn before it is written again)
-int VoodooGpu::lut_row(const uint32_t *values, int &last)
+// ncc: the colours are made from these twelve registers, and a table seen before is known by them. (Rush sets another one
+// for nearly every object, some hundred a picture out of a few dozen: comparing and hashing the 256 colours was 6 % of a race.)
+int VoodooGpu::lut_row(const uint32_t *values, int &last, const uint32_t *ncc)
 {
+	if (ncc)
+	{
+		uint64_t k = 0;
+		for (int i = 0; i < 12; i += 2) k = (k ^ (uint64_t(ncc[i + 1]) << 32 | ncc[i])) * 0xff51afd7ed558ccdull, k ^= k >> 32;
+		NccRow &e = m_ncc_rows[k & (kNccRows - 1)];
+		if (e.age && e.age == m_lut_age[size_t(e.row)] && std::memcmp(e.regs, ncc, sizeof(e.regs)) == 0) return last = e.row;
+		const int r = lut_row(values, last);
+		std::memcpy(e.regs, ncc, sizeof(e.regs));
+		e.row = r;
+		e.age = m_lut_age[size_t(r)];
+		return r;
+	}
 	if (last >= 0 && std::memcmp(&m_lut[size_t(last) * 256], values, 256 * 4) == 0) return last;
 	const uint64_t h = row_key(values);
 	const auto it = m_lut_rows.find(h);
@@ -259,6 +276,8 @@ int VoodooGpu::lut_row(const uint32_t *values, int &last)
 	std::memcpy(&m_lut[size_t(r) * 256], values, 256 * 4);
 	m_lut_hash[r] = h;
 	m_lut_rows[h] = r;
+	if (!++m_lut_clock) { m_lut_clock = 1; m_ncc_rows.assign(kNccRows, NccRow{}); }   // (0: no row)
+	m_lut_age[r] = m_lut_clock;
 	uint32_t alpha = 0xffffffffu;
 	for (int i = 0; i < 256; i++) alpha &= values[i];
 	m_lut_solid[r] = (alpha >> 24) == 255;
@@ -416,8 +435,9 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	int lut[3] = {-1, -1, -1};
 	for (int t = 0; t < 2; t++)
 	{
-		const uint32_t fmt = st.tmu_regs[t] ? (st.tmu_regs[t][kRegTextureMode] >> 8) & 15 : 0;
-		if (s.tmu[t].enabled && s.tmu[t].lookup && (fmt < 10 || fmt > 12)) lut[t] = lut_row(s.tmu[t].lookup, m_lut_last[t]);
+		const uint32_t mode = st.tmu_regs[t] ? st.tmu_regs[t][kRegTextureMode] : 0, fmt = (mode >> 8) & 15;
+		const uint32_t *ncc = st.tmu_regs[t] && (fmt & 7) == 1 ? st.tmu_regs[t] + kRegNccTable + 12 * ((mode >> 5) & 1) : nullptr;
+		if (s.tmu[t].enabled && s.tmu[t].lookup && (fmt < 10 || fmt > 12)) lut[t] = lut_row(s.tmu[t].lookup, m_lut_last[t], ncc);
 	}
 	if ((s.fogmode & 1) && !((s.fogmode >> 5) & 1) && ((s.fogmode >> 3) & 3) == 0 && st.fogblend)
 	{
