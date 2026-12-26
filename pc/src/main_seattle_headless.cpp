@@ -124,6 +124,7 @@ int main(int argc, char **argv)
 	surround::Settings mix_settings;
 	std::vector<std::pair<std::string, surround::Settings>> mix_outs;
 	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false, full_announcer = false;
+	int announcer_level = 100;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
 	std::string m_ether_log;
@@ -191,6 +192,7 @@ int main(int argc, char **argv)
 		else if (a == "--distance-fade") distance_fade = true;   // (Seattle::distance_fade)
 		else if (a == "--draw-distance") draw_distance = float(std::atof(next()));   // (Seattle::draw_distance, times the game's)
 		else if (a == "--solid-first") solid_first = true;   // (Seattle::rush_solid_first: Rush's cars before the other sorted objects)
+		else if (a == "--announcer-level") announcer_level = std::atoi(next());   // (Seattle::set_rush_announcer_level)
 		else if (a == "--full-announcer") full_announcer = true;   // (Seattle::rush_full_announcer)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
@@ -259,6 +261,7 @@ int main(int argc, char **argv)
 	m.colour_pick = colour_pick;
 	m.ether_paced = !ether_unpaced;
 	if (!m.load(zip, chd, version, err)) { std::fprintf(stderr, "load: %s\n", err.c_str()); return 1; }
+	m.set_rush_announcer_level(announcer_level);
 	if (m.flagstaff())
 	{
 		for (int i = 0; i < 8; i++) m.inputs.analog[i] = i == 7 ? 0x80 : 0x00;

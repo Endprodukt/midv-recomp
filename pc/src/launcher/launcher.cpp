@@ -2513,9 +2513,12 @@ void page_game_rush(Launcher &L, bool rock)
 	help("The game draws the rays of light in the first track's tunnel before the cars and lets them hide what lies behind "
 	     "them: where a ray passes between you and a car, the car's body is cut away for a few pictures and only its rear "
 	     "window is left (in MAME too). On: the cars are drawn first and the rays are laid over them. Off: as the game does it.");
+	ui::SeparatorText("Sound");
+	edited(L, ui::SliderInt("Announcer's level", rock ? &L.s.rock_announcer_level : &L.s.rush_announcer_level, 100, 400, "%d%%"));
+	help("How loud the announcer is in the race: his comment at the start and the laps to go. The game mixes him far below the "
+	     "engines and the music. 100 %: as the game does it.");
 	if (!rock)
 	{
-		ui::SeparatorText("Sound");
 		edited(L, ui::Checkbox("Announcer finishes his comment", &L.s.rush_full_announcer));
 		help("At the start of a race an announcer comments for eight to ten seconds. The game stops him four seconds after \"go\", in "
 		     "the middle of a sentence. On: he is heard to the end. Off: as the game does it.");

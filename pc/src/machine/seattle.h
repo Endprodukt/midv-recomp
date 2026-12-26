@@ -166,6 +166,8 @@ public:
 	bool rush_solid_first = false;
 	// San Francisco Rush: the announcer at the start finishes his comment (the game stops him after four seconds; rush.cpp)
 	bool rush_full_announcer = false;
+	// San Francisco Rush, The Rock: the level of what the announcer says in a race, 100 to 400 % of the game's (rush.cpp); after load
+	void set_rush_announcer_level(int percent);
 	// The extra work of these changes (more cars, more detail, more of the world at the sides) takes the board's CPU longer
 	// than its frame: the race drew 40 % fewer pictures with no_lod at the board's clock. While a race runs with a change
 	// on, the CPU gets twice its instructions in the same time (Mips3::overclock_q4; 1.5 times was enough, measured

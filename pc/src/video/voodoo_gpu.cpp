@@ -756,22 +756,31 @@ void VoodooGpu::put_lfb(const voodoo_draw_state &st)
 		if (!l.any) continue;
 		flush();
 		const uint32_t base = page_base(st, page);
-		const int w = l.x1, h = l.y1;
+		// San Francisco Rush writes the track's number beside the map's start line this way, 7 x 7 pixels: it goes to the edge
+		// with the map (triangle(): the columns from 372 on, down to line 160 from the bottom). Told by where a word begins
+		// (gaps of up to 12 pixels), so that a line of text in the middle stays whole. "sfrush hat ne Drei einfach im Screen, die
+		// gehoert irgendwo anders hin", the user, 26 December 2026.
+		const int shift = m_blit_hud && m_hud_shown && m_cols == 512 && m_hud > 0.0f ? int(std::lround(float(m_margin) * m_hud)) : 0;
+		const int w = std::min(l.x1 + shift, kLfbW), h = l.y1;
 		m_ovl.assign(size_t(w) * h, 0);
 		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++)
+			for (int x = 0, word = -1, last = -1; x < l.x1; x++)
 			{
 				uint8_t &m = l.mask[size_t(y) * kLfbW + x];
 				if (!m) continue;
 				m = 0;
+				if (word < 0 || x - last > 12) word = x;
+				last = x;
+				const int to = shift && word >= 372 && y <= st.yorigin - 160 ? x + shift : x;
+				if (to >= w) continue;
 				uint16_t v;
 				std::memcpy(&v, st.fbram + ((base + (uint32_t(y) * st.rowpixels + uint32_t(x)) * 2) & st.fbmask), 2);
 				const uint32_t r = v >> 11, g = (v >> 5) & 63, b = v & 31;
-				m_ovl[size_t(y) * w + x] = 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+				m_ovl[size_t(y) * w + to] = 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
 			}
 		for (int x = 0; x < w; x += 512)   // (the backend's blit takes 512 columns)
 			m_be->voodoo_blit(page, m_ovl.data() + x, w, std::min(512, w - x), h, x);
-		if (w >= m_cols * 7 / 8 && h >= m_cols * 5 / 8) m_margin_drawn[page] = false;   // (a 2D picture over the screen: see latch)
+		if (l.x1 >= m_cols * 7 / 8 && h >= m_cols * 5 / 8) m_margin_drawn[page] = false;   // (a 2D picture over the screen: see latch)
 		l.any = false;
 		l.x1 = l.y1 = 0;
 	}

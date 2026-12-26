@@ -1,6 +1,7 @@
 // San Francisco Rush and San Francisco Rush The Rock: the PC version's changes to the games (seattle.h, rush.h).
 #include "rush.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -61,6 +62,44 @@ int Seattle::ram16(uint32_t va) const { return int16_t(ram32(va & ~3u) >> (8 * (
 int Seattle::ram8(uint32_t va) const { return int(ram32(va & ~3u) >> (8 * (va & 3)) & 0xff); }
 
 // the game's program is in memory (the power-up's lies at the same place before it) and it is the one the table is for
+// The announcer in the race louder (100 = as the game). Every sample of the sound ROMs has a description of 16h words, and the
+// word +0Ch of it points to the table that turns a note's volume (0 to 127) into a gain - one and the same table for all of
+// them, floats of the TMS320C31. The descriptions of what the announcer says in a race get a table of their own, the game's
+// times the level, in the 4 MB below the ROMs that hold nothing. The sound program is left alone; it reads the table at the
+// start of a sample, so a change is heard with the next one. The speech of the selection screens keeps its level: there
+// it stands above the music as it is.
+void Seattle::set_rush_announcer_level(int percent)
+{
+	struct Speech { uint32_t table, first; int count; };   // (the game's table, then runs of descriptions)
+	static const Speech rush[] = {
+		{0xEFB9B7, 0xEF8302, 1}, {0xEFB9B7, 0xEF8A92, 1},      // (at the last checkpoints, at the start)
+		{0xEFB9B7, 0xEF8BF2, 3}, {0xEFB9B7, 0xEF9238, 19}};    // (the start's three comments; the laps to go)
+	static const Speech rock[] = {{0xEFC8E3, 0xEF8318, 1}, {0xEFC8E3, 0xEF8A50, 1}, {0xEFC8E3, 0xEF8BB0, 1}, {0xEFC8E3, 0xEF9096, 9}};
+	constexpr uint32_t kRom = 0xC00000, kOwn = 0xC00000, kEntries = 128, kDescription = 0x16;
+	if (!flagstaff() || m_cage_rom.size() < 0x400000) return;
+	const bool is_rock = m_version.rfind("sfrushrk", 0) == 0;
+	const Speech *runs = is_rock ? rock : rush;
+	const float gain = float(std::clamp(percent, 100, 400)) / 100.0f;
+	for (uint32_t i = 0; i < kEntries; i++)
+	{
+		// (exponent in bits 31-24, signed; 23 the sign; the mantissa below; exponent -128 is zero)
+		uint32_t w = m_cage_rom[runs[0].table - kRom + i];
+		if (int8_t(w >> 24) != -128 && !(w & 0x800000))
+		{
+			int e = 0;
+			const float m = std::frexp(std::ldexp(1.0f + float(w & 0x7fffff) / 8388608.0f, int8_t(w >> 24)) * gain, &e);
+			w = uint32_t(uint8_t(e - 1)) << 24 | (uint32_t(std::lround((m * 2.0f - 1.0f) * 8388608.0f)) & 0x7fffff);
+		}
+		m_cage_rom[kOwn - kRom + i] = w;
+	}
+	for (int r = 0; r < 4; r++)
+		for (int k = 0; k < runs[r].count; k++)
+		{
+			uint32_t &table = m_cage_rom[runs[r].first + k * kDescription + 0x0c - kRom];
+			if (table == runs[r].table || table == kOwn) table = percent > 100 ? kOwn : runs[r].table;
+		}
+}
+
 bool Seattle::rush_loaded() const
 {
 	const RushAddrs &r = rush_addrs(is_rock());

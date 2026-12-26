@@ -251,6 +251,7 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(s.rush_colour_pick, modern); field(s.rock_colour_pick, modern);
 	field(s.rush_solid_first, modern); field(s.rock_solid_first, modern);
 	field(s.rush_full_announcer, modern);
+	field(s.rush_announcer_level, modern ? 300 : 100); field(s.rock_announcer_level, modern ? 200 : 100);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -465,6 +466,8 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.boolean("game", "rush_solid_first", rush_solid_first);
 		r.boolean("game", "rock_solid_first", rock_solid_first);
 		r.boolean("game", "rush_full_announcer", rush_full_announcer);
+		r.integer("game", "rush_announcer_level", rush_announcer_level, 100, 400);
+		r.integer("game", "rock_announcer_level", rock_announcer_level, 100, 400);
 		r.integer("game", "world_draw_ns", world_draw_ns, 0, 200);
 	}
 
@@ -833,6 +836,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: View 3 on the car selection steps through the car's colours, in a\n; game alone (a linked cabinet keeps the colour of its place). false = as the cabinet: the colour of its place\nrush_colour_pick = " << b(rush_colour_pick) << "\nrock_colour_pick = " << b(rock_colour_pick)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: a car stays whole where a ray of light lies between it and the\n; camera (the first track's tunnel). false = as the game does it: the car is cut away there for a few pictures\nrush_solid_first = " << b(rush_solid_first) << "\nrock_solid_first = " << b(rock_solid_first)
 	  << "\n; San Francisco Rush: the announcer at the start finishes his comment. false = as the game\n; does it: he is stopped four seconds after the start, in the middle of a sentence\nrush_full_announcer = " << b(rush_full_announcer)
+	  << "\n; San Francisco Rush, San Francisco Rush The Rock: how loud the announcer is in the race, in percent of the game's own level\n; (100 to 400; 100 = as the game)\nrush_announcer_level = " << rush_announcer_level << "\nrock_announcer_level = " << rock_announcer_level
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
 
 	o << "[video]\n; renderer: cpu | opengl | vulkan      window_mode: window | borderless | fullscreen\n"

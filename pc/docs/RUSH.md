@@ -126,6 +126,12 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
 - **The announcer at the start** (`Seattle::rush_full_announcer`, San Francisco Rush alone; `[game] rush_full_announcer`):
   game() stops his comment four seconds after "go" (800287DC compares the race's time with 4001 ms), a comment takes 8.2
   to 9.5 s. On, the comparison sees 0 until 12 s. The Rock stores "none" as its announcer, so the setting is not there.
+- **The announcer's level** (`Seattle::set_rush_announcer_level`; `[game] rush_announcer_level` / `rock_announcer_level`): every
+  sample of the sound ROMs has a description of 16h words (Rush EF8000 on), its word +0Ch points to the table of 128
+  gains by volume that all share (Rush EFB9B7, The Rock EFC8E3). The descriptions of the race's speech get a table of
+  their own, times the level, at C00000, where the ROM space is empty; the sound program is not touched. Commands to
+  descriptions, Rush: 80A1/80A3/80A5 the comments EF8BF2 on, 80A7-80B9 the laps to go EF9238 on, 809A EF8A92, 8089 EF8302;
+  The Rock: 80A2-80AA EF9096 on, 8095 EF8A50, 8084 EF8318. Tests: `--announcer-level` of the headless tool.
 - **Whole cars in rays of light** (`Seattle::rush_solid_first`, `hook_rush_sort`; `[game] rush_solid_first` /
   `rock_solid_first`): on the first track the rays of light at the tunnel's openings cut the cars away for a few
   pictures where one lies between the camera and a car; only the rear window stayed. The game draws objects with

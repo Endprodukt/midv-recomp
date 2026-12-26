@@ -257,6 +257,10 @@ struct Settings
 	// San Francisco Rush: the announcer at the start finishes his comment; the game stops him four seconds after
 	// "go" (Seattle::rush_full_announcer)
 	bool rush_full_announcer = true;
+	// San Francisco Rush, The Rock: the level of the announcer in the race, percent of the game's
+	// (Seattle::set_rush_announcer_level). Measured between 500 and 4000 Hz against the rest of the race's sound: Rush's
+	// comment -11 dB, -2 dB at 300; The Rock's laps and start -7 and -9 dB, -1 and -3 dB at 200
+	int rush_announcer_level = 300, rock_announcer_level = 200;
 	bool steady_cadence = true; // no third vblank per picture: the native schedule (USA 4.4 / 4.5) or the CPU gets what a frame still needs before its vblank
 	int world_draw_ns = 0;     // Cruis'n World: the board's drawing time per pixel in ns (MidVUnit::blit_account); 0 = none, as in MAME
 	int dsp_thread = 0;        // sound DSP on its own thread: -1 auto (4+ hardware threads), 0 off (default, see PERFORMANCE.md), 1 on

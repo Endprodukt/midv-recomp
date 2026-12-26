@@ -4,6 +4,16 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md). Remove what is done.
 
 ## State (26 December 2026)
+- **San Francisco Rush at 21:9: a "3" stood alone in the picture** (the user: "sfrush hat ne drei einfach im screen"). It is
+  the track's number beside the map's start line, the one thing of the map the game writes into the picture pixel by
+  pixel; it goes to the edge with the map now (`VoodooGpu::put_lfb`). Seen on track 1 in the real program at the user's
+  settings, View 1 and 2; 4:3 the same to the byte. The Rock draws its number with the map, that was right.
+- **Rush and The Rock: the announcer in the race is louder** (the user: "sprecher viel zu leise"). The game mixes him so:
+  between 500 and 4000 Hz Rush's comment lies 11 dB below the rest of the race, in the sound board's own output; not compared with
+  MAME. New slider "Announcer's level" (Game settings, `[game] rush_announcer_level` / `rock_announcer_level`, 100 to 400 %;
+  Modern 300 and 200, Original 100): -11 to -2 dB in Rush, -7 / -9 to -1 / -3 dB in The Rock. At 100 % the sound is the
+  same to the sample. Nothing at the rail in Rush, 4 of 17,911 samples in The Rock's "go". Only what is said in the race; the
+  selection screens' speech stands above their music. Rush 2049 not looked at. Not heard by us.
 - **Rush and The Rock, View 2 at 21:9: the bonnet fills the picture's width** (the user: "in View zwei ist die Schnauze
   nicht auf 21:9 gezogen"). It is made for the 4:3 picture and ended before the wide one's edges; the player's car
   is now drawn in that view as at 4:3 and pulled to the width (`Seattle::hook_rush_bonnet`). Pictures of four cars and
