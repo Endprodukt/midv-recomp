@@ -9,8 +9,8 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   100 %; so 1080 lines at 150 %) "Local network" and "About" were still behind it. `draw_ui`: the launcher's logo goes first,
   then the game's, then the lines move together, at last the list scrolls. Seen at five sizes from 1120 x 760 to 900 x 400
   and in the pause window of Rush at 800 x 450. The issue is not answered.
-- **Branch `claude/rush-und-save-zusammen`**: the evening's two pieces of work together, the Rush one (worktree
-  den-rush-audio-gameplay-2e18a7, not committed there) and SAVE with the camera's fault. Not in `main`, not pushed. After it: all eight
+- **`main` since the evening of 26 December** has the two pieces of work together, the Rush one (worktree
+  den-rush-audio-gameplay-2e18a7, not committed there) and SAVE with the camera's fault. Not pushed, in no release (v0.7.0). All eight
   games start (hidden), SAVE and the question's answers in launcher and pause menu checked by their files, the Linux program builds.
 - **SAVE carries only what was changed over to all games** (the user: "SAVE bitte so umbauen"). Before, a game with settings of
   its own made all of them everyone's, and its file went. Now `save_all` (launcher.cpp) compares with the settings as they
