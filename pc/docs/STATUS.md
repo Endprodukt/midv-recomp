@@ -69,8 +69,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   than the original's; the films stay as they are; no release and no push with it yet.
   The five older games against v0.7.0's program, one picture each with OpenGL and Vulkan: equal (California Speed with OpenGL
   0.06 % of the pixels). `RELEASE` and the user's game folder (copied on their word) have the new program and the packs; the Linux archive is still v0.7.0's.
-- **Pictures for our page at RecompLauncher** in `docs/images/recomplauncher`, to be uploaded by the user; their issue 1907
-  asks for art for the Rush games and for Linux in the listing. No answer yet.
+- **Our page at RecompLauncher** (26 December, on the user's word, through their Chrome): short line, description and feature
+  list name the eight games and Linux now, and the five pictures of `docs/images/recomplauncher` are up. Edited at
+  recomplauncher.com/dev?classic=1 (a feature's text after a colon is not shown there). The long text comes from GitHub's README.
+  Linux was added to the listing by RecompLauncher itself; their issue 1907 is still open for art for the Rush games.
 - **v0.7.0 released** (26 December, the user: "mach einfach mal 2 neue Pakete mit Linux und Windows"), the first with the
   San Francisco Rush games and the first for Linux: `MidV-Recomp-0.7-Windows-x64.zip` (190 MB) and
   `MidV-Recomp-0.7-Linux-x64.tar.gz` (226 MB), everything below down to "v0.6.0 released". The Windows archive is made as
