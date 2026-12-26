@@ -10,6 +10,9 @@
 #include <unordered_map>
 
 #include "../calltrace.h"
+#ifndef _WIN32
+#include "../platform/linux/window.h"
+#endif
 #include "spv_shaders.h"
 
 // every Vulkan call of this file goes through the slow-call trace (calltrace.h)
@@ -127,18 +130,29 @@ public:
 		VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
 		app.pApplicationName = "Cruis'n USA PC";
 		app.apiVersion = VK_API_VERSION_1_1;
+#ifdef _WIN32
 		const char *iext[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+		const uint32_t iexts = 2;
+#else
+		const std::vector<const char *> wanted = midv_vulkan_extensions();   // (the window system's: X11's or Wayland's)
+		const char *const *iext = wanted.data();
+		const uint32_t iexts = uint32_t(wanted.size());
+#endif
 		VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
 		ici.pApplicationInfo = &app;
-		ici.enabledExtensionCount = 2;
+		ici.enabledExtensionCount = iexts;
 		ici.ppEnabledExtensionNames = iext;
 		VKCHECK(vkCreateInstance(&ici, nullptr, &m_inst), "vkCreateInstance");
 		volkLoadInstance(m_inst);
 
+#ifdef _WIN32
 		VkWin32SurfaceCreateInfoKHR sci{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
 		sci.hinstance = GetModuleHandle(nullptr);
 		sci.hwnd = hwnd;
 		VKCHECK(vkCreateWin32SurfaceKHR(m_inst, &sci, nullptr, &m_surf), "vkCreateWin32SurfaceKHR");
+#else
+		if (!midv_vulkan_surface(hwnd, m_inst, &m_surf)) { err = "no Vulkan surface for the window"; return false; }
+#endif
 
 		// physical device: prefer discrete GPUs with a graphics+present queue
 		uint32_t n = 0;

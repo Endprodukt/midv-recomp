@@ -696,6 +696,13 @@ double now_sec()
 	return double(GetTickCount64()) / 1000.0;
 }
 
+// (the Linux build says some things in other words: src/platform/linux)
+#ifdef _WIN32
+constexpr bool kLinux = false;
+#else
+constexpr bool kLinux = true;
+#endif
+
 bool vulkan_available()
 {
 	HMODULE m = LoadLibraryA("vulkan-1.dll");
@@ -969,7 +976,7 @@ void page_video(Launcher &L)
 	}
 	help("OpenGL and Vulkan render on the GPU at the internal resolution below. The CPU renderer is the exact reference "
 	     "rasterizer, always at the original 512x400.");
-	if (Renderer(r) == Renderer::Vulkan && !vulkan_available()) ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "vulkan-1.dll not found: the game falls back to OpenGL.");
+	if (Renderer(r) == Renderer::Vulkan && !vulkan_available()) ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), kLinux ? "No Vulkan on this system: the game falls back to OpenGL." : "vulkan-1.dll not found: the game falls back to OpenGL.");
 
 	ui::SeparatorText("Window");
 	static const char *const modes[] = {"Window", "Borderless window", "Fullscreen (borderless, desktop resolution)"};
@@ -1271,16 +1278,17 @@ void page_audio(Launcher &L)
 		ImGui::SetNextItemWidth(300);
 		if (combo(L, "Stereo / surround 5.1", out, outputs)) a.surround = out != 0;
 		help(g.r2049 ? "The cabinet has five speakers: a pair above the monitor, a pair in the headrest and a woofer in the seat. Surround puts "
-		               "each on its own channel. Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo."
+		               "each on its own channel. The system's playback device must be set to 5.1 or 7.1, else the game plays in stereo."
 		             : "The cabinet has a front pair, a rear pair and a speaker in the seat (4.1). Surround puts each on its own channel. "
-		               "Windows' playback device must be set to 5.1 or 7.1, else the game plays in stereo.");
+		               "The system's playback device must be set to 5.1 or 7.1, else the game plays in stereo.");
 		// (whether 5.1 comes out is Windows' setting: said here, not found out by listening)
 		if (const int have = playback_channels(); have >= 6)
-			ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "Windows' playback device is set to %s: 5.1 can be played.", have == 8 ? "7.1" : have == 6 ? "5.1" : "more than 5.1");
+			ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), kLinux ? "The playback device is set to %s: 5.1 can be played." : "Windows' playback device is set to %s: 5.1 can be played.", have == 8 ? "7.1" : have == 6 ? "5.1" : "more than 5.1");
 		else if (have > 0)
 		{
 			ImGui::PushStyleColor(ImGuiCol_Text, a.surround ? ImVec4(1, 0.8f, 0.3f, 1) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-			ImGui::TextWrapped(a.surround ? "Windows' playback device is set to %d channel%s: the game plays in stereo until it is set to 5.1 in Windows' sound settings."
+			if (kLinux) ImGui::TextWrapped("The playback device is set to %d channel%s: for 5.1, set it to 5.1 in the system's sound settings; until then the game plays in stereo.", have, have == 1 ? "" : "s");
+			else ImGui::TextWrapped(a.surround ? "Windows' playback device is set to %d channel%s: the game plays in stereo until it is set to 5.1 in Windows' sound settings."
 			                              : "Windows' playback device is set to %d channel%s: for 5.1, set it to 5.1 in Windows' sound settings as well.", have, have == 1 ? "" : "s");
 			ImGui::PopStyleColor();
 		}
@@ -1342,8 +1350,8 @@ void page_audio(Launcher &L)
 	if (ui::Button("Default (all sound settings)")) { a = AudioSettings(); L.dirty = true; }
 	help("Sets this page back: sound on, volume 100 %, 60 ms, stereo, the mix as the game makes it.");
 	ImGui::Spacing();
-	ImGui::TextWrapped(g.r2049 ? "The sound board's program is interpreted; its stream is resampled to 48 kHz for the Windows mixer."
-	                           : "The sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the Windows mixer.");
+	ImGui::TextWrapped(g.r2049 ? "The sound board's program is interpreted; its stream is resampled to 48 kHz for the system's mixer."
+	                           : "The sound board's program runs as translated x86 code; its stream is resampled to 48 kHz for the system's mixer.");
 }
 
 // ---- controls ------------------------------------------------------------------------------------------------
@@ -1498,7 +1506,7 @@ bool icon_button(const char *id, Icon icon, const char *tip)
 
 void controls_devices(Launcher &L)
 {
-	ImGui::TextWrapped("Every attached controller is read at once, alongside the keyboard. A wheel base that Windows lists as two "
+	ImGui::TextWrapped("Every attached controller is read at once, alongside the keyboard. A wheel base that the system lists as two "
 	                   "devices (Fanatec: one steers, the other carries what is plugged into the wheel) is shown with both, told apart by "
 	                   "their axis and button counts. Bind the steering by turning the wheel: the device that moves is taken, and the "
 	                   "motor is found on whichever of the two has it.");
@@ -1507,12 +1515,13 @@ void controls_devices(Launcher &L)
 	if (edited(L, ImGui::InputText("Ignore (names, comma separated)", L.ignore_buf, sizeof(L.ignore_buf)))) L.s.controls.ignore_devices = L.ignore_buf;
 	ui::SameLine();
 	if (ui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads); }
-	if (edited(L, ui::Checkbox("Read Switch, PlayStation and other pads through SDL3", &L.s.controls.sdl_gamepads)))
+	if (kLinux) ImGui::TextUnformatted("Pads are read through SDL3");
+	else if (edited(L, ui::Checkbox("Read Switch, PlayStation and other pads through SDL3", &L.s.controls.sdl_gamepads)))
 	{
 		L.hub.shutdown();
 		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads);
 	}
-	help("SDL3 reads the Switch Pro Controller, Joy-Cons, DualShock 4, DualSense, 8BitDo and other pads that Windows reads badly "
+	if (!kLinux) help("SDL3 reads the Switch Pro Controller, Joy-Cons, DualShock 4, DualSense, 8BitDo and other pads that Windows reads badly "
 	     "or without rumble, as Xbox pads with rumble. Xbox pads stay with XInput and wheels with DirectInput. Off: those pads "
 	     "through DirectInput, as before.");
 	ui::SameLine();
@@ -1521,12 +1530,12 @@ void controls_devices(Launcher &L)
 		if (L.s.controls.sdl_gamepads && s.rfind("SDL3 ", 0) != 0) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "(%s)", s.c_str());
 		else ImGui::TextDisabled("(%s)", s.c_str());
 	}
-	if (edited(L, ui::Checkbox("Lay out known pads as Xbox pads", &L.s.controls.known_pads)))
+	if (!kLinux && edited(L, ui::Checkbox("Lay out known pads as Xbox pads", &L.s.controls.known_pads)))
 	{
 		L.hub.shutdown();
 		L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads);
 	}
-	help("A pad Windows reads as a plain joystick (Logitech, Thrustmaster, 8BitDo and others in their DirectInput mode) is "
+	if (!kLinux) help("A pad Windows reads as a plain joystick (Logitech, Thrustmaster, 8BitDo and others in their DirectInput mode) is "
 	     "looked up in SDL's list of known pads - about 300 in SDL3.dll, more with the community's gamecontrollerdb.txt put "
 	     "beside the program - and laid out as an Xbox pad: its stick steers and its buttons are the right ones with nothing "
 	     "bound. Needs SDL3. Off: such a pad under its own axis and button numbers, as before (bindings made then need that).");
@@ -1546,7 +1555,7 @@ void controls_devices(Launcher &L)
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			if (ImGui::Selectable(d.name.c_str(), L.selected_device == i, ImGuiSelectableFlags_SpanAllColumns)) L.selected_device = i;
-			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : d.backend == Backend::SDL ? "SDL3, read as an Xbox pad" : d.xbox_layout ? "DirectInput, read as an Xbox pad" : "DirectInput");
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.backend == Backend::XInput ? "XInput" : d.backend == Backend::SDL ? "SDL3, read as an Xbox pad" : d.xbox_layout ? "DirectInput, read as an Xbox pad" : kLinux ? "SDL3" : "DirectInput");
 			ImGui::TableNextColumn(); ImGui::Text("%zu", d.axes.size());
 			ImGui::TableNextColumn(); ImGui::Text("%d%s", d.buttons, d.hat ? " + hat" : "");
 			ImGui::TableNextColumn(); ImGui::TextUnformatted(d.ffb ? (d.backend == Backend::DInput ? "force feedback" : "rumble") : "-");
@@ -1861,7 +1870,7 @@ void analog_steering(Launcher &L)
 			if (ImGui::Selectable(modes[i], c.stick_mode == i)) { c.stick_mode = i; L.dirty = true; }
 		ui::EndCombo();
 	}
-	help("For a controller's stick only: a wheel (a driving device to Windows) always steers 1:1.\n\n"
+	help("For a controller's stick only: a wheel (a driving device to the system) always steers 1:1.\n\n"
 	     "Direct: push the stick halfway, the wheel turns halfway; let go, it is straight again.\n"
 	     "Relative: the stick turns the wheel, the further the faster; let go, the wheel stays where it is (or goes back "
 	     "at 'Return to centre'). A long bend is one push and let go instead of holding the stick at one angle.");
@@ -2016,7 +2025,7 @@ void controls_ffb(Launcher &L)
 	FfbSettings &f = L.s.ffb;
 	const Shown g = shown(L);
 	ImGui::TextWrapped("The game computes the force (a position servo with damping, up to +/-126) and the host carries it to the wheel as a "
-	                   "DirectInput constant force along the steering axis. The axis is taken from the steering binding, or the wheel's x axis.");
+	                   "constant force along the steering axis. The axis is taken from the steering binding, or the wheel's x axis.");
 	edited(L, ui::Checkbox("Force feedback", &f.enabled));
 	static const char *const modes[] = {"Vanilla (the game's own force only)", "Modern (adds effects from the game's car state)"};
 	int fm = int(f.mode);
@@ -2121,7 +2130,7 @@ void controls_ffb(Launcher &L)
 		}
 	}
 	ui::SeparatorText("Gamepad rumble");
-	edited(L, ui::Checkbox("Rumble on gamepads (XInput and SDL3)", &f.rumble));
+	edited(L, ui::Checkbox(kLinux ? "Rumble on gamepads" : "Rumble on gamepads (XInput and SDL3)", &f.rumble));
 	ImGui::SetNextItemWidth(300);
 	edited(L, ui::SliderInt("Rumble strength", &f.rumble_strength, 0, 200, "%d%%"));
 	ImGui::Spacing();
@@ -2965,7 +2974,13 @@ void page_outputs(Launcher &L)
 	ImGui::TextWrapped("Cabinet lamps and the wheel motor for lamp tools, sent the way MAME sends them.");
 	static const char *const modes[] = {"Off", "Windows (MAMEOutput window - MameHooker)", "Network (TCP - Hook Of The Reaper)"};
 	int m = int(o.mode);
-	if (combo(L, "Output", m, modes)) o.mode = OutputMode(m);
+	if (kLinux)   // (MameHooker's window is Windows' own)
+	{
+		static const char *const net[] = {"Off", "Network (TCP - Hook Of The Reaper)"};
+		int n = o.mode == OutputMode::Network ? 1 : 0;
+		if (combo(L, "Output", n, net)) o.mode = n ? OutputMode::Network : OutputMode::Off;
+	}
+	else if (combo(L, "Output", m, modes)) o.mode = OutputMode(m);
 	ImGui::BeginDisabled(o.mode != OutputMode::Network);
 	ImGui::SetNextItemWidth(160);
 	edited(L, ImGui::InputInt("TCP port", &o.port, 0, 0));
@@ -3204,9 +3219,10 @@ void network_trouble(Launcher &L)
 		}
 		saved = ImGui::GetTime();
 		// (the folder opens with the file marked: it is there to be attached)
-		if (saved_ok) { std::string w = path; for (char &ch : w) if (ch == '/') ch = '\\'; ShellExecuteA(nullptr, "open", "explorer.exe", ("/select,\"" + w + "\"").c_str(), nullptr, SW_SHOWNORMAL); }
+		if (saved_ok && kLinux) ShellExecuteA(nullptr, "open", exe_relative(".").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+		else if (saved_ok) { std::string w = path; for (char &ch : w) if (ch == '/') ch = '\\'; ShellExecuteA(nullptr, "open", "explorer.exe", ("/select,\"" + w + "\"").c_str(), nullptr, SW_SHOWNORMAL); }
 	}
-	help("midv-report.txt beside the programs, for a report of any problem, not only the network's: this PC (Windows, processor, memory, graphics "
+	help("midv-report.txt beside the programs, for a report of any problem, not only the network's: this PC (system, processor, memory, graphics "
 	     "card, display), the settings, and the ends of recomp.log (every start of a game, what was loaded, the pace, a crash) and network.log. "
 	     "Public IP addresses and invite codes are taken out. The folder opens with the file marked; attach it to your report.");
 	if (ImGui::GetTime() - saved < 4.0) { ui::SameLine(); ImGui::TextDisabled(saved_ok ? "Saved: midv-report.txt" : "The file could not be written."); }
@@ -3425,8 +3441,8 @@ void page_about(Launcher &L)
 		ImGui::TextWrapped("%s", text);
 		ImGui::Unindent();
 	};
-	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for Windows");
-	ImGui::TextDisabled("Windows version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
+	ImGui::TextWrapped("Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for %s", kLinux ? "Linux and the Steam Deck" : "Windows");
+	ImGui::TextDisabled("PC version by Endprodukt, 2026   -   github.com/Endprodukt/midv-recomp");
 	if (const Launcher::Logo &m = maker_logo(L); m.tex)
 	{
 		const float w = 230.0f * ImGui::GetFontSize() / 16.0f;
@@ -3473,7 +3489,12 @@ void page_about(Launcher &L)
 	line("miniz", "MIT licence. Copyright (c) 2013-2014 RAD Game Tools and Valve Software, 2010-2014 Rich Geldreich and Tenacious Software LLC. (zip and PNG)");
 	line("volk", "MIT licence. Copyright (c) 2018-2025 Arseny Kapoulkine. (Vulkan loader)");
 	line("Vulkan headers", "Apache-2.0 OR MIT. Copyright (c) The Khronos Group Inc.");
-	line("Windows APIs", "OpenGL, Vulkan, WASAPI, DirectInput 8 and XInput as shipped with Windows and the graphics driver.");
+	if (kLinux)
+	{
+		line("SDL3", "zlib licence. Copyright (c) 1997-2026 Sam Lantinga. (window, sound, controllers)");
+		line("Roboto, Barlow Condensed", "Apache License 2.0, Copyright 2011 Google Inc.; SIL Open Font License 1.1, Copyright 2017 The Barlow Project Authors. (the menus' letters)");
+	}
+	else line("Windows APIs", "OpenGL, Vulkan, WASAPI, DirectInput 8 and XInput as shipped with Windows and the graphics driver.");
 	ImGui::Spacing();
 	ImGui::TextDisabled("The full licence texts are in LICENSES.txt next to the program.");
 }
@@ -4240,7 +4261,7 @@ void draw_big(Launcher &L, HWND hwnd, GLuint logo, int logo_w, int logo_h, GLuin
 		text(o.x + (W - text_w(title, size)) * 0.5f, y, size, IM_COL32_WHITE, title);
 		if (!rom_ready(L, game))
 		{
-			const std::string missing = std::string(L.s.zip_name(game)) + " is not in the ROM folder: starting the game asks for it";
+			const std::string missing = std::string(L.s.zip_name(game)) + (kLinux ? " is not there: put it into " + exe_relative(L.s.rom_folder) : std::string(" is not in the ROM folder: starting the game asks for it"));
 			text(o.x + (W - text_w(missing.c_str(), 16 * u)) * 0.5f, y + size + 4 * u, 16 * u, IM_COL32(255, 204, 77, 255), missing.c_str());
 		}
 		// its versions, where it has several (the user, 25 December 2026: "kann man bei dem Spiel noch runter gehen, um

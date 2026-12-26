@@ -4,6 +4,21 @@
 // the report has a third list: the share of the samples each function is in, itself or through what it called.
 #pragma once
 
+#ifndef _WIN32
+// (Linux has perf for this: "perf record" on the program, whose symbols are in it)
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <string>
+class SampleProfiler
+{
+public:
+	void start() {}
+	void stop_and_report(int = 40, FILE *out = stderr) { std::fprintf(out, "no profiler in this build: use perf\n"); }
+	std::function<std::string(uint64_t)> name_unknown;
+	bool stacks = false;
+};
+#else
 #include <windows.h>
 #include <dbghelp.h>
 
@@ -154,3 +169,4 @@ private:
 	std::vector<DWORD64> m_callers;   // (per sample: the return addresses from the innermost out, then 0)
 	static constexpr int kDepth = 48;
 };
+#endif

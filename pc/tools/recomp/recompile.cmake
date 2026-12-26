@@ -14,9 +14,17 @@ set(CRUISN_ROMS "" CACHE PATH "folder with crusnusa.zip / crusnwld.zip / offroad
 set(CRUISN_MODULES "4.5;world-2.4;world-2.5;world-1.3;offroad-1.63;exotica-2.4;calspeed-2.1a;sfrush-1.06;sfrushrk-1.2;sf2049-1.04;sf2049se-1.00" CACHE STRING "versions a recompiled module is made for")
 set(CRUISN_ZIG "${CMAKE_SOURCE_DIR}/third_party/zig/zig.exe")
 set(CRUISN_MODULE_FILES "")
+set(module_ext dll)
+if(NOT WIN32)   # (Linux: the system's C++ compiler, and a shared object)
+  set(CRUISN_ZIG "${CMAKE_CXX_COMPILER}")
+  set(module_ext so)
+endif()
 
 add_executable(cruisn_mkmodule tools/recomp/mkmodule.cpp src/platform/recomp_make.cpp)
 target_include_directories(cruisn_mkmodule PRIVATE src)
+if(NOT WIN32)
+  target_link_libraries(cruisn_mkmodule PRIVATE linux_base)
+endif()
 
 if(CRUISN_ROMS AND EXISTS "${CRUISN_ZIG}")
   set(module_dir ${CMAKE_BINARY_DIR}/modules)
@@ -79,16 +87,16 @@ if(CRUISN_ROMS AND EXISTS "${CRUISN_ZIG}")
     else()
       set(zip "${CRUISN_ROMS}/crusnusa.zip")
     endif()
-    add_custom_command(OUTPUT ${module_dir}/${v}.dll
+    add_custom_command(OUTPUT ${module_dir}/${v}.${module_ext}
       COMMAND cruisn_mkmodule --generator $<TARGET_FILE:${generator}> --zig ${CRUISN_ZIG} --src ${CMAKE_SOURCE_DIR}/src
-              --rom ${zip} --ver ${v} --out ${module_dir}/${v}.dll --work ${module_dir}/work-${v} --cache ${module_dir}/zig-cache
+              --rom ${zip} --ver ${v} --out ${module_dir}/${v}.${module_ext} --work ${module_dir}/work-${v} --cache ${module_dir}/zig-cache
       DEPENDS ${generator} cruisn_mkmodule ${generator_sources} src/compat/cruisn_rc_module.cpp src/compat/cruisn_rc_host.h src/compat/emu_compat.h
               src/cpu/tms320c3x/320c3x_ops.ipp src/cpu/tms320c3x/tms320c3x.cpp src/cpu/tms320c3x/tms320c3x.h
               src/cpu/adsp2100/adsp2100.cpp src/cpu/adsp2100/adsp2100.h src/cpu/adsp2100/2100ops.hxx src/cpu/adsp2100/adsp2100_jit.hxx
               ${extra_depends}
       COMMENT "Recompiling the program of version ${v} from ${zip}"
       VERBATIM)
-    list(APPEND CRUISN_MODULE_FILES ${module_dir}/${v}.dll)
+    list(APPEND CRUISN_MODULE_FILES ${module_dir}/${v}.${module_ext})
   endforeach()
   add_custom_target(cruisn_modules ALL DEPENDS ${CRUISN_MODULE_FILES})
   message(STATUS "Recompiled modules: ${CRUISN_MODULES} from ${CRUISN_ROMS}")

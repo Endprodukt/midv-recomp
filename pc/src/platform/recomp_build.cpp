@@ -6,6 +6,12 @@
 #include <cstdio>
 #include <windows.h>
 
+#ifdef _WIN32
+#define MODULE_EXT ".dll"
+#else
+#define MODULE_EXT ".so"
+#endif
+
 namespace {
 
 bool exists(const std::string &p) { return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -29,7 +35,7 @@ bool recomp_ensure(const std::string &exe_dir, const std::string &rom_zip, const
 
 	// The module that comes with the program. (It is this build's: a module of another build is refused by its layout
 	// number. It fits any ROM set of this version: a block is only used where the ROM has the same words.)
-	const std::string shipped = exe_dir + "\\modules\\" + version + ".dll";
+	const std::string shipped = exe_dir + "\\modules\\" + version + MODULE_EXT;
 	std::string why_not;
 	if (exists(shipped))
 	{
@@ -40,7 +46,7 @@ bool recomp_ensure(const std::string &exe_dir, const std::string &rom_zip, const
 	// program does not run without a module)
 	if (!exists(shipped))
 	{
-		const std::string built = exe_dir + "\\..\\..\\modules\\" + version + ".dll";
+		const std::string built = exe_dir + "\\..\\..\\modules\\" + version + MODULE_EXT;
 		if (exists(built) && recomp_load_module(built, why_not)) { log = "loaded " + built; return true; }
 	}
 
@@ -54,7 +60,7 @@ bool recomp_ensure(const std::string &exe_dir, const std::string &rom_zip, const
 	GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
 	char key[96];
 	std::snprintf(key, sizeof(key), "%s-%016llX", version.c_str(), (unsigned long long)(stamp(rom_zip) * 31u ^ stamp(exe_path) ^ stamp(tools.generator)));
-	const std::string dll = dir + "\\" + key + ".dll", failed = dir + "\\" + key + ".failed";
+	const std::string dll = dir + "\\" + key + MODULE_EXT, failed = dir + "\\" + key + ".failed";
 	if (exists(dll))
 	{
 		if (recomp_load_module(dll, log)) { log = "loaded " + dll; return true; }

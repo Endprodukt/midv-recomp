@@ -38,6 +38,9 @@
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
 #include "platform/splash.h"
+#ifndef _WIN32
+#include "platform/linux/base.h"
+#endif
 #include "platform/game_log.h"
 #include "platform/recomp_build.h"
 #include "video/video_backend.h"
@@ -522,6 +525,9 @@ std::string arg_value(const std::string &a, const char *key)
 // Shortcut to the executable that is actually running, including its own icon.
 bool create_desktop_shortcut(const char *name)
 {
+#ifndef _WIN32
+	return midv_desktop_entry(name, g_app_kind);
+#else
 	char exe[MAX_PATH], desk[MAX_PATH];
 	GetModuleFileNameA(nullptr, exe, MAX_PATH);
 	// a game's starter (--app) beside the program: the shortcut is to that, the program with that game's name and icon
@@ -556,6 +562,7 @@ bool create_desktop_shortcut(const char *name)
 	}
 	if (com) CoUninitialize();
 	return ok;
+#endif
 }
 
 std::string exe_dir()
@@ -778,6 +785,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		}
 		if (first_start)
 		{
+#ifndef _WIN32
+			// (a Steam Deck: a screen of 1280 x 800 and pads - the whole screen, and the launcher made for a pad. Only for
+			// a configuration that does not exist yet)
+			if (const char *deck = std::getenv("SteamDeck"); std::getenv("SteamGamepadUI") || (deck && deck[0] == '1'))
+			{
+				S.big_picture = true;
+				S.video.window_mode = WindowMode::Fullscreen;
+			}
+#endif
 			S.save(ini);
 		}
 		const bool rom_ok = !S.rom.empty() && GetFileAttributesA(exe_relative(S.rom).c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -805,7 +821,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		// (Not when RecompLauncher starts it: the launcher has its own shortcuts, and a player in its Big Picture mode
 		// may have no mouse to answer with.)
 		const char *recomplauncher = std::getenv("RECOMPLAUNCHER");
-		if (first_start && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
+		// (nor in a Steam Deck's gaming mode, for the same reason: there Steam starts it)
+		const bool steam_mode = std::getenv("SteamGamepadUI") || std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
+		if (first_start && !steam_mode && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
 			const char *shortcut_name = app_kind == 9 ? "San Francisco Rush 2049" : app_kind == 8 ? "San Francisco Rush The Rock" : app_kind == 7 ? "San Francisco Rush" : app_kind == 6 ? "California Speed" : app_kind == 5 ? "Cruis'n Exotica" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			// (a game's shortcut starts its starter, which has the game's name and icon)

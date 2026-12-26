@@ -420,7 +420,10 @@ void tmu_state::ncc_w(offs_t regnum, u32 data)
 //  state if the texture configuration is dirty
 //-------------------------------------------------
 
-inline rasterizer_texture &tmu_state::prepare_texture(voodoo_renderer &renderer)
+#ifdef _WIN32   // (PC port: voodoo_banshee.cpp calls it too, which an inline function does not promise)
+inline
+#endif
+rasterizer_texture &tmu_state::prepare_texture(voodoo_renderer &renderer)
 {
 	// if the texture parameters are dirty, update them
 	if (m_regdirty)

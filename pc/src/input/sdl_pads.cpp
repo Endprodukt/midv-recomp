@@ -53,6 +53,7 @@ constexpr ULONGLONG kRumbleResendMs = 20000;
 bool load_dll(std::string &why)
 {
 	if (g_dll) return true;
+#ifdef _WIN32
 	// from the program's own folder only (not the search path: another program's SDL3.dll must not be taken)
 	wchar_t path[MAX_PATH];
 	DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
@@ -61,6 +62,9 @@ bool load_dll(std::string &why)
 	p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"SDL3.dll";
 	if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) { why = "SDL3.dll not beside the program"; return false; }
 	HMODULE h = LoadLibraryExW(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+#else
+	HMODULE h = LoadLibraryA("SDL3.dll");   // (the library this program runs on: platform/linux/base.cpp)
+#endif
 	if (!h) { why = "SDL3.dll could not be loaded"; return false; }
 	Api a;
 	bool ok = true;
@@ -170,7 +174,9 @@ void stop()
 	}
 	g_open.clear();
 	g_api.SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+#ifdef _WIN32   // (Linux: the windows and the sound are SDL's as well)
 	g_api.SDL_Quit();
+#endif
 	// (the DLL stays loaded: SDL may have threads ending; a later start uses it again)
 }
 

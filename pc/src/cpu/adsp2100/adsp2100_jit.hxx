@@ -27,6 +27,8 @@
 
 #ifndef ADSP_RC_COPY
 #include <windows.h>
+
+#include "../jit_abi.h"
 #endif
 
 namespace {
@@ -174,13 +176,13 @@ uint32_t adsp21xx_device::jit_compile(uint32_t pc, bool single)
 	std::vector<Exit> exits;
 	e.b({0x53, 0x56});                   // push rbx / push rsi
 	e.b({0x48, 0x83, 0xEC, 0x28});       // sub rsp, 40
-	e.b({0x48, 0x89, 0xCB});             // mov rbx, rcx
+	e.b({0x48, 0x89, kJitThisArg});      // mov rbx, the CPU (rcx; Linux: rdi)
 
 	using D = adsp21xx_device;
-	auto addr_of = [](auto fn) { uint64_t a; static_assert(sizeof(fn) == sizeof(a), "member function pointers are plain addresses in this build"); std::memcpy(&a, &fn, sizeof(a)); return a; };
+	auto addr_of = [](auto fn) { return jit_member(fn); };
 	auto call = [&](uint64_t fn) {
 		e.b({0x48, 0x89, 0xD9});                 // mov rcx, rbx
-		e.b({0x48, 0xB8}); e.q(fn);              // mov rax, routine
+		e.b({0x48, 0xB8}); e.q(jit_target(fn));              // mov rax, routine
 		e.b({0xFF, 0xD0});                       // call rax
 	};
 	auto edx_imm = [&](uint32_t v) { e.b({0xBA}); e.d(v); };            // mov edx, v

@@ -15,6 +15,10 @@
 #include <vector>
 
 #include "../../emu/mame_sched.h"
+#ifndef _WIN32
+#include <unistd.h>
+#undef R_OK   // (access()'s, a macro: the handlers' answer below has the name)
+#endif
 
 namespace mips {
 

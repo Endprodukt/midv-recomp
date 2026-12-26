@@ -8,6 +8,7 @@ namespace {
 std::vector<std::pair<std::string, std::string>> friendly_names()
 {
 	std::vector<std::pair<std::string, std::string>> out;
+#ifdef _WIN32   // (Linux: list_monitors asks for the name with the device)
 	UINT32 np = 0, nm = 0;
 	if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS) return out;
 	std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
@@ -31,6 +32,7 @@ std::vector<std::pair<std::string, std::string>> friendly_names()
 		WideCharToMultiByte(CP_UTF8, 0, tgt.monitorFriendlyDeviceName, -1, name, sizeof(name), nullptr, nullptr);
 		out.emplace_back(dev, name);
 	}
+#endif
 	return out;
 }
 

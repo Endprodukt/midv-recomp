@@ -36,7 +36,11 @@
 #define NAME(x) x, #x
 #define FUNC(x) &x, #x
 #define ATTR_COLD
+#ifdef _WIN32
 #define ATTR_FORCE_INLINE __forceinline
+#else
+#define ATTR_FORCE_INLINE __attribute__((always_inline))
+#endif
 #define EXPECTED(x) (x)
 #define UNEXPECTED(x) (x)
 #define ALLOW_SAVE_TYPE(x)

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(cruisn_pc LANGUAGES C CXX RC)
+project(cruisn_pc LANGUAGES C CXX)
+if(WIN32)
+  enable_language(RC)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +23,10 @@ if(MSVC)
   add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
 endif()
 
+if(NOT WIN32)
+  include(cmake/linux.cmake)
+endif()
+
 option(C3X_PROFILE "count executed opcodes (development)" OFF)
 if(C3X_PROFILE)
   add_compile_definitions(C3X_PROFILE)
@@ -31,7 +38,11 @@ target_include_directories(cpu_c3x PUBLIC src)
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
 add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/link_smooth.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/net/arrival.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp)
-target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
+if(WIN32)
+  target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
+else()
+  target_link_libraries(machine PUBLIC linux_base)
+endif()
 target_include_directories(machine PUBLIC src)
 target_link_libraries(machine PUBLIC cpu_c3x cpu_adsp miniz)
 add_executable(cruisn_headless src/main_headless.cpp src/input/ffb_modern.cpp)
@@ -50,14 +61,21 @@ include(cmake/seattle.cmake)
 
 add_library(volk STATIC third_party/volk/volk.c)
 target_include_directories(volk PUBLIC third_party/volk third_party/vulkan/include)
-target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR VK_NO_PROTOTYPES)
+target_compile_definitions(volk PUBLIC $<$<BOOL:${WIN32}>:VK_USE_PLATFORM_WIN32_KHR> VK_NO_PROTOTYPES)
 
+set(IMGUI_WINDOW third_party/imgui/imgui_impl_win32.cpp)
+if(NOT WIN32)
+  set(IMGUI_WINDOW src/platform/linux/imgui_window.cpp)
+endif()
 add_library(imgui STATIC
   third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
-  third_party/imgui/imgui_impl_win32.cpp third_party/imgui/imgui_impl_opengl3.cpp)
+  ${IMGUI_WINDOW} third_party/imgui/imgui_impl_opengl3.cpp)
 target_include_directories(imgui PUBLIC third_party/imgui)
 # (IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS must not be defined at all - "=0" switches the clipboard off too)
 target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+if(NOT WIN32)
+  target_link_libraries(imgui PUBLIC linux_window)
+endif()
 
 set(CRUISN_GUI_SOURCES
   src/main_win.cpp src/main_zeus2_win.cpp src/main_seattle_win.cpp
@@ -67,6 +85,10 @@ set(CRUISN_GUI_SOURCES
   src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp src/input/sdl_pads.cpp
   src/outputs/outputs.cpp
   src/launcher/launcher.cpp)
+if(NOT WIN32)   # (their Linux counterparts: src/platform/linux)
+  list(REMOVE_ITEM CRUISN_GUI_SOURCES src/platform/splash.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp)
+  list(APPEND CRUISN_GUI_SOURCES src/platform/linux/main.cpp src/platform/linux/splash.cpp)
+endif()
 # The recompilation (tools/recomp/README.md): with CRUISN_ROMS set to the folder that holds crusnusa.zip and crusnwld.zip
 # (and Zig in third_party/zig), the build makes the modules that come with the programs - the games' programs recompiled
 # from the ROMs - and puts them beside the programs. A program without its module translates the code when the ROMs are
@@ -76,19 +98,27 @@ include(tools/recomp/recompile.cmake)
 # Off Road Challenge.exe, Cruis'n Exotica.exe, California Speed.exe, San Francisco Rush.exe, San Francisco Rush The
 # Rock.exe and San Francisco Rush 2049.exe are small starters with the game's name and icon: each starts it with --app <game>
 # (src/platform/game_starter.cpp). Until 12 December 2026 there were four whole programs, each with all the pictures.
-add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
+if(WIN32)
+  add_executable(cruisn_launcher WIN32 ${CRUISN_GUI_SOURCES} assets/cruisn_launcher.rc)
+else()
+  add_executable(cruisn_launcher ${CRUISN_GUI_SOURCES})
+endif()
 target_include_directories(cruisn_launcher PRIVATE assets)
 # SDL3 (third_party/SDL3, release 3.4.10, zlib licence): only its headers here - SDL3.dll is loaded at run time
 # (src/input/sdl_pads.cpp), and the program runs without it. It goes beside the program in the build and the package.
 target_include_directories(cruisn_launcher PRIVATE third_party/SDL3/include)
-add_custom_command(TARGET cruisn_launcher POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "$<TARGET_FILE_DIR:cruisn_launcher>/" VERBATIM)
+if(WIN32)
+  add_custom_command(TARGET cruisn_launcher POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "$<TARGET_FILE_DIR:cruisn_launcher>/" VERBATIM)
+endif()
 target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 machine_seattle volk imgui)
 # (the map beside the program in the build folder: a crash's place in recomp.log, "MidV Recomp Launcher.exe+53500", is
 # looked up in it. Keep the map of a build that is given out; it is not part of the package.)
 if(MSVC)
   target_link_options(cruisn_launcher PRIVATE /MAP)
 endif()
+set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launcher")
+if(WIN32)   # (the starters and the package; Linux: cmake/linux_package.cmake)
 foreach(game IN ITEMS usa world offroad exotica calspeed rush rock rush2049)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
@@ -97,7 +127,6 @@ foreach(game IN ITEMS usa world offroad exotica calspeed rush rock rush2049)
     target_link_options(cruisn_${game} PRIVATE /DEBUG:NONE)
   endif()
 endforeach()
-set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launcher")
 set_target_properties(cruisn_usa PROPERTIES OUTPUT_NAME "Cruis'n USA")
 set_target_properties(cruisn_world PROPERTIES OUTPUT_NAME "Cruis'n World")
 set_target_properties(cruisn_offroad PROPERTIES OUTPUT_NAME "Off Road Challenge")
@@ -153,6 +182,9 @@ if(NOT C3X_PROFILE)
     endforeach()
   endforeach()
 endif()
+else()
+  include(cmake/linux_package.cmake)
+endif()   # (WIN32)
 
 add_library(cpu_adsp STATIC src/cpu/adsp2100/adsp2100.cpp src/cpu/adsp2100/adsp2100_recomp.cpp)
 target_include_directories(cpu_adsp PUBLIC src)

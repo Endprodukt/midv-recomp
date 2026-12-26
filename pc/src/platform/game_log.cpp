@@ -56,7 +56,7 @@ std::string place(const void *at)
 	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(at), &mod) && mod &&
 	    GetModuleFileNameA(mod, file, MAX_PATH))
 	{
-		const char *name = std::strrchr(file, '\\');
+		const char *name = std::max(std::strrchr(file, '\\'), std::strrchr(file, '/'));
 		std::snprintf(b, sizeof b, "%s+%llX", name ? name + 1 : file, static_cast<unsigned long long>(static_cast<const char *>(at) - reinterpret_cast<const char *>(mod)));
 	}
 	else std::snprintf(b, sizeof b, "%p", at);
@@ -131,6 +131,16 @@ std::string system_line()
 {
 	std::string out;
 	char b[256];
+#ifndef _WIN32
+	std::string name = "Linux";
+	if (FILE *f = std::fopen("/etc/os-release", "r"))
+	{
+		while (std::fgets(b, sizeof b, f))
+			if (std::strncmp(b, "PRETTY_NAME=", 12) == 0) { name = b + 12; std::erase(name, '"'); std::erase(name, '\n'); }
+		std::fclose(f);
+	}
+	out += name;
+#else
 	// (the version Windows itself has, not the one it tells a program without a manifest)
 	using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
 	OSVERSIONINFOW v{};
@@ -140,6 +150,7 @@ std::string system_line()
 		std::snprintf(b, sizeof b, "Windows %lu.%lu.%lu", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
 		out += b;
 	}
+#endif
 	int id[4] = {};
 	__cpuid(id, int(0x80000000u));
 	if (unsigned(id[0]) >= 0x80000004u)

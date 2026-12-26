@@ -27,6 +27,8 @@
 
 #include <windows.h>
 
+#include "../jit_abi.h"
+
 namespace {
 constexpr size_t kCodeBytes = 48u << 20;
 constexpr int kBytesPerInst = 480, kBlockOverhead = 64;
@@ -261,13 +263,13 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 	e.b({0x53});                         // push rbx
 	e.b({0x48, 0x83, 0xEC, 0x50});       // sub rsp, 80       (the callees' 32 bytes; [rsp + 32] / [rsp + 36] a delayed branch's decision
 	                                     // and target; [rsp + 48..63] a parallel store's value, address and host pointer)
-	e.b({0x48, 0x89, 0xCB});             // mov rbx, rcx
+	e.b({0x48, 0x89, kJitThisArg});      // mov rbx, the CPU (rcx; Linux: rdi)
 	const uint8_t *const self = reinterpret_cast<const uint8_t *>(this);
 	auto R = [&](uint32_t n) { return uint32_t(reinterpret_cast<const uint8_t *>(&m_r[n].i32[0]) - self); };
 	auto call_handler = [&](uint32_t op, uint64_t target) {
 		e.b({0x48, 0x89, 0xD9});                        // mov rcx, rbx
 		e.b({0xBA}); e.d(op);                           // mov edx, op
-		e.b({0x48, 0xB8}); e.q(target);                 // mov rax, handler
+		e.b({0x48, 0xB8}); e.q(jit_target(target));                 // mov rax, handler
 		e.b({0xFF, 0xD0});                              // call rax
 	};
 	auto load_eax = [&](uint32_t off) { e.b({0x8B, 0x83}); e.d(off); };
@@ -388,12 +390,12 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		for (uint8_t *p : slow) land(p);
 		{
 			void (D::*fn)(tmsreg &, tmsreg &, tmsreg &) = sub ? &D::subf : &D::addf;
-			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			const uint64_t fnaddr = jit_member(fn);
 			e.b({0x48, 0x89, 0xD9});                                        // mov rcx, rbx
 			e.b({0x48, 0x8D, 0x93}); e.d(d);                                // lea rdx, [rbx + destination]
 			e.b({0x4C, 0x8D, 0x83}); e.d(a);                                // lea r8, [rbx + first operand]
 			e.b({0x4C, 0x8D, 0x8B}); e.d(b2);                               // lea r9, [rbx + second operand]
-			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});              // mov rax, the routine / call rax
+			e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});              // mov rax, the routine / call rax
 		}
 		land(done);
 	};
@@ -452,10 +454,10 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		land(slow);
 		{
 			void (D::*fn)(tmsreg &, bool) = &D::float2int;
-			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			const uint64_t fnaddr = jit_member(fn);
 			e.b({0x48, 0x89, 0xD9}); e.b({0x48, 0x8D, 0x93}); e.d(reg);              // mov rcx, rbx / lea rdx, [rbx + reg]
 			e.b({0x41, 0xB8}); e.d(setflags ? 1u : 0u);                               // mov r8d, setflags
-			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});                        // mov rax, float2int / call rax
+			e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});                        // mov rax, float2int / call rax
 		}
 		land(done);
 	};
@@ -653,10 +655,10 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 					else
 					{
 						void (D::*fn)(tmsreg &) = &D::int2float;
-						uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+						const uint64_t fnaddr = jit_member(fn);
 						e.b({0x48, 0x89, 0xD9});                                // mov rcx, rbx
 						e.b({0x48, 0x8D, 0x93}); e.d(where(oD7));               // lea rdx, [rbx + register]
-						e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});      // mov rax, int2float / call rax
+						e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});      // mov rax, int2float / call rax
 					}
 					tail(slow);
 					return true;
@@ -682,11 +684,11 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 					else
 					{
 						void (D::*fn)(tmsreg &, bool) = &D::float2int;
-						uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+						const uint64_t fnaddr = jit_member(fn);
 						e.b({0x48, 0x89, 0xD9});                                // mov rcx, rbx
 						e.b({0x48, 0x8D, 0x93}); e.d(R(kTemp1));                // lea rdx, [rbx + TEMP1]
 						e.b({0x41, 0xB8}); e.d(flags ? 1u : 0u);                // mov r8d, set the flags?
-						e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});      // mov rax, float2int / call rax
+						e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});      // mov rax, float2int / call rax
 					}
 					load_eax(R(kTemp1)); store_eax(R(dreg));                    // the result
 					tail(slow);
@@ -695,14 +697,12 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 				if (f.fn == fnMpy && jit_float) { emit_mpyf(where(f.dst), where(f.a), where(f.b)); tail(slow); return true; }
 				if (f.fn != fnMpy && jit_float) { emit_addf(where(f.dst), where(f.a), where(f.b), f.fn == fnSub); tail(slow); return true; }
 				void (D::*fn)(tmsreg &, tmsreg &, tmsreg &) = f.fn == fnAdd ? &D::addf : f.fn == fnSub ? &D::subf : &D::mpyf;
-				uint64_t fnaddr;
-				static_assert(sizeof(fn) == sizeof(fnaddr), "member function pointers are plain addresses in this build");
-				std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+				const uint64_t fnaddr = jit_member(fn);
 				e.b({0x48, 0x89, 0xD9});                                        // mov rcx, rbx
 				e.b({0x48, 0x8D, 0x93}); e.d(where(f.dst));                     // lea rdx, [rbx + destination]
 				e.b({0x4C, 0x8D, 0x83}); e.d(where(f.a));                       // lea r8, [rbx + first operand]
 				e.b({0x4C, 0x8D, 0x8B}); e.d(where(f.b));                       // lea r9, [rbx + second operand]
-				e.b({0x48, 0xB8}); e.q(fnaddr);                                 // mov rax, the routine
+				e.b({0x48, 0xB8}); e.q(jit_target(fnaddr));                                 // mov rax, the routine
 				e.b({0xFF, 0xD0});                                              // call rax
 				tail(slow);
 				return true;
@@ -714,12 +714,12 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 			const uint32_t kTemp1 = 32, kTemp2 = 33, kTemp3 = 34;
 			const uint32_t d22 = R((op >> 22) & 7), s19 = R((op >> 19) & 7), r16 = R((op >> 16) & 7);
 			auto call3 = [&](void (D::*fn)(tmsreg &, tmsreg &, tmsreg &), uint32_t dst, uint32_t a1, uint32_t a2) {
-				uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+				const uint64_t fnaddr = jit_member(fn);
 				e.b({0x48, 0x89, 0xD9});                                        // mov rcx, rbx
 				e.b({0x48, 0x8D, 0x93}); e.d(dst);                              // lea rdx, [rbx + destination]
 				e.b({0x4C, 0x8D, 0x83}); e.d(a1);                               // lea r8, [rbx + first operand]
 				e.b({0x4C, 0x8D, 0x8B}); e.d(a2);                               // lea r9, [rbx + second operand]
-				e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});              // mov rax, the routine / call rax
+				e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});              // mov rax, the routine / call rax
 			};
 			// MPYF3 || ADDF3 and MPYF3 || SUBF3: two memory operands (TEMP1, TEMP2), the product to R0 / R1 through TEMP3,
 			// the sum to R2 / R3
@@ -807,10 +807,10 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 					long2fp(d22);
 					if (jit_float) { emit_fix(d22, true); break; }
 					void (D::*fn)(tmsreg &, bool) = &D::float2int;
-					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					const uint64_t fnaddr = jit_member(fn);
 					e.b({0x48, 0x89, 0xD9}); e.b({0x48, 0x8D, 0x93}); e.d(d22); // mov rcx, rbx / lea rdx, [rbx + register]
 					e.b({0x41, 0xB8}); e.d(1u);                                 // mov r8d, 1
-					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, float2int / call rax
+					e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});          // mov rax, float2int / call rax
 					break;
 				}
 				case xFloat:
@@ -818,9 +818,9 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 					e.b({0x89, 0x93}); e.d(d22);                                // mov [rbx + register], edx
 					if (jit_float) { emit_float(d22); break; }
 					void (D::*fn)(tmsreg &) = &D::int2float;
-					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					const uint64_t fnaddr = jit_member(fn);
 					e.b({0x48, 0x89, 0xD9}); e.b({0x48, 0x8D, 0x93}); e.d(d22); // mov rcx, rbx / lea rdx, [rbx + register]
-					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, int2float / call rax
+					e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});          // mov rax, int2float / call rax
 					break;
 				}
 				case xMpyf: long2fp(R(kTemp1)); if (jit_float) emit_mpyf(d22, s19, R(kTemp1)); else call3(&D::mpyf, d22, s19, R(kTemp1)); break;
@@ -837,11 +837,11 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 				e.b({0xC7, 0x83}); e.d(pc_off); e.d(nat_next);                  // mov dword [rbx + pc], next                10
 				{
 					void (D::*fn)(uint32_t, uint32_t) = &D::jit_wmem;
-					uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+					const uint64_t fnaddr = jit_member(fn);
 					e.b({0x48, 0x89, 0xD9});                                    // mov rcx, rbx                              3
 					e.b({0x8B, 0x54, 0x24, 0x34});                              // mov edx, [rsp + 52]                       4
 					e.b({0x44, 0x8B, 0x44, 0x24, 0x30});                        // mov r8d, [rsp + 48]                       5
-					e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, jit_wmem / call rax              12
+					e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});          // mov rax, jit_wmem / call rax              12
 				}
 				if (!nat_slots)
 				{
@@ -900,12 +900,12 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		{
 			const bool three = h == &D::ash3_regreg || h == &D::lsh3_regreg;
 			void (D::*fn)(uint32_t, uint32_t, uint32_t) = (h == &D::ash_reg || h == &D::ash3_regreg) ? &D::jit_ash : &D::jit_lsh;
-			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			const uint64_t fnaddr = jit_member(fn);
 			e.b({0x48, 0x89, 0xD9});                                // mov rcx, rbx
 			e.b({0xBA}); e.d(dreg);                                 // mov edx, destination
 			e.b({0x44, 0x8B, 0x83}); e.d(R(three ? s1reg : dreg));  // mov r8d, [rbx + value]
 			e.b({0x44, 0x8B, 0x8B}); e.d(R(sreg));                  // mov r9d, [rbx + count]
-			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});      // mov rax, the routine / call rax
+			e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});      // mov rax, the routine / call rax
 			return true;
 		}
 		// NOP with an indirect operand: the register's change; the dummy read only matters outside plain memory
@@ -1176,9 +1176,7 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		const uint32_t op = blk.words[k], next = pc + uint32_t(k) + 1;
 		const int cls = jit_class(op);
 		void (tms320c3x_device::*handler)(uint32_t) = s_tms320c3x_ops[op >> 21];
-		static_assert(sizeof(handler) == sizeof(uint64_t), "member function pointers are plain addresses in this build");
-		uint64_t target;
-		std::memcpy(&target, &handler, sizeof(target));
+		const uint64_t target = jit_member(handler);
 		pending++;
 		if (k == delay)
 		{
@@ -1277,9 +1275,9 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		{
 			// the end of execute_delayed: an interrupt that came up during the three is taken now
 			void (tms320c3x_device::*fn)() = &tms320c3x_device::jit_delay_end;
-			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			const uint64_t fnaddr = jit_member(fn);
 			e.b({0x48, 0x89, 0xD9});                                    // mov rcx, rbx
-			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});          // mov rax, jit_delay_end / call rax
+			e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});          // mov rax, jit_delay_end / call rax
 		}
 	}
 	else if (!pc_stored) { e.b({0xC7, 0x83}); e.d(pc_off); e.d(pc + uint32_t(n)); }  // mov dword [rbx + pc], the block's end
@@ -1308,9 +1306,9 @@ uint32_t tms320c3x_device::jit_compile(uint32_t pc, bool ahead, bool single)
 		land(done);
 		{
 			void (tms320c3x_device::*fn)() = &tms320c3x_device::jit_repeat_end;
-			uint64_t fnaddr; std::memcpy(&fnaddr, &fn, sizeof(fnaddr));
+			const uint64_t fnaddr = jit_member(fn);
 			e.b({0x48, 0x89, 0xD9});                                // mov rcx, rbx
-			e.b({0x48, 0xB8}); e.q(fnaddr); e.b({0xFF, 0xD0});      // mov rax, jit_repeat_end / call rax
+			e.b({0x48, 0xB8}); e.q(jit_target(fnaddr)); e.b({0xFF, 0xD0});      // mov rax, jit_repeat_end / call rax
 		}
 		land(go1); land(go2); land(go3);
 		e.b({0x8B, 0x83}); e.d(pc_off);                             // mov eax, [rbx + pc]

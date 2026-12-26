@@ -6,6 +6,20 @@
 #include <cstring>
 #include <vector>
 #include <windows.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+// the compiler: Zig on Windows (it brings its own C++ library), the system's on Linux
+#ifdef _WIN32
+#define SEP "\\"
+#define COMPILE " c++ -c -O2 -target x86_64-windows-gnu -std=c++20 -Wno-invalid-offsetof -fno-sanitize=all"
+#define LINK " c++ -shared -target x86_64-windows-gnu"
+#else
+#define SEP "/"
+#define COMPILE " -c -O2 -fPIC -std=c++20 -w -fno-strict-aliasing -fwrapv -ffp-contract=off -fno-gnu-unique -fvisibility=hidden"
+#define LINK " -shared -static-libstdc++ -static-libgcc -Wl,-Bsymbolic,-s"
+#endif
 
 namespace {
 
@@ -165,7 +179,7 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		const char *play_env = std::getenv("CRUISN_RECOMP_PLAY");
 		const bool play = play_env && play_env[0] == '1';
 		std::vector<std::string> extra = {"DEFAULT_NV=1", "NORASTER=1", "STEADY=" + std::to_string(steady),
-		                                        "RECOMP_OUT=" + work + "\\p", "RECOMP_NAME=" + version,
+		                                        "RECOMP_OUT=" + work + SEP "p", "RECOMP_NAME=" + version,
 		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
 		if (play) extra.push_back("AUTOPILOT=1");
 		// (California Speed, the Seattle board: the boot ROM loads the game from the hard disk, and the game loads more of
@@ -192,8 +206,15 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 	if (files.empty()) return fail("the recompiler wrote nothing");
 	files.push_back(tools.src + "\\compat\\cruisn_rc_module.cpp");
 	const std::string env = environment({"ZIG_GLOBAL_CACHE_DIR=" + cache, "ZIG_LOCAL_CACHE_DIR=" + work + "\\zig-local"});
-	const std::string flags = " c++ -c -O2 -target x86_64-windows-gnu -std=c++20 -Wno-invalid-offsetof -fno-sanitize=all -I " + quote(tools.src);
-	const size_t lanes = cores > 2 ? cores - 1 : 1;
+	std::string flags = COMPILE " -I " + quote(tools.src);
+#ifndef _WIN32
+	flags += " -include " + quote(tools.src + "/platform/linux/msvc.h");
+#endif
+
+	size_t lanes = cores > 2 ? cores - 1 : 1;
+#ifndef _WIN32   // (GCC takes one to two gigabytes for one of these files)
+	lanes = std::clamp<size_t>((size_t(sysconf(_SC_PHYS_PAGES)) * size_t(sysconf(_SC_PAGESIZE)) >> 30) * 3 / 4, 1, lanes);
+#endif
 	std::vector<std::string> objects;
 	size_t next = 0, done = 0;
 	std::vector<HANDLE> running;
@@ -237,7 +258,7 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 	// 3. linked into a DLL
 	if (ui.say) ui.say("Recompiling the game from your ROMs\nlinking");
 	{
-		std::string cmd = quote(tools.zig) + " c++ -shared -target x86_64-windows-gnu -o " + quote(work + "\\module.dll");
+		std::string cmd = quote(tools.zig) + LINK " -o " + quote(work + "\\module.dll");
 		for (const std::string &o : objects) cmd += " " + quote(o);
 		HANDLE h = start(cmd, work, env, work + "\\link.log");
 		if (!h) return fail("the linker could not be started");

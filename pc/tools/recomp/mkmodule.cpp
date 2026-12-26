@@ -34,7 +34,9 @@ int main(int argc, char **argv)
 	}
 	// (backslashes: the paths go into Windows command lines)
 	if (cache.empty()) cache = work + "-zig-cache";
+#ifdef _WIN32
 	for (std::string *p : {&tools.generator, &tools.zig, &tools.src, &rom, &out, &work, &cache}) for (char &c : *p) if (c == '/') c = '\\';
+#endif
 	RecompBuildStep ui;
 	std::string last;
 	ui.say = [&](const std::string &t) {

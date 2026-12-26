@@ -316,6 +316,9 @@ std::string InputHub::sdl_status() const
 
 bool InputHub::init(HWND owner, const std::string &ignore, bool allow_duplicates, bool sdl, bool known_pads)
 {
+#ifndef _WIN32
+	sdl = true;   // (Linux: nothing else reads a pad)
+#endif
 	m_impl->known_pads = known_pads;
 	m_impl->owner = owner;
 	m_impl->ignore = ignore;

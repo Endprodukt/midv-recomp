@@ -20,7 +20,11 @@ ACTION(service,    "Service credit",         "9",        "",           Operator)
 ACTION(test,       "Test / Enter (operator)","F2",       "",           Operator)
 ACTION(vol_down,   "Volume down",            "MINUS",    "",           Operator)
 ACTION(vol_up,     "Volume up",              "EQUALS",   "",           Operator)
+#ifdef _WIN32
 ACTION(pause,      "Pause / options menu",   "P",        "XInput | 11", Menu)
+#else   /* (a Steam Deck's Steam button and a pad's Home are Steam's: the left stick pressed in as well) */
+ACTION(pause,      "Pause / options menu",   "P",        "XInput | 11 OR XInput | 9", Menu)
+#endif
 ACTION(menu_accept,"Menu: accept",           "ENTER",    "XInput | 1", Menu)
 ACTION(menu_back,  "Menu: back",             "BACKSPACE","XInput | 2", Menu)
 

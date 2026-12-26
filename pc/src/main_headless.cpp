@@ -87,6 +87,7 @@ int main(int argc, char **argv)
 		const uint32_t block = crash_machine->cpu_debug().jit_guest_pc(at);
 		fprintf(stderr, "CRASH code %08lX at host %p, translated block of guest pc %06X, last guest pc %06X, access %p%c", e->ExceptionRecord->ExceptionCode, at, block,
 		        crash_machine->cpu_debug().pc(), reinterpret_cast<void *>(e->ExceptionRecord->NumberParameters > 1 ? e->ExceptionRecord->ExceptionInformation[1] : 0), 10);
+#ifdef _WIN32
 		// (the host function, and the return addresses on the stack that lie in the program: who called it)
 		HANDLE pr = GetCurrentProcess();
 		SymInitialize(pr, nullptr, TRUE);
@@ -99,6 +100,7 @@ int main(int argc, char **argv)
 		const DWORD64 *sp = reinterpret_cast<const DWORD64 *>(e->ContextRecord->Rsp);
 		const DWORD64 base = reinterpret_cast<DWORD64>(GetModuleHandleA(nullptr));
 		for (int i = 0, n = 0; i < 400 && n < 8; i++) if (sp[i] > base && sp[i] < base + 0x4000000) { name(sp[i]); n++; }
+#endif
 		fflush(stderr);
 		return EXCEPTION_EXECUTE_HANDLER;
 	});

@@ -49,6 +49,11 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 
+**Linux and Steam Deck:** a package of its own, `MidV-Recomp-Linux.tar.gz` - the same games, settings and saves. Unpack it, put
+your ROM sets into `roms`, add `MidV Recomp Launcher` to Steam ("Add a Non-Steam Game") and start it in gaming mode: it opens
+as Big Picture and is played with the Deck's controls ([its README](pc/docs/release/README-Linux.txt), [how it is
+built](pc/docs/LINUX.md)). Tested without a screen on a PC so far, not on a Steam Deck.
+
 **With [RecompLauncher](https://recomplauncher.com/game/midv-recomp):** the package carries a `recomplauncher.json`. The launcher shows
 the eight games as eight tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
 (`MidV Recomp Launcher.exe --prepare`, no window) checks the copies of Cruis'n USA, Cruis'n World and Off Road
@@ -276,7 +281,7 @@ cmake -S pc -B pc/build -DCRUISN_ROMS=<folder with the ROM zips>
 cmake --build pc/build --config Release
 ```
 
-The Windows program lives in [`pc/`](pc). [`original-source/`](original-source) is Cruis'n USA's original 1994 source
+The program (Windows and [Linux](pc/docs/LINUX.md)) lives in [`pc/`](pc). [`original-source/`](original-source) is Cruis'n USA's original 1994 source
 code, unchanged - the reference for every patch. More: [how the recompilation works](pc/docs/RECOMPILATION.md),
 [state and open work](pc/docs/STATUS.md).
 
