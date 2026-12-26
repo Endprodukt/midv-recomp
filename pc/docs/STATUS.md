@@ -12,7 +12,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   in one race each only (both Rush 2049 versions); where two different road pieces meet, the edge is a little sharper
   than the original's; the films stay as they are; no release and no push with it yet.
   The five older games against v0.7.0's program, one picture each with OpenGL and Vulkan: equal (California Speed with OpenGL
-  0.06 % of the pixels). `RELEASE` has the new program and the packs; the Linux archive is still v0.7.0's.
+  0.06 % of the pixels). `RELEASE` and the user's game folder (copied on their word) have the new program and the packs; the Linux archive is still v0.7.0's.
 - **Pictures for our page at RecompLauncher** in `docs/images/recomplauncher`, to be uploaded by the user; their issue 1907
   asks for art for the Rush games and for Linux in the listing. No answer yet.
 - **v0.7.0 released** (26 December, the user: "mach einfach mal 2 neue Pakete mit Linux und Windows"), the first with the
