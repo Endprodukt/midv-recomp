@@ -465,7 +465,7 @@ user's screen.
 The same code again, folder `textures/rush2049`, switch `replace_textures_rush2049`. One race in the headless tool
 (`--gpu-dump`) wrote 447 pictures and `pictures.txt`; all 447 put back recoloured at twice the size (`--gpu-replace`)
 show in the world and in the HUD. There is no autopilot for this game: the export covers the track and the car of that
-race and the screens before it. **No pack has been made.**
+race and the screens before it. The pack: "The Rush games' packs" below.
 
 ## San Francisco Rush and The Rock (Voodoo 1): export, replacement, pack (25 December 2026)
 
@@ -474,4 +474,45 @@ The same code as California Speed's (`VoodooTexRepl`), folders `textures/rush` a
 game program with `--export-textures` wrote 469 pictures in Rush and 465 in The Rock (not complete: the tracks and cars
 one run sees). Checked: every exported picture inverted and put back shows inverted, the originals put back give the game's
 picture (0.1 to 0.5 % of the pixels more than 40 apart); a `pack.ctp` from
-`tools/texpack/mkpack_cs.py` works with OpenGL and Vulkan. **No upscaled pack has been made.**
+`tools/texpack/mkpack_cs.py` works with OpenGL and Vulkan.
+
+## The Rush games' packs (26 December 2026)
+
+The user, on the limit of 2,048 pictures: "ja unbedingt anheben. dann pakete bauen".
+
+**The limit** is the graphics card's: 2,048 layers in an array of textures (RTX 3060; what OpenGL 4.5 promises), and a
+picture is a layer. Several pictures in one layer, as Exotica's pack has them, mix at their edges where the anisotropic
+filter reads far past a texture's end - every seam of a road seen at a flat angle. So the Voodoo's shader reads four arrays
+(`IVideoBackend::kReplSets`; bindings 2, 7, 8, 9), one a shape: the full size, half as high, half as wide, half of both. A
+picture keeps a layer of its own, up to 8,192 fit, and a wide one takes half the memory of a square one. `pack.ctp` has a
+version 2 for it (`mkpack_cs.py`'s head describes it); version 1 (California Speed's packs) is read as before. Loose PNGs
+go the same way. An array that is full gives to a larger shape. The pictures are unpacked by up to eight threads.
+
+**A replaced texture without transparency stays without** (`VoodooGpu::opaque`, bit 31 of the picture's word). Before, a
+triangle with a replacement was always taken as see-through; the Rush games draw everything with the blend on, so each
+triangle over another would have been a batch of its own (`VoodooGpu::solid`).
+
+**Upscale** (`upscale.py`): the textures from the disk (RUSH.md, "The textures on the disk"), 8,804 different ones for the
+three games. 4x-PBRify_UpscalerV4 for photographs in the tracks' folders (3,550), 4xHDcube4 for everything else: the cars
+(it takes the old dither out; PBRify kept it as streaks, and a car's damaged side was "drawn" where the whole one was
+"photo"), displays, writing. Four times the size, with a side of 256 twice. New in the tool: `WRAP=auto` (a picture whose
+edges meet is read on round them: no seam in roads and walls), `EDGE=2` (the cut-outs' hidden texels are magenta or white:
+the two next to the edge take its colours, no fringe), `BATCH`, `HALF`. The films' frames are not upscaled.
+
+Then `finish.py` (new), once over `upscaled/`: the local mean back to the export's (a model shifts flat colours: 2.7 steps
+in the mean, 0.3 after it), black stays black (a black of 2 shows as dots through the Voodoo's 565 dither), plain gradients
+resized instead of drawn by a model, and smoke, glows and shadows with the export's own transparency (the alpha model is
+made for cut-outs: a cloud got corners).
+
+**The packs** (`mkpack_cs.py texwork/<game>`, all pictures, `texwork/<game>/replace/pack.ctp`):
+
+| | pictures | on disk | graphics memory |
+| --- | --- | --- | --- |
+| San Francisco Rush | 2,657 | @1 MB | 375 MB |
+| The Rock | 3,841 | @2 MB | 582 MB |
+| Rush 2049, both versions | 3,583 | @3 MB | 602 MB |
+
+**Checked:** Rush with a pack of its own original pictures against no pack: equal but for the filter (0.13 to 0.7 % of the
+pixels more than 40 apart), OpenGL and Vulkan; California Speed's pack in the old and the new program: equal (46 of
+785,000 pixels more than 5 apart in one of three pictures); 900 inverted PNGs show inverted; Vulkan's validation layer
+silent; builds under Linux.
