@@ -7,6 +7,10 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 - **Cruis'n USA and World looked backwards for single pictures** with the smooth camera (the user: World, Egypt, right after
   the start). A rounding fault in `c3x_float`, corrected; GRAPHICS.md, "The camera behind the car". **v0.7.0 on GitHub has it**
   (way round it: "Smooth camera behind the car" off). In `RELEASE`, not in the user's folder, not pushed.
+  Then every game searched for single pictures unlike their neighbours (hidden): all 14 tracks of World and USA from the garage
+  into the race, two of Off Road Challenge, one race of each Rush game and Exotica, the attract mode of California Speed and
+  Exotica. Found one more, corrected: Exotica at 21:9 showed one wide picture while the attract's panel fades into the demo
+  race (`zeus2_device::vsync_start`, `m_full2d_before`). Only every second or third frame was looked at outside World's Egypt.
 - **Texture packs of the three Rush games** (the user: "ja unbedingt anheben. dann pakete bauen"): every texture is
   exported from the disk without playing (`tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk"),
   upscaled and packed: `RELEASE/textures/{rush,rock,rush2049}/replace/pack.ctp`, 301, 473 and 453 MB; work folders
