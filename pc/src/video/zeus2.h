@@ -341,7 +341,7 @@ public:
 	// there. Modern shadows leave it out. (the machine says so each picture)
 	bool m_car_chosen = false;
 	float m_shadow_strength = 0.55f, m_shadow_soft = 3.0f;
-	bool m_full2d = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
+	bool m_full2d = false, m_full2d_before = false, m_full2d_shown = false;   // a 2D picture covered the whole window (this picture, the last)
 	// the sky band's repeat (sky_period_update): its tiles since the last vblank (render-window columns and rows, the
 	// texture), the repeat found and the tiles' width, that band's first tile and its ends, how long none was found
 	struct SkyTile { float x0, x1, y0, y1; uint32_t tex; };

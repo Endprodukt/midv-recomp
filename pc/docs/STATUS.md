@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Cruis'n USA and World looked backwards for single pictures** with the smooth camera (the user: World, Egypt, right after
+  the start). A rounding fault in `c3x_float`, corrected; GRAPHICS.md, "The camera behind the car". **v0.7.0 on GitHub has it**
+  (way round it: "Smooth camera behind the car" off). In `RELEASE`, not in the user's folder, not pushed.
 - **Texture packs of the three Rush games** (the user: "ja unbedingt anheben. dann pakete bauen"): every texture is
   exported from the disk without playing (`tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk"),
   upscaled and packed: `RELEASE/textures/{rush,rock,rush2049}/replace/pack.ctp`, 301, 473 and 453 MB; work folders

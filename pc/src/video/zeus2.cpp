@@ -63,7 +63,10 @@ void zeus2_device::vsync_stop(int32_t)
 
 void zeus2_device::vsync_start(int32_t)
 {
-	m_full2d_shown = m_full2d;   // (the picture just drawn: one 2D picture over all of it, render_poly)
+	// (the picture just drawn: one 2D picture over all of it, render_poly. A game's picture that takes one vblank longer has
+	// none in between: the old one stays on the screen, and so does its shape - else 21:9 flashed up for one picture)
+	m_full2d_shown = m_full2d || m_full2d_before;
+	m_full2d_before = m_full2d;
 	m_full2d = false;
 	sky_period_update();
 	m_vsync(ASSERT_LINE);

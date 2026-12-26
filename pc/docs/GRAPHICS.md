@@ -613,6 +613,15 @@ Measured: how much the turn changes from one picture to the next, 450 pictures o
 With the option off memory, picture and sound are the same as before, bit for bit. With it on the way the game drives
 is not touched, but a race is not bit for bit the same one: how long the drawing takes the processor changes a little.
 
+**Pictures looking backwards** (v0.7.0; the user, 26 December, World's Egypt right after the start). `c3x_float`, which writes
+the exact matrix in the processor's number format, rounded 0.99999999 up into the sign bit: -1. So whenever the car went
+within 0.0137 degrees of one of the map's axes the camera looked back for that picture - in Egypt four times in the first
+seconds, on China's wall for some 40 pictures on end, on the attract mode's Tower Bridge for 130 (five seconds). Counted over
+9,000 frames with the autopilot, all 14 tracks each: ten of World's (1 to 10 pictures, China 46), three of USA's (two each).
+Corrected in `c3x_float`, with the same carry at
+negative numbers just beyond a power of two and numbers too small for the format; seven million values against the exact
+ones: worst relative error 6e-8. The same 28 races after it: none.
+
 Off Road Challenge does not have the fault: its camera's matrix turns evenly by itself (3.06, 2.77, 2.46, 2.16, 1.91
 degrees a picture in a turn).
 
