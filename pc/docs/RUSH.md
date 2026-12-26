@@ -208,6 +208,20 @@ transport California Speed has (NETWORK.md). The game would link eight; a room h
   buffers; it reported an overrun, The Rock switched its receiver off and saw nobody all race. Now a frame goes in while
   four buffers are free, the rest a moment later. California Speed uses it too (four cabinets race together as before).
 
+## The textures on the disk
+
+The user, 26 December 2026: "guck ob das auf einmal geht statt alles spielen zu muessen". It does:
+`tools/texpack/rush_textures.py <disk.img> <folder>` writes every texture of Rush, The Rock or Rush 2049 from the disk, under
+the names the game's own export gives them, in under a minute (its head describes the disk's file system and the lists; the
+image: `chdman extracthd`). Each texture is on the disk as the board reads it, with its size, format, registers and colour table.
+Rush 2,657 textures, The Rock 3,841, Rush 2049 3,583 (both versions together); the films' frames apart, in `movies/`.
+
+Checked against exports of running games (two autopilot runs each of Rush and The Rock, one race each of the two Rush
+2049): 1,924 pictures under the same name and equal to the pixel, none different. What such an export has beyond them is no
+texture of the disk: the same memory read as format 0 by the TMU that is not in use (noise), places of 1 x 1, and
+two pictures of 256 x 256 (one black, one noise) that belong to no list. Not in the export: Track 8 of The Rock (its lists are empty) and Rush 2049's films 6 and 31 (640 wide,
+cut up by the program).
+
 ## Tests
 
 All hidden, on one PC, force feedback off.
@@ -216,8 +230,8 @@ All hidden, on one PC, force feedback off.
 - California Speed after the changes: 6,000 frames equal to main's build, picture by picture.
 - Both renderers and the software picture; 4:3, 16:9, 21:9; pause menu; back to the attract mode; quick start (5 s behind
   the loading picture); bezel; outputs read over the network; the switches one by one.
-- Textures: about 470 pictures a game exported in one long run; inverted copies show everywhere; a pack made with
-  `tools/texpack/mkpack_cs.py` works.
+- Textures: about 470 pictures a game exported in one long run, all of them at once from the disk (below, "The textures
+  on the disk"); inverted copies show everywhere; a pack made with `tools/texpack/mkpack_cs.py` works.
 - Links: two and four cabinets in both games, one common race; two game programs started as by a room.
 - Timing at 21:9, draw distance 600 %, a picture every frame: mostly 12 to 16.6 ms a frame on the development PC.
 
@@ -383,4 +397,5 @@ at 4x, supersampling at 16:9, California Speed with its texture pack (rounding a
 - Not played by hand: no real wheel, pad, pedals or screen; not over the internet or between two PCs.
 - The Rock's and Rush's tracks: the autopilot drives the one the wheel points at; not every track was driven to the finish.
 - Only MAME's parent sets. The Rock's two "Wavenet" sets (`sfrushrkw`, `sfrushrkwo`) are not supported.
-- No upscaled texture pack yet.
+- No upscaled texture pack yet. A pack holds 2,048 pictures (`voodoo_texrepl.cpp`, `mkpack_cs.py`), the disks have more:
+  choose, or raise the limit first.

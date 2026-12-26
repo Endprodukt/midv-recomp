@@ -4,6 +4,11 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Every texture of the Rush games from the disk, without playing** (the user: "bitte exportiere die rush texturen. guck
+  ob das auf einmal geht"): `tools/texpack/rush_textures.py`; RUSH.md, "The textures on the disk". Exported to
+  `texwork/rush`, `rock`, `rush2049` (main folder, not in git): 2,657, 3,841 and 3,583 textures in `dump/`, the films'
+  frames in `dump/movies/`. **Next, when a pack is wanted:** a pack holds 2,048 pictures at most, so raise that limit
+  (`voodoo_texrepl.cpp`, `mkpack_cs.py`) or leave some out; nothing is upscaled yet.
 - **v0.7.0 released** (26 December, the user: "mach einfach mal 2 neue Pakete mit Linux und Windows"), the first with the
   San Francisco Rush games and the first for Linux: `MidV-Recomp-0.7-Windows-x64.zip` (190 MB) and
   `MidV-Recomp-0.7-Linux-x64.tar.gz` (226 MB), everything below down to "v0.6.0 released". The Windows archive is made as
