@@ -4,7 +4,7 @@ The Seattle board after MAME's `seattle.cpp` (src/machine/seattle.*): QED R5000 
 GT64010, the IDE disk from MAME's CHD (src/machine/chd_reader.*, pci_ide.*), 3dfx Voodoo 1 (src/video/voodoo/, MAME's
 rasterizer ported), DCS2 sound on the ADSP-2115 (src/audio/dcs2.*), the I/O ASIC and the widget board. MAME-exact: the
 same scheduler (src/emu/mame_sched.h); boot, loading and the attract mode give MAME's pictures and the same sound and
-disk traffic.
+disk traffic (picture by picture, with a race: GRAPHICS.md, "Against MAME: the other boards").
 
 ROMs: MAME's `calspeed.zip` (2.1a) in the ROM folder and its hard disk `calspeed/calspeed.chd` beside it, as MAME keeps
 them (`calspeed_chd_path`, settings.h).

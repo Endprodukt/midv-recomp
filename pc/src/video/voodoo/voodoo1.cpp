@@ -204,6 +204,7 @@ void voodoo1_device::set_scheduler(msched::scheduler *sched, msched::exec_device
 
 void voodoo1_device::set_status_cycles(uint32_t cycles) { m->d->set_status_cycles(cycles); }
 void voodoo1_device::set_vretrace_cycles(uint32_t cycles) { m->d->set_vretrace_cycles(cycles); }
+void voodoo1_device::set_mame_palette(bool on) { mvd::voodoo::tmu_state::s_mame_palette = on; }
 void voodoo1_device::set_pixel_time(uint32_t num, uint32_t den) { m->d->set_pixel_time(num, den); }
 void voodoo1_device::set_work_time(uint32_t num, uint32_t den) { m->d->set_work_time(num, den); }
 

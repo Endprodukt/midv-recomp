@@ -78,6 +78,7 @@ int main(int argc, char **argv)
 	std::string zip, version = "exotica-2.4", out = ".", nvram, save_nvram;
 	int frames = 600, every = 60;
 	bool fixed = false, trace = false;
+	long long clock_time = 0;
 	int dump_from = -1, dump_every = 1;
 	std::string dump_dir, inputs_file;
 	int dips = -1;
@@ -94,6 +95,7 @@ int main(int argc, char **argv)
 		else if (a == "--nvram") nvram = next();
 		else if (a == "--save-nvram") save_nvram = next();
 		else if (a == "--fixed-clock") fixed = true;
+		else if (a == "--clock") { fixed = true; clock_time = std::atoll(next().c_str()); }   // (MidZeus2::fixed_time)
 		else if (a == "--trace-pc") trace = true;
 		else if (a == "--inputs") inputs_file = next();
 		else if (a == "--dips") dips = int(std::strtoul(next().c_str(), nullptr, 16) & 0xffff);
@@ -129,6 +131,7 @@ int main(int argc, char **argv)
 	MidZeus2 m;
 	if (dips >= 0) m.inputs.dips = uint16_t(dips);
 	m.fixed_clock = fixed;
+	m.fixed_time = clock_time;
 	if (std::getenv("NOBLINKFIX")) m.fix_menu_blink = false;
 	if (std::getenv("NOLOD")) m.no_lod = true;
 	if (const char *dd = std::getenv("DD")) m.draw_distance = std::atoi(dd);   // DD=<percent>: the draw distance (MidZeus2::draw_distance)

@@ -1074,13 +1074,13 @@ bool MidZeus2::link_places_hook()
 
 void MidZeus2::host_time(struct tm &t) const
 {
-	if (fixed_clock)
+	if (fixed_clock && !fixed_time)
 	{
 		std::memset(&t, 0, sizeof(t));
 		t.tm_year = 100; t.tm_mon = 0; t.tm_mday = 1; t.tm_wday = 6; t.tm_hour = 12;
 		return;
 	}
-	const time_t now = std::time(nullptr);
+	const time_t now = fixed_time ? time_t(fixed_time) : std::time(nullptr);
 #if defined(_WIN32)
 	localtime_s(&t, &now);
 #else

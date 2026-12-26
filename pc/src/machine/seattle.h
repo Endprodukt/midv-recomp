@@ -148,6 +148,7 @@ public:
 	uint64_t unmapped_reads = 0, unmapped_writes = 0;
 	bool trace_unmapped = false;
 	bool fixed_clock = false;
+	int64_t fixed_time = 0;   // (with it: the time the clocks start from, 0 their fixed date - to compare with a run of MAME)
 	bool trace_io = false;     // print the sound (DCS) and disk (IDE) traffic with times, to compare with MAME (tools: --trace-io)
 
 	// ---- the PC version's changes to the game (2.1a; docs/CALSPEED.md "The game's code") ----

@@ -4,6 +4,13 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Cruis'n USA and World, views 2 and 3: the camera turns evenly** (issue 17; `smooth_camera`, launcher "Smooth camera
+  behind the car", on in Modern, off in Original). The games turned it in steps of 0.35 degrees. GRAPHICS.md, "The camera
+  behind the car". Seen in hidden runs only; **the issue is not answered.** Off Road Challenge has no such steps.
+- **All eight games are compared with MAME's pictures now** (GRAPHICS.md, "Against MAME: the other boards";
+  tools/mamecmp has the recorder and the replay for the Voodoo boards).
+- **README: the three San Francisco Rush games as beta**, with pictures and a request for reports; it says that the download
+  v0.6.0 does not have them. **At a release** take that sentence out.
 - **Linux build, for the Steam Deck above all** (the user: "Wir brauchen eine Linux-Version. Stream Deck waere auch gut").
   The same sources over SDL3, `src/platform/linux`; LINUX.md has how it is made, built and tested, `release/README-Linux.txt` is
   the player's. All games draw, sound and compute as on Windows to the bit (test tools, 900 to 1500 frames); launcher, Big

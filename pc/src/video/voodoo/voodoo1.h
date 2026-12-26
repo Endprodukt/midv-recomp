@@ -49,6 +49,7 @@ public:
 	void set_scheduler(msched::scheduler *sched, msched::exec_device *cpu);
 	void set_status_cycles(uint32_t cycles);
 	void set_vretrace_cycles(uint32_t cycles);   // the CPU cycles a read of vRetrace takes (MAME: 2)
+	static void set_mame_palette(bool on);       // (to compare with MAME: a new palette for the texture already set is taken late, issue 14)
 	// the chip's time for the pixels of a triangle or a fill, num / den of MAME's (1 pixel a clock; a fill 2): 1 / 1 the chip. Any time
 	void set_pixel_time(uint32_t num, uint32_t den);
 	// the chip's time for everything it works off (triangles with their set-up, fills, the rest of the FIFO), num / den of

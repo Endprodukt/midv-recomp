@@ -14,17 +14,28 @@ instructions to an interpreter: 1,326 beside 362 million recompiled blocks in a 
 exception so far: its sound board's program is interpreted, only the game's program is recompiled. The game logic is still the original, instruction for
 instruction; around it are a GPU renderer, widescreen, force feedback and a launcher.
 
-> **Work in progress.** All eight games are playable, but expect rough edges. Cruis'n Exotica, California Speed and the three
-> San Francisco Rush games are new (December 2026). **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
+> **New: the three San Francisco Rush games** - San Francisco Rush, The Rock and Rush 2049 (with its Special Edition). They are
+> playable, but still **beta**: they were tested far less than the other five. If you play them, we
+> are grateful for every report, also for "everything works": [write one here](https://github.com/Endprodukt/midv-recomp/issues/new?title=Rush%20beta%3A%20).
+> The current download (v0.6.0) does not have them yet; they come with the next release.
+>
+> **Online play is open for testing** - unfinished and hardly tested: [please tell us how it went](#online-play-open-for-testing).
 > You need your own ROM sets - none are included.
 
 | | |
 | --- | --- |
 | ![Cruis'n USA](pc/docs/images/cruisn-usa.jpg) | ![Cruis'n World](pc/docs/images/cruisn-world.jpg) |
 | ![Cruis'n Exotica](pc/docs/images/cruisn-exotica.jpg) | ![California Speed](pc/docs/images/california-speed.jpg) |
-| ![Off Road Challenge](pc/docs/images/off-road-challenge.jpg) | ![The launcher](pc/docs/images/launcher.png) |
+| ![Off Road Challenge](pc/docs/images/off-road-challenge.jpg) | ![San Francisco Rush](pc/docs/images/san-francisco-rush.jpg) |
+| ![San Francisco Rush The Rock](pc/docs/images/san-francisco-rush-the-rock.jpg) | ![San Francisco Rush 2049 Special Edition](pc/docs/images/san-francisco-rush-2049.jpg) |
 
-*Cruis'n USA, Cruis'n World, Cruis'n Exotica, California Speed and Off Road Challenge with the enhancements on at 16:9, and the launcher.*
+*All eight games with the enhancements on at 16:9: Cruis'n USA, Cruis'n World, Cruis'n Exotica, California Speed, Off Road
+Challenge, San Francisco Rush, The Rock and Rush 2049 Special Edition.*
+
+| ![The launcher](pc/docs/images/launcher.png) | ![Big Picture](pc/docs/images/big-picture.jpg) |
+| --- | --- |
+
+*The launcher, and its Big Picture mode for the gamepad.*
 
 ## Games
 
@@ -33,18 +44,21 @@ instruction; around it are a GPU renderer, widescreen, force feedback and a laun
 | Cruis'n USA | 4.5 | Midway V-Unit | all 14 tracks and the full "Cruise the USA" tour |
 | Cruis'n World | 1.3, 2.4, 2.5 | Midway V-Unit | all tracks and the world tour to the ending (2.4, 2.5); 1.3 is new and little tested |
 | Off Road Challenge | 1.63 | Midway V-Unit | playable, all tracks driven to the finish ([status](pc/docs/OFFROAD_STATUS.md)) |
-| Cruis'n Exotica | 2.4 | Zeus 2 | **new** - playable, with the enhancements of the other games |
-| California Speed | 2.1a | Seattle (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race ([details](pc/docs/CALSPEED.md)) |
-| San Francisco Rush | 1.06 | Flagstaff (3dfx Voodoo) | **new** - playable, up to 60 pictures a second in the race, the newest and least tested ([details](pc/docs/RUSH.md)) |
-| San Francisco Rush The Rock | 1.2 | Flagstaff (3dfx Voodoo) | **new** - as San Francisco Rush |
-| San Francisco Rush 2049 | 1.04 | Vegas (3dfx Voodoo 3) | **new** - playable, up to 60 pictures a second in the race; its sound program is interpreted ([details](pc/docs/RUSH2049.md)) |
+| Cruis'n Exotica | 2.4 | Zeus 2 | playable, with the enhancements of the other games |
+| California Speed | 2.1a | Seattle (3dfx Voodoo) | playable, up to 60 pictures a second in the race ([details](pc/docs/CALSPEED.md)) |
+| San Francisco Rush | 1.06 | Flagstaff (3dfx Voodoo) | **beta** - playable, up to 60 pictures a second in the race ([details](pc/docs/RUSH.md)) |
+| San Francisco Rush The Rock | 1.2 | Flagstaff (3dfx Voodoo) | **beta** - as San Francisco Rush |
+| San Francisco Rush 2049 | Special Edition 1.00 (the default: it has more tracks), 1.04 | Vegas (3dfx Voodoo 3) | **beta** - playable, up to 60 pictures a second in the race; its sound program is interpreted ([details](pc/docs/RUSH2049.md)) |
+
+Only these versions run. Rush 2049's "Tournament Edition" (`sf2049te`) and other revisions of the Rush games are not supported.
 
 ## Quick start
 
 1. Download the package from [Releases](https://github.com/Endprodukt/midv-recomp/releases) and unpack it anywhere.
 2. Put your own `crusnusa.zip`, `crusnwld.zip`, `offroadc.zip`, `crusnexo.zip`, `calspeed.zip`, `sfrush.zip`, `sfrushrk.zip`
-   and / or `sf2049.zip` (MAME ROM sets) into the `roms` folder. The last four also need their hard disk, as MAME keeps it:
-   `roms/calspeed/calspeed.chd`, `roms/sfrush/sfrush.chd`, `roms/sfrushrk/sfrushrk.chd`, `roms/sf2049/sf2049.chd`.
+   and / or `sf2049se.zip` (MAME ROM sets) into the `roms` folder. The last four also need their hard disk, as MAME keeps it:
+   `roms/calspeed/calspeed.chd`, `roms/sfrush/sfrush.chd`, `roms/sfrushrk/sfrushrk.chd`, `roms/sf2049se/sf2049se.chd`.
+   For Rush 2049 1.04 instead: `sf2049.zip` and `roms/sf2049/sf2049.chd`; the version is chosen on the game's page.
 3. Run `MidV Recomp Launcher.exe` and press **PLAY**. Bind your wheel, pedals or pad under **Controls**.
 
 Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
@@ -52,7 +66,8 @@ Windows 10 / 11 (64 bit) and a graphics card with OpenGL 4.5 or Vulkan.
 **Linux and Steam Deck:** a package of its own, `MidV-Recomp-Linux.tar.gz` - the same games, settings and saves. Unpack it, put
 your ROM sets into `roms`, add `MidV Recomp Launcher` to Steam ("Add a Non-Steam Game") and start it in gaming mode: it opens
 as Big Picture and is played with the Deck's controls ([its README](pc/docs/release/README-Linux.txt), [how it is
-built](pc/docs/LINUX.md)). Tested without a screen on a PC so far, not on a Steam Deck.
+built](pc/docs/LINUX.md)). Tested without a screen on a PC so far, not on a Steam Deck. New as well: it comes with
+the next release, v0.6.0 is for Windows only.
 
 **With [RecompLauncher](https://recomplauncher.com/game/midv-recomp):** the package carries a `recomplauncher.json`. The launcher shows
 the eight games as eight tiles and asks for each game's ROM set (the zip stays where it is). Its setup step
@@ -176,8 +191,9 @@ not race each other, and a slave's game says so.
 **Picture**
 - OpenGL and Vulkan at up to 8x the arcade's resolution, with supersampling
 - Real widescreen (16:9, 21:9): the 3D view is widened, not stretched
-- Draw distance from 25 % to 600 % (not in California Speed), full-detail models at any distance
+- Draw distance from 25 % to 600 % (the San Francisco Rush games: up to 200 %; not in California Speed), full-detail models at any distance
 - Soft shadows, exact polygon corners, cars hidden correctly behind ground and scenery
+- An evenly turning camera in the views from behind the car (Cruis'n USA, Cruis'n World)
 - Texture packs (upscaled replacements of the games' pictures; [how to build one](pc/docs/TEXTURES.md))
 - Analog controls with a live response graph each (Controls > Analog): deadzone, full point and linearity for the
   accelerator and brake (pedals or triggers); for a controller stick direct or relative steering (the stick turns the
@@ -209,31 +225,59 @@ not race each other, and a slave's game says so.
 Measured, not estimated - the tests are in the repository ([`pc/tools/mamecmp`](pc/tools/mamecmp),
 [`pc/tools/ident`](pc/tools/ident)).
 
-These measurements are of the three V-Unit games; Cruis'n Exotica and California Speed came later and are not in the
-tables.
-
-**The picture against MAME.** MAME 0.289 runs a game, every access of its program to the video hardware is recorded,
-and the recording is fed to this project's video hardware. With the software renderer (the "Original" preset):
+**The picture against MAME.** MAME runs a game, every access of its program to the video hardware is recorded,
+and the recording is fed to this project's video hardware; Cruis'n Exotica runs in both side by side instead, with the same
+inputs. Every pixel of every picture is compared, with the software renderer:
 
 | Game | Frames compared | Frames that differ from MAME |
 | --- | --- | --- |
 | Cruis'n USA 4.5 - boot, attract mode, a race on each of the 14 tracks | 36,800 | **0** |
 | Cruis'n World 2.4 and 2.5 - boot, attract mode, a race | 25,200 | **0** |
 | Off Road Challenge 1.63 - boot, attract mode, a race on each of the 6 tracks | 20,800 | 1 |
+| Cruis'n Exotica 2.4 - boot, attract mode, a race | 16,000 | **0** (1) |
+| California Speed 2.1a - boot, attract mode, a race | 16,000 | 3 (2) |
+| San Francisco Rush 1.06 - boot, attract mode, a race | 16,000 | **0** |
+| San Francisco Rush The Rock 1.2 - boot, attract mode, a race | 16,000 | **0** |
+| San Francisco Rush 2049 Special Edition 1.00 - boot, attract mode, a race | 16,000 | **0** (2) |
+| San Francisco Rush 2049 1.04 - boot, attract mode, a race | 16,000 | **0** (2) |
 
-That one frame is two lines of boot text in another colour for a single frame (a palette written in mid-frame).
-OpenGL and Vulkan at the arcade's own resolution differ from that reference in **0.05 to 0.1 % of the pixels** of a
-race picture: single texels of large near polygons, small differences of colour; nothing missing or displaced.
+Off Road Challenge's frame is two lines of boot text in another colour for a single frame (a palette written in mid-frame);
+California Speed's are pictures the game changes while the screen is being drawn (two of them the same one, a text of the
+power-up test that is erased).
+
+(1) With MAME's drawing rules. Five things this project draws otherwise on purpose, as MAME leaves them out or has them wrong
+by our reading of the game: the cars' shadows, the light on the car selection's floor, a depth offset, the transparent edges
+of textures and a flicker in a menu.
+(2) MAME sometimes draws a picture and does not show it until the next change (177 frames of California Speed's power-up
+test, one and two frames in Rush 2049). For these games it was made to show every picture it draws. In all games with a 3dfx chip
+one more thing was set to MAME's way for the test: MAME takes a new texture palette late, which gives wrong colours here and
+there.
+
+**The graphics card's picture** (OpenGL and Vulkan, at the arcade's own resolution, against the software renderer):
+
+| Game | Pixels that differ in a race picture |
+| --- | --- |
+| Cruis'n USA, Cruis'n World, Off Road Challenge | 0.05 to 0.1 % (any difference) |
+| San Francisco Rush, The Rock | 0.04 to 0.06 % (any difference), 0.001 to 0.02 % by more than 24 of 255 |
+| San Francisco Rush 2049 Special Edition | 1.9 % (any difference), 0.03 % by more than 24 of 255 |
+| California Speed | up to 0.5 % by more than 24 of 255; two thirds of the pixels by a few steps |
+| Cruis'n Exotica (attract mode) | none by more than 6 of 255; rounding |
+
+Single texels and edges, small differences of colour; nothing missing or displaced. California Speed's board draws in 65,536
+colours with a dither pattern, the graphics card draws the same without the pattern. Of the five newer games only two
+pictures each were measured.
 
 **The recompiled code against the interpreters.** A test tool runs each game twice - once on MAME's CPU
 interpreters, once on the recompiled code - and compares the machine's memory and the sound output:
-**bit for bit the same** in all 13 test cases (5,000 frames each, all three games, several settings).
+**bit for bit the same** in all 13 test cases (5,000 frames each, Cruis'n USA, Cruis'n World and Off Road Challenge,
+several settings). The other games were compared the same way when they were added, in shorter runs.
 
-**Nothing but recompiled code.** In 130 test runs across the four program versions, no block was entered that the
-recompiled module lacks and no instruction was interpreted; a game program has no interpreter to fall back on.
+**Nothing but recompiled code** (the same three games). In 130 test runs across the four program versions, no block was
+entered that the recompiled module lacks and no instruction was interpreted; these games' program has no interpreter to fall
+back on.
 
 **Limits of these tests:** the enhancements (widescreen, draw distance, soft shadows ...) have no counterpart in
-MAME and are not part of the comparison; races were compared for their first 80 seconds; "the same as MAME" is not
+MAME and are not part of the comparison; races were compared for their first 80 seconds, in the five newer games one race each; "the same as MAME" is not
 "the same as the cabinet" where MAME itself differs from the hardware. Details:
 [pc/docs/GRAPHICS.md](pc/docs/GRAPHICS.md) ("Against MAME"), [pc/docs/RECOMPILATION.md](pc/docs/RECOMPILATION.md).
 

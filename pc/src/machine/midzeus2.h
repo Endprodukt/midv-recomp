@@ -65,6 +65,7 @@ public:
 	ZeusInputs inputs;
 	ZeusOutputs outputs;
 	bool fixed_clock = false;   // the clocks read a fixed date (runs repeat)
+	int64_t fixed_time = 0;     // (not 0: the time they start from instead, to compare with a run of MAME)
 	// A correction of the game's program (on unless switched off before reset()): the blink of the item chosen on a menu
 	// screen (MANUAL / AUTO on the transmission screen: 8 times two palettes, 6 pictures each) ends when its object no
 	// longer is that item. The game goes on to the next screen before the blink is over and gives the object's place to

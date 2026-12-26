@@ -393,13 +393,13 @@ void tmu_state::ncc_w(offs_t regnum, u32 data)
 		{
 			m_palette[0][index] = rgb;
 			m_palette_dirty[0] = true;
-			m_regdirty = true;
+			m_regdirty = m_regdirty || !s_mame_palette;
 		}
 		if (m_palette[1][index] != argb)
 		{
 			m_palette[1][index] = argb;
 			m_palette_dirty[1] = true;
-			m_regdirty = true;
+			m_regdirty = m_regdirty || !s_mame_palette;
 		}
 		return;
 	}
@@ -411,7 +411,7 @@ void tmu_state::ncc_w(offs_t regnum, u32 data)
 	// write the updated data and mark dirty (PC port: the texture too, as above)
 	m_reg.write(regnum, data);
 	m_palette_dirty[2 + regindex / 12] = true;
-	m_regdirty = true;
+	m_regdirty = m_regdirty || !s_mame_palette;
 }
 
 

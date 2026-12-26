@@ -119,6 +119,7 @@ struct WavOut
 int main(int argc, char **argv)
 {
 	std::string zip = "D:/Mame/roms/calspeed.zip", chd = "D:/Mame/roms/calspeed/calspeed.chd", out = ".", version = "calspeed-2.1a";
+	long long clock_time = 0;
 	std::string raw_audio, peek_arg, frame_hashes, ram_out, nvram_dir, nvram_out, inputs_file, link_arg, options_arg;
 	std::string audio_n;
 	surround::Settings mix_settings;
@@ -153,6 +154,7 @@ int main(int argc, char **argv)
 		else if (a == "--rom") { zip = next(); rom_given = true; }
 		else if (a == "--ver") version = next();
 		else if (a == "--frame-hashes") frame_hashes = next();
+		else if (a == "--clock") clock_time = std::atoll(next());   // (seconds since 1970: the time the clocks start from, Seattle::fixed_time)
 		else if (a == "--peek") peek_arg = next();   // (<address>[:f|d|h|b|x],...: those words of RAM every --peek-every frames on stderr)
 		else if (a == "--peek-every") peek_every = std::atoi(next());
 		else if (a == "--raw-audio") raw_audio = next();   // (the sound as 16-bit stereo samples, no header)
@@ -363,6 +365,7 @@ int main(int argc, char **argv)
 		if (!m_ether_log.empty()) m.ether_log = std::fopen(m_ether_log.c_str(), "w");
 	}
 	m.fixed_clock = true;
+	m.fixed_time = clock_time;
 	m.trace_unmapped = trace;
 	m.trace_io = trace_io;
 	if (interp) m.cpu().use_blocks = false;

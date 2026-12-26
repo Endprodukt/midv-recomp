@@ -154,6 +154,9 @@ struct shared_tables
 class tmu_state
 {
 public:
+	// (this project, for tools/mamecmp: a new palette for the texture already set taken late, as MAME does)
+	static inline bool s_mame_palette = false;
+
 	// construction
 	tmu_state();
 

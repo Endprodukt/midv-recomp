@@ -36,3 +36,44 @@ Things to know:
   same polygons as on MAME is the CPU cores' matter (`tools/ident`).
 
 Results of 11 December 2026: docs/GRAPHICS.md, "Against MAME".
+
+## California Speed and the San Francisco Rush games (the boards with a 3dfx Voodoo)
+
+The same idea with other tools (26 December 2026), as these games write to the graphics chip and not to a frame buffer
+of their own board:
+
+- `record_voodoo.lua` - MAME's side: every write to the chip with its time (0.1 ns), and a number of each frame's
+  picture (FNV-1a over its pixels). The settings are at the top of the file.
+- `voodoo_replay` (`cmake --build build --target voodoo_replay`) - feeds the recording to this project's chip and
+  compares the numbers: `RESULT <recording>: frames N, with a new picture N, NOT EQUAL n`. `--shot f,f folder` saves
+  pictures, `HASHES=<file>` writes both numbers of every frame.
+
+```
+M_OUT=voodoo.rec M_TO=8000 M_IN=<inputs> mame sfrush -video none -sound none -nothrottle -skip_gameinfo -nvram_directory nvram ... -autoboot_delay 0 -autoboot_script record_voodoo.lua
+voodoo_replay voodoo.rec 1x2        # 1 California Speed, 1x2 San Francisco Rush and The Rock, 3 Rush 2049
+```
+
+Things to know:
+
+- **MAME has to be a current one** (used: git f7407bc8fb6 of 14 December 2026, built with only these drivers). One of
+  September 2026 had other letters in Rush (its Voodoo took the smallest mip level differently until commit
+  66bc6a03c11) and read Cruis'n Exotica's shifter the wrong way round (only "AUTO" could be chosen).
+- `screen:pixels()` returns the older of MAME's two bitmaps after a changed frame: with MAME as it is, its number i + 1
+  belongs to picture i. For the numbers in docs/GRAPHICS.md one word was changed in the scratch copy of MAME
+  (`screen_device::pixels`: `m_bitmap[m_curtexture]`), so picture i is number i.
+- MAME can go on showing a picture whose upper part is older than what it has drawn (docs/GRAPHICS.md, "Against MAME: the
+  other boards"). To see whether a difference is that: `bool changed = true;` in `update_common` (voodoo.cpp) of a scratch copy.
+- MAME drops a tap when a PCI device is mapped anew; the script puts it back in the same instant. Without that Rush 2049
+  1.04 lost the writes that set its screen.
+- One thing the games here do differently on purpose is switched to MAME's way for the test
+  (`voodoo1_device::set_mame_palette`): MAME takes a texture palette up to one use late, which gave wrong
+  colours. `OWN_PALETTE=1` leaves it as the games have it.
+- A recording is 130 to 430 KB a frame.
+
+## Cruis'n Exotica
+
+No recording: with the same save, the same clock (`exotica_headless --clock <the time in MAME's .inp file>`) and the same
+inputs the recompiled game and MAME run in step, picture for picture, so the two runs themselves are compared. What this
+project draws differently on purpose is set to MAME's way for it: `SHADOWS=2` (the cars' shadows, which MAME does not
+draw), `NOBLINKFIX=1`, `NOLIGHT=1` (the light on the car selection's floor), `NODBIAS=1` (the depth offset of register
+0x15), and the transparent edges of textures (in `zeus2.cpp`, no switch: changed in a scratch copy).

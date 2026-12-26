@@ -1131,7 +1131,7 @@ void SeattleVegas::clock_to_ram()
 	{
 		// rtc_clock_updated: the host's time at the start (tests: a fixed one, the PIC's)
 		struct tm t;
-		if (b.fixed_clock)
+		if (b.fixed_clock && !b.fixed_time)
 		{
 			std::memset(&t, 0, sizeof(t));
 			t.tm_year = 100; t.tm_mon = 0; t.tm_mday = 1; t.tm_wday = 6; t.tm_hour = 12;
@@ -1141,7 +1141,7 @@ void SeattleVegas::clock_to_ram()
 		}
 		else
 		{
-			const time_t now = std::time(nullptr);
+			const time_t now = b.fixed_time ? time_t(b.fixed_time) : std::time(nullptr);
 #if defined(_WIN32)
 			localtime_s(&t, &now);
 #else

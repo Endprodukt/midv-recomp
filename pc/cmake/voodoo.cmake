@@ -21,5 +21,9 @@ endif()
 add_executable(voodootest tools/voodootest/voodootest.cpp)
 target_link_libraries(voodootest PRIVATE voodoo1)
 
+# the picture against MAME's: its recorded writes to the chip into this one (tools/mamecmp/README.md)
+add_executable(voodoo_replay tools/mamecmp/voodoo_replay.cpp)
+target_link_libraries(voodoo_replay PRIVATE voodoo1)
+
 # the Voodoo on the GPU (California Speed's internal resolution, widescreen, textures)
 include(cmake/voodoo_gpu.cmake)

@@ -212,7 +212,7 @@ transport California Speed has (NETWORK.md). The game would link eight; a room h
 
 All hidden, on one PC, force feedback off.
 
-- The module against the interpreter: equal pictures and memory. (Not compared with a running MAME picture by picture.)
+- The module against the interpreter: equal pictures and memory. Against MAME: docs/GRAPHICS.md, "Against MAME: the other boards".
 - California Speed after the changes: 6,000 frames equal to main's build, picture by picture.
 - Both renderers and the software picture; 4:3, 16:9, 21:9; pause menu; back to the attract mode; quick start (5 s behind
   the loading picture); bezel; outputs read over the network; the switches one by one.

@@ -836,6 +836,53 @@ Not covered: Cruis'n World's other tracks in a race (poking the track loads the 
 shows several), anything beyond the first 80 seconds of a race, a race driven by hand, link play. The enhancements
 (widescreen, full models, draw distance, exact corners ...) have no counterpart in MAME and are not part of this.
 
+### Against MAME: the other boards (26 December 2026)
+
+The user: "fehlt unten bei den Tests gegen Hardware, wie genau die neuen Spiele sind." California Speed and the San
+Francisco Rush games by a recording of every write to the Voodoo and its replay (`record_voodoo.lua`, `voodoo_replay`);
+Cruis'n Exotica with both machines side by side, as they run in step (`exotica_headless --clock`). MAME of 14 December
+2026 (git f7407bc8fb6). How it is done and what to watch for: tools/mamecmp/README.md. The software renderer, every
+picture of 8,000 frames from power-on, "race" with coins, selection and a race driven by an input script:
+
+| game | attract: not equal | race: not equal | with every picture MAME draws shown |
+|---|---|---|---|
+| Cruis'n Exotica 2.4 (MAME's rules, below) | 0 | 0 | |
+| California Speed 2.1a | 177 | 178 | 1 / 2 |
+| San Francisco Rush 1.06 | 0 | 0 | |
+| San Francisco Rush The Rock 1.2 | 0 | 0 | |
+| Rush 2049 Special Edition 1.00 | 1 | 1 | 0 (its boot, 1,250 frames) |
+| Rush 2049 1.04 | 2 | 2 | 0 (its boot, 1,250 frames) |
+
+*The last column.* When a game switches or writes the visible picture in mid-frame, MAME draws the part above the beam at once
+and the rest at the frame's end; it notes "changed" for the part only, and once nothing changes any more it goes on showing the
+picture with the old upper part, although it has drawn the whole new one. California Speed's power-up test stands like that
+for 174 frames ("Loading Sound System..." is missing). With `bool changed = true` in the function that copies the
+frame buffer out (`update_common`, voodoo.cpp) of a scratch copy those frames are equal. What is left: frame 1196 (the test's text is erased in mid-frame: gone here, still
+there in MAME) and frame 2762 of the race run (a new screen comes one frame later here).
+
+*The palette.* The replay takes a new palette of a texture already set as late as MAME (`voodoo1_device::set_mame_palette`);
+the games here take it at once (issue 14, wrong colours in California Speed).
+
+*Exotica* is drawn differently on purpose in five places, set to MAME's way for the test: the cars' shadows (MAME draws
+none), the light per corner on the car selection's floor, register 0x15 as a depth offset, the transparent edges of textures,
+the menu's blinking. 5,214 and 5,704 different pictures in the two runs.
+
+*OpenGL and Vulkan* at 1x with the "Original" preset against the software renderer in the game program, two moments a game;
+OpenGL and Vulkan were equal to the bit in all ten:
+
+| | pixels that differ | by more than 8 | by more than 24 of 255 |
+|---|---|---|---|
+| San Francisco Rush, race | 0.064 / 0.061 % | 0.024 / 0.001 % | 0.019 / 0.001 % |
+| The Rock, race | 0.055 / 0.038 % | 0.018 / 0.017 % | 0.011 / 0.014 % |
+| Rush 2049 Special Edition, race | 1.86 / 1.89 % | 0.45 / 0.37 % | 0.035 / 0.025 % |
+| California Speed, track selection / race | 30 / 66 % | 8.3 / 6.2 % | 0.000 / 0.446 % |
+| Cruis'n Exotica, attract mode | 20 / 99 % | 0 / 0 % | 0 / 0 % |
+
+California Speed's difference is the dither: the Voodoo dithers all it draws to RGB565, the shader only what is blended
+(CALSPEED.md). Exotica's is at most 6 of 255.
+
+Not covered: other tracks, a race's end, link play, Exotica's race with the graphics card.
+
 Found on the way, not pictures: with the headless tool's defaults Cruis'n USA's power-on test shows U10 to U13 red
 (the program is patched in RAM: `cruise_leg_rate`), and the boot takes 12 seconds longer than MAME's because the DIP
 switch "motion" is on in `MachineInputs::dsw` (0xF9BF, its comment says "motion off"). The game programs skip the
