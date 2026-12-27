@@ -5,7 +5,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 
 ## State (27 December 2026)
 - **README short** (the user, 27 December: too long, downloads easy to find): downloads, install, one table of the games with ROM set and
-  texture pack. The long parts moved unchanged to ONLINE.md, ACCURACY.md, SIXTY_HZ.md. It links the packages by name: at a release put
+  texture pack. The long parts moved to ONLINE.md, ACCURACY.md and, shortened, SIXTY_HZ.md. It links the packages by name: at a release put
   the new version's links and sizes in. Keep new texts there as short.
 - **HD texture packs to download** (the user, 27 December): eight zips, one a game, at the release entry `hd-textures` (not the latest release;
   the updater does not take it for one: no number in its tag, no package's name). README, "HD texture packs", has the links and how they were
