@@ -38,14 +38,14 @@ You need your own ROMs (none are included) and a graphics card with OpenGL 4.5 o
 
 | Game | Version | ROM set | Hard disk | HD textures |
 | --- | --- | --- | --- | --- |
-| Cruis'n USA | 4.5 | `crusnusa.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-USA.zip) (287 MB) |
-| Cruis'n World | 2.5, 2.4, 1.3 | `crusnwld.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-World.zip) (752 MB) |
-| Off Road Challenge | 1.63 | `offroadc.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Off-Road-Challenge.zip) (511 MB) |
-| Cruis'n Exotica | 2.4 | `crusnexo.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-Exotica.zip) (1.08 GB) |
-| California Speed | 2.1a | `calspeed.zip` | `calspeed.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-California-Speed.zip) (281 MB) |
-| San Francisco Rush (beta) | 1.06 | `sfrush.zip` | `sfrush.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush.zip) (315 MB) |
-| San Francisco Rush The Rock (beta) | 1.2 | `sfrushrk.zip` | `sfrushrk.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-The-Rock.zip) (496 MB) |
-| San Francisco Rush 2049 (beta) | Special Edition 1.00<br>1.04 | `sf2049se.zip`<br>`sf2049.zip` | `sf2049se.chd`<br>`sf2049.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-2049.zip) (474 MB) |
+| Cruis'n USA | 4.5 | `crusnusa.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-USA.zip) 287&nbsp;MB |
+| Cruis'n World | 2.5, 2.4, 1.3 | `crusnwld.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-World.zip) 752&nbsp;MB |
+| Off Road Challenge | 1.63 | `offroadc.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Off-Road-Challenge.zip) 511&nbsp;MB |
+| Cruis'n Exotica | 2.4 | `crusnexo.zip` |  | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-Exotica.zip) 1.08&nbsp;GB |
+| California Speed | 2.1a | `calspeed.zip` | `calspeed.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-California-Speed.zip) 281&nbsp;MB |
+| San Francisco Rush (beta) | 1.06 | `sfrush.zip` | `sfrush.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush.zip) 315&nbsp;MB |
+| San Francisco Rush The Rock (beta) | 1.2 | `sfrushrk.zip` | `sfrushrk.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-The-Rock.zip) 496&nbsp;MB |
+| San Francisco Rush 2049 (beta) | Special Edition 1.00<br>1.04 | `sf2049se.zip`<br>`sf2049.zip` | `sf2049se.chd`<br>`sf2049.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-2049.zip) 474&nbsp;MB |
 
 Other versions do not run, Rush 2049's Tournament Edition neither. The Rush texture packs need MidV Recomp 0.8 or newer.
 
