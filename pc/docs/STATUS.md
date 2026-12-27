@@ -19,8 +19,21 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   over a tour and over two single races. Not tried on a wheel yet.
   - Two gaps in taking the wheel back from Windows closed as well (`devices.cpp`): when reading the wheel found its access gone and took it
     again, the effects were not started anew (forces accepted, no push); and a recovery that failed was not tried again.
-- **Open, by players on 27 December, not looked at:** issue 20 (Exotica: black pictures and sound drops during a race, not in earlier versions),
-  issue 22 (Exotica 0.7: a wall before the last stretch of Mars).
+- **Cruis'n Exotica: stalls with the HD texture pack** (issue 20: "black for a few frames and the audio drops", a few times in a race on Hong
+  Kong, once before it). Every texture is recognised by the hash of its whole picture, worked out in the middle of the frame: 84 ms at a
+  race's first frame, 40 ms before it and 16 to 18 ms now and then on the way (i5-13600K; more on slower ones), without the pack 14 at most.
+  Now after the frame, on several cores, at most 3 ms a frame; known ones by a quick check of their words (`Zeus2TexRepl::recognise`). Longest
+  frame 13 ms; 155 pictures compared with the old way: 151 the same, 4 with a few pixels of a texture that comes a frame later. The other
+  games' packs do not do this (measured: California Speed, Rush; the V-Unit games have had their own cure since 14 December).
+  - A black picture was never seen here: Hong Kong driven clean and rough, OpenGL, Vulkan and Intel, every picture checked for darkness. Should it
+    come again: recomp.log now has the frames over 40 ms, where their time went and how long the sound had no data. Ask for that file.
+- **Cruis'n Exotica: corners past 16 bits** (issue 22: a wall before the last stretch of Mars). 80 corners in some 25 models on nine tracks lie
+  further than 32,767 from the model's middle; the game's data holds them 65,536 too far on the other side, so a polygon goes across the track
+  instead of on outwards. The wall is the entrance gate of Mars' last tunnel. Put right in `zeus2_corners.h` / `zeus2_draw_quad`
+  (`m_corner_fix`, always on; headless `NOCORNERS=1` = as the data is). MAME's source reads the corners the same 16-bit way; not compared in
+  a picture. Checked: nine tracks with and without (only the corrected models change), the tunnel at 600 % in OpenGL and Vulkan.
+- **Open: the CD of the radio is cut in two at 21:9** (Cruis'n Exotica, seen 27 December): its right half goes to the edge with the HUD
+  (`Zeus2Gpu::poly`, thirds of the picture), the left one stays.
 - **The Rush games and California Speed on an Intel graphics chip** (the user: Rush 2049 "nur in Einzelbildern" on a Surface, i5-1035,
   Iris Plus): a race picture at 4x took this PC's UHD 770 40 ms, 15 now with Vulkan; the same pictures to the bit (RUSH2049.md, "On an
   Intel graphics chip"). Vulkan is the renderer to choose there. Not run on the Surface itself; OpenGL not measured on Intel. On branch

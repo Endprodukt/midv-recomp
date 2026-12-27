@@ -7,6 +7,7 @@
 
 **************************************************************************/
 #include "zeus2.h"
+#include "zeus2_corners.h"
 
 #include <algorithm>
 #include <cstring>
@@ -1762,6 +1763,15 @@ void zeus2_renderer::zeus2_draw_quad(const uint32_t *databuffer, uint32_t texdat
 		vert[3].p[1] = (databuffer[5] >> 10) & 0x3ff;
 		vert[3].p[2] = (databuffer[5] >> 20) & 0x3ff;
 	}
+	// (the corners the game's data holds on the wrong side: zeus2_corners.h)
+	if (m_state->m_corner_fix && m_state->m_system == m_state->CRUSNEXO)
+		for (int i = 0; i < 4; i++)
+			if (const Zeus2WrappedCorner *c = zeus2_wrapped_corner(int32_t(vert[i].x), int32_t(vert[i].y), int32_t(vert[i].p[0])))
+			{
+				vert[i].x += 65536.0f * c->dx;
+				vert[i].y += 65536.0f * c->dy;
+				vert[i].p[0] += 65536.0f * c->dz;
+			}
 	int unknown[8];
 	float unknownFloat[4];
 	if (m_state->zeus_quad_size == 14) {

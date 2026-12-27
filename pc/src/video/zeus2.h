@@ -333,6 +333,9 @@ public:
 	// does nothing where the game uses it: the start girl's dark box (0xFF, drawn after her at her own depth) then
 	// lay over her; on the cabinet she stands in front of it. Off = MAME's reading (headless NODBIAS=1).
 	bool m_depth_bias = true;
+	// Model corners past the 16 bits of their coordinates put back where they belong (zeus2_corners.h; headless NOCORNERS=1:
+	// as MAME draws them).
+	bool m_corner_fix = true;
 	// Cruis'n Exotica's car shadows (zeus2_draw_direct_quad: microcode 1ba): 0 as the game draws them (its picture over
 	// the road half and half), 1 modern (`m_shadow_strength` dark; on the GPU its edges `m_shadow_soft` arcade pixels
 	// soft, zeus2_gpu.cpp), 2 none. ([video] shadows, shadow_strength, shadow_softness)

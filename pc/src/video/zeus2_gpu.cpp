@@ -199,6 +199,7 @@ void Zeus2Gpu::waveram_write(uint32_t word)
 
 void Zeus2Gpu::latch(zeus2_device &z, const uint32_t *rgb, int stride, int vis_w, int vis_h)
 {
+	texrepl.recognise(z);
 	texrepl.frame_end();
 	if (!m_be) return;
 	flush();

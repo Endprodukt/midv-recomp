@@ -8,11 +8,14 @@
 #include "miniz.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 namespace {
 constexpr uint32_t kWaveWords = 1024 * 2048 * 2;   // waveram 0 (zeus2_gpu.cpp)
@@ -40,7 +43,7 @@ uint64_t Zeus2TexRepl::range_gen(const Key &k, uint32_t y1) const
 }
 
 // The texture's rows [y0, y1) as RGBA, as the shader reads them (kZeusFrag's texel / alpha8); the hash of that picture.
-uint64_t Zeus2TexRepl::picture(zeus2_device &z, const Key &k, uint32_t trans, uint32_t y0, uint32_t y1, std::vector<uint8_t> *rgba) const
+uint64_t Zeus2TexRepl::picture(zeus2_device &z, const uint32_t *pal, const Key &k, uint32_t trans, uint32_t y0, uint32_t y1, std::vector<uint8_t> *rgba) const
 {
 	const uint32_t *wave = z.waveram0();
 	auto wbyte = [&](uint32_t a) { return (wave[(a >> 2) % kWaveWords] >> ((a & 3u) * 8u)) & 0xffu; };
@@ -70,7 +73,7 @@ uint64_t Zeus2TexRepl::picture(zeus2_device &z, const Key &k, uint32_t trans, ui
 			else
 			{
 				const uint32_t t = texel(ty, x);
-				c = z.m_pal_table[t & 0xff];
+				c = pal[t & 0xff];
 				if (fmt == 2) a = wbyte(base + (((ty / 2u) * (width * 2u) + ((x / 2u) << 2) + ((ty & 1u) << 1) + (x & 1u)) << 1) + 1u);
 				else if (t == trans) a = 0;
 			}
@@ -115,12 +118,14 @@ uint32_t Zeus2TexRepl::polygon(zeus2_device &z, const zeus2_poly_extra_data &e, 
 	{
 		m_pal_version = z.m_pal_version;
 		m_pal_hash = fnv(0xcbf29ce484222325ull, z.m_pal_table, sizeof(z.m_pal_table));
+		m_pal.reset();
 	}
 	const uint32_t trans = e.transcolor;
 	uint64_t ck = 0xcbf29ce484222325ull;
 	ck = mix(ck, k.base); ck = mix(ck, k.fmt); ck = mix(ck, k.width); ck = mix(ck, use.y0); ck = mix(ck, use.y1); ck = mix(ck, trans);
 	if (k.fmt != 3) ck = mix(ck, m_pal_hash);
 	const uint64_t gen = range_gen(k, use.y1);
+	if (!m_cfg.dump) return replacement(z, k, trans, use.y0, use.y1, ck, gen, rows);
 	auto it = m_cache.find(ck);
 	uint64_t hash;
 	std::vector<uint8_t> rgba;
@@ -129,70 +134,133 @@ uint32_t Zeus2TexRepl::polygon(zeus2_device &z, const zeus2_poly_extra_data &e, 
 	else
 	{
 		if (m_cache.size() > 200000) m_cache.clear();
-		hash = picture(z, k, trans, use.y0, use.y1, m_cfg.dump ? &rgba : nullptr);
-		have_rgba = m_cfg.dump;
+		hash = picture(z, z.m_pal_table, k, trans, use.y0, use.y1, &rgba);
+		have_rgba = true;
 		m_cache[ck] = {m_gen, hash};
 	}
-	if (m_cfg.dump && !m_dumped.count(hash) && !m_pending.count(hash))
+	if (!m_dumped.count(hash) && !m_pending.count(hash))
 	{
 		Pending p;
-		if (!have_rgba) picture(z, k, trans, use.y0, use.y1, &rgba);
+		if (!have_rgba) picture(z, z.m_pal_table, k, trans, use.y0, use.y1, &rgba);
 		p.rgba = std::move(rgba);
 		p.w = int(row_texels(k.fmt, k.width)); p.h = int(use.y1 - use.y0);
 		p.key = k; p.y0 = use.y0; p.y1 = use.y1;
 		m_pending.emplace(hash, std::move(p));
 	}
+	return m_layer.empty() ? 0 : replacement(z, k, trans, use.y0, use.y1, ck, gen, rows);
+}
+
+// A quick check value of the texture's words in waveram.
+uint64_t Zeus2TexRepl::words_of(zeus2_device &z, const Key &k, uint32_t y0, uint32_t y1)
+{
+	const uint32_t *wave = z.waveram0();
+	const uint32_t rb = row_bytes(k.fmt, k.width);
+	const uint64_t first = k.base + uint64_t(y0) * rb / 4, last = k.base + (uint64_t(y1) * rb + 3) / 4 + ((k.width & 3u) ? k.width : 0u);
+	uint64_t h = 0xcbf29ce484222325ull;
+	for (uint64_t a = first; a < last; a++) { h = (h ^ wave[a % kWaveWords]) * 0x9e3779b97f4a7c15ull; h ^= h >> 32; }
+	return h;
+}
+
+uint32_t Zeus2TexRepl::replacement(zeus2_device &z, const Key &k, uint32_t trans, uint32_t y0, uint32_t y1, uint64_t ck, uint64_t gen, uint32_t &rows)
+{
+	const auto it = m_found.find(ck);
+	if (it != m_found.end() && it->second.gen >= gen) { rows = it->second.repl.rows; return it->second.repl.layer; }
+	if (m_queued.count(ck)) return 0;
+	const uint64_t words = words_of(z, k, y0, y1);
+	if (it != m_found.end() && it->second.words == words)
+	{
+		it->second.gen = m_gen;
+		rows = it->second.repl.rows;
+		return it->second.repl.layer;
+	}
+	if (const auto kn = m_known.find(mix(ck, words)); kn != m_known.end())
+	{
+		m_found[ck] = {m_gen, words, kn->second};
+		rows = kn->second.rows;
+		return kn->second.layer;
+	}
+	if (!m_pal)
+	{
+		auto p = std::make_shared<Palette>();
+		std::copy(std::begin(z.m_pal_table), std::end(z.m_pal_table), p->begin());
+		m_pal = p;
+	}
+	m_queued.insert(ck);
+	m_jobs.push_back(Job{k, trans, y0, y1, ck, m_pal});
+	return 0;
+}
+
+// One texture's replacement, from its picture (on any thread: the waveram and the pack stand still meanwhile)
+void Zeus2TexRepl::look_up(zeus2_device &z, Job &j) const
+{
+	std::vector<uint8_t> px;
+	const uint64_t hash = picture(z, j.pal->data(), j.key, j.trans, j.y0, j.y1, &px);
+	j.words = words_of(z, j.key, j.y0, j.y1);
 	const auto l = m_layer.find(hash);
-	if (l == m_layer.end()) return m_origs.empty() ? 0 : part_of(z, k, trans, use.y0, use.y1, ck, gen, rows);
-	rows = use.y0 | ((use.y1 - use.y0) << 16);
-	return l->second;
+	j.repl = l != m_layer.end() ? Repl{l->second, j.y0 | ((j.y1 - j.y0) << 16)} : part_of(j.key, px, j.y0, j.y1);
+	j.done = true;
+}
+
+void Zeus2TexRepl::recognise(zeus2_device &z)
+{
+	if (m_jobs.empty()) return;
+	const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(int(RECOGNISE_MS * 1000.0));
+	std::atomic<size_t> next{0};
+	auto work = [&] {
+		for (size_t i; (i = next++) < m_jobs.size();)
+		{
+			look_up(z, m_jobs[i]);
+			if (std::chrono::steady_clock::now() >= end) break;
+		}
+	};
+	std::vector<std::thread> more;
+	for (size_t i = 1, n = std::min<size_t>(m_jobs.size(), std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u)); i < n; i++) more.emplace_back(work);
+	work();
+	for (std::thread &t : more) t.join();
+	if (m_found.size() > 200000) m_found.clear();
+	if (m_known.size() > 200000) m_known.clear();
+	for (const Job &j : m_jobs)
+		if (j.done) { m_found[j.ck] = {m_gen, j.words, j.repl}; m_known[mix(j.ck, j.words)] = j.repl; }
+	// (what is left comes again when it is drawn again)
+	m_jobs.clear();
+	m_queued.clear();
 }
 
 // The rows [y0, y1) as part of an exported picture in the pack at the same place: the one whose rows there have the
 // same hashes, up to 5 % of them (rows whose neighbours were still loading).
-uint32_t Zeus2TexRepl::part_of(zeus2_device &z, const Key &k, uint32_t trans, uint32_t y0, uint32_t y1, uint64_t ck, uint64_t gen, uint32_t &rows)
+Zeus2TexRepl::Repl Zeus2TexRepl::part_of(const Key &k, const std::vector<uint8_t> &px, uint32_t y0, uint32_t y1) const
 {
-	const auto pc = m_parts.find(ck);
-	if (pc != m_parts.end() && pc->second.gen >= gen) { rows = pc->second.rows; return pc->second.layer; }
-	if (m_parts.size() > 200000) m_parts.clear();
-	Part res{m_gen, 0, 0};
+	Repl res;
 	const auto os = m_origs.find(k);
-	if (os != m_origs.end())
+	if (os == m_origs.end()) return res;
+	std::vector<uint32_t> cur;
+	const uint32_t n = y1 - y0, limit = n / 20;
+	uint32_t best = ~0u;
+	for (const Orig &o : os->second)
 	{
-		std::vector<uint32_t> cur;
-		const uint32_t n = y1 - y0, limit = n / 20;
-		uint32_t best = ~0u;
-		for (const Orig &o : os->second)
+		if (o.y0 > y0 || y1 > o.y0 + o.h) continue;
+		if (cur.empty())
 		{
-			if (o.y0 > y0 || y1 > o.y0 + o.h) continue;
-			if (cur.empty())
+			const size_t row = px.size() / n;
+			cur.resize(n);
+			for (uint32_t y = 0; y < n; y++)
 			{
-				std::vector<uint8_t> px;
-				picture(z, k, trans, y0, y1, &px);
-				const size_t row = px.size() / n;
-				cur.resize(n);
-				for (uint32_t y = 0; y < n; y++)
+				uint32_t h = 0x811c9dc5u;
+				for (size_t i = 0; i < row; i += 4)
 				{
-					uint32_t h = 0x811c9dc5u;
-					for (size_t i = 0; i < row; i += 4)
-					{
-						const uint8_t *q = &px[size_t(y) * row + i];
-						for (int c = 0; c < 4; c++) { h ^= q[3] ? q[c] : 0u; h *= 0x01000193u; }
-					}
-					cur[y] = h;
+					const uint8_t *q = &px[size_t(y) * row + i];
+					for (int c = 0; c < 4; c++) { h ^= q[3] ? q[c] : 0u; h *= 0x01000193u; }
 				}
+				cur[y] = h;
 			}
-			uint32_t bad = 0;
-			const uint32_t *want = &m_row_hash[o.rows_at + (y0 - o.y0)];
-			for (uint32_t y = 0; y < n && bad <= limit; y++) bad += cur[y] != want[y];
-			if (bad <= limit && bad < best) { best = bad; res.layer = o.layer; res.rows = o.y0 | (o.h << 16); }
 		}
+		uint32_t bad = 0;
+		const uint32_t *want = &m_row_hash[o.rows_at + (y0 - o.y0)];
+		for (uint32_t y = 0; y < n && bad <= limit; y++) bad += cur[y] != want[y];
+		if (bad <= limit && bad < best) { best = bad; res.layer = o.layer; res.rows = o.y0 | (o.h << 16); }
 	}
-	m_parts[ck] = res;
-	rows = res.rows;
-	return res.layer;
+	return res;
 }
-
 
 void Zeus2TexRepl::frame_end(bool all)
 {
@@ -264,7 +332,7 @@ std::string Zeus2TexRepl::load(IVideoBackend *be)
 			if (s.size() == 24 && s.rfind("tex_", 0) == 0) m_dumped.insert(std::strtoull(s.substr(4, 16).c_str(), nullptr, 16));
 		}
 	}
-	m_origs.clear(); m_parts.clear(); m_row_hash.clear();
+	m_origs.clear(); m_row_hash.clear(); m_known.clear(); forget();
 	if (!m_cfg.replace || !be || m_cfg.repl_dir.empty()) return std::string();
 	// textures/exotica/replace/pack.ctp (tools/texpack/mkpack_exo.py, which describes the file)
 	const std::string path = m_cfg.repl_dir + "/pack.ctp";

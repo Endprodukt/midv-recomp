@@ -75,5 +75,5 @@ Things to know:
 No recording: with the same save, the same clock (`exotica_headless --clock <the time in MAME's .inp file>`) and the same
 inputs the recompiled game and MAME run in step, picture for picture, so the two runs themselves are compared. What this
 project draws differently on purpose is set to MAME's way for it: `SHADOWS=2` (the cars' shadows, which MAME does not
-draw), `NOBLINKFIX=1`, `NOLIGHT=1` (the light on the car selection's floor), `NODBIAS=1` (the depth offset of register
+draw), `NOBLINKFIX=1`, `NOLIGHT=1` (the light on the car selection's floor), `NOCORNERS=1` (corners past 16 bits), `NODBIAS=1` (the depth offset of register
 0x15), and the transparent edges of textures (in `zeus2.cpp`, no switch: changed in a scratch copy).

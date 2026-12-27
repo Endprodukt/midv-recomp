@@ -755,6 +755,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	const std::string profile_out = z_arg(a, "--profile-out").empty() ? exe_relative("profile.txt") : z_arg(a, "--profile-out");
 	double t_machine = 0, t_present = 0;   // (recomp.log at the end: the seconds in the machine and in the present)
 	const double t_start = now_sec();
+	// (and the longest frames, where the picture stood and the sound may have run dry: "frame: ms, machine, present")
+	struct Stall { double ms; int frame; double machine, present; };
+	std::vector<Stall> stalls;
+	double t_top = 0;
+	int stall_count = 0;
 	auto save_shot = [&] {
 		CreateDirectoryA(exe_relative("screenshots").c_str(), nullptr);
 		SYSTEMTIME t; GetLocalTime(&t);
@@ -764,6 +769,8 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	};
 	while (!z_quit)
 	{
+		t_top = now_sec();
+		const double machine_before = t_machine, present_before = t_present;
 		pump();
 		if (z_toggle_fs)
 		{
@@ -931,7 +938,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 					audio.clear();   // (the power-up ran ahead: its sound is not played after it)
 				}
 				if (video && act == GameMenu::Action::Continue) video->wake_gpu();
-				next = now_sec();
+				next = t_top = now_sec();
 				controls.update(mi, GetForegroundWindow() == hwnd);
 			}
 			pause_held = ph || controls.action_active("pause");
@@ -1050,6 +1057,13 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			break;
 		}
 		if (end_frames > 0 && frame >= end_frames) break;
+		if (const double ms = (now_sec() - t_top) * 1000.0; ms > 40.0)
+		{
+			stall_count++;
+			stalls.push_back({ms, frame, (t_machine - machine_before) * 1000.0, (t_present - present_before) * 1000.0});
+			std::sort(stalls.begin(), stalls.end(), [](const Stall &x, const Stall &y) { return x.ms > y.ms; });
+			if (stalls.size() > 8) stalls.pop_back();
+		}
 		if (!unpaced)
 		{
 			// the board's own rate (57.13 Hz): a frame every 1 / refresh_hz seconds; far behind, the clock starts again
@@ -1065,6 +1079,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a"))
 	{
 		std::fprintf(f, "%s ended after %d frames: %.1f s, of it %.1f s in the machine, %.1f s in the present\n", version.c_str(), frame, now_sec() - t_start, t_machine, t_present);
+		std::fprintf(f, "%s frames over 40 ms: %d; sound without data %.0f ms", version.c_str(), stall_count, audio.dry_ms());
+		for (const Stall &s : stalls) std::fprintf(f, "%s%d: %.0f (machine %.0f, present %.0f)", &s == &stalls[0] ? "; the longest, frame: ms: " : ", ", s.frame, s.ms, s.machine, s.present);
+		std::fprintf(f, "\n");
 		std::fclose(f);
 	}
 	controls.ffb_stop();
