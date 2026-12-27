@@ -3,6 +3,7 @@
 
 #include "miniz.h"
 #include "png_io.h"
+#include "row_key.h"
 #include "video_backend.h"
 
 #include <algorithm>
@@ -79,29 +80,47 @@ uint32_t VoodooTexRepl::texture(int tmu, const voodoo_triangle_setup::tmu_setup 
 	top += (~uint32_t(t.lodmask) >> top) & 1;
 	top = std::min<uint32_t>(top, (t.lodmask & 0x100) ? 8 : 7);
 	const Key k{tmu, t.lodoffset[top], (texmode >> 8) & 15, std::max((uint32_t(t.wmask) + 1) >> top, 1u), std::max((uint32_t(t.hmask) + 1) >> top, 1u)};
-	uint64_t ck = 0xcbf29ce484222325ull;
-	ck = mix(ck, uint64_t(k.tmu)); ck = mix(ck, k.base); ck = mix(ck, k.fmt); ck = mix(ck, k.w); ck = mix(ck, k.h);
+	uint64_t lut = 0;
 	if (dynamic_lookup(k.fmt))
 	{
-		// (the palette: hashed again only when it changed)
+		// (the palette: hashed only when it is a new one - byte by byte, as the files' names are made)
 		if (!m_lut_ok[tmu] || std::memcmp(m_lut[tmu], t.lookup, sizeof(m_lut[tmu])) != 0)
 		{
 			std::memcpy(m_lut[tmu], t.lookup, sizeof(m_lut[tmu]));
-			m_lut_hash[tmu] = fnv(0xcbf29ce484222325ull, m_lut[tmu], sizeof(m_lut[tmu]));
+			if (m_palettes.size() > 4096) m_palettes.clear();
+			const auto [p, fresh] = m_palettes.try_emplace(row_key(m_lut[tmu]));
+			if (fresh || std::memcmp(p->second.values, m_lut[tmu], sizeof(m_lut[tmu])) != 0)
+			{
+				std::memcpy(p->second.values, m_lut[tmu], sizeof(m_lut[tmu]));
+				p->second.hash = fnv(0xcbf29ce484222325ull, m_lut[tmu], sizeof(m_lut[tmu]));
+			}
+			m_lut_hash[tmu] = p->second.hash;
 			m_lut_ok[tmu] = true;
 		}
-		ck = mix(ck, m_lut_hash[tmu]);
+		lut = m_lut_hash[tmu];
 	}
 	const uint64_t gen = range_gen(k, t.ram_mask);
-	const auto it = m_cache.find(ck);
-	uint64_t hash;
-	if (it != m_cache.end() && it->second.gen >= gen) hash = it->second.hash;
-	else
+	Last &last = m_last[tmu];
+	Cached *found = last.key == k && last.lut == lut ? last.found : nullptr;
+	if (!found)
 	{
-		if (m_cache.size() > 100000) m_cache.clear();
-		hash = picture(k, t, ram, nullptr);
-		m_cache[ck] = {gen, hash};
+		uint64_t ck = 0xcbf29ce484222325ull;
+		ck = mix(ck, uint64_t(k.tmu)); ck = mix(ck, k.base); ck = mix(ck, k.fmt); ck = mix(ck, k.w); ck = mix(ck, k.h);
+		if (dynamic_lookup(k.fmt)) ck = mix(ck, lut);
+		if (m_cache.size() > 100000) { m_cache.clear(); m_last[0] = m_last[1] = {}; }
+		const auto [it, fresh] = m_cache.try_emplace(ck);
+		found = &it->second;
+		if (fresh) found->gen = ~0ull;   // (nothing yet: read below)
+		last = {k, lut, found};
 	}
+	if (found->gen == ~0ull || found->gen < gen)
+	{
+		found->hash = picture(k, t, ram, nullptr);
+		found->gen = gen;
+		const auto l = m_layer.find(found->hash);
+		found->word = l == m_layer.end() ? 0 : l->second;
+	}
+	const uint64_t hash = found->hash;
 	if (m_cfg.dump && !m_dumped.count(hash) && !m_pending.count(hash))
 	{
 		Pending p;
@@ -109,8 +128,7 @@ uint32_t VoodooTexRepl::texture(int tmu, const voodoo_triangle_setup::tmu_setup 
 		p.key = k; p.mask = t.ram_mask; p.gen = gen; p.frame = m_frame;
 		m_pending.emplace(hash, std::move(p));
 	}
-	const auto l = m_layer.find(hash);
-	return l == m_layer.end() ? 0 : l->second;
+	return found->word;
 }
 
 void VoodooTexRepl::frame_end(bool all)
@@ -142,6 +160,7 @@ void VoodooTexRepl::frame_end(bool all)
 std::string VoodooTexRepl::load(IVideoBackend *be)
 {
 	m_layer.clear();
+	forget();   // (the answers of the pictures before)
 	if (m_cfg.dump)
 	{
 		// what the dump already holds is not written again

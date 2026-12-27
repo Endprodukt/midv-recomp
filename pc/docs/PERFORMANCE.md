@@ -1686,3 +1686,50 @@ CPU and against frame-time spikes, not a higher rate here.
 **What is left** (the same profile after the change): the game's own code in the module 36 %, the GPU feed
 (`Zeus2Gpu::poly`) 6 %, the Zeus 2's model and quad code 8 %, the scheduler 8 %, the sound CPU 3 %. The `--shot` pictures'
 PNG compression (12 % of that run) is the test's own. Nothing more of that size.
+
+## The compiler learns from a race; texture packs of the Rush games - 27 December 2026
+
+The user: "wir haben eben schon einige verbesserungen gefunden um noch mehr performance aus den spielen zu holen ... geht noch was?"
+
+**1. Profile-guided optimisation** (MSVC; `cmake/pgo.cmake`, `tools/pgo/train.py`). In a Rush race more than half of the machine's
+time is our program (the Voodoo's registers and FIFO, the run loop, the scheduler), not the game's module. The compiler gets the counts of
+a race in each game (California Speed: its attract mode): the few busy functions are made for speed and inlined into each other, the rest for size. The
+modules (Zig) are as before. The counts, `third_party/pgo/midv.pgd` (22 MB), are not in git, like Zig; without them the build is a plain one.
+
+Making the counts anew (some 9 minutes; worth it after larger changes of the hot code - a function changed since is compiled without counts):
+
+    cmake -S pc -B pc/build_gen -DCRUISN_PGO=generate
+    cmake --build pc/build_gen --config Release --target cruisn_launcher
+    python pc/tools/pgo/train.py pc/build_gen <folder with modules/ and textures/> <test settings: FFB, outputs, sound off>
+    copy pc/build_gen/pgo/trained.pgd to pc/third_party/pgo/midv.pgd
+
+- Any build of `cruisn_launcher` copies into the main folder's RELEASE, the counting one too: set `GIT_DIR` to a folder that does not exist
+  for cmake AND the build (it configures itself again after a change of CMakeLists.txt), and the package goes to the worktree's RELEASE.
+- One training at a time: programs side by side lock each other's counts and write none. `/GENPROFILE` (exact counts) was too slow to use.
+
+**2. The Rush games' texture packs** (`VoodooTexRepl::texture`). With a pack every new palette or NCC table - nearly every object has its own -
+was hashed byte by byte, and every triangle made a key of six such hashes: 1 ms a picture in Rush. Known palettes are recognised now
+(`row_key`, then compared value by value) and a TMU's last texture is kept. The files' names are the same.
+
+Hidden, unpaced, Vulkan 4x, 21:9, window 3440 x 1440, draw distance 400 %, a picture every frame, HD texture packs, i5-13600K, RTX 3060; the
+machine's time a race frame in ms, mean of two runs each (Exotica: three, 1,500 frames from the start):
+
+| | before | now | |
+|---|---|---|---|
+| San Francisco Rush | 11.07 | 9.25 | -16 % |
+| The Rock | 9.20 | 8.07 | -12 % |
+| Rush 2049 1.04 | 9.31 | 8.04 | -14 % |
+| Cruis'n Exotica | 3.02 | 2.67 | -12 % |
+| Cruis'n USA | 4.34 | 4.07 | -6 % |
+| Cruis'n World | 4.39 | 4.15 | -5 % |
+
+Without a pack (1 alone): Rush 10.20 to 9.26, The Rock 8.94 to 8.17, Rush 2049 9.12 to 7.93. Off Road Challenge 1.34 to 1.29. California Speed's
+script did not reach a race: not measured.
+
+**Checked:** Rush and The Rock, a picture every 100 of 2,600 frames, Vulkan and OpenGL: 104 of 104 equal; the texture export of a race: 461
+files equal; end pictures of the other games equal. Rush 2049, California Speed and Off Road Challenge differ from run to run by the
+PC's clock, in the old program too; there runs of old and new were found that are equal.
+
+**Looked at, nothing to gain:** the present (4 ms without VSync in the hidden window, waiting; no slow call with VSync); waiting loops in
+Rush and The Rock (a byte copy loop at 800BA7A4, 53,000 turns a frame, and a delay loop at 800107B0: 1 to 2 % each by estimate, not
+built). **Open:** the same for the Linux program (GCC has its own way of counting); the sound program on a thread of its own (6 to 8 %).

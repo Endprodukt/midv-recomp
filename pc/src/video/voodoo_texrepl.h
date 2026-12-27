@@ -41,7 +41,7 @@ public:
 	// layer + 1 (12 bits), the array (2 bits)
 	uint32_t texture(int tmu, const voodoo_triangle_setup::tmu_setup &t, uint32_t texmode, const uint8_t *ram);
 	void frame_end(bool all = false);   // the export of what has settled (all: of everything still waiting, at the end)
-	void forget() { m_cache.clear(); m_lut_ok[0] = m_lut_ok[1] = false; }
+	void forget() { m_cache.clear(); m_lut_ok[0] = m_lut_ok[1] = false; m_last[0] = m_last[1] = {}; }
 	int written() const { return m_written; }
 
 private:
@@ -49,8 +49,11 @@ private:
 	{
 		int tmu;
 		uint32_t base, fmt, w, h;
+		bool operator==(const Key &) const = default;
 	};
-	struct Cached { uint64_t gen; uint64_t hash; };
+	struct Cached { uint64_t gen; uint64_t hash; uint32_t word; };   // (word: the replacement's, 0 none)
+	struct Last { Key key{}; uint64_t lut = 0; Cached *found = nullptr; };
+	struct Palette { uint32_t values[256]; uint64_t hash; };
 	struct Pending { std::vector<uint8_t> rgba; Key key{}; uint32_t mask = 0; uint64_t gen = 0, frame = 0; };
 	uint64_t range_gen(const Key &k, uint32_t mask) const;
 	uint64_t picture(const Key &k, const voodoo_triangle_setup::tmu_setup &t, const uint8_t *ram, std::vector<uint8_t> *rgba) const;
@@ -63,6 +66,8 @@ private:
 	std::unordered_map<uint64_t, Pending> m_pending;
 	uint32_t m_lut[2][256] = {};                       // the last palette / NCC lookup seen per TMU, and its hash
 	uint64_t m_lut_hash[2] = {};
+	std::unordered_map<uint64_t, Palette> m_palettes;  // the lookups seen, by row_key: the games change theirs from object to object
+	Last m_last[2];                                    // each TMU's last texture: most triangles read the one before's
 	bool m_lut_ok[2] = {false, false};
 	uint64_t m_frame = 0;
 	int m_written = 0;

@@ -22,6 +22,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   - Open: Cruis'n USA's exit from the garage shows a gap in the tunnel's wall at 21:9 (seen in passing).
 - **Chat: the cursor stays in the line after sending** (the user, 27 December, after v0.8.1: "wenn ich eingabe gedrueckt habe muss ich wieder ins
   schreibfenster klicken"). Corrected (`chat_panel`), in release v0.8.2.
+- **All games lighter on the processor** (the user, 27 December: "geht noch was?"): Rush 16 %, The Rock 12 %, Rush 2049 14 %, Exotica 12 %, USA
+  and World 5 to 6 % less time a frame with the texture packs, the same pictures (PERFORMANCE.md, last section). The program is compiled
+  with the counts of a race in each game (`cmake/pgo.cmake`; `pc/third_party/pgo/midv.pgd`, not in git: **copy it into the main folder
+  before a release build**, else the build is a plain one), and the Rush games' texture packs no longer cost 1 ms a picture. Taken over
+  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has only the second part; the Surface.
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
