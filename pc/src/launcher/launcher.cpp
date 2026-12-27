@@ -986,9 +986,8 @@ void page_home(Launcher &L)
 		{
 			if (r.game != L.settings_game()) continue;
 			const bool there = GetFileAttributesA(exe_relative(*r.path).c_str()) != INVALID_FILE_ATTRIBUTES;
-			const char *zip = L.s.zip_name(r.game);
-			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, zip);
-			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, zip);
+			if (!there) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s: %s is not in this folder", r.name, L.s.zip_name(r.game));
+			else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "%s: %s found", r.name, r.path->substr(r.path->find_last_of("/\\") + 1).c_str());
 			if (const char *set = r.game == kGameCalspeed ? "calspeed" : r.game == kGameRush ? "sfrush" : r.game == kGameRock ? "sfrushrk" : r.game == kGame2049 ? L.s.set_2049() : nullptr)
 			{
 				// (and its hard disk, in a folder of the set's name beside the zip or right beside it)

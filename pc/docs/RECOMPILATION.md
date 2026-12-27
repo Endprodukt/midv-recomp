@@ -82,7 +82,9 @@ while it counts), `NOLINK=1`, `LINKSTAT=1` why blocks were entered from the run 
 
 ROM sets: merged (one zip, clones in subdirectories), non-merged (a zip per revision, everything at its root) and split
 (a clone's zip with its four program ROMs, the parent's zip beside it) load for both games; a set that holds another
-revision is refused with a message that names it (`MidVUnit::load_roms`, CRCs in `rom_crcs.h`).
+revision is refused with a message that names it (`MidVUnit::load_roms`, CRCs in `rom_crcs.h`). The settings name the
+parent's zip whatever the version; a version it does not hold is taken from the version's own zip beside it
+(`crusnwld13.zip`, `crusnwld24.zip`; issue 23).
 
 ## Limits, plainly
 

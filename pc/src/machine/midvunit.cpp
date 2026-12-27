@@ -207,13 +207,28 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	// program ROMs (at the root) and takes graphics and sound from the parent's zip beside it.
 	ZipFile parent;
 	ZipFile *shared = &zf;
+	// The settings name the parent's zip whatever the version (Settings::resolve_roms). Where that one does not hold the version's
+	// program ROMs, they are in the version's own zip beside it (non-merged and split sets: crusnwld13.zip beside crusnwld.zip).
+	const size_t dir_end = zip_path.find_last_of("/\\");
+	const std::string zip_dir = dir_end == std::string::npos ? "" : zip_path.substr(0, dir_end + 1);
+	const std::string own_name = dir.empty() ? "" : dir.substr(0, dir.size() - 1) + ".zip";   // ("crusnwld13/" -> crusnwld13.zip)
+	ZipFile own;
+	ZipFile *program = &zf;
+	bool here = false;   // (the version's program ROMs lie at this zip's root: it is the version's own)
+	if (!dir.empty() && zf.find(dir, ".u10") < 0)
+	{
+		const int root = zf.find("", ".u10");
+		std::vector<uint8_t> data;
+		std::string what;
+		here = root >= 0 && zf.extract(root, data) && rom_matches(version, 10, data, what);
+		if (!here && zip_path.substr(zip_dir.size()) != own_name && own.init(zip_dir + own_name)) program = &own;
+	}
 	if (zf.find("", ".u14") < 0)
 	{
 		const char *const parent_name = m_world ? "crusnwld.zip" : m_offroad ? "offroadc.zip" : "crusnusa.zip";
-		const size_t slash = zip_path.find_last_of("/\\");
-		const std::string parent_path = (slash == std::string::npos ? "" : zip_path.substr(0, slash + 1)) + parent_name;
-		if (!parent.init(parent_path)) { err = std::string("graphics and sound ROMs missing; put ") + parent_name + " beside the clone zip"; return false; }
-		shared = &parent;
+		if (program == &own && own.find("", ".u14") >= 0) shared = &own;
+		else if (!parent.init(zip_dir + parent_name)) { err = std::string("graphics and sound ROMs missing; put ") + parent_name + " beside the clone zip"; return false; }
+		else shared = &parent;
 	}
 	if (m_world || m_offroad) m_adc_shift = 16;
 	else m_adc_shift = 24;
@@ -224,7 +239,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 		std::snprintf(suffix, sizeof(suffix), ".u%d", unit);
 		int idx = source.find(d, suffix);
 		// a clone's own zip (non-merged or split): its program ROMs are at the root; they are checked against the version below
-		if (idx < 0 && !d.empty() && !m_world && unit >= 10 && unit <= 13) idx = source.find("", suffix);
+		if (idx < 0 && !d.empty() && (!m_world || here || &source == &own) && unit >= 10 && unit <= 13) idx = source.find("", suffix);
 		if (idx < 0 && m_world && unit >= 10 && unit <= 13 && &source == &zf)
 		{
 			const std::string file = version.substr(6) + (version == "world-2.5" ? "_cruisn_world_automatic_u" : "_cruisn_world_u")
@@ -239,7 +254,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			std::string what;
 			const int root = unit >= 10 && unit <= 13 ? source.find("", suffix) : -1;
 			if (root >= 0 && source.extract(root, other) && !rom_matches(version, unit, other, what))
-				err = "this ROM set does not hold version " + version + ": " + what;
+				err = "this ROM set does not hold version " + version + ": " + what + (own_name.empty() ? "" : " MAME's set of this version alone is " + own_name + ": put it into the same folder.");
 			return false;
 		}
 		std::vector<uint8_t> data;
@@ -262,7 +277,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 
 	// u10..u13 : version specific, at 0x000000
 	for (int u = 10; u <= 13; u++)
-		if (!load_game(zf, dir, u, 0x000000, u - 10))
+		if (!load_game(*program, dir, u, 0x000000, u - 10))
 			return false;
 	// World and Off Road Challenge have three 4-MB image banks; USA has four 2-MB banks.
 	for (int g = 0; g < (big_images ? 3 : 4); g++)

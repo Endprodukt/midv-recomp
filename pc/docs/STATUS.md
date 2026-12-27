@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **Issue 23, World 1.3 / 2.4 from non-merged or split sets** (not in v0.8.2, for the next release): only `crusnwld.zip` was ever
+  opened, so a version it does not hold was refused although `crusnwld13.zip` / `crusnwld24.zip` lay beside it. `MidVUnit::load_roms`
+  takes the version's own zip now, `Settings::resolve_roms` accepts one of them without `crusnwld.zip`. Checked with sets cut from the
+  merged one (2.5, 2.4, 1.3, each merged, non-merged, split, and 1.3 alone), the Windows program hidden; Linux built only.
 - **After the first race between two homes** (the user with a guest in France, v0.8.1, Exotica: 0.5 s to a direct line, ping 38 ms).
   In release v0.8.2; tested hidden only (two and three programs on one PC):
   - Everyone chooses the track, one choice is drawn (NETWORK.md, "Everyone chooses the track"); all eight games.

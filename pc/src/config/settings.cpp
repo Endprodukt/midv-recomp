@@ -330,6 +330,10 @@ void Settings::resolve_roms(bool pick_2049)
 	const std::string sep = (folder.back() == '/' || folder.back() == '\\') ? "" : "/";
 	rom_usa = folder + sep + rom_zip_name(kGameUsa);
 	rom_world = folder + sep + rom_zip_name(kGameWorld);
+	// (only the own zip of another World version is there - a non-merged set; MidVUnit::load_roms finds the version's zip beside it)
+	if (auto there = [](const std::string &zip) { return GetFileAttributesA(exe_relative(zip).c_str()) != INVALID_FILE_ATTRIBUTES; }; !there(rom_world))
+		for (const char *zip : {"crusnwld24.zip", "crusnwld13.zip"})
+			if (there(folder + sep + zip)) { rom_world = folder + sep + zip; break; }
 	rom_offroad = folder + sep + rom_zip_name(kGameOffroad);
 	rom_exotica = folder + sep + rom_zip_name(kGameExotica);
 	rom_calspeed = folder + sep + rom_zip_name(kGameCalspeed);
