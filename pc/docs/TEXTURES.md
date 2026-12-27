@@ -407,7 +407,7 @@ Loose PNGs in `replace/` are not read any more (the log says to build the pack).
   KEYPAD bits: 1 = 0x2, 2 = 0x4, 3 = 0x1, 4 = 0x20, 5 = 0x40, 6 = 0x10, 7 = 0x200, 8 = 0x400, 9 = 0x100, 0 = 0x4000,
   # = 0x1000, * = 0x2000.
 - **Places.** RAM 0x1077 is the place shown, but the result is counted anew at the finish. Opponents' records: 9 of
-  0xE3 words from 0x10C05, the player's the tenth (0x11400); +0x13 the way along the track (orders the places), +0x53
+  0xE3 words from 0x10C05, the player's the tenth (0x11400; other places in later races, `zeus2_player_car`); +0x13 the way along the track (orders the places), +0x53
   the speed. Speed 0 for all nine (only during a race, RAM 0x78 = 1) gives a real first place, for seven a real third;
   the race time (also 0x1038) is kept above 20 so the slow autopilot reaches the finish. Seen then: "FINISH", the
   results with 1st / 2nd / 3rd.

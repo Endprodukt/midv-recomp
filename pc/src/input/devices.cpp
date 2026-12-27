@@ -290,6 +290,7 @@ struct InputHub::Impl
 	// stood still for (26 December 2026). Meanwhile no force is sent, and poll gives the wheel's state from before.
 	std::thread recovery;
 	std::atomic<bool> recovering{false};
+	DWORD recovery_failed = 0;   // (when the wheel was not to be had, GetTickCount: tried again a second later)
 	DeviceState recovery_state;
 	void recovery_join() { if (recovery.joinable()) recovery.join(); }
 	HWND game_window = nullptr;
@@ -655,9 +656,12 @@ bool InputHub::poll(int i, DeviceState &out)
 
 	auto *dev = static_cast<IDirectInputDevice8A *>(d.di);
 	if (!dev) return false;
-	if (FAILED(dev->Poll())) { dev->Acquire(); dev->Poll(); }
+	// (the wheel's access was gone and is taken again here (S_OK; S_FALSE: it was never gone): its effects were unloaded with
+	// it, and forces sent to a stopped effect are accepted without a push - ffb_recover starts it anew)
+	auto acquire = [&]() { if (dev->Acquire() == S_OK && i == m_impl->ffb_dev && m_impl->effect) m_impl->lost = true; };
+	if (FAILED(dev->Poll())) { acquire(); dev->Poll(); }
 	DiState st{};
-	if (FAILED(dev->GetDeviceState(sizeof(st), &st))) { dev->Acquire(); return false; }
+	if (FAILED(dev->GetDeviceState(sizeof(st), &st))) { acquire(); return false; }
 	auto slot = [&](int s) {
 		if (!d.present[s]) return 0.0f;
 		float span = float(d.lmax[s] - d.lmin[s]);
@@ -800,6 +804,7 @@ bool InputHub::ffb_begin(int device, const std::string &steer_axis, int gain_pct
 	m_impl->ffb_dev = device;
 	m_impl->last_force = 2.0f;
 	m_impl->sent = m_impl->refused = m_impl->nan = m_impl->restarts = 0;
+	m_impl->recovery_failed = 0;
 	m_impl->lost = false;
 	m_impl->game_window = w;
 	m_impl->peak = 0;
@@ -880,10 +885,15 @@ bool InputHub::ffb_recover()
 	if (!m_impl->lost || !m_impl->effect || m_impl->recovering) return false;
 	auto *dev = static_cast<IDirectInputDevice8A *>(m_dev[size_t(m_impl->ffb_dev)].di);
 	if (!dev) { m_impl->lost = false; return false; }
+	if (m_impl->recovery_failed && GetTickCount() - m_impl->recovery_failed < 1000) return false;
 	m_impl->recovery_join();
 	if (!poll(m_impl->ffb_dev, m_impl->recovery_state)) poll(m_impl->ffb_dev, m_impl->recovery_state);   // (acquired again by the first)
 	m_impl->recovering = true;
-	m_impl->recovery = std::thread([this, dev] { recover(dev); m_impl->recovering = false; });
+	m_impl->recovery = std::thread([this, dev] {
+		const bool ok = recover(dev);
+		m_impl->recovery_failed = ok ? 0 : GetTickCount();
+		if (!ok) m_impl->lost = true;
+		m_impl->recovering = false; });
 	return true;
 }
 

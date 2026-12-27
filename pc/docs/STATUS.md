@@ -4,6 +4,23 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **Cruis'n Exotica: check points without time and sound** (GitHub issue 21: "Sahara ... none of the checkpoints are recognized").
+  Ours, since the draw distance of 17 December. The game enters a section's event (check point, finish, sounds, light) into a ring of
+  only four when the section is loaded, and it happens once the player is there; with more sections loaded ahead events were written over.
+  At 600 % none came in the Sahara, Las Vegas, Amazon and India, some were missing in Atlantis, Alaska, Holland and Tibet; the Sahara's
+  at 200 % too. Above 100 % what does not fit waits in the program now (`MidZeus2::events_step`). Checked headless with the module: all
+  eleven tracks of the ring at 600 % give their time at the same sections as at 100 %; at 100 % the 20 pictures compared are identical;
+  the game program hidden to the race. USA's check points do not go by loading; World has the same ring with 16 places (at most 7 taken at
+  650 %, all 14 tracks); Off Road Challenge has none, and the Seattle games load nothing by the draw distance. Test aid: `WATCH=1038,78,10C0`.
+- **Cruis'n Exotica: the wheel dead from the second race on** (issue 21: "FFB stops working at times"; Modern force feedback). Ours, since
+  14 December: the car's data was read at the place the player's car has in the first race after the start (0x11400). The game takes the
+  places as they come free, and in later races that place held a car no longer driven: speed, steering, ground and hits stood still, so no
+  effect came. Read through the game's own table now (`zeus2_player_car`); the test pilot, who had the same fault, too. Measured headless
+  over a tour and over two single races. Not tried on a wheel yet.
+  - Two gaps in taking the wheel back from Windows closed as well (`devices.cpp`): when reading the wheel found its access gone and took it
+    again, the effects were not started anew (forces accepted, no push); and a recovery that failed was not tried again.
+- **Open, by players on 27 December, not looked at:** issue 20 (Exotica: black pictures and sound drops during a race, not in earlier versions),
+  issue 22 (Exotica 0.7: a wall before the last stretch of Mars).
 - **The Rush games and California Speed on an Intel graphics chip** (the user: Rush 2049 "nur in Einzelbildern" on a Surface, i5-1035,
   Iris Plus): a race picture at 4x took this PC's UHD 770 40 ms, 15 now with Vulkan; the same pictures to the bit (RUSH2049.md, "On an
   Intel graphics chip"). Vulkan is the renderer to choose there. Not run on the Surface itself; OpenGL not measured on Intel. On branch
@@ -1043,7 +1060,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   only while it is below a limit, only while another word has a value).
 - **Exotica RAM** (version 2.4): 0x1038 countdown and race time; 0xF1 car (set × 4 + position); 0x1133 car set; 0x1077
   place shown; 0x78 = 1 while racing; 0x119F profile name; opponents 0xE3 words each from 0x10C05 (+0x13 way along
-  the track, +0x53 speed), the player's at 0x11400.
+  the track, +0x53 speed), the player's at 0x11400 - in the first race only (`zeus2_player_car`).
 - Open: one headless Exotica run crashed (Mars, frame ~40,000, module, export on); not reproduced in two reruns to
   42,000 and about 100 other runs. No Windows event. If it shows again: the module's and the export's state at the
   frame. The 10,000-mile free game is not in the export.
@@ -1569,7 +1586,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
     "Play Exotica" button only checked in code, not clicked. Sound is not
     compared with MAME yet (RAM and timing being identical, the DSP's output should be). The launcher's ROM-folder
     browse title names only three zips.
-  - Exotica force feedback: player car record at RAM 0x11400 (word addresses): +00..02 position; +04..0C 3x3 matrix
+  - Exotica force feedback: player car record at RAM 0x11400 (word addresses; the first race's place, `zeus2_player_car` finds the others): +00..02 position; +04..0C 3x3 matrix
     (column 0 the car's right, column 2 its front; heading atan2(M02, M00) grows to the right, Telemetry y_rot is its
     negative); +1E + 8 i five points (centre, RF, LF, LR, RR as USA): +0..2 position, +3 suspension (negative =
     compressed), +5 the same limited, +7 ground polygon (0 = in the air; polygon word +14 the surface: 0x300 road, 0x310

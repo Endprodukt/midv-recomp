@@ -90,7 +90,7 @@ public:
 	// (tests) the draw distance's state: sections ahead (the game's, the one in use), objects free in the pool (now, the
 	// fewest seen since reset), objects the pool was made larger by, pictures the pool's reserve held the loading back,
 	// pictures the end of the track's list of sections held it
-	struct DrawDistanceState { int game_ahead = 0, ahead = 0, free = 0, free_min = 1 << 30, pool_extra = 0; uint64_t held = 0, past_table = 0, past_far = 0; int32_t depth_max = 0; uint64_t faded = 0, at_end = 0, fx_skipped = 0, ring_sent = 0; };
+	struct DrawDistanceState { int game_ahead = 0, ahead = 0, free = 0, free_min = 1 << 30, pool_extra = 0; uint64_t held = 0, past_table = 0, past_far = 0; int32_t depth_max = 0; uint64_t faded = 0, at_end = 0, fx_skipped = 0, ring_sent = 0, events_kept = 0; };
 	DrawDistanceState dd_state;
 	// Fade in at the draw distance ([video] distance_fade): the game brings a section's objects in, at once, when they
 	// come nearer than its depth limit (draw_distance). With the fade such an object is drawn with the game's own
@@ -283,6 +283,18 @@ private:
 	uint32_t m_dd_ahead = 0, m_dd_player = 0, m_dd_next = 0, m_dd_far = 0, m_dd_near = 0, m_dd_free = 0, m_dd_clamp = 0, m_dd_objsize = 0;
 	uint32_t m_dd_list = 0;   // the word holding the place in the track's list of sections the loader reads next (2.4: $0597)
 	uint32_t m_dd_kz_at = ~0u, m_dd_pool_at = ~0u, m_df_at = ~0u;
+	// The sections' events (2.4: the check points, the finish, sounds, changes of the light): the loader (B7EF) enters a
+	// section's event into a ring of four (its place at $B6E9, the next to read $058E, the next to write $058F) when the
+	// section is loaded, and it happens once the player is there. Nothing looks whether the ring is full: with more
+	// sections loaded ahead events were written over before their turn - no check point in the Sahara gave its time. Above
+	// 100 % the ring keeps the first two waiting and the others wait here (events_step, once a picture, from the hook at
+	// the object loop's head: the loader is not at work there).
+	uint32_t m_ev_ring = 0, m_ev_read = 0, m_ev_write = 0;
+	bool m_ev_due = false;
+	uint32_t m_ev_next = 0;   // (the next section to load, as last seen: less than before is another track or race)
+	std::deque<uint32_t> m_ev_wait;
+	void find_events();
+	void events_step();
 	// The track effect (2.4: an object of type 26FF calls DE91, which takes an entry of a table of 50 that only some
 	// tracks' environment routines set up by calling DE55; each of them first stores the environment word $1165).
 	// Elsewhere such objects lie only behind the race's end, in sections the game's own distance never loads; a longer

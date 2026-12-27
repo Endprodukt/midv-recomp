@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-// Cruis'n Exotica 2.4. The player's car is a record at 0x11400 (the same on every track; its layout is close to Cruis'n
+// Cruis'n Exotica 2.4. The player's car is a record (zeus2_player_car; its layout is close to Cruis'n
 // USA's CARBLK, reordered):
 //   +00..+02          position in the world
 //   +04..+0C          orientation, a 3 x 3 matrix by rows: column 0 the car's right, column 2 its front
@@ -22,7 +22,7 @@
 //   +9D               flags: 0x20 the tyres slide
 // RAM 0x78 is 1 while a race runs (from the countdown to the results). The game moves the car every frame (57 Hz).
 namespace {
-constexpr uint32_t kRace = 0x78, kCar = 0x11400;
+constexpr uint32_t kRace = 0x78;
 constexpr float kSpeedScale = 290.0f / 200.0f;   // mph to the V-Unit games' speed units (FfbModern: 290 = full speed)
 
 double c3x(uint32_t w)
@@ -34,12 +34,19 @@ double c3x(uint32_t w)
 }
 }
 
+uint32_t zeus2_player_car(MidZeus2 &m)
+{
+	const uint32_t table = m.peek(0x619b), object = table < 0x40000 ? m.peek(table + (m.peek(0xa3) & 3)) : 0;
+	return object && object < 0x3ff00 && m.peek(object + 0xe) == 0x100 ? object + 1 : 0;
+}
+
 bool ZeusTelemetry::read(MidZeus2 &m, Telemetry &t)
 {
 	t = Telemetry{};
-	if (m.peek(kRace) != 1) { m_have = false; m_kind = 0; return false; }
-	auto f = [&](uint32_t off) { return float(c3x(m.peek(kCar + off))); };
-	auto n = [&](uint32_t off) { return int32_t(m.peek(kCar + off)); };
+	const uint32_t car = m.peek(kRace) == 1 ? zeus2_player_car(m) : 0;
+	if (!car) { m_have = false; m_kind = 0; return false; }
+	auto f = [&](uint32_t off) { return float(c3x(m.peek(car + off))); };
+	auto n = [&](uint32_t off) { return int32_t(m.peek(car + off)); };
 	const float mx[9] = {f(4), f(5), f(6), f(7), f(8), f(9), f(10), f(11), f(12)};
 	if (!(std::fabs(mx[0]) <= 1.01f && std::fabs(mx[8]) <= 1.01f)) { m_have = false; return false; }
 	// (at the start of a race the record is filled while the countdown runs: values out of all reason are not taken -
@@ -64,7 +71,7 @@ bool ZeusTelemetry::read(MidZeus2 &m, Telemetry &t)
 	for (uint32_t i = 0; i < 5; i++)
 	{
 		const uint32_t rec = 0x1e + 8 * i;
-		const uint32_t poly = m.peek(kCar + rec + 7);
+		const uint32_t poly = m.peek(car + rec + 7);
 		t.road_poly[i] = int(poly);
 		t.susp_dy[i] = std::clamp(f(rec + 3), -100.0f, 100.0f);
 		t.susp_yv[i] = std::clamp(f(rec + 5), -100.0f, 100.0f);

@@ -4,13 +4,14 @@
 // positions build a trail ahead of the player; the car is steered at a point of the trail a little ahead of it.
 // Outside a race it presses START now and then (and puts in a coin), so that the game goes on by itself.
 //
-// The cars are records of 0xE3 words from RAM 10C05, the player's last (11400, zeus2_telemetry.cpp): +0 x, +2 z, +4..+C
-// the orientation by rows (column 2 the car's front), +53 the speed in mph. RAM 0x78 is 1 while a race runs. Testing only.
+// The cars are records of 0xE3 words, the player's found by zeus2_player_car, the others by the game's list of cars
+// (their objects, one word before the record: +E 206h, +1B the next; the first at RAM 10A7): +0 x, +2 z, +4..+C the orientation by rows (column 2 the car's front), +53 the speed in mph. RAM 0x78 is 1 while a race runs. Testing only.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 #include "machine/midzeus2.h"
+#include "machine/zeus2_telemetry.h"
 
 struct ExoticaPilot
 {
@@ -23,7 +24,7 @@ struct ExoticaPilot
 	uint8_t menu_wheel = 128;   // (the wheel outside a race: at the track selection it picks the track)
 	float err = 0, ahead = 0, speed = 0;
 
-	static constexpr uint32_t kRec = 0x10C05, kRecWords = 0xE3, kPlayer = 9, kRace = 0x78;
+	static constexpr uint32_t kList = 0x10A7, kRace = 0x78;
 	static constexpr float K = 5.0f;   // (Exotica's units against Off Road's: about five times as large)
 
 	static float word(MidZeus2 &m, uint32_t a)
@@ -52,7 +53,11 @@ struct ExoticaPilot
 		}
 		outside = 0;
 		in.system |= 0x0005u;
-		const uint32_t me = kRec + kPlayer * kRecWords;
+		const uint32_t me = zeus2_player_car(m);
+		if (!me) return;
+		std::vector<uint32_t> others;
+		for (uint32_t o = m.peek(kList), n = 0; o && o < 0x3ff00 && n < 64; o = m.peek(o + 0x1b), n++)
+			if (m.peek(o + 0xe) == 0x206) others.push_back(o + 1);
 		const float x = word(m, me), z = word(m, me + 2);
 		const float fx = word(m, me + 4 + 2), fz = word(m, me + 4 + 8);
 		const float h = std::atan2(fx, fz);
@@ -73,9 +78,8 @@ struct ExoticaPilot
 			}
 			const bool seeding = trail.size() < 3;
 			float best = 1e30f; P bp{};
-			for (uint32_t k = 0; k < kPlayer; k++)
+			for (const uint32_t r : others)
 			{
-				const uint32_t r = kRec + k * kRecWords;
 				const float ox = word(m, r) - e.x, oz = word(m, r + 2) - e.z;
 				if (!std::isfinite(ox) || !std::isfinite(oz)) continue;
 				const float along = ox * dx + oz * dz, side = std::fabs(ox * dz - oz * dx);

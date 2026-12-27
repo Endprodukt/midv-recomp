@@ -261,6 +261,7 @@ void MidZeus2::reset()
 	find_menu_blink();
 	find_link_places();
 	find_draw_distance();
+	find_events();
 	find_ring();
 	find_shadow();
 	m_cpu->on_hook = [this]() {
@@ -642,6 +643,7 @@ void MidZeus2::find_ring()
 
 bool MidZeus2::ring_hook()
 {
+	if (m_ev_due) { m_ev_due = false; events_step(); }
 	if (draw_distance <= 100 && !no_lod && m_wide_cull <= 0) return false;
 	constexpr uint32_t size = 0x2000;
 	// (the ring lies on a boundary of 4000h words, as the processor's circular addressing has it; AR5 is the loop's
@@ -708,6 +710,7 @@ bool MidZeus2::fx_hook()
 void MidZeus2::apply_draw_distance()
 {
 	if (!m_dd_ahead) return;
+	m_ev_due = m_ev_ring != 0;
 	const int pct = std::clamp(draw_distance, 10, 1000);
 	uint32_t &ahead = m_ram0[m_dd_ahead], &far = m_ram0[m_dd_far], &near = m_ram0[m_dd_near];
 	if (ahead != m_dd_ahead_written) m_dd_ahead_game = ahead;
@@ -742,6 +745,59 @@ void MidZeus2::apply_draw_distance()
 	near = m_dd_near_written = uint32_t(std::min<int64_t>(int64_t(int32_t(m_dd_near_game)) * pct / 100, 0x7fffffff));
 	dd_state.ahead = want;
 	apply_distance_fade();
+}
+
+// The ring of the sections' events (m_ev_ring): the writer, LDI (ring),AR1 / LDI (write),R2 / ADDI R2,AR1 / ADDI 1,R2 /
+// CMPI 4,R2 / LDIGE 0,R2 / STI R2,(write), and the reader, LDI (ring),AR1 / ADDI (read),AR1 / LDI *AR1,R1 / LDI R1,AR0 /
+// AND FFFFh,R1.
+void MidZeus2::find_events()
+{
+	m_ev_ring = m_ev_read = m_ev_write = m_ev_next = 0;
+	m_ev_due = false;
+	m_ev_wait.clear();
+	int nw = 0, nr = 0;
+	uint32_t ring_w = 0, ring_r = 0;
+	for (uint32_t a = 0; a + 7 <= 0x20000; a++)
+	{
+		const uint32_t *x = &m_ram0[a];
+		if ((x[0] & 0xffff0000u) != 0x08290000u) continue;
+		if ((x[1] & 0xffff0000u) == 0x08220000u && x[2] == 0x02090002u && x[3] == 0x02620001u && x[4] == 0x04E20004u &&
+		    x[5] == 0x55620000u && x[6] == (0x15220000u | (x[1] & 0xffff)))
+		{ nw++; ring_w = x[0] & 0xffff; m_ev_write = x[1] & 0xffff; }
+		if ((x[1] & 0xffff0000u) == 0x02290000u && x[2] == 0x0841C100u && x[3] == 0x08080001u && x[4] == 0x02E1FFFFu)
+		{ nr++; ring_r = x[0] & 0xffff; m_ev_read = x[1] & 0xffff; }
+	}
+	if (nw == 1 && nr == 1 && ring_w == ring_r) m_ev_ring = ring_w;
+}
+
+void MidZeus2::events_step()
+{
+	const uint32_t ring = m_ram0[m_ev_ring], r = m_ram0[m_ev_read], next = m_ram0[m_dd_next];
+	uint32_t w = m_ram0[m_ev_write];
+	if (next < m_ev_next) m_ev_wait.clear();   // (another track, the race begun again: the game has emptied its ring)
+	m_ev_next = next;
+	if ((draw_distance <= 100 && m_ev_wait.empty()) || ring + 4 > 0x40000 || r > 3 || w > 3) return;
+	// an event: the section in the lower half (FFFFh an empty place), what happens there in the upper
+	auto empty = [&](uint32_t i) { return (m_ram0[ring + i] & 0xffff) == 0xffff; };
+	uint32_t n = (w - r) & 3;
+	if (n == 0 && !empty(r)) n = 4;
+	for (uint32_t i = 0; i < n; i++) if (empty((r + i) & 3)) return;   // (one just being taken)
+	std::vector<uint32_t> late;
+	for (; n > 2; n--)
+	{
+		w = (w - 1) & 3;
+		late.insert(late.begin(), m_ram0[ring + w]);
+		m_ram0[ring + w] = 0xffff;
+	}
+	m_ev_wait.insert(m_ev_wait.end(), late.begin(), late.end());
+	dd_state.events_kept += late.size();
+	for (; n < 2 && !m_ev_wait.empty(); n++)
+	{
+		m_ram0[ring + w] = m_ev_wait.front();
+		m_ev_wait.pop_front();
+		w = (w + 1) & 3;
+	}
+	m_ram0[m_ev_write] = w;
 }
 
 uint32_t MidZeus2::ram_word(uint32_t a) const

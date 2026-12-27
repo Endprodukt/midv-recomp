@@ -20,6 +20,7 @@
 //   MENUWHEEL=<0..255>: the wheel outside a race (128): at the track selection it picks the track (docs/TEXTURES.md).
 // POKE=<hex addr>=<hex value>[@<first frame>[-<last frame>]][<<hex limit>][?<hex addr>=<hex value>],...: RAM words written
 //   before every frame of that span; with <limit only while the word is below it, with ?addr=value only while that word holds it.
+// WATCH=<hex addr>,...: a line whenever one of these RAM words has changed (below).
 // RASTER_OFF=<frame>: the board's rasteriser off from that frame (below).
 // PROFILE=<from>,<to>[,<file>]: the host's time between those frames sampled with the callers (src/profiler.h), into the
 //   file (profile.txt), as the game programs' --profile.
@@ -364,6 +365,16 @@ int main(int argc, char **argv)
 				osum = 0; on = 0; omin = 1; omax = -1;
 			}
 		}
+		if (const char *wt = std::getenv("WATCH"))
+		{
+			// WATCH=<hex addr>[,<hex addr>...]: a line whenever one of these words has changed since the frame before (all of them,
+			// signed) - e.g. 1038 the race's countdown, 10C0 the player's section
+			static std::vector<std::pair<uint32_t, uint32_t>> words;
+			if (words.empty()) for (const char *p = wt; *p; ) { char *e = nullptr; const uint32_t a = uint32_t(std::strtoul(p, &e, 16)); if (e == p) break; words.emplace_back(a, 0); p = *e == ',' ? e + 1 : e; }
+			bool changed = false;
+			for (auto &w : words) if (const uint32_t v = m.peek(w.first); v != w.second) { w.second = v; changed = true; }
+			if (changed) { std::printf("WATCH f%d", f); for (const auto &w : words) std::printf(" %X=%d", w.first, int32_t(w.second)); std::printf("\n"); }
+		}
 		if (const char *fl = std::getenv("FRAMELOG"))
 		{
 			static FILE *fp = std::fopen(fl, "w");
@@ -373,7 +384,7 @@ int main(int argc, char **argv)
 				const int w = m.display_w(), hh = m.display_h();
 				for (int y = 0; y < hh; y++)
 					for (int x = 0; x < w; x++) h = (h ^ (m.display_rgb()[size_t(y) * m.display_stride() + x] & 0xffffff)) * 1099511628211ull;
-				const uint32_t rec = ExoticaPilot::kRec + ExoticaPilot::kPlayer * ExoticaPilot::kRecWords;
+				const uint32_t rec = zeus2_player_car(m);
 				std::fprintf(fp, "%d %u %016llX %08X %.3f %.3f %.3f %.6f\n", f, m.peek(ExoticaPilot::kRace), (unsigned long long)h, m.zeus().m_zeusbase[0x38],
 				             ExoticaPilot::word(m, rec), ExoticaPilot::word(m, rec + 2), ExoticaPilot::word(m, rec + 0x53), m.emu_seconds());
 				if (f == frames) std::fclose(fp);
@@ -393,8 +404,8 @@ int main(int argc, char **argv)
 	if (std::getenv("EXPORT")) { zgpu.texrepl.frame_end(true); std::printf("export: %d pictures written\n", zgpu.texrepl.written()); }
 	std::printf("%d frames, %.2f s emulated in %.2f s (%.2fx)\n", frames, m.emu_seconds(), secs, m.emu_seconds() / secs);
 	if (std::getenv("DD"))
-		std::printf("draw distance %d %%: sections ahead %d (the game's %d), pool free %d (fewest in a race %d), pool larger by %d, loading held %llu pictures (at the list's end %llu); objects past the 1/z table %llu, past the original far limit %llu, deepest %d; faded in %llu; track effects not made %llu; ring sent early %llu\n",
-		            m.draw_distance, m.dd_state.ahead, m.dd_state.game_ahead, m.dd_state.free, m.dd_state.free_min, m.dd_state.pool_extra, (unsigned long long)m.dd_state.held, (unsigned long long)m.dd_state.at_end, (unsigned long long)m.dd_state.past_table, (unsigned long long)m.dd_state.past_far, m.dd_state.depth_max, (unsigned long long)m.dd_state.faded, (unsigned long long)m.dd_state.fx_skipped, (unsigned long long)m.dd_state.ring_sent);
+		std::printf("draw distance %d %%: sections ahead %d (the game's %d), pool free %d (fewest in a race %d), pool larger by %d, loading held %llu pictures (at the list's end %llu); objects past the 1/z table %llu, past the original far limit %llu, deepest %d; faded in %llu; track effects not made %llu; ring sent early %llu; events of sections kept %llu\n",
+		            m.draw_distance, m.dd_state.ahead, m.dd_state.game_ahead, m.dd_state.free, m.dd_state.free_min, m.dd_state.pool_extra, (unsigned long long)m.dd_state.held, (unsigned long long)m.dd_state.at_end, (unsigned long long)m.dd_state.past_table, (unsigned long long)m.dd_state.past_far, m.dd_state.depth_max, (unsigned long long)m.dd_state.faded, (unsigned long long)m.dd_state.fx_skipped, (unsigned long long)m.dd_state.ring_sent, (unsigned long long)m.dd_state.events_kept);
 	if (m.cpu_debug().jit_enabled)
 		std::printf("main CPU translated: %llu blocks made, %llu blocks run (%llu instructions), %llu one-step blocks\n",
 		            (unsigned long long)m.cpu_debug().jit_compiled, (unsigned long long)m.cpu_debug().jit_blocks_run,
