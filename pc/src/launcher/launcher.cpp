@@ -3696,10 +3696,11 @@ void chat_panel()
 		return;
 	}
 	bool send = false;
-	static bool keys = false;
+	static bool keys = false, again = false;
+	if (again) ImGui::SetKeyboardFocusHere();   // (sent: on with the next line, without a click)
+	again = false;
 	ImGui::SetNextItemWidth(std::max(ui::px(200), ImGui::GetContentRegionAvail().x - ui::px(220)));
 	text_field("##write", line, sizeof line, "Write to the others ...", &send, "SEND", keys);
-	const bool by_key = send && !g_keys_open;
 	keys = false;
 	ImGui::SameLine();
 	send |= ImGui::Button("Send");
@@ -3709,7 +3710,7 @@ void chat_panel()
 	if (!send) return;
 	chat::say(line);
 	line[0] = 0;
-	if (by_key) ImGui::SetKeyboardFocusHere(-1);   // (on with the next line)
+	again = !g_keys_open && !g_pad_accept;
 }
 
 // (the Multiplayer page, in the launcher and over a game) on the way into a public room

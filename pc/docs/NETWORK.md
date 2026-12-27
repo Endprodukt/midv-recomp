@@ -146,6 +146,7 @@ default) or the pause menu's "Write to the other players" opens a box while the 
 
 **Keys on the screen** (`text_field`, `screen_keys`): with a pad, a finger or the mouse, for every text on the Multiplayer page and the chat. They come when a text field is chosen
 with the pad, or with the button "Keyboard".
+After Enter or a click on "Send" the cursor stays in the room's line (0.8.1 as released: only the first message, it went on to the button "Keyboard").
 
 **Tested** the same way as above, hidden on one PC: Exotica, California Speed, USA and Off Road joined rooms of other games; from Exotica and California Speed on into the host's
 Rush and Exotica and to the selection; chat both ways in room and race, typed by keyboard and by pad; right and wrong password, back in a private room after its

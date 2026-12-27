@@ -4,6 +4,8 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **Chat: the cursor stays in the line after sending** (the user, 27 December, after v0.8.1: "wenn ich eingabe gedrueckt habe muss ich wieder ins
+  schreibfenster klicken"). Corrected on `claude/launcher-update` (`chat_panel`), not in v0.8.1's packages: for the next release.
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
