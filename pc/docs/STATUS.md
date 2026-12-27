@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **README short** (the user, 27 December: too long, downloads easy to find): downloads, install, one table of the games with ROM set and
+  texture pack. The long parts moved unchanged to ONLINE.md, ACCURACY.md, SIXTY_HZ.md. It links the packages by name: at a release put
+  the new version's links and sizes in. Keep new texts there as short.
 - **HD texture packs to download** (the user, 27 December): eight zips, one a game, at the release entry `hd-textures` (not the latest release;
   the updater does not take it for one: no number in its tag, no package's name). README, "HD texture packs", has the links and how they were
   made. A new pack: zip of `textures/<game>/replace/pack.ctp`, `gh release upload hd-textures <zip> --clobber`, the size in README and entry.
@@ -561,7 +564,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   die in sich zu schnell"). Measured, nothing changed: every such model gets 2 to 5 ticks per keyframe by lot when the
   track loads, 68 units per keyframe, with and without the picture every frame; MAME's tick is the same. The fastest
   are twice as fast as a racing car. docs/CALSPEED.md, same section.
-- **README: "Linking several PCs, step by step"** (23 December, the user: "eine Anleitung, wie man mehrere Cabinets oder
+- **ONLINE.md (until 27 December in the README): "Linking several PCs, step by step"** (23 December, the user: "eine Anleitung, wie man mehrere Cabinets oder
   das Netzwerk miteinander verbindet ... in einfachen, einzelnen Schritten"): three ways (same network, internet,
   PCs that always stand together), written from the launcher's page and the one-PC tests; not tried on several real PCs.
 - **Selection screens: keys and the d-pad go one entry per press** (23 December; the user: "Keyboard- und D-Pad-Eingabe
