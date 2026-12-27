@@ -23,6 +23,7 @@
 #include "input/devices.h"
 #include "launcher/launcher.h"
 #include "machine/midzeus2.h"
+#include "net/reach.h"
 #include "net/room.h"
 #include "machine/zeus2_telemetry.h"
 #include "profiler.h"
@@ -43,7 +44,7 @@
 #pragma comment(lib, "winmm.lib")
 
 void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
-void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
+bool link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
 // What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
 // the game still hidden behind the loading picture with this caption.
 struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
@@ -60,7 +61,7 @@ const ControlSettings *z_bindings = nullptr;   // the bindings: Esc quits only w
 
 LRESULT CALLBACK z_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-	const bool menu_open = z_menu && z_menu->is_open();
+	const bool menu_open = z_menu && z_menu->takes_input();
 	if (menu_open && z_menu->message(h, m, w, l)) return 1;
 	switch (m)
 	{
@@ -544,6 +545,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
+			m.link.player_name = n.name;
 			m.link.smooth = n.smooth;   // (the master: the slaves' cars between their blocks, MidZeus2::fw_master_answer)
 			int cabinet = n.mode == 1 ? 1 : n.cabinet;
 			if (n.mode == 2)
@@ -561,10 +563,11 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			{
 				room::Found me;
 				me.game = "exotica"; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
+				const bool locked = !reach::code_of(n.room_public).empty();   // (a private room: found by nobody)
 				m.link.lan_question = room::kLanQuestion;
-				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+				m.link.lan_reply = locked ? std::string() : room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 				const bool upnp = n.upnp && n.room_public.empty() && (n.room_mode != 0 || !z_arg(a, "--link").empty());
-				room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), version);
+				room_announce_start(me, upnp, locked ? "" : n.lobby, exe_relative("recomp.log"), version);
 			}
 		}
 		else if (n.mode) MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
@@ -995,7 +998,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				z_quit = true;
 			}
 		}
-		link_notice_tick(m.link, S.network, menu);
+		if (link_notice_tick(m.link, S.network, menu)) z_quit = true;
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)

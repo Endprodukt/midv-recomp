@@ -92,7 +92,11 @@ Keys in the game (defaults)
 Online play: OPEN FOR TESTING (launcher > Multiplayer, also in the menu of a running game)
   Not finished and hardly tested: expect games that do not find each other, lose the connection or run out of step.
   One player opens a public room, the others see it in the list and join, the host starts the game for all. No invite
-  code and no port forwarding. A private room works with an invite code, as before.
+  code and no port forwarding. A private room is in the list too, with a lock: you choose its password.
+  A room with an invite code is in no list, as before.
+  From a running game you can join as well: play on until the host starts, then the room's game opens by itself.
+  Chat: on the room's page, and in the race with T (Controls page) or from the pause menu. With a pad you get keys
+  on the screen.
   After a race everyone is back in the room; the host can pick another game there ("Game"), nobody has to leave.
   The list is kept by ntfy.sh, a free public message service: everyone can read the name you typed, the game and the
   number of players there, not your internet address. "Show public rooms" off: no connection to it.

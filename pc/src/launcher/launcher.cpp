@@ -1,6 +1,7 @@
 #include "net/room.h"
 #include "net/reach.h"
 #include "net/waitroom.h"
+#include "net/chat.h"
 #include "launcher.h"
 #include "menu_sound.h"
 #include "../../assets/version.h"
@@ -143,6 +144,9 @@ struct Launcher
 	// settings as they were before the first change (the pause menu), what "discard" goes back to.
 	bool ask = false, ask_back = false;
 	std::string room_go;          // (the pause menu: to a room when the game has ended, g_room_go)
+	bool keeps_room = false;      // (the pause menu, GameMenu's) a room is joined beside the game, which goes on until the host starts
+	bool room_starts = false;     // ... and now it does: this game ends without a question
+	bool chat_next = false;       // (the pause menu) the game goes on with the chat's box open
 	int ask_game = 0, ask_action = 0;
 	// The question about a new release (draw_update): looked for at the start (or from the About page), shown, "back"
 	bool update_wanted = false, update_ask = false, update_back = false, update_restart = false;   // (update_restart: it is installed, the program starts anew)
@@ -677,6 +681,123 @@ bool edited(Launcher &L, bool changed)
 {
 	if (changed) L.dirty = true;
 	if (changed && g_console) menu_sound::play(menu_sound::Value);
+	return changed;
+}
+
+// ---- the keys on the screen (the user, 27 December 2026: "tastatur und virtuelle tastatur fuer geraete die keine haben"):
+// for a pad (its d-pad and accept), a finger or the mouse; a keyboard writes into the same text beside them.
+bool g_pad_accept = false;        // (feed_nav) accept is down on a pad, not on the keyboard
+bool g_keys_open = false;         // (drawn in this picture) the keyboard's Enter and Backspace are the text's then
+
+size_t letters_of(const std::string &s) { size_t n = 0; for (const char c : s) n += (static_cast<unsigned char>(c) & 0xc0) != 0x80; return n; }
+void last_letter_off(std::string &s)
+{
+	while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xc0) == 0x80) s.pop_back();
+	if (!s.empty()) s.pop_back();
+}
+// what the keyboard writes, onto the end of the text. 1 Enter, 2 Esc
+int typed_onto(std::string &text, size_t most)
+{
+	const ImGuiIO &io = ImGui::GetIO();
+	for (const ImWchar c : io.InputQueueCharacters)
+	{
+		if (letters_of(text) >= most || c < 32 || (c >= 127 && c < 160) || c > 255) continue;
+		if (c < 128) text += char(c);
+		else { text += char(0xc0 | c >> 6); text += char(0x80 | (c & 63)); }
+	}
+	if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true)) last_letter_off(text);
+	GImGui->WantTextInputNextFrame = 1;   // (Linux: the system sends text only while somebody wants it)
+	return ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ? 1 : ImGui::IsKeyPressed(ImGuiKey_Escape, false) ? 2 : 0;
+}
+
+struct ScreenKeys { bool shift = false, marks = false, begin = true; };
+// The keys, `w` wide, for the text. done: what the last key says ("SEND"). 1 it was pressed, 0 not
+int screen_keys(ScreenKeys &k, std::string &text, size_t most, float w, const char *done)
+{
+	static const char *const letters[4][11] = {
+		{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"}, {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "?"},
+		{"a", "s", "d", "f", "g", "h", "j", "k", "l", "'", "!"}, {"z", "x", "c", "v", "b", "n", "m", ",", ".", ":", ")"}};
+	static const char *const marks[4][11] = {
+		{"@", "#", "&", "+", "=", "/", "(", ")", "*", "%", "_"}, {"\xc3\xa4", "\xc3\xb6", "\xc3\xbc", "\xc3\x9f", "\xc3\xa9", "\xc3\xa8", "\xc3\xaa", "\xc3\xa0", "\xc3\xa2", "\xc3\xa7", "\xc3\xb1"},
+		{"\xc3\xa1", "\xc3\xad", "\xc3\xb3", "\xc3\xba", "\xc3\xac", "\xc3\xb2", "\xc3\xb9", "\xc3\xae", "\xc3\xb4", "\xc3\xbb", "\xc3\xa3"}, {"\xc3\xa5", "\xc3\xa6", "\xc3\xb8", "\xc3\xab", "\xc3\xaf", "\"", ";", "<", ">", "\xc2\xbf", "\xc2\xa1"}};
+	const float gap = std::max(2.0f, ImGui::GetFontSize() * 0.2f), one = (w - 10 * gap) / 11.0f, h = std::max(ImGui::GetFrameHeight(), ImGui::GetFontSize() * 2.0f);
+	auto cols = [&](int n) { return ImVec2(one * float(n) + gap * float(n - 1), h); };
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+	for (int row = 0; row < 4; row++)
+		for (int i = 0; i < 11; i++)
+		{
+			std::string c = k.marks ? marks[row][i] : letters[row][i];
+			// (capital letters: the accents' lie 32 before the small ones; the sharp s has none here)
+			if (k.shift && c.size() == 1) c[0] = char(std::toupper(static_cast<unsigned char>(c[0])));
+			else if (k.shift && c[0] == '\xc3' && static_cast<unsigned char>(c[1]) >= 0xa0) c[1] = char(c[1] - 32);
+			if (i) ImGui::SameLine();
+			ImGui::PushID(row * 11 + i);
+			if (k.begin && row == 1 && i == 4) { ImGui::SetKeyboardFocusHere(); ImGui::SetNavCursorVisible(true); }
+			if (ImGui::Button((c + "###key").c_str(), cols(1)) && letters_of(text) < most) { text += c; k.shift = false; }
+			ImGui::PopID();
+		}
+	k.begin = false;
+	if (ImGui::Button(k.shift ? "abc###shift" : "ABC###shift", cols(2))) k.shift = !k.shift;
+	ImGui::SameLine();
+	if (ImGui::Button(k.marks ? "abc###marks" : "\xc3\xa4 @###marks", cols(1))) k.marks = !k.marks;
+	ImGui::SameLine();
+	if (ImGui::Button("SPACE", cols(4)) && letters_of(text) < most) text += ' ';
+	ImGui::SameLine();
+	ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+	if (ImGui::Button("DELETE", cols(2))) last_letter_off(text);
+	ImGui::PopItemFlag();
+	ImGui::SameLine();
+	const bool end = ImGui::Button(done, cols(2));
+	ImGui::PopStyleVar(2);
+	return end;
+}
+
+// A line of text on a page. Chosen with a pad's accept - or with `open` - it brings the keys on the screen; they write
+// into it until they are done or left. entered (may be null): Enter, or the keys' last one, `done`.
+bool text_field(const char *label, char *buf, size_t size, const char *hint = "", bool *entered = nullptr, const char *done = "DONE", bool open = false)
+{
+	static ScreenKeys keys;
+	static std::string text;
+	const size_t most = size - 1;
+	bool changed = ImGui::InputTextWithHint(label, hint, buf, size, entered ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
+	if (entered) { *entered = changed; changed = ImGui::IsItemEdited(); }
+	// (a page that is entered with the pad puts the cursor on its first item, and a text field takes that for being chosen:
+	// only the one the cursor was on already brings the keys)
+	static ImGuiID was_on = 0;
+	const ImGuiID item = ImGui::GetItemID();
+	const bool chosen = g_pad_accept && (ImGui::IsItemActivated() || GImGui->NavActivatePressedId == item), here = was_on == item;
+	if (ImGui::IsItemFocused()) was_on = item;
+	else if (here) was_on = 0;
+	if (chosen && !here) ImGui::ClearActiveID();
+	ImGui::PushID(label);
+	if ((chosen && here) || open)
+	{
+		ImGui::ClearActiveID();
+		keys = ScreenKeys();
+		text = buf;
+		ImGui::OpenPopup("##keys");
+	}
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const float fs = ImGui::GetFontSize(), w = std::min(vp->Size.x * 0.94f, fs * 46.0f);
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - fs), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+	ImGui::SetNextWindowSize(ImVec2(w, 0));
+	if (ImGui::BeginPopup("##keys", ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings))
+	{
+		g_keys_open = true;
+		const std::string before = text;
+		const int key = typed_onto(text, most);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::Text("%s_", text.c_str());
+		ImGui::PopTextWrapPos();
+		const bool end = screen_keys(keys, text, most, ImGui::GetContentRegionAvail().x, done) || key == 1;
+		while (text.size() > most) last_letter_off(text);
+		if (text != before) { std::snprintf(buf, size, "%s", text.c_str()); changed = true; }
+		if (end && entered) { *entered = true; text.clear(); keys.begin = false; }
+		if (key == 2 || (end && !entered)) ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+	}
+	ImGui::PopID();
 	return changed;
 }
 
@@ -3123,9 +3244,12 @@ bool g_game_changed = false;
 
 // A public room (net/reach.h): the line to it is made first, then it is joined like one in this PC's own network, at this
 // end of the line. g_public: that room's id, as long as this PC is in it or on the way.
-std::string g_public;
+// (a private room's with ":<code>" behind it, net/reach.h; g_code_room: the private room whose password is being asked for: draw_password)
+std::string g_public, g_code_room;
+bool g_code_back = false, g_code_pad = false;   // (back was pressed over that question; it was opened with a pad)
 void public_join(const Launcher &L, const std::string &id)
 {
+	g_code_room.clear();
 	g_room_error.clear();
 	g_public = id;
 	reach::join(id, L.s.network.upnp);
@@ -3134,12 +3258,12 @@ void public_join(const Launcher &L, const std::string &id)
 void public_tick(Launcher &L)
 {
 	Settings::Network &n = L.s.network;
-	reach::listen(n.rooms_show, n.rooms_server);
+	if (!L.in_game) reach::listen(n.rooms_show, n.rooms_server);   // (a game does it itself: main_win.cpp's rooms_notice_tick)
 	if (g_room.hosting() && reach::hosting()) reach::update(int(g_room.members().size()), false);
 	else if (reach::hosting()) reach::leave();
 	if (g_public.empty() || g_room.active()) return;
 	const reach::Line line = reach::line();
-	if (line == reach::Line::Failed) g_room_error = "Not joined: " + reach::reason() + ".";
+	if (line == reach::Line::Failed) { g_room_error = "Not joined: " + reach::reason() + "."; if (reach::wrong_code()) g_code_room = g_public.substr(0, g_public.find(':')); }
 	else if (line == reach::Line::Connected && g_room.join("127.0.0.1", reach::local_port(), n.name, g_room_error)) return;
 	else if (line == reach::Line::Connected && !g_room_error.empty()) g_room_error = "Not joined: " + g_room_error + ".";
 	else if (line != reach::Line::None) return;
@@ -3158,6 +3282,7 @@ bool public_open(Launcher &L, int game, const std::string &secret, std::string &
 	r.version = room_version(L, game);
 	r.name = n.name;
 	r.cabinets = most;
+	if (!reach::code_of(secret).empty()) g_room.line_only();
 	if (reach::open(r, n.port, n.upnp, secret, error)) return true;
 	g_room.close();
 	return false;
@@ -3272,8 +3397,12 @@ bool room_join_address(const std::string &address, int port, const std::string &
 void choose_game(Launcher &L, int game, HWND hwnd, bool room = false);
 
 // every frame: the room's messages, and when the host has started, this launcher's game
+// Beside a running game (the user, 27 December 2026: "wenn man joined dann wird das aktuelle spiel geschlossen und das
+// andere geoeffnet"): the room is joined and stays while that game goes on; when the host starts, that game ends and the
+// program starts again right in the room's one (main_win.cpp, --room-play). Not in a game that is linked itself.
 void room_tick(Launcher &L, HWND hwnd)
 {
+	if (L.in_game && (!L.keeps_room || L.s.network.mode != 0)) return;
 	public_tick(L);
 	if (!g_room.active() && g_rejoin.on && !g_rejoin.id.empty())
 	{
@@ -3303,6 +3432,22 @@ void room_tick(Launcher &L, HWND hwnd)
 	if (g_rejoin.on && g_room.active() && g_room.cabinet()) { g_rejoin.on = false; g_room_say.clear(); }   // (back in the room)
 	if (!g_room.started()) return;
 	const int game = room_game_index(g_room.game());
+	if (L.in_game)
+	{
+		if (g_room.roms_missing())
+		{
+			g_room_error = std::string("The host has started ") + kRoomGameNames[game] + ", and this PC has no ROM set for it.";
+			g_room.close();
+			return;
+		}
+		L.room_go = std::string("--play ") + kRoomGames[game] + " --room-play --room-players " + std::to_string(int(g_room.members().size()));
+		for (const char *v : {"world-2.5", "world-2.4", "world-1.3", "sf2049-1.04", "sf2049se-1.00"}) if (g_room.version() == v) L.room_go += " --room-version " + g_room.version();
+		L.room_go += !g_public.empty() ? " --room-public " + g_public : " --room-port " + std::to_string(g_room.port()) + " --room-address " + g_room.address();
+		g_room.close(true);
+		L.game_action = 3;
+		L.room_starts = true;
+		return;
+	}
 	Settings::Network &n = L.s.network;
 	n.room_mode = g_room.hosting() ? 1 : 2;
 	n.room_players = int(g_room.members().size());
@@ -3431,8 +3576,35 @@ void network_trouble(Launcher &L)
 	if (ImGui::GetTime() - saved < 4.0) { ui::SameLine(); ImGui::TextDisabled(saved_ok ? "Saved: midv-report.txt" : "The file could not be written."); }
 }
 
+// a public room's Join: at once, or - L.keeps_room off - when this game has ended
+void list_join(Launcher &L, const std::string &id, const std::string &game)
+{
+	g_room_say.clear();
+	if (!L.in_game || L.keeps_room) public_join(L, id);
+	else { L.room_go = "--room-return join --room-game " + game + " --room-port 0 --room-public " + id; L.game_action = 3; }
+}
+
+// a small padlock, as high as the text it stands before
+void draw_lock()
+{
+	const float h = ImGui::GetTextLineHeight(), w = h * 0.62f;
+	const float y0 = GImGui->CurrentWindow->DC.CurrLineTextBaseOffset;
+	ImVec2 p = ImGui::GetCursorScreenPos();
+	ImGui::Dummy(ImVec2(w, h));
+	p.y += y0;
+	ImDrawList *dl = ImGui::GetWindowDrawList();
+	const ImU32 c = IM_COL32(255, 200, 80, 255);
+	const float t = std::max(1.5f, h * 0.1f), r = w * 0.32f, cx = p.x + w * 0.5f, body = p.y + h * 0.46f;
+	dl->PathLineTo(ImVec2(cx - r, body));
+	dl->PathArcTo(ImVec2(cx, p.y + h * 0.36f), r, 3.14159f, 6.28319f, 12);
+	dl->PathLineTo(ImVec2(cx + r, body));
+	dl->PathStroke(c, 0, t);
+	dl->AddRectFilled(ImVec2(p.x, body), ImVec2(p.x + w, p.y + h * 0.92f), c, h * 0.08f);
+}
+
 // The rooms that are open right now: the public ones, live from the list, and those in this PC's own network. Joining: in
-// the launcher at once; from a game's menu the game ends first, and the program comes back with the room (g_room_go).
+// the launcher and from a game's menu at once, the game going on until the host starts (room_tick). (A game whose picture
+// the menu cannot be drawn over, L.keeps_room off: it ends first, and the program comes back with the room, g_room_go.)
 void rooms_list(Launcher &L, bool can_join)
 {
 	Settings::Network &n = L.s.network;
@@ -3443,10 +3615,12 @@ void rooms_list(Launcher &L, bool can_join)
 	const std::vector<reach::Room> rooms = reach::rooms();
 	int row = 0;
 	// one room: what it is, and the button (state: why there is none)
-	auto line = [&](int game, const std::string &name, int players, int cabinets, const char *where, const std::string &release, const char *state) {
+	auto line = [&](int game, const std::string &name, int players, int cabinets, const char *where, const std::string &release, const char *state, bool locked = false) {
 		ImGui::TableNextRow();
 		ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(kRoomGameNames[game]);
-		ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(name.c_str());
+		ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+		if (locked) { draw_lock(); ImGui::SameLine(); }
+		ImGui::TextUnformatted(name.c_str());
 		if (!release.empty() && release != MIDV_VERSION_TEXT) { ui::SameLine(); ImGui::TextColored(orange, "(release %s, yours is %s)", release.c_str(), MIDV_VERSION_TEXT); }
 		ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::Text("%d of %d", players, cabinets);
 		ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(where);
@@ -3457,35 +3631,217 @@ void rooms_list(Launcher &L, bool can_join)
 		if (!can_join) return false;
 		return ImGui::Button(("Join##room" + std::to_string(row)).c_str());
 	};
-	if ((!rooms.empty() || !lan.empty()) && ImGui::BeginTable("##rooms", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+	// (more than eight rooms scroll in a frame of their own: what is below the list stays where it is)
+	const size_t all = rooms.size() + lan.size();
+	const float row_h = ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().CellPadding.y;
+	const bool scrolls = all > 8;
+	if (scrolls) ImGui::BeginChild("##rooms_scroll", ImVec2(0, row_h * 7.5f + 2 * ImGui::GetStyle().WindowPadding.y), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
+	if (all && ImGui::BeginTable("##rooms", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
 	{
 		for (const reach::Room &r : rooms)
-			if (line(room_game_index(r.game), r.name, r.players, r.cabinets, "public", r.release, r.playing ? "in a race" : r.full() ? "full" : nullptr))
+			if (line(room_game_index(r.game), r.name, r.players, r.cabinets, r.locked ? "private" : "public", r.release, r.playing ? "in a race" : r.full() ? "full" : nullptr, r.locked))
 			{
-				g_room_say.clear();
-				if (!L.in_game) public_join(L, r.id);
-				else { L.room_go = "--room-return join --room-game " + r.game + " --room-port 0 --room-public " + r.id; L.game_action = 3; }
+				if (r.locked) { g_code_room = r.id; g_room_error.clear(); g_code_pad = g_pad_accept; }
+				else list_join(L, r.id, r.game);
 			}
 		for (const room::Found &r : lan)
 			if (line(room_game_index(r.game), r.name, r.players, r.cabinets, "your network", "", r.players >= r.cabinets ? "full" : nullptr))
 			{
 				g_room_error.clear(); g_room_say.clear();
-				if (L.in_game) { L.room_go = "--room-return join --room-game " + r.game + " --room-port " + std::to_string(r.port) + " --room-address " + r.address; L.game_action = 3; }
+				if (L.in_game && !L.keeps_room) { L.room_go = "--room-return join --room-game " + r.game + " --room-port " + std::to_string(r.port) + " --room-address " + r.address; L.game_action = 3; }
 				else if (!g_room.join(r.address, r.port, n.name, g_room_error)) g_room_error = "Not joined: " + g_room_error + ".";
 			}
 		ImGui::EndTable();
 	}
+	if (scrolls) ImGui::EndChild();
 	const reach::Board b = reach::board();
 	if (b == reach::Board::Unreachable) ImGui::TextColored(orange, "The list of public rooms is not reached right now. It is tried again by itself.");
 	else if (b == reach::Board::Connecting) ImGui::TextDisabled("Fetching the list of public rooms ...");
 	else if (b == reach::Board::Off) ImGui::TextDisabled("Public rooms are switched off below. Rooms in your own network are shown.");
 	else if (rooms.empty() && lan.empty()) ImGui::TextDisabled("Nobody has a room open right now. This list is live: a room is here the moment it opens.");
+	else if (scrolls) ImGui::TextDisabled("%d rooms are open. This list is live.", int(all));
 	else ImGui::TextDisabled("This list is live.");
 }
 
 const char *const kPublicHelp = "Everyone who has MidV Recomp sees the room in this list, with your name, the game and how many are in, and can join with one click. "
 	"No port has to be forwarded: the two PCs connect to each other directly, through both routers. "
 	"The players in a room learn each other's internet address, as in any game played directly; the list does not show it.";
+
+// The chat of the room (net/chat.h): what was written, and the line to write in.
+void chat_panel()
+{
+	static char line[chat::kMost * 2 + 1] = "";
+	static size_t seen = 0;
+	ui::SeparatorText("Chat");
+	const std::vector<chat::Line> said = chat::lines();
+	if (!said.empty())
+	{
+		const float lh = ImGui::GetTextLineHeightWithSpacing();
+		ImGui::BeginChild("##chat", ImVec2(0, lh * float(std::clamp<size_t>(said.size(), 3, 8)) + 2 * ImGui::GetStyle().WindowPadding.y), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
+		for (const chat::Line &l : said)
+		{
+			ImGui::TextColored(l.mine ? ImVec4(0.62f, 0.78f, 1.0f, 1) : ImVec4(1.0f, 0.78f, 0.30f, 1), "%s:", l.name.c_str());
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(l.text.c_str());
+			ImGui::PopTextWrapPos();
+		}
+		if (seen != chat::count()) { ImGui::SetScrollHereY(1.0f); seen = chat::count(); }
+		ImGui::EndChild();
+	}
+	if (!chat::ready())
+	{
+		ImGui::TextDisabled("%s", g_room.members().size() < 2 ? "As soon as somebody else is in the room you can write to each other here."
+		                                                       : "Nobody else here can read a chat: it needs MidV Recomp 0.8.1 or newer.");
+		return;
+	}
+	bool send = false;
+	static bool keys = false;
+	ImGui::SetNextItemWidth(std::max(ui::px(200), ImGui::GetContentRegionAvail().x - ui::px(220)));
+	text_field("##write", line, sizeof line, "Write to the others ...", &send, "SEND", keys);
+	const bool by_key = send && !g_keys_open;
+	keys = false;
+	ImGui::SameLine();
+	send |= ImGui::Button("Send");
+	ImGui::SameLine();
+	keys = ImGui::Button("Keyboard");
+	help("Keys on the screen, for a pad, a finger or the mouse. With a pad they come by themselves when the line is chosen.");
+	if (!send) return;
+	chat::say(line);
+	line[0] = 0;
+	if (by_key) ImGui::SetKeyboardFocusHere(-1);   // (on with the next line)
+}
+
+// (the Multiplayer page, in the launcher and over a game) on the way into a public room
+void page_joining()
+{
+	const ImVec4 green(0.55f, 0.9f, 0.55f, 1);
+	reach::Room r;
+	ui::SeparatorText("Joining");
+	if (reach::find(g_public, r)) ImGui::Text("%s - %s", kRoomGameNames[room_game_index(r.game)], r.name.c_str());
+	ImGui::TextColored(green, "%s", reach::line() == reach::Line::Asking ? "Asking the host to let you in ..." : "Making the direct connection to the host ...");
+	if (ui::Button("Cancel", ui::px(180, 0))) { g_public.clear(); reach::leave(); }
+}
+// ... and in a room
+void page_room(Launcher &L)
+{
+	const ImVec4 green(0.55f, 0.9f, 0.55f, 1), orange(1, 0.7f, 0.2f, 1);
+	const int room_game = room_game_index(g_room.game());
+	ui::SeparatorText(g_room.hosting() ? "Your room" : "In the room");
+	if (g_room.hosting()) room_game_choice(L);
+	else ImGui::Text("%s%s%s", kRoomGameNames[room_game], g_room.version().empty() || room_game != 1 ? "" : ", revision ", g_room.version().empty() || room_game != 1 ? "" : revision_text(g_room.version()).c_str());
+	{
+		// what is happening right now, and what there is to do
+		const int here = int(g_room.members().size());
+		std::string now;
+		if (!g_room.hosting()) now = g_room.cabinet() ? L.in_game ? "You are in the room. Play on: when the host starts, this game ends and the room's game opens by itself."
+		                                                          : "You are in the room. Nothing to do: your game starts by itself when the host starts it."
+		                                              : "Connected. Waiting for the host's list of players...";
+		else if (reach::hosting()) now = here < 2 ? "Your room is on the public list. Wait here for the players - they come in by themselves."
+		                                          : std::to_string(here) + " players are here. Start the game when everyone is in.";
+		else if (g_room.router_asked()) now = "Asking your router to let the other players in (a few seconds)...";
+		else if (here < 2) now = "Your room is open. Pass on the invite code and wait here for the players.";
+		else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
+		ImGui::TextColored(green, "%s", now.c_str());
+	}
+	if (!g_room.hosting() && g_game_changed) ImGui::TextColored(green, "The host has changed the game: %s is next.", kRoomGameNames[room_game]);
+	if (!g_room.hosting() && g_room.roms_missing())
+		ImGui::TextColored(orange, "This PC has no ROM set for %s: you cannot play along until it is in your ROM folder, or the host chooses another game.", kRoomGameNames[room_game]);
+	// (two revisions of a game do not race each other, and neither do two releases of this program)
+	if (!g_room.hosting() && room_game == 1 && !g_room.version().empty() && g_room.version() != L.s.version_world)
+		ImGui::TextDisabled("The host plays revision %s: for this room your game starts in it too (your own setting stays %s).", revision_text(g_room.version()).c_str(), revision_text(L.s.version_world).c_str());
+	if (!g_room.hosting() && room_game == 7 && !g_room.version().empty() && g_room.version() != L.s.version_2049)
+		ImGui::TextDisabled("The host plays %s: for this room your game starts in it too (your own setting stays %s). It needs that set in your ROM folder.", revision_text(g_room.version()).c_str(), revision_text(L.s.version_2049).c_str());
+	if (!g_room.hosting() && !g_room.other_release().empty())
+		ImGui::TextColored(orange, "The host uses MidV Recomp %s, this PC %s. Linked play needs the same release on every PC.", g_room.other_release().c_str(), MIDV_VERSION_TEXT);
+	for (const WaitRoom::Member &m : g_room.members())
+	{
+		ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
+		if (m.ping_ms >= 0)
+		{
+			// the ping between this player's launcher and the host's
+			ui::SameLine();
+			if (m.ping_ms < 80) ImGui::TextColored(green, "  ping %d ms - good", m.ping_ms);
+			else if (m.ping_ms < 150) ImGui::TextColored(ImVec4(0.95f, 0.9f, 0.4f, 1), "  ping %d ms - playable", m.ping_ms);
+			else ImGui::TextColored(orange, "  ping %d ms - slow: the other cars will lag behind", m.ping_ms);
+		}
+		if (!m.release.empty())
+		{
+			ui::SameLine();
+			ImGui::TextColored(orange, "  MidV Recomp %s - another release than yours (%s)", m.release.c_str(), MIDV_VERSION_TEXT);
+		}
+		if (m.no_roms) { ui::SameLine(); ImGui::TextColored(orange, "  no ROM set for this game there"); }
+	}
+	chat_panel();
+	ImGui::Spacing();
+	if (g_room.hosting())
+	{
+		// One code (two until 24 December 2026, one for players elsewhere and one for the own network; the user: "warum
+		// gibt's zwei Nummern"): the one for players elsewhere also works in the own network, where the launcher finds
+		// the room by itself. Only a room the router did not open has the own network's code.
+		if (reach::hosting())
+		{
+			const std::string own = reach::code_of(reach::secret());
+			if (!own.empty())
+			{
+				draw_lock(); ImGui::SameLine();
+				ImGui::Text("Private room. Its password:  %s", own.c_str());
+				ui::SameLine();
+				if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(own.c_str());
+			}
+			if (const std::string t = reach::trouble(); !t.empty()) ImGui::TextColored(orange, "%s", t.c_str());
+			else if (!own.empty()) ImGui::TextDisabled("Everyone sees it in the list, with a lock. Only who has the password comes in.");
+			else ImGui::TextDisabled("Everyone sees it. No invite code and no port forwarding is needed.");
+		}
+		else if (!g_room.internet_code().empty())
+		{
+			ImGui::Text("Invite code:  %s", g_room.internet_code().c_str());
+			ui::SameLine();
+			if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(g_room.internet_code().c_str());
+			ImGui::TextDisabled("For everyone. Players in your own network can also pick the room from their list of open rooms.");
+		}
+		else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
+		else
+		{
+			if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+			ImGui::TextWrapped("What helps: forward TCP and UDP port %d to this PC in your router, or let a player host whose router opens the port by itself. A public room needs neither.", g_room.port());
+			if (const std::string lan = room::local_ip(); !lan.empty())
+			{
+				// (players in the same network do not need the router)
+				const std::string c = room::invite_encode(lan, g_room.port());
+				ImGui::Text("Invite code, for players in your own network only:  %s", c.c_str());
+				ui::SameLine();
+				if (ImGui::SmallButton("Copy##lan")) ImGui::SetClipboardText(c.c_str());
+			}
+		}
+		ImGui::Spacing();
+		if (ui::Button("Start the game for everyone", ui::px(260, 0))) { g_room_say.clear(); g_room.start(); }
+		help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
+		     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
+		     "(\"Go to the selection for everyone\" below; off: everyone puts in coins and presses START). "
+		     "When the game ends - Esc - everyone is back in this room.");
+		ui::SameLine();
+	}
+	else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
+	if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ui::px(180, 0))) { g_room_say.clear(); g_room.close(); }   // (public_tick ends the line)
+}
+
+// The button that opens a private room, and its password beside it. true: pressed, with one that will do
+bool private_room(Launcher &L)
+{
+	Settings::Network &n = L.s.network;
+	static char code[reach::kCodeMost + 1]; static bool init = false;
+	if (!init) { std::snprintf(code, sizeof code, "%s", n.room_password.c_str()); init = true; }
+	bool pressed = ui::Button("Open a private room", ui::px(L.in_game ? 240.0f : 220.0f, 0));
+	ui::SameLine();
+	ImGui::SetNextItemWidth(ui::px(160));
+	if (edited(L, text_field("Password", code, sizeof code, "your own password"))) n.room_password = code;
+	help("You choose the password: 4 to 12 letters or digits, small or capital makes no difference. Everyone sees the room in the list with a lock beside it; "
+	     "only the players you give the password to come in. No port has to be forwarded.");
+	if (!pressed) return false;
+	g_room_error = reach::plain_code(n.room_password).empty() ? "Choose the room's password first: 4 to 12 letters or digits." : "";
+	return g_room_error.empty();
+}
 
 // Multiplayer: players elsewhere meet in a room; the host starts the game for everyone. (One page with the local network,
 // "Network / Link", until 24 December 2026; the user: each its own tab. "Online" until 27 December 2026, when the public
@@ -3498,19 +3854,34 @@ void page_online(Launcher &L)
 	{
 		const int game = game_order_index(game_of_version(L.s.version));
 		const bool linked = n.mode != 0;
-		ui::SeparatorText("Open rooms");
-		rooms_list(L, !linked);
-		if (linked) ImGui::TextWrapped("This game is linked with other players right now. Exit it to go to another room.");
+		if (linked && chat::ready())
+		{
+			// (the machine stands still under the menu, and the others drive on: written over the running game)
+			ui::SeparatorText("Chat");
+			if (ui::Button("Write to the other players", ui::px(260, 0))) { L.chat_next = true; L.game_action = 1; }
+			help("The game goes on, with a line to write in over its picture - with the keyboard or with keys on the screen. In the race the key for the chat opens it too (T, Controls page).");
+		}
+		if (!linked && g_room.active()) page_room(L);
+		else if (!linked && !g_public.empty()) page_joining();
 		else
 		{
-			ImGui::TextDisabled("Joining or opening a room ends this game and goes to the room.");
+			ui::SeparatorText("Open rooms");
+			rooms_list(L, !linked);
+			if (!g_room_error.empty()) ImGui::TextWrapped("%s", g_room_error.c_str());
+		}
+		if (linked) ImGui::TextWrapped("This game is linked with other players right now. Exit it to go to another room.");
+		else if (!g_room.active() && g_public.empty())
+		{
+			ImGui::TextDisabled(L.keeps_room ? "Join, and play on until the host starts: then this game ends and the room's game opens by itself." : "Joining a room ends this game and goes to the room.");
 			ui::SeparatorText("Open a room");
+			ImGui::TextDisabled("Opening a room ends this game and goes to the room.");
 			const int pick = new_room_game(L, game);
 			const std::string go = std::string("--room-return host --room-game ") + kRoomGames[pick] + " --room-port " + std::to_string(n.port);
 			if (ui::Button("Open a public room", ui::px(240, 0))) { L.room_go = go + " --room-public new"; L.game_action = 3; }
 			help(kPublicHelp);
-			if (ui::Button("Open a private room", ui::px(240, 0))) { L.room_go = go; L.game_action = 3; }
-			help("Only for the players you give the invite code to. Your router has to open the port for it (it is asked), or you forward it.");
+			if (private_room(L)) { L.room_go = go + " --room-public new:" + reach::plain_code(n.room_password); L.game_action = 3; }
+			if (ui::Button("Open with an invite code", ui::px(240, 0))) { L.room_go = go; L.game_action = 3; }
+			help("A room that is in no list, for the players you give the invite code to. Your router has to open the port for it (it is asked), or you forward it.");
 		}
 		ImGui::Spacing();
 		ui::SeparatorText("Public rooms");
@@ -3538,19 +3909,12 @@ void page_online(Launcher &L)
 		                                                        : "Looking for the host's room - you are back in it as soon as the host is. Nothing to do.");
 		if (ui::Button("Stop looking", ui::px(180, 0))) { g_rejoin.on = false; g_room_say.clear(); if (!g_public.empty()) { g_public.clear(); reach::leave(); } }
 	}
-	else if (!g_room.active() && !g_public.empty())
-	{
-		reach::Room r;
-		ui::SeparatorText("Joining");
-		if (reach::find(g_public, r)) ImGui::Text("%s - %s", kRoomGameNames[room_game_index(r.game)], r.name.c_str());
-		ImGui::TextColored(green, "%s", reach::line() == reach::Line::Asking ? "Asking the host to let you in ..." : "Making the direct connection to the host ...");
-		if (ui::Button("Cancel", ui::px(180, 0))) { g_public.clear(); reach::leave(); }
-	}
+	else if (!g_room.active() && !g_public.empty()) page_joining();
 	else if (!g_room.active())
 	{
 		const auto your_name = [&] {
 			ImGui::SetNextItemWidth(ui::px(300));
-			if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
+			if (edited(L, text_field("Your name", name, sizeof name))) n.name = name;
 			help("What the other players see: in the room, and for a public room in the list.");
 		};
 		if (!g_console) your_name();   // (in Big Picture's menu below the buttons: a pad starts at the rooms, not in a text field)
@@ -3570,21 +3934,25 @@ void page_online(Launcher &L)
 			if (!public_open(L, game, "", g_room_error)) g_room_error = "The room could not be opened: " + g_room_error + ".";
 		}
 		help(kPublicHelp);
-		ui::SameLine();
-		if (ui::Button("Open a private room", ui::px(220, 0)))
+		if (private_room(L))
+		{
+			g_room_say.clear();
+			if (!public_open(L, game, ":" + reach::plain_code(n.room_password), g_room_error)) g_room_error = "The room could not be opened: " + g_room_error + ".";
+		}
+		if (ui::Button("Open with an invite code", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();
 			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, n.upnp, g_room_error, room_version(L, game))) g_room_error = "The room could not be opened: " + g_room_error + ".";
 		}
-		help("Only for the players you give the invite code to. Your launcher asks the router to let them in and shows the code to pass on. "
+		help("A room that is in no list, for the players you give the invite code to. Your launcher asks the router to let them in and shows the code to pass on. "
 		     "Everyone plays the game in the revision you have set (Game settings, Version).");
 		if (g_console) your_name();
 
 		// ---- somebody else's room
 		ui::SeparatorText("Join with an invite code");
 		ImGui::SetNextItemWidth(ui::px(300));
-		ImGui::InputText("Invite code", code, sizeof code);
-		help("The code the host of a private room gives you (like K7QF-2M9A-XP3D).");
+		text_field("Invite code", code, sizeof code);
+		help("The invite code a host gives you (like K7QF-2M9A-XP3D).");
 		if (ui::Button("Join the room", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();
@@ -3593,96 +3961,7 @@ void page_online(Launcher &L)
 			else if (!room_join_address(a, p, n.name, g_room_error)) g_room_error = "Not joined: " + g_room_error + ".";
 		}
 	}
-	else
-	{
-		const int room_game = room_game_index(g_room.game());
-		ui::SeparatorText(g_room.hosting() ? "Your room" : "In the room");
-		if (g_room.hosting()) room_game_choice(L);
-		else ImGui::Text("%s%s%s", kRoomGameNames[room_game], g_room.version().empty() || room_game != 1 ? "" : ", revision ", g_room.version().empty() || room_game != 1 ? "" : revision_text(g_room.version()).c_str());
-		{
-			// what is happening right now, and what there is to do
-			const int here = int(g_room.members().size());
-			std::string now;
-			if (!g_room.hosting()) now = g_room.cabinet() ? "You are in the room. Nothing to do: your game starts by itself when the host starts it."
-			                                              : "Connected. Waiting for the host's list of players...";
-			else if (reach::hosting()) now = here < 2 ? "Your room is on the public list. Wait here for the players - they come in by themselves."
-			                                          : std::to_string(here) + " players are here. Start the game when everyone is in.";
-			else if (g_room.router_asked()) now = "Asking your router to let the other players in (a few seconds)...";
-			else if (here < 2) now = "Your room is open. Pass on the invite code and wait here for the players.";
-			else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
-			ImGui::TextColored(green, "%s", now.c_str());
-		}
-		if (!g_room.hosting() && g_game_changed) ImGui::TextColored(green, "The host has changed the game: %s is next.", kRoomGameNames[room_game]);
-		if (!g_room.hosting() && g_room.roms_missing())
-			ImGui::TextColored(orange, "This PC has no ROM set for %s: you cannot play along until it is in your ROM folder, or the host chooses another game.", kRoomGameNames[room_game]);
-		// (two revisions of a game do not race each other, and neither do two releases of this program)
-		if (!g_room.hosting() && room_game == 1 && !g_room.version().empty() && g_room.version() != L.s.version_world)
-			ImGui::TextDisabled("The host plays revision %s: for this room your game starts in it too (your own setting stays %s).", revision_text(g_room.version()).c_str(), revision_text(L.s.version_world).c_str());
-		if (!g_room.hosting() && room_game == 7 && !g_room.version().empty() && g_room.version() != L.s.version_2049)
-			ImGui::TextDisabled("The host plays %s: for this room your game starts in it too (your own setting stays %s). It needs that set in your ROM folder.", revision_text(g_room.version()).c_str(), revision_text(L.s.version_2049).c_str());
-		if (!g_room.hosting() && !g_room.other_release().empty())
-			ImGui::TextColored(orange, "The host uses MidV Recomp %s, this PC %s. Linked play needs the same release on every PC.", g_room.other_release().c_str(), MIDV_VERSION_TEXT);
-		for (const WaitRoom::Member &m : g_room.members())
-		{
-			ImGui::BulletText("Cabinet %d   %s%s%s", m.cabinet, m.name.c_str(), m.cabinet == 1 ? "   (host)" : "", m.cabinet == g_room.cabinet() ? "   <- you" : "");
-			if (m.ping_ms >= 0)
-			{
-				// the ping between this player's launcher and the host's
-				ui::SameLine();
-				if (m.ping_ms < 80) ImGui::TextColored(green, "  ping %d ms - good", m.ping_ms);
-				else if (m.ping_ms < 150) ImGui::TextColored(ImVec4(0.95f, 0.9f, 0.4f, 1), "  ping %d ms - playable", m.ping_ms);
-				else ImGui::TextColored(orange, "  ping %d ms - slow: the other cars will lag behind", m.ping_ms);
-			}
-			if (!m.release.empty())
-			{
-				ui::SameLine();
-				ImGui::TextColored(orange, "  MidV Recomp %s - another release than yours (%s)", m.release.c_str(), MIDV_VERSION_TEXT);
-			}
-			if (m.no_roms) { ui::SameLine(); ImGui::TextColored(orange, "  no ROM set for this game there"); }
-		}
-		ImGui::Spacing();
-		if (g_room.hosting())
-		{
-			// One code (two until 24 December 2026, one for players elsewhere and one for the own network; the user: "warum
-			// gibt's zwei Nummern"): the one for players elsewhere also works in the own network, where the launcher finds
-			// the room by itself. Only a room the router did not open has the own network's code.
-			if (reach::hosting())
-			{
-				if (const std::string t = reach::trouble(); !t.empty()) ImGui::TextColored(orange, "%s", t.c_str());
-				else ImGui::TextDisabled("Everyone sees it. No invite code and no port forwarding is needed.");
-			}
-			else if (!g_room.internet_code().empty())
-			{
-				ImGui::Text("Invite code:  %s", g_room.internet_code().c_str());
-				ui::SameLine();
-				if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(g_room.internet_code().c_str());
-				ImGui::TextDisabled("For everyone. Players in your own network can also pick the room from their list of open rooms.");
-			}
-			else if (g_room.router_asked()) ImGui::TextDisabled("Invite code: asking the router...");
-			else
-			{
-				if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-				ImGui::TextWrapped("What helps: forward TCP and UDP port %d to this PC in your router, or let a player host whose router opens the port by itself. A public room needs neither.", g_room.port());
-				if (const std::string lan = room::local_ip(); !lan.empty())
-				{
-					// (players in the same network do not need the router)
-					const std::string c = room::invite_encode(lan, g_room.port());
-					ImGui::Text("Invite code, for players in your own network only:  %s", c.c_str());
-					ui::SameLine();
-					if (ImGui::SmallButton("Copy##lan")) ImGui::SetClipboardText(c.c_str());
-				}
-			}
-			ImGui::Spacing();
-			if (ui::Button("Start the game for everyone", ui::px(260, 0))) { g_room_say.clear(); g_room.start(); }
-			help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
-			     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
-			     "(\"Go to the selection for everyone\" below; off: everyone puts in coins and presses START). "
-			     "When the game ends - Esc - everyone is back in this room.");
-			ui::SameLine();
-		}
-		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-		if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ui::px(180, 0))) { g_room_say.clear(); g_room.close(); }   // (public_tick ends the line)
-	}
+	else page_room(L);
 	ImGui::Spacing();
 	ui::SeparatorText("Public rooms");
 	edited(L, ui::Checkbox("Show public rooms", &n.rooms_show));
@@ -3915,7 +4194,15 @@ bool feed_nav(Launcher &L)
 			n.prev |= k == 'p'; n.next |= k == 'n'; n.rooms |= k == 'y';
 		}
 	}
-	if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
+	g_pad_accept = n.pad_accept || (nav_script && n.accept);
+	if (g_keys_open) { n.accept = g_pad_accept; n.back = n.pad_back; io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard; }   // (the keys on the screen, and a keyboard beside them)
+	else
+	{
+		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+		if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
+	}
+	const bool keys_open = g_keys_open;
+	g_keys_open = false;
 	io.AddKeyEvent(ImGuiKey_GamepadDpadUp, n.up);
 	io.AddKeyEvent(ImGuiKey_GamepadDpadDown, n.down);
 	io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, n.left);
@@ -3937,6 +4224,7 @@ bool feed_nav(Launcher &L)
 	if (!L.big) L.menu_pressed = L.rooms_pressed = false;
 	if (L.ask) { L.tab = false; L.menu_pressed = false; if (edge) L.ask_back = true; return false; }   // (the question: back to the menu)
 	if (L.update_ask) { L.tab = false; L.menu_pressed = false; if (edge) L.update_back = true; return false; }
+	if (!g_code_room.empty()) { L.tab = false; L.menu_pressed = false; if (edge && !keys_open) g_code_back = true; return false; }   // (a private room's password)
 	if (L.tab) { L.tab = false; if (L.cap == Launcher::Cap::None) L.focus_req = L.page_focused ? 1 : 2; }
 	if (!edge || L.busy || L.cap != Launcher::Cap::None) return false;
 	if (L.big || L.big_return || (L.in_game && !L.s.pause_window)) menu_sound::play(menu_sound::Back);   // (Big Picture and its menus, the pause menu)
@@ -4138,6 +4426,55 @@ void draw_ask(Launcher &L, float scale, HWND hwnd, bool console)
 	L.dirty = false;
 	if (L.in_game) L.game_action = L.ask_action;
 	else choose_game(L, L.ask_game, hwnd);
+}
+
+// A private room's password, in a window of its own over whatever menu is shown (the user, 27 December 2026: "wenn der raum privat
+// ist und man drauf klick kommt ein neues fenster mit enter password"). From rooms_list; a wrong one brings it back.
+void draw_password(Launcher &L, float scale, bool console)
+{
+	if (g_code_room.empty()) return;
+	static char typed[reach::kCodeMost + 1] = "";
+	const bool begin = !ImGui::IsPopupOpen("##password");
+	if (begin) { ImGui::OpenPopup("##password"); g_code_back = false; typed[0] = 0; }
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * (g_code_pad ? 0.25f : 0.5f)), ImGuiCond_Always, ImVec2(0.5f, 0.5f));   // (above the keys on the screen)
+	ImGui::SetNextWindowSize(ImVec2(std::min(vp->Size.x * 0.9f, 460 * scale), 0));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 18 * scale));
+	if (ImGui::BeginPopupModal("##password", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		reach::Room r;
+		const bool there = reach::find(g_code_room, r);
+		draw_lock(); ImGui::SameLine();
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(con_accent()), "Enter password");
+		ImGui::PushTextWrapPos(0.0f);
+		if (there) ImGui::Text("%s's room for %s is private.", r.name.c_str(), kRoomGameNames[room_game_index(r.game)]);
+		else ImGui::TextUnformatted("The room is not open any more.");
+		ImGui::PopTextWrapPos();
+		ImGui::Dummy(ImVec2(1, 6 * scale));
+		bool go = false, close = g_code_back;
+		if (there)
+		{
+			ImGui::SetNextItemWidth(-1);
+			if (begin && !g_code_pad) ImGui::SetKeyboardFocusHere();
+			text_field("##room_password", typed, sizeof typed, "Password", &go, "JOIN", begin && g_code_pad);
+			if (!g_room_error.empty()) { ImGui::PushTextWrapPos(0.0f); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s", g_room_error.c_str()); ImGui::PopTextWrapPos(); }
+			ImGui::Dummy(ImVec2(1, 6 * scale));
+			go |= console ? con_entry("JOIN", false) : ImGui::Button("JOIN", ImVec2(-1, 34 * scale));
+		}
+		close |= console ? con_entry("CANCEL", false) : ImGui::Button("CANCEL", ImVec2(-1, 34 * scale));
+		const std::string word = reach::plain_code(typed);
+		if (go && word.empty()) { g_room_error = "A password has 4 to 12 letters or digits."; go = false; }
+		if (go || close)
+		{
+			ImGui::CloseCurrentPopup();
+			const std::string id = g_code_room;
+			g_code_room.clear();
+			g_room_error.clear();
+			if (go) list_join(L, id + ":" + word, r.game);
+		}
+		ImGui::EndPopup();
+	}
+	ImGui::PopStyleVar();
 }
 
 // The question about a new release, over whatever the launcher shows (the user, 26 December 2026: 'Beim Start kommt dann ein
@@ -4898,6 +5235,10 @@ struct GameMenu::Impl
 	std::vector<ImDrawVert> vtx;
 	std::vector<ImDrawIdx> idx;
 	std::vector<IVideoBackend::MenuCmd> cmds;
+	// the chat's box over the running game: the text, the keys on the screen where they are wanted, and what is still down
+	std::string text;
+	ScreenKeys keys;
+	bool show_keys = false, chat_held = true, chat_fresh = false, back_held = true;
 	Impl(Settings &s, const std::string &ini, InputHub &hub, Controls &ctl) : L(s, ini, hub, ctl) {}
 	void to_backend();
 	void fit();
@@ -5005,6 +5346,7 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 	// (the menu over the game: the logo of the game that runs)
 	m_impl->logo = load_picture(game_logo(game_of_version(settings.version)), m_impl->logo_w, m_impl->logo_h);
 	set_in_game(m_impl->L);
+	m_impl->L.keeps_room = true;
 	m_impl->L.page = P_VIDEO;
 	return true;
 }
@@ -5012,6 +5354,8 @@ bool GameMenu::init(void *hwnd_, Settings &settings, const std::string &ini_path
 void GameMenu::shutdown()
 {
 	if (!m_impl) return;
+	m_chat = 0;
+	m_impl->L.ctl.typing = false;
 	free_picture(m_impl->logo);
 	bezel_free(m_impl->L);
 	if (m_impl->draw_by)
@@ -5033,6 +5377,8 @@ void GameMenu::open()
 	if (!m_impl) return;
 	m_open = true;
 	m_notice = false;
+	m_chat = 0;
+	m_impl->L.ctl.typing = false;
 	m_impl->fit();
 	m_impl->L.game_action = 0;
 	m_impl->L.ask = false;
@@ -5063,6 +5409,15 @@ bool GameMenu::capturing() const { return m_impl && m_impl->L.cap != Launcher::C
 
 bool GameMenu::message(void *hwnd, unsigned msg, unsigned long long wp, long long lp)
 {
+	if (m_impl && !m_open && m_chat)
+	{
+		// the chat's box: the keyboard is its own but for the F keys, and a key that comes up is the game's to know too
+		const WPARAM w = WPARAM(wp);
+		if (msg == WM_CHAR && m_impl->chat_fresh) return true;   // (the key that opened it)
+		if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && w >= VK_F1 && w <= VK_F12) return false;
+		const LRESULT took = ImGui_ImplWin32_WndProcHandler(static_cast<HWND>(hwnd), msg, w, LPARAM(lp));
+		return msg == WM_KEYDOWN || msg == WM_CHAR || took != 0;
+	}
 	if (!m_impl || !m_open) return false;
 	// Tab jumps between the list of pages and the page (ImGui would walk through the fields with it)
 	if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR) && wp == VK_TAB) { if (msg == WM_KEYDOWN) m_impl->L.tab = true; return true; }
@@ -5077,6 +5432,7 @@ GameMenu::Action GameMenu::frame()
 	L.hub.tick();
 	if (feed_nav(L)) L.game_action = 1;        // back, with the focus on the list of pages: continue the game
 	ask_keep(L);
+	::room_tick(L, m_impl->hwnd);
 	if (!m_impl->draw_by) ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
@@ -5092,6 +5448,7 @@ GameMenu::Action GameMenu::frame()
 		draw_console(L, m_impl->scale, m_impl->hwnd, m_impl->logo, m_impl->logo_w, m_impl->logo_h);
 		ask_leaving(L);
 		draw_ask(L, m_impl->scale, m_impl->hwnd, true);
+		draw_password(L, m_impl->scale, true);
 		ImGui::End();
 	}
 	else
@@ -5103,11 +5460,12 @@ GameMenu::Action GameMenu::frame()
 		draw_ui(L, m_impl->scale, m_impl->logo, m_impl->logo_w, m_impl->logo_h, m_impl->hwnd);
 		ask_leaving(L);
 		draw_ask(L, m_impl->scale, m_impl->hwnd, false);
+		draw_password(L, m_impl->scale, false);
 		ImGui::End();
 	}
 	ImGui::Render();
 	if (m_impl->draw_by) m_impl->to_backend();
-	const int a = L.game_action;
+	const int a = L.room_starts ? 3 : L.game_action;
 	L.game_action = 0;
 	if (a == 3) g_room_go = L.room_go;
 	return a == 1 ? Action::Continue : a == 2 ? Action::Attract : a == 3 ? Action::Exit : Action::None;
@@ -5118,7 +5476,13 @@ GameMenu::Action GameMenu::frame()
 void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
 {
 	if (!m_impl || m_open) return;
-	if (lines.empty())
+	chat_step();
+	// (what the others write stands there for nine seconds; with the box open its own list has it)
+	std::vector<chat::Line> said;
+	if (m_chat != 1)
+		for (const chat::Line &l : chat::lines()) if (chat::now() - l.at < 9.0) said.push_back(l);
+	if (said.size() > 5) said.erase(said.begin(), said.end() - 5);
+	if (lines.empty() && said.empty() && m_chat != 1)
 	{
 		if (m_notice && m_impl->draw_by) m_impl->draw_by->set_menu(nullptr);
 		m_notice = false;
@@ -5128,25 +5492,180 @@ void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
 	m_impl->fit();
 	ImGuiIO &io = ImGui::GetIO();
 	const ImGuiConfigFlags flags = io.ConfigFlags;
-	io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+	if (m_chat == 1) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+	else io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
 	if (!m_impl->draw_by) ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 	const ImGuiViewport *vp = ImGui::GetMainViewport();
-	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 14.0f * m_impl->scale), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-	ImGui::SetNextWindowBgAlpha(0.78f);
-	ImGui::Begin("##game_notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
-	             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
-	ImGui::SetWindowFontScale(std::clamp(vp->Size.y / (600.0f * m_impl->scale), 1.0f, 3.0f));   // (read from the seat, not the desk)
-	for (const std::string &l : lines)
+	const float letters = std::clamp(vp->Size.y / (600.0f * m_impl->scale), 1.0f, 3.0f);   // (read from the seat, not the desk)
+	const ImGuiWindowFlags still = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+	                               ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
+	if (!lines.empty() && m_chat != 1)
 	{
-		if (warning) ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s", l.c_str());
-		else ImGui::TextUnformatted(l.c_str());
+		ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 14.0f * m_impl->scale), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+		ImGui::SetNextWindowBgAlpha(0.78f);
+		ImGui::Begin("##game_notice", nullptr, still);
+		ImGui::SetWindowFontScale(letters);
+		for (const std::string &l : lines)
+		{
+			if (warning) ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s", l.c_str());
+			else ImGui::TextUnformatted(l.c_str());
+		}
+		ImGui::End();
 	}
-	ImGui::End();
+	if (!said.empty())
+	{
+		// (at the left edge, above the lower one: a notice has its place in the middle)
+		ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 14.0f * m_impl->scale, vp->Pos.y + vp->Size.y * 0.80f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+		ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(vp->Size.x * 0.45f, vp->Size.y * 0.5f));
+		ImGui::SetNextWindowBgAlpha(0.72f);
+		ImGui::Begin("##game_chat", nullptr, still);
+		ImGui::SetWindowFontScale(letters);
+		ImGui::PushTextWrapPos(vp->Size.x * 0.45f - 2 * ImGui::GetStyle().WindowPadding.x);
+		for (const chat::Line &l : said)
+		{
+			ImGui::TextColored(l.mine ? ImVec4(0.62f, 0.78f, 1.0f, 1) : ImVec4(1.0f, 0.78f, 0.30f, 1), "%s:", l.name.c_str());
+			ImGui::SameLine();
+			ImGui::TextUnformatted(l.text.c_str());
+		}
+		ImGui::PopTextWrapPos();
+		ImGui::End();
+	}
+	if (m_chat == 1) chat_draw();
 	ImGui::Render();
 	if (m_impl->draw_by) m_impl->to_backend();
 	io.ConfigFlags = flags;
+}
+
+// The box to write in opens with its key (Controls page: "Chat"), or because the menu was left for it, and closes with
+// Esc, a pad's back, a line sent from the keyboard - and when there is nobody left to read it.
+void GameMenu::chat_step()
+{
+	Launcher &L = m_impl->L;
+	const Controls::MenuNav nav = L.ctl.menu_nav(false);
+	const bool key = L.ctl.action_active("chat");
+	static const bool test = std::getenv("CRUISN_CHAT_OPEN") != nullptr;   // (testing aid: the box is open as soon as it can be, with its keys)
+	if (!m_chat && chat::ready() && ((key && !m_impl->chat_held) || L.chat_next || test))
+	{
+		m_chat = 1;
+		m_impl->text.clear();
+		m_impl->keys = ScreenKeys();
+		m_impl->show_keys = test || (L.chat_next && g_pad_accept) || (key && !(L.s.controls.key.count("chat") && (GetAsyncKeyState(mame_key_to_vk(L.s.controls.key["chat"])) & 0x8000)));   // (not from a keyboard)
+		m_impl->chat_fresh = m_impl->back_held = true;
+		L.chat_next = false;
+		L.ctl.typing = true;
+		SetCursor(LoadCursor(nullptr, IDC_ARROW));
+	}
+	m_impl->chat_held = key;
+	if (!chat::ready()) L.chat_next = false;
+	if (m_chat == 1 && !chat::ready()) m_chat = 2;
+	if (m_chat == 1)
+	{
+		// (what opened it is up again: from now on the keyboard writes)
+		const auto down = [](int vk) { return vk && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+		if (m_impl->chat_fresh && !down(mame_key_to_vk(L.s.controls.key.count("chat") ? L.s.controls.key["chat"] : "")) && !down(VK_RETURN)) m_impl->chat_fresh = false;
+		if (nav.pad_back && !m_impl->back_held) m_chat = 2;
+		m_impl->back_held = nav.pad_back;
+	}
+	ImGuiIO &io = ImGui::GetIO();
+	const bool on = m_chat == 1 && m_impl->show_keys;
+	if (m_chat)
+	{
+		io.AddKeyEvent(ImGuiKey_GamepadDpadUp, on && nav.up);
+		io.AddKeyEvent(ImGuiKey_GamepadDpadDown, on && nav.down);
+		io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, on && nav.left);
+		io.AddKeyEvent(ImGuiKey_GamepadDpadRight, on && nav.right);
+		io.AddKeyEvent(ImGuiKey_GamepadFaceDown, on && nav.pad_accept);
+	}
+	if (m_chat == 2 && !nav.pad_accept && !nav.pad_back && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000) && !(GetAsyncKeyState(VK_RETURN) & 0x8000))
+	{
+		m_chat = 0;
+		L.ctl.typing = false;
+		SetCursor(nullptr);
+	}
+}
+
+void GameMenu::chat_draw()
+{
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	const float scale = m_impl->scale, letters = std::clamp(vp->Size.y / (600.0f * scale), 1.0f, 3.0f), w = std::min(vp->Size.x * 0.94f, vp->Size.y * 1.15f);
+	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 10.0f * scale), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+	ImGui::SetNextWindowSize(ImVec2(w, 0));
+	ImGui::SetNextWindowBgAlpha(0.86f);
+	ImGui::Begin("##game_write", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+	ImGui::SetWindowFontScale(m_impl->show_keys ? std::min(letters, 1.6f) : letters);
+	std::vector<chat::Line> said = chat::lines();
+	const size_t most = m_impl->show_keys ? 4 : 6;
+	if (said.size() > most) said.erase(said.begin(), said.end() - ptrdiff_t(most));
+	ImGui::PushTextWrapPos(0.0f);
+	for (const chat::Line &l : said)
+	{
+		ImGui::TextColored(l.mine ? ImVec4(0.62f, 0.78f, 1.0f, 1) : ImVec4(1.0f, 0.78f, 0.30f, 1), "%s:", l.name.c_str());
+		ImGui::SameLine();
+		ImGui::TextUnformatted(l.text.c_str());
+	}
+	if (!said.empty()) ImGui::Separator();
+	const int key = m_impl->chat_fresh ? 0 : typed_onto(m_impl->text, chat::kMost);
+	GImGui->WantTextInputNextFrame = 1;
+	ImGui::Text("> %s_", m_impl->text.c_str());
+	ImGui::PopTextWrapPos();
+	bool send = key == 1, close = key == 2;
+	if (m_impl->show_keys)
+	{
+		if (screen_keys(m_impl->keys, m_impl->text, chat::kMost, ImGui::GetContentRegionAvail().x, "SEND") && chat::say(m_impl->text)) m_impl->text.clear();   // (and on with the next line)
+	}
+	else ImGui::TextDisabled("Enter sends, Esc closes.");
+	if (!m_impl->show_keys) { ImGui::SameLine(); if (ImGui::SmallButton("Keyboard")) { m_impl->show_keys = true; m_impl->keys = ScreenKeys(); } }
+	else { if (ImGui::SmallButton("Close")) close = true; ImGui::SameLine(); ImGui::TextDisabled("Esc or the menu's back button does it too."); }
+	ImGui::End();
+	if (send) { chat::say(m_impl->text); close = true; }
+	if (close) m_chat = 2;
+}
+
+bool GameMenu::room_tick(std::vector<std::string> &say)
+{
+	if (!m_impl || m_open) return false;
+	Launcher &L = m_impl->L;
+	// (testing aid: CRUISN_JOIN joins the first public room that is open, as the menu's page does)
+	static bool first = std::getenv("CRUISN_JOIN") != nullptr;
+	if (first && !reach::rooms().empty()) { first = false; public_join(L, reach::rooms()[0].id + (reach::rooms()[0].locked ? ":" + L.s.network.room_password : "")); }
+	::room_tick(L, m_impl->hwnd);
+	if (L.room_starts) { g_room_go = L.room_go; return true; }
+	// what has changed is said for a few seconds; how it went wrong too
+	static std::string now, error;
+	static double until = 0;
+	static std::vector<std::string> lines;
+	const double t = chat::now();
+	std::string is = !g_public.empty() && !g_room.active() ? "on the way" : g_room.active() && g_room.cabinet() ? "in " + g_room.game() : "";
+	if (is != now)
+	{
+		lines.clear();
+		if (is == "on the way") lines = {"Joining the room ..."};
+		else if (!is.empty())
+		{
+			lines = {std::string("You are in the room for ") + kRoomGameNames[room_game_index(g_room.game())] + ". Play on until the host starts."};
+			if (chat::ready() && !L.s.controls.key["chat"].empty() && L.s.controls.key["chat"] != "NONE") lines.push_back("Chat: " + key_display_name(L.s.controls.key["chat"]));
+			else lines.push_back("Menu > Multiplayer: the room");
+		}
+		else if (now.rfind("in ", 0) == 0) lines = {"You are not in the room any more."};
+		until = is == "on the way" ? t + 60.0 : t + 8.0;
+		now = is;
+	}
+	if (g_room_error != error)
+	{
+		error = g_room_error;
+		if (!error.empty()) { lines = {error}; until = t + 10.0; }
+	}
+	if (t < until) say = lines;
+	return false;
+}
+
+std::string room_args_now()
+{
+	if (!g_room.joined() || !g_room.cabinet()) return "";
+	return std::string("--room-return join --room-game ") + kRoomGames[room_game_index(g_room.game())] +
+	       (!g_public.empty() ? " --room-port 0 --room-public " + g_public : " --room-port " + std::to_string(g_room.port()) + " --room-address " + g_room.address());
 }
 
 void GameMenu::render()
@@ -5337,6 +5856,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		const int game = room_game_index(what);
 		if (r.rfind("open", 0) == 0) g_room.open(L.s.network.port, what.empty() ? "usa" : kRoomGames[game], L.s.network.name, what.empty() || game == 0 ? 2 : 4, false, e, room_version(L, what.empty() ? 0 : game));
 		else if (r.rfind("code", 0) == 0) room_join_address(what, L.s.network.port, L.s.network.name, e);
+		else if (r.rfind("private", 0) == 0) { if (!public_open(L, game, ":" + L.s.network.room_password, e)) g_room_error = e; }   // (=private:<game>, with the settings' room_password)
 		else if (r.rfind("public", 0) == 0) { if (!public_open(L, game, "", e)) g_room_error = e; }   // (=public:<game> a public room; =first joins the first one on the list)
 		else if (r == "first") first_room = true;
 		else g_room.join(what.empty() ? "127.0.0.1" : what, L.s.network.port, L.s.network.name, e);
@@ -5427,7 +5947,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			}
 		}
 
-		if (first_room && !reach::rooms().empty()) { first_room = false; public_join(L, reach::rooms()[0].id); }
+		if (first_room && !reach::rooms().empty()) { first_room = false; public_join(L, reach::rooms()[0].id + (reach::rooms()[0].locked ? ":" + L.s.network.room_password : "")); }
 		if (in_game) ask_keep(L);
 		ImGui_ImplOpenGL3_NewFrame();
 		ImGui_ImplWin32_NewFrame();
@@ -5475,6 +5995,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		else draw_ui(L, ui_scale, logo, logo_w, logo_h, hwnd);
 		if (in_game) ask_leaving(L);
 		draw_ask(L, ui_scale, hwnd, large_shown);
+		draw_password(L, ui_scale, large_shown);
 		if (!in_game) draw_update(L, ui_scale, large_shown);
 		if (room_change_to && test_frames == room_start_at - 100 && g_room.hosting()) room_change_game(L, room_game_index(room_change_to));
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();

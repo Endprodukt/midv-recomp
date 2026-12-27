@@ -59,9 +59,12 @@ bool parse(const std::string &s, Addr &a)
 	return true;
 }
 // An address the other side named may be sent to: not this PC itself, not everybody (they are its word alone).
-bool fair(const Addr &a)
+// (low: a port below 1024 as well. What a host names to the one guest who chose its room may be one - its room port is
+// the player's to set, and so all addresses of a room on port 80 were left out here, 27 December 2026: "none of the
+// other side's 0 addresses was reached". A host does not send there for whoever asks.)
+bool fair(const Addr &a, bool low)
 {
-	if (a.port < 1024) return false;
+	if (!a.port || (a.port < 1024 && !low)) return false;
 	if (a.v4()) return a.ip[12] != 0 && a.ip[12] != 127 && a.ip[12] < 224 && a.ip[15] != 255;
 	return (a.ip[0] & 0xe0) == 0x20 || (a.ip[0] & 0xfe) == 0xfc;   // (public, or a private network's own)
 }
@@ -641,7 +644,8 @@ bool Tunnel::start(int room_port, std::string &error)
 	bool bound = false;
 	for (int i = 0; i < 9 && !bound && m->sock != INVALID_SOCKET; i++)
 	{
-		const int port = room_port && i < 8 ? room_port + 1 + i : 0;
+		// (a room's port below 1024: the line's is above, which is where a guest of before 0.8.1 looks at all)
+		const int port = room_port && i < 8 ? room_port + 1 + i + (room_port < 1023 ? 20000 : 0) : 0;
 		if (port > 65535) continue;
 		if (m->v6) { sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_port = htons(u_short(port)); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
 		else { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(u_short(port)); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
@@ -658,15 +662,18 @@ bool Tunnel::start(int room_port, std::string &error)
 	m_local_port = 0;
 	if (!room_port)
 	{
-		// TCP and UDP on the same port of this PC alone
+		// TCP and UDP on the same port of this PC alone. The system picks it for the one and for the other by turns: it hands
+		// out neighbours, and Windows keeps whole ranges of one kind back (Hyper-V, WSL: some hundred in a row for UDP alone) -
+		// thirty TCP ports ran through such a range, 27 December 2026
 		for (int i = 0; i < 30 && !m_local_port; i++)
 		{
 			m->listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 			m->udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 			sockaddr_in a = here(0);
 			int len = sizeof a;
-			if (bind(m->listen, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && ::listen(m->listen, 8) == 0 &&
-			    getsockname(m->listen, reinterpret_cast<sockaddr *>(&a), &len) == 0 && bind(m->udp, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0)
+			const SOCKET first = i & 1 ? m->udp : m->listen, second = i & 1 ? m->listen : m->udp;
+			if (bind(first, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && getsockname(first, reinterpret_cast<sockaddr *>(&a), &len) == 0 &&
+			    bind(second, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0 && ::listen(m->listen, 8) == 0)
 				m_local_port = ntohs(a.sin_port);
 			else { closesocket(m->listen); closesocket(m->udp); }
 		}
@@ -770,9 +777,9 @@ void Tunnel::add_address(const std::string &s)
 	if (std::find(m->own.begin(), m->own.end(), a) == m->own.end()) m->own.push_back(a);
 }
 
-void Tunnel::add_peer(uint32_t id, const Key &to, const Key &from, const std::vector<std::string> &addresses)
+int Tunnel::add_peer(uint32_t id, const Key &to, const Key &from, const std::vector<std::string> &addresses)
 {
-	if (!m) return;
+	if (!m) return 0;
 	std::lock_guard<std::mutex> g(m->lock);
 	for (auto it = m->peers.begin(); it != m->peers.end();) it = it->second.lost && it->first != id ? m->peers.erase(it) : std::next(it);
 	if (auto it = m->peers.find(id); it != m->peers.end()) { m->lose(it->second); m->peers.erase(it); }
@@ -781,8 +788,17 @@ void Tunnel::add_peer(uint32_t id, const Key &to, const Key &from, const std::ve
 	p.to = to;
 	p.from = from;
 	p.born = now();
-	for (const std::string &s : addresses) if (Addr a; p.addresses.size() < 8 && parse(s, a) && fair(a)) p.addresses.push_back(a);
+	std::string ports;
+	for (const std::string &s : addresses)
+	{
+		Addr a;
+		if (p.addresses.size() < 8 && parse(s, a) && fair(a, !m->room_port)) p.addresses.push_back(a);
+		if (ports.size() < 60) ports += (ports.empty() ? "" : ", ") + (parse(s, a) ? std::to_string(a.port) : std::string("not an address"));
+	}
+	const int usable = int(p.addresses.size());
+	room::log("direct line: the other side has told %d addresses, %d of them can be tried (ports %s)", int(addresses.size()), usable, ports.c_str());
 	m->peers.emplace(id, std::move(p));
+	return usable;
 }
 
 Tunnel::Peer Tunnel::peer(uint32_t id)

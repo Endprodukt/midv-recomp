@@ -584,11 +584,19 @@ bool Settings::load_text(const std::string &text, bool own_only)
 			// (a file from before the menu had its own actions: its empty "pause" button gets the default, the pad's Home)
 			if (std::string(a.id) == "pause" && pad[a.id].empty() && !r.get("gamepad", "menu_accept")) pad[a.id] = a.def_pad;
 		}
+		// (a file from before the chat had its key: not where the player has put something else on it)
+		auto chat_key = [&](std::map<std::string, std::string> &k, const char *section) {
+			if (r.get(section, "chat")) return;
+			const std::string mine = " " + k["chat"] + " ";   // ("LEFT OR A": several keys of one action)
+			for (const auto &other : k) if (other.first != "chat" && (" " + other.second + " ").find(mine) != std::string::npos) { k["chat"] = "NONE"; return; }
+		};
+		chat_key(key, "digital");
 		// the Rush games' set; a file from before there were two has none: the same as the others' then
 		std::map<std::string, std::string> &rkey = rush_bindings ? controls.key : other_key, &rpad = rush_bindings ? controls.pad : other_pad;
 		rush_set_read = ini.count("digital_rush") || ini.count("gamepad_rush");
 		if (!rush_set_read) { rkey = key; rpad = pad; }
 		else for (const ActionInfo &a : action_table()) { r.str("digital_rush", a.id, rkey[a.id]); r.str("gamepad_rush", a.id, rpad[a.id]); }
+		if (rush_set_read) chat_key(rkey, "digital_rush");
 		// (the Rush cabinets have no start button - the user, 25 December 2026: nothing is bound to it there, the gas starts a game)
 		rush_has_no_start();
 	}
@@ -662,6 +670,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("network", "rooms_show", network.rooms_show);
 	r.boolean("network", "rooms_notice", network.rooms_notice);
 	r.str("network", "rooms_server", network.rooms_server);
+	r.str("network", "room_password", network.room_password);
 	r.integer("ffb", "strength", ffb.strength, 0, 200);
 	r.integer("ffb", "strength_usa", ffb.strength_usa, 0, 300);
 	r.integer("ffb", "strength_world", ffb.strength_world, 0, 300);
@@ -1055,7 +1064,9 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby
 	  << "\n; public rooms: rooms_show: the list of rooms that are open anywhere, in the launcher and in a game's menu; rooms_notice: a line"
 	  << "\n; over the game's picture when one opens; rooms_server: the ntfy server that carries the list (everybody in a room uses the same)"
-	  << "\nrooms_show = " << b(network.rooms_show) << "\nrooms_notice = " << b(network.rooms_notice) << "\nrooms_server = " << network.rooms_server << "\n";
+	  << "\nrooms_show = " << b(network.rooms_show) << "\nrooms_notice = " << b(network.rooms_notice) << "\nrooms_server = " << network.rooms_server
+	  << "\n; the password of a private room of one's own: 4 to 12 letters or digits, asked for when somebody joins it"
+	  << "\nroom_password = " << network.room_password << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
 	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica << "\nstrength_calspeed = " << ffb.strength_calspeed << "\nstrength_rush = " << ffb.strength_rush << "\nstrength_rock = " << ffb.strength_rock << "\nstrength_rush2049 = " << ffb.strength_2049
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)

@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; after 0.8.1's packages, so they are
+  not in them): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
+  launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
+  Also a guest of 0.8.0 could not reach a host whose room port lies below 1024 ("no direct connection to it comes about"): corrected on both sides.
 - **Cruis'n Exotica: check points without time and sound** (GitHub issue 21: "Sahara ... none of the checkpoints are recognized").
   Ours, since the draw distance of 17 December. The game enters a section's event (check point, finish, sounds, light) into a ring of
   only four when the section is loaded, and it happens once the player is there; with more sections loaded ahead events were written over.

@@ -3129,6 +3129,33 @@ uint32_t get32(const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 |
 // The start for all: two packets of the transport's own, sent as the games' are (so they arrive, in order, either way).
 namespace {
 const uint8_t kStartReady[4] = {0xfc, 'R', 'D', 'Y'}, kStartGo[4] = {0xfc, 'G', 'O', '!'};
+// (the chat, net/chat.h: these four, the name's length and the name, the text's length and the text. Sent only to a game
+// that has said it knows them - the host in its FE packet, a guest in its FD -: another would take them for its game's)
+const uint8_t kChat[4] = {0xfc, 'C', 'H', 'T'};
+constexpr size_t kChatFlag = 50;   // (in the FE packet, behind the revision)
+void chat_packet(uint8_t (&f)[0x300], const std::string &name, const std::string &text)
+{
+	const size_t a = std::min<size_t>(name.size(), 24), b = std::min<size_t>(text.size(), 250);
+	std::memcpy(f, kChat, 4);
+	f[4] = uint8_t(a);
+	std::memcpy(f + 5, name.data(), a);
+	f[5 + a] = uint8_t(b);
+	std::memcpy(f + 6 + a, text.data(), b);
+}
+}
+
+// what this player has written, to every game that shows it
+void VunitComm::chat_out()
+{
+	bool there = false;
+	for (const Peer &p : m_peers) there |= p.chat;
+	chat::way(chat::Way::Link, there, player_name);
+	for (std::string text; chat::take(chat::Way::Link, text);)
+	{
+		uint8_t f[0x300] = {};
+		chat_packet(f, player_name, text);
+		for (Peer &p : m_peers) if (p.chat) send_to(p, f, sizeof f);
+	}
 }
 
 void VunitComm::start_ready() { m_ready = true; }
@@ -3387,6 +3414,19 @@ void VunitComm::take(size_t i, const std::array<uint8_t, 0x300> &f)
 		if (m_mode == 1 && m_go) { uint8_t g[0x300] = {}; std::memcpy(g, kStartGo, 4); send_to(m_peers[i], g, sizeof g); }
 		return;
 	}
+	if (std::memcmp(f.data(), kChat, 4) == 0)
+	{
+		const size_t a = f[4], b = a <= 24 ? f[5 + a] : 0;
+		if (!b || b > 250 || !m_peers[i].limit.ok()) return;
+		std::string name;
+		for (size_t k = 0; k < a; k++) if (f[5 + k] >= 32 && f[5 + k] < 127) name += char(f[5 + k]);
+		const std::string text = chat::clean(std::string(reinterpret_cast<const char *>(f.data()) + 6 + a, b));
+		chat::add(name, text);
+		if (m_mode == 1)
+			for (size_t j = 0; j < m_peers.size(); j++)
+				if (j != i && m_peers[j].chat) send_to(m_peers[j], f.data(), 0x300);
+		return;
+	}
 	if (std::memcmp(f.data(), kStartGo, 4) == 0)
 	{
 		if (m_mode == 2 && !m_go) { m_go = true; room::log("link: the host gives the word to start"); }
@@ -3562,6 +3602,7 @@ void VunitComm::check_sockets()
 				tell[8] = uint8_t(game_version.size());
 				std::memcpy(tell + 9, game_version.data(), game_version.size());
 			}
+			tell[kChatFlag] = 1;
 			send_to(m_peers.back(), tell, sizeof tell);
 			vc_log("VUNIT_COMM: a guest has joined as cabinet %d (%d guests)\n", cabinet, int(m_peers.size()));
 		}
@@ -3661,7 +3702,7 @@ void VunitComm::check_sockets()
 			if (p.in.size() < 0x300) break;
 			std::memcpy(f.data(), p.in.data(), 0x300);
 			p.in.erase(p.in.begin(), p.in.begin() + 0x300);
-			const uint8_t change[0x300] = {0xfd, 2};
+			const uint8_t change[0x300] = {0xfd, 2, 1};   // (1: this game has the chat)
 			if (f[0] == 0xfe)   // (the host's word to a guest: its cabinet and the room's size - not the games' business)
 			{
 				if (m_mode == 2)
@@ -3674,6 +3715,7 @@ void VunitComm::check_sockets()
 						if (!game_version.empty() && m_host_version != game_version)
 							room::log("link: the host plays %s, this game %s - two revisions do not race each other: set the same one on all PCs", m_host_version.c_str(), game_version.c_str());
 					}
+					p.chat = f[3] >= 2 && f[kChatFlag] == 1;
 					// the host knows the second way: this side changes to it after an FD, the host after its own
 					if (f[3] >= 2 && m_new && !p.new_tx) { p.key = get32(f.data() + 4); send_to(p, change, sizeof change); p.new_tx = true; }
 				}
@@ -3682,6 +3724,7 @@ void VunitComm::check_sockets()
 			if (f[0] == 0xfd)   // (from here on the other side sends the second way)
 			{
 				p.new_rx = true;
+				if (m_mode == 1) p.chat = f[2] == 1;
 				if (m_mode == 1 && m_new && !p.new_tx) { send_to(p, change, sizeof change); p.new_tx = true; }
 				room::log("link: %s and this game use the second way (short packets%s)", m_mode == 1 ? ("cabinet " + std::to_string(p.cabinet)).c_str() : "the host's game", m_udp_on && m_udp != ~uintptr_t(0) ? ", datagrams beside TCP" : "");
 				continue;
@@ -3709,6 +3752,7 @@ void VunitComm::check_sockets()
 		else i++;
 	}
 	while (!m_lagq.empty() && m_lagq.front().first <= now_seconds()) { m_rxq.push_back(m_lagq.front().second); m_lagq.pop_front(); }
+	chat_out();
 	if (m_ready && !m_go)
 	{
 		// (the start for all) a guest tells the host that it is ready; the host gives the word when all of the room are

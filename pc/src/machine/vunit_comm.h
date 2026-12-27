@@ -17,6 +17,7 @@
 #include <deque>
 #include "machine/link_smooth.h"
 #include "net/arrival.h"
+#include "net/chat.h"
 #include <functional>
 #include <map>
 #include <string>
@@ -80,6 +81,7 @@ public:
 	// revision is another one says so (main_win.cpp's link_notice_tick) - two revisions of a game do not race each other
 	// (24 December 2026: a room's host on Cruis'n World 2.4 and a guest on 1.3; the host's game started anew). Empty: not said.
 	std::string game_version;
+	std::string player_name;         // this player's, for the chat
 	const std::string &host_version() const { return m_host_version; }   // (guest) "" not told
 
 private:
@@ -151,6 +153,8 @@ private:
 		double ping_exact = 0;                    // the shortest of this two seconds; 0 none
 		double high_arrival = 0; uint32_t high_seq = 0;   // when the datagram with the newest packet arrived (0 not known), and its rx_high
 		double heard = 0;                // when anything last arrived from it, either way
+		bool chat = false;               // its game has the chat (net/chat.h)
+		chat::Limit limit;
 		bool ready = false, ready_told = false;   // (the start for all) it has said it is ready / it was told that this game is
 		// how many of this side's datagrams get lost: the other side counts those it gets and says so in each of its own
 		uint32_t dgrams_out = 0, dgrams_in = 0;
@@ -220,4 +224,5 @@ private:
 	std::vector<Late> m_late_udp;
 	std::map<uintptr_t, double> m_tcp_due;
 	void drop(size_t i);
+	void chat_out();
 };

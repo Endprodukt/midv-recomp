@@ -11,7 +11,7 @@ V-Unit games' twelve lines: see "Cruis'n Exotica" below; California Speed's is E
 Two pages of the launcher since 24 December 2026 (one, "Network / Link", before; the user: each its own tab):
 
 - **Multiplayer** ("Online" until 27 December 2026) - the public rooms (next section) and the private ones
-  (`src/net/waitroom.cpp`). "Open a private room" asks the router for the port (UPnP) and shows
+  (`src/net/waitroom.cpp`). "Open with an invite code" asks the router for the port (UPnP) and shows
   one invite code to pass on; the others type it in and press "Join the room". "Open rooms" lists the rooms that are
   open in the own network, with a Join button each.
 - **Local network** - cabinets that stand together, for example two machines side by side. A lasting setting, off by
@@ -88,7 +88,7 @@ confirmations of its own; datagrams go as they are. All of it is sealed. Nothing
 on a second try. Lost after 20 seconds of silence.
 
 In the program: the page's table (`rooms_list`) in the launcher, in Big Picture (Y or M) and in the pause menu of all eight games; "Multiplayer (2)" counts the
-rooms that can be joined. From a game's menu the game ends first and the program comes back with the room (`g_room_go`, main_win.cpp). Playing alone, a game shows a box for
+rooms that can be joined. From a game's menu see "Joining from a game" below; opening a room there ends the game first, and the program comes back with the room (`g_room_go`, main_win.cpp). Playing alone, a game shows a box for
 8 seconds when a room opens. After a room's game everyone is back in the room, under the same id. A pause-menu SAVE in a room's
 game no longer writes the room's address into the ini (`Settings::Network::enter_room`).
 
@@ -105,6 +105,55 @@ homes, a race played by people, more than two players over the line, UPnP for th
 
 Test aids: `CRUISN_ROOMS=http://127.0.0.1:<port>` (a stand-in for ntfy.sh; without it a hidden test asks no server), `CRUISN_STUN=ip:port,ip:port`,
 `CRUISN_ROOM=public:<game>` / `first` (joins the first room of the list), `CRUISN_NAV` (presses in the menus, not in the launcher after a room's game).
+
+**A room port below 1024** (27 December; "the room answers, but no direct connection to it comes about: one of the two routers ..."
+in the user's network.log, a 0.8.0 host): up to 0.8.0 a guest threw away every address with such a port ("none of the other side's 0 addresses").
+Now a guest takes them, and a host with such a port has its line on port + 20000. With an address list that holds nothing usable, the guest says so
+at once. Seen from the log and rebuilt on one PC; not proven for that host.
+
+**"no free port on this PC"** (27 December, in a test here): the guest's end needs one number free for TCP and UDP. Windows keeps ranges of UDP ports back for
+Hyper-V and WSL (`netsh interface ipv4 show excludedportrange protocol=udp`; here 56175 to 56696), and all thirty numbers it gave for TCP lay in one.
+Now it picks for TCP and for UDP by turns.
+
+### Private rooms
+
+The user: "wenn man den sieht (schloss daneben) und man joinen will braucht man einen code ... der code kann selbst festgelegt werden", in a window
+"Enter password". The host chooses 4 to 12 letters or digits (capital or small is the same; `[network] room_password` keeps them). The room is on the
+list as `MIDV2|k|...` with the fields of `o`: 0.8.0 leaves the line out, it has nothing to type a password in. The guest's password goes with its
+addresses, sealed for the host alone; a wrong one is answered with "!code" and nothing else - no address, no line. One question a second and
+500 in all: nobody guesses it. `WaitRoom::line_only`: such a room does not answer the search on the local network and turns away who
+connects from another PC, and its game is found by nobody there either; but the running game's own port takes a cabinet of the local network that
+knows the address, as always. In the program the password stands behind the id or the secret (`<id>:<password>`, `reach::code_of`), so every way
+back into the room carries it. The report file leaves it out. The old rooms with an invite code are "Open with an invite code": in no list, the router's port open.
+
+More than eight rooms scroll in a frame of their own.
+
+### Joining from a game
+
+The user, 27 December: "wenn man joined dann wird das aktuelle spiel geschlossen und das andere geöffnet". The room is joined at once and the game goes
+on (`GameMenu::room_tick`, `room_tick` in launcher.cpp); the menu's page shows the room, a box over the game says that one is in it. When the host starts, the
+game ends and the program starts again with `--play <game> --room-play` (main_win.cpp): the host's revision for this start only, for a public room the
+direct line made anew behind the loading picture (`public_line`), then the room's game as from the launcher. Ending the game
+while in a room opens the launcher in that room (`room_args_now`). Not in a game that is linked itself.
+
+### Chat
+
+`src/net/chat.h`: the lines, and whether there is somebody to read them; up to 120 letters (Latin-1), eight lines in ten seconds from one player.
+In the room over the waiting room's connection ("HELLO|name|release|chat", "CHATS", "CHAT|..."), in a linked game as a packet `FC CHT` that goes only to a
+game that said it knows it (byte 50 of the host's FE packet, byte 2 of the guest's FD packet): 0.8.0 in the same room plays on without. The host passes lines on.
+The room's page has the lines and a field; over the running game a line stands nine seconds at the left edge, and T (Controls, "Chat"; no pad button by
+default) or the pause menu's "Write to the other players" opens a box while the game goes on. The keyboard is the box's then, wheel and pedals stay the game's.
+
+**Keys on the screen** (`text_field`, `screen_keys`): with a pad, a finger or the mouse, for every text on the Multiplayer page and the chat. They come when a text field is chosen
+with the pad, or with the button "Keyboard".
+
+**Tested** the same way as above, hidden on one PC: Exotica, California Speed, USA and Off Road joined rooms of other games; from Exotica and California Speed on into the host's
+Rush and Exotica and to the selection; chat both ways in room and race, typed by keyboard and by pad; right and wrong password, back in a private room after its
+game; an older host (0.8.1 before this) with a new guest; a private room between two Linux launchers. **Not tested: a real pad, a touch screen, two PCs.**
+A trap: two programs on one PC can listen on the same port (SO_REUSEADDR), so tests stay away from 7770, where the user's own room may be open.
+
+Test aids: `CRUISN_ROOM=private:<game>` (password: the ini's `room_password`, also for `first` and `CRUISN_JOIN`), `CRUISN_JOIN` (a game joins the first room of the list),
+`CRUISN_CHAT=<text>` (written as soon as somebody can read it), `CRUISN_CHAT_OPEN` (the box over the game, with its keys).
 
 ## Online play made dependable (24 December 2026)
 

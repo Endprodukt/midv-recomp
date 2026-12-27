@@ -59,6 +59,9 @@ public:
 	// A selection screen the game chooses with the wheel, as the machine reads it (wheel_choice()): the game program sets
 	// it before update(). Keys, bound buttons and d-pads then go one entry a press (wheel_steps.h, [controls] menu_steps).
 	WheelChoice choice;
+	// The chat's box is open over the running game (GameMenu::notice): the keyboard writes, and a pad's d-pad and the
+	// menu's accept and back work the keys on the screen; everything else - wheel, pedals, sticks, the gears - drives on.
+	bool typing = false;
 
 	// ---- live monitor for the launcher ---------------------------------------------------------
 	int gear() const { return m_gear; }                       // 0 = neutral
@@ -78,8 +81,9 @@ public:
 	bool action_active(const std::string &id) const;
 	// what moves the options menu, from the last update(): the hat / d-pad of every attached device and an Xbox pad's left
 	// stick for the directions, the "menu_accept" and "menu_back" actions (keyboard or button, as bound)
+	// (pad_accept, pad_back: not from the keyboard, which may be writing just then)
 	// (menu: a pad's Start or the options menu's button; prev / next: a pad's shoulder buttons, Big Picture's tabs)
-	struct MenuNav { bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false, prev = false, next = false, rooms = false; };
+	struct MenuNav { bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false, prev = false, next = false, rooms = false, pad_accept = false, pad_back = false; };
 	MenuNav menu_nav(bool sticks = true) const;   // sticks: false - the d-pad and hats only (a stick being tried out)
 	const DeviceState *device_state(int i) const { return i >= 0 && i < int(m_states.size()) ? &m_states[size_t(i)] : nullptr; }
 

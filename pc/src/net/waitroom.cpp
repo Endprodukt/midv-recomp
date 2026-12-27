@@ -74,6 +74,7 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { error = "no network"; return false; }
 	m_wsa = true;
+	chat::clear();
 	const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	BOOL yes = TRUE;
 	sockaddr_in a{};
@@ -184,7 +185,10 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 	m_note = "Connected. Waiting for the host's list...";
 	if (!quiet) room::log("waiting room: connected to %s:%d, waiting for the host's list", address.c_str(), port);
 	// (the name, then this launcher's release: a host from before reads the name only)
-	send_line(SOCKET(m_sock), "HELLO|" + m_name + "|" MIDV_VERSION_TEXT);
+	// (and that it has the chat: the host answers "CHATS" when it has it too)
+	m_chat = false;
+	chat::clear();
+	send_line(SOCKET(m_sock), "HELLO|" + m_name + "|" MIDV_VERSION_TEXT "|chat");
 	return true;
 }
 
@@ -204,8 +208,17 @@ void WaitRoom::close(bool keep_port)
 	}
 	if (m_wsa) { WSACleanup(); m_wsa = false; }
 	m_mode = 0;
+	m_line_only = false;
 	m_members.clear();
 	m_in.clear();
+	chat::way(chat::Way::Room, false);
+}
+
+bool WaitRoom::can_chat() const
+{
+	if (m_mode == 2) return m_chat && m_cabinet;
+	for (const Guest &g : m_guests) if (g.chat) return true;
+	return false;
 }
 
 void WaitRoom::roster()
@@ -240,6 +253,13 @@ void WaitRoom::tell_all()
 
 void WaitRoom::poll()
 {
+	// the chat: what this player has written goes to the host, or from the host to everyone
+	chat::way(chat::Way::Room, can_chat(), m_name);
+	for (std::string text; chat::take(chat::Way::Room, text);)
+	{
+		if (m_mode == 2) send_line(SOCKET(m_sock), "CHAT|" + text);
+		else for (Guest &g : m_guests) if (g.chat) send_line(SOCKET(g.sock), "CHAT|" + m_name + "|" + text);
+	}
 	if (m_mode == 1)
 	{
 		if (m_router_done && m_router.joinable())
@@ -255,7 +275,7 @@ void WaitRoom::poll()
 			int flen = sizeof from;
 			const int n = recvfrom(SOCKET(m_udp), q, sizeof q, 0, reinterpret_cast<sockaddr *>(&from), &flen);
 			if (n <= 0) break;
-			if (size_t(n) == std::strlen(room::kLanQuestion) && std::memcmp(q, room::kLanQuestion, size_t(n)) == 0)
+			if (!m_line_only && size_t(n) == std::strlen(room::kLanQuestion) && std::memcmp(q, room::kLanQuestion, size_t(n)) == 0)
 			{
 				const std::string a = room::lan_answer(m_game, m_port, m_most, int(m_members.size()), m_name);
 				sendto(SOCKET(m_udp), a.data(), int(a.size()), 0, reinterpret_cast<sockaddr *>(&from), flen);
@@ -270,6 +290,7 @@ void WaitRoom::poll()
 			prepare(s);
 			char who[64] = "?";
 			inet_ntop(AF_INET, &from.sin_addr, who, sizeof who);
+			if (m_line_only && ntohl(from.sin_addr.s_addr) != INADDR_LOOPBACK) { room::log("waiting room: %s turned away - a private room, in only with its password", who); closesocket(s); continue; }
 			int cabinet = 0;
 			for (int c = 2; c <= m_most && !cabinet; c++)
 			{
@@ -301,8 +322,17 @@ void WaitRoom::poll()
 				{
 					g.name = plain(f[1]);
 					g.release = f.size() >= 3 ? plain(f[2]) : std::string("before 0.6.1");
+					g.chat = f.size() >= 4 && f[3] == "chat";
+					if (g.chat) send_line(SOCKET(g.sock), "CHATS");
 					roster();
 					room::log("waiting room: cabinet %d is \"%s\", MidV Recomp %s", g.cabinet, g.name.c_str(), g.release.c_str());
+				}
+				else if (f.size() >= 2 && f[0] == "CHAT")
+				{
+					const std::string text = chat::clean(f[1]);
+					if (text.empty() || !g.limit.ok()) continue;
+					chat::add(g.name, text);
+					for (Guest &o : m_guests) if (&o != &g && o.chat) send_line(SOCKET(o.sock), "CHAT|" + g.name + "|" + text);
 				}
 				else if (f.size() >= 3 && f[0] == "ROMS")
 				{
@@ -393,6 +423,8 @@ void WaitRoom::poll()
 					for (Member &m : m_members) if (m.cabinet == std::atoi(f[k].c_str())) m.ping_ms = std::atoi(f[k].c_str() + c + 1);
 				}
 			}
+			else if (f[0] == "CHATS") m_chat = true;
+			else if (f.size() >= 3 && f[0] == "CHAT") chat::add(plain(f[1]), f[2]);
 			else if (f.size() >= 3 && f[0] == "VERSION")
 			{
 				m_version = f[1];

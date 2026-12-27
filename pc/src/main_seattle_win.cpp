@@ -47,6 +47,7 @@
 #include "platform/splash.h"
 #include "platform/game_log.h"
 #include "cpu/mips3/mips3.h"
+#include "net/reach.h"
 #include "net/room.h"
 #include "cpu/mips3/mips3_recomp.h"
 #include "audio/cage.h"
@@ -60,7 +61,7 @@
 #pragma comment(lib, "winmm.lib")
 
 void room_announce_start(const room::Found &me, bool upnp, const std::string &lobby, const std::string &log, const std::string &ver);   // (main_win.cpp)
-void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
+bool link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu);   // (main_win.cpp)
 // What an online room's start does in this frame of the game (main_win.cpp): the coin and START pressed for the player,
 // the game still hidden behind the loading picture with this caption.
 struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
@@ -111,16 +112,17 @@ const ControlSettings *s_bindings = nullptr;   // the bindings: Esc quits only w
 
 LRESULT CALLBACK s_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-	if (s_menu && s_menu->is_open() && s_menu->message(h, m, w, l)) return 1;
+	const bool menu_open = s_menu && s_menu->takes_input();
+	if (menu_open && s_menu->message(h, m, w, l)) return 1;
 	switch (m)
 	{
 	case WM_SIZE: s_w = LOWORD(l); s_h = HIWORD(l); s_resized = true; return 0;
 	case WM_SETCURSOR:
-		if (LOWORD(l) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+		if (LOWORD(l) == HTCLIENT && !menu_open) { SetCursor(nullptr); return TRUE; }
 		break;
 	case WM_KEYDOWN:
 	case WM_SYSKEYDOWN:
-		if (s_menu && s_menu->is_open()) return 0;
+		if (menu_open) return 0;
 		if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) s_toggle_fs = true;
 		if (w == VK_F12) s_shot = true;
 		if (w == VK_ESCAPE && !(s_bindings && key_bound_anywhere(*s_bindings, "ESC"))) s_quit = true;
@@ -692,6 +694,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
+			m.link.player_name = n.name;
 			int cabinet = n.mode == 1 ? 1 : n.cabinet;
 			if (n.mode == 2)
 			{
@@ -708,10 +711,11 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			{
 				room::Found me;
 				me.game = G.key; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
+				const bool locked = !reach::code_of(n.room_public).empty();   // (a private room: found by nobody)
 				m.link.lan_question = room::kLanQuestion;
-				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+				m.link.lan_reply = locked ? std::string() : room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 				const bool upnp = n.upnp && n.room_public.empty() && (n.room_mode != 0 || !s_arg(a, "--link").empty());
-				room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), version);
+				room_announce_start(me, upnp, locked ? "" : n.lobby, exe_relative("recomp.log"), version);
 			}
 		}
 		else if (n.mode) MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
@@ -1265,7 +1269,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				s_quit = true;
 			}
 		}
-		link_notice_tick(m.link, S.network, menu);
+		if (link_notice_tick(m.link, S.network, menu)) s_quit = true;
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		// The game's own wheel force (output mode 4, a signed byte, as the other games' wheel latch); with the Modern force

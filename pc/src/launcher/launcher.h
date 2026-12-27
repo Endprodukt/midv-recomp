@@ -45,13 +45,22 @@ public:
 	void render();                // draws it (OpenGL: called by the video backend right before the buffer swap)
 	// While the menu is closed: these lines in a small box at the lower edge of the game's picture (linked play: what the
 	// connection does), every frame anew; no lines, no box. warning: in the warning colour.
+	// The chat stands over the game the same way (net/chat.h): a line that has come for a few seconds, and - opened with
+	// its key, or from the menu's Multiplayer page - the box to write in, while the game goes on.
 	void notice(const std::vector<std::string> &lines, bool warning = false);
+	bool takes_input() const { return m_open || m_chat; }   // the window's messages are for message(), the pointer is shown
+	// Playing alone, every frame while the menu is closed (frame() does it while it is open): the room that was joined
+	// from the menu. true: its host starts, and this game ends (g_room_go). say: what there is to say about it
+	bool room_tick(std::vector<std::string> &say);
 
 private:
 	struct Impl;
 	Impl *m_impl = nullptr;
 	bool m_open = false;
 	bool m_notice = false;        // a notice was built this frame
+	int m_chat = 0;               // the box to write in: 0 closed, 1 open, 2 closed, with its last key still down
+	void chat_step();
+	void chat_draw();
 };
 
 // A game that the online room started has ended, and the program was started again to bring the room back (main_win.cpp,
@@ -64,6 +73,8 @@ extern RoomReturn g_room_return;
 // The pause menu's Multiplayer page has a room joined or opened: the game ends, and the program starts again with these
 // (the same --room-return). "" nothing of the kind.
 extern std::string g_room_go;
+// The program ends while it is in a room it joined beside its game: these bring it back there. "" it is in none.
+std::string room_args_now();
 const char *room_game_name(const std::string &id);   // ("world": Cruis'n World)
 
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).

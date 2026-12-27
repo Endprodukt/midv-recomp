@@ -79,7 +79,7 @@ Cruis'n USA, World and Off Road Challenge show about 29 pictures a second in a r
 
 Open **Multiplayer** in the launcher or in a running game. Press **Open a public room**, or **Join** behind a room in the list.
 No code, no port forwarding. The host starts the game for everyone and can change the game between races. For friends only
-there are private rooms with an invite code. Two players in Cruis'n USA, up to four in the others; everyone needs the same
+there are private rooms with a password. Two players in Cruis'n USA, up to four in the others; everyone needs the same
 version of MidV Recomp.
 
 **Still open for testing**, above all between two homes. Please

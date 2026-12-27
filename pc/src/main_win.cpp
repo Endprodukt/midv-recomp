@@ -117,10 +117,14 @@ bool g_hidden = false;         // --hidden (tests): the window is never shown
 // Playing alone: the list of public rooms is listened to (net/reach.h) - the menu's Multiplayer page shows it -, and a
 // room that opens is said in a box over the game's picture for a few seconds; after the start, the ones there are.
 // [network] rooms_show, rooms_notice.
-void rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
+// A room joined from the menu's page is kept beside the game (GameMenu::room_tick). true: its host starts, this game ends.
+bool rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
 {
 	reach::listen(n.rooms_show && (!g_hidden || std::getenv("CRUISN_ROOMS")), n.rooms_server);   // (hidden, a test: no server)
-	if (!menu.available() || menu.is_open()) return;
+	if (!menu.available() || menu.is_open()) return false;
+	std::vector<std::string> room;
+	if (menu.room_tick(room)) return true;
+	if (!room.empty()) { menu.notice(room); return false; }
 	static double next = 0, start = 0, until = 0;
 	static std::set<std::string> known;
 	static std::vector<std::string> lines;
@@ -134,7 +138,7 @@ void rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
 		if (!fresh.empty())
 		{
 			lines.clear();
-			if (fresh.size() == 1) lines.push_back((fresh[0].name.empty() || fresh[0].name == "Room" ? std::string("Somebody") : fresh[0].name) + " has a room open: " + room_game_name(fresh[0].game) + " (" + std::to_string(fresh[0].players) + " of " + std::to_string(fresh[0].cabinets) + " players)");
+			if (fresh.size() == 1) lines.push_back((fresh[0].name.empty() || fresh[0].name == "Room" ? std::string("Somebody") : fresh[0].name) + (fresh[0].locked ? " has a private room open: " : " has a room open: ") + room_game_name(fresh[0].game) + " (" + std::to_string(fresh[0].players) + " of " + std::to_string(fresh[0].cabinets) + " players)");
 			else lines.push_back(std::to_string(fresh.size()) + " public rooms are open");
 			lines.push_back("Menu > Multiplayer: join");
 			until = t + 8.0;
@@ -142,6 +146,7 @@ void rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
 	}
 	if (!lines.empty() && t >= until) lines.clear();
 	menu.notice(lines);
+	return false;
 }
 
 // Linked play says what the connection does, in a box over the game's picture (GameMenu::notice) and in network.log:
@@ -149,10 +154,11 @@ void rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
 // connection (ping above 200 ms, or a tenth of the datagrams lost) and one that brings nothing at all. Once a frame
 // while the menu is closed; shared by all five games. [network] notices switches it for online play, notices_lan for the
 // local network (off unless set), show_ping adds the ping.
-void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu)
+// true: the program ends, a room's host has started (rooms_notice_tick).
+bool link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu)
 {
-	if (!link.active()) rooms_notice_tick(n, menu);
-	if (!link.active() || !menu.available() || menu.is_open()) return;
+	if (!link.active()) return rooms_notice_tick(n, menu);
+	if (!menu.available() || menu.is_open()) return false;
 	static double t0 = 0, event_until = 0, weak_until = 0;
 	static int peers_before = -1, said = 0;
 	static std::string event;
@@ -168,7 +174,7 @@ void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &men
 		lines.push_back("The host plays another revision of this game (" + link.host_version() + ", this PC " + link.game_version + ").");
 		lines.push_back("Linked play needs the same one on every PC: launcher, Game settings, Version.");
 		menu.notice(lines, true);
-		return;
+		return false;
 	}
 	bool warning = false;
 	int kind = 0;   // (what is said, for the log: 1 not reached, 2 interrupted, 3 weak)
@@ -233,6 +239,7 @@ void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &men
 		lines.push_back(text);
 	}
 	menu.notice(lines, warning);
+	return false;
 }
 
 struct RoomStart { bool hide = false, coin = false, start = false, give_up = false; const char *caption = ""; };
@@ -343,7 +350,7 @@ int  g_size_w = 0, g_size_h = 0;
 
 LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-	const bool menu_open = g_menu && g_menu->is_open();
+	const bool menu_open = g_menu && g_menu->takes_input();
 	if (menu_open && g_menu->message(h, m, w, l)) return 1;
 	switch (m)
 	{
@@ -658,6 +665,7 @@ struct RoomBack
 	bool host = false;
 	~RoomBack()
 	{
+		if (g_room_go.empty()) g_room_go = room_args_now();   // (this game was ended while its player waited in a room)
 		// (a public room stays on the list when it comes back; the line to it ends with this game either way)
 		reach::leave(!args.empty() && g_room_go.empty());
 		reach::finish();
@@ -683,6 +691,45 @@ struct RoomBack
 		}
 	}
 };
+
+// A public room's game started without the launcher (--room-play): the line to its host is made anew, this program being
+// another one than the one that joined. The host's side answers while its game loads and runs (net/reach.h), and its game
+// waits for the others. Behind the game's loading picture; false: there is no line, or the player closed it.
+static bool public_line(HINSTANCE hi, Settings &S)
+{
+	Settings::Network &n = S.network;
+	reach::listen(n.rooms_show && (!g_hidden || std::getenv("CRUISN_ROOMS")), n.rooms_server);
+	HWND w = nullptr;
+	static bool closed = false;
+	Splash splash;
+	if (!g_hidden)
+	{
+		WNDCLASSA wc{};
+		wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { if (m == WM_CLOSE) { closed = true; return 0; } return DefWindowProcA(h, m, w, l); };
+		wc.hInstance = hi;
+		wc.lpszClassName = "MidVRoomLine";
+		RegisterClassA(&wc);
+		w = CreateWindowA(wc.lpszClassName, "MidV Recomp", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr, hi, nullptr);
+		apply_window_mode(w, S.video, S.video.window_mode);
+		splash.show_game(w, "CONNECTING TO THE ROOM ...", game_of_version(S.version));
+	}
+	reach::join(n.room_public, n.upnp);
+	bool there = false;
+	for (bool wait = true; wait;)
+	{
+		MSG msg;
+		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+		const reach::Line line = reach::line();
+		there = line == reach::Line::Connected;
+		wait = !there && line != reach::Line::Failed && line != reach::Line::None && !closed;
+		Sleep(20);
+	}
+	if (there) { n.room_address = "127.0.0.1"; n.room_port = reach::local_port(); }
+	else room::log("room: the game of the room does not start here - %s", reach::reason().empty() ? "closed by the player" : reach::reason().c_str());
+	splash.hide();
+	if (w) DestroyWindow(w);
+	return there;
+}
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 {
@@ -735,6 +782,19 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (play_game == "exotica") { S.version = S.version_exotica; S.rom = S.rom_exotica; }
 	if (play_game == "calspeed") { S.version = S.version_calspeed; S.rom = S.rom_calspeed; }
 	if (play_game == "rush" || play_game == "rock" || play_game == "rush2049") { const int g = game_of_key(play_game); S.version = S.game_version(g); S.rom = S.game_rom(g); }
+	// --room-play, with --play <game>: a room this program had joined beside another game has been started (GameMenu::
+	// room_tick). The host's revision is played for this start, this PC's own setting stays; the rest of it is below.
+	const bool room_play = play_named && a.find("--room-play") != std::string::npos;
+	if (const std::string v = arg_value(a, "--room-version"); room_play && !v.empty() && game_of_version(v) == game_of_version(S.version))
+	{
+		std::string &own = S.game_version(game_of_version(v));
+		const std::string before = own;
+		own = v;
+		S.resolve_roms(false);
+		S.version = v; S.rom = S.game_rom(game_of_version(v));
+		own = before;
+		S.resolve_roms(false);
+	}
 	if (S.nvram.empty()) S.nvram = "cruisn_usa.nv";
 	const bool first_start = GetFileAttributesA(ini.c_str()) == INVALID_FILE_ATTRIBUTES;
 
@@ -925,6 +985,28 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	}
 	RoomBack room_back;
 	if (!arg_value(a, "--ini").empty()) room_back.ini = " --ini \"" + ini + "\"";
+	// (how the program comes back when a room's game ends)
+	auto back_to_room = [&]() {
+		g_room_from_launcher = true;
+		room_back.host = S.network.room_mode == 1;
+		room_back.args = std::string("--room-return ") + (room_back.host ? "host" : "join") + " --room-game " +
+		                 game_key(game_of_version(S.version)) +
+		                 " --room-port " + std::to_string(S.network.room_port);
+		if (!S.network.room_public.empty()) room_back.args += " --room-public " + S.network.room_public;
+		else if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
+		room_back.args += room_back.ini;
+	};
+	if (room_play && !want_launcher)
+	{
+		Settings::Network &n = S.network;
+		n.room_mode = 2;
+		n.room_players = std::atoi(arg_value(a, "--room-players").c_str());
+		n.room_address = arg_value(a, "--room-address");
+		n.room_port = std::atoi(arg_value(a, "--room-port").c_str());
+		n.room_public = arg_value(a, "--room-public");
+		back_to_room();
+		if (!n.room_public.empty() && !public_line(hi, S)) { g_room_end_reason = 2; return 0; }
+	}
 	if (want_launcher)
 	{
 		const LauncherResult end = launcher_run(S, ini, hub, controls);
@@ -934,18 +1016,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			return 0;
 		}
 		if (end == LauncherResult::Quit) return 0;
-		if (S.network.room_mode)
-		{
-			const int g = game_of_version(S.version);
-			g_room_from_launcher = true;
-			room_back.host = S.network.room_mode == 1;
-			room_back.args = std::string("--room-return ") + (room_back.host ? "host" : "join") + " --room-game " +
-			                 game_key(g) +
-			                 " --room-port " + std::to_string(S.network.room_port);
-			if (!S.network.room_public.empty()) room_back.args += " --room-public " + S.network.room_public;
-			else if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
-			room_back.args += room_back.ini;
-		}
+		if (S.network.room_mode) back_to_room();
 		// Big Picture is a place to come back to: the game it started opens the launcher again when it ends (with a pad
 		// alone there is no other way to the next game). The same restart as a room's.
 		else if (S.big_picture)
@@ -1028,6 +1099,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.link.smooth = n.smooth;
 			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
 			m.link.game_version = S.version;
+			m.link.player_name = n.name;
 			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
 			{
 				// A further cabinet of a local link: the first cabinet is looked for in the network, for this game, for up
@@ -1087,11 +1159,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					room::Found me;
 					me.game = offroad ? "offroad" : world ? "world" : "usa";
 					me.port = n.port; me.cabinets = world || offroad ? n.cabinets : 2; me.players = 1; me.name = n.name;
+					const bool locked = !reach::code_of(n.room_public).empty();   // (a private room: found by nobody)
 					m.link.lan_question = room::kLanQuestion;
-					m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
+					m.link.lan_reply = locked ? std::string() : room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 					// (the router's port only for a room players elsewhere join: a local network's master is not opened to the internet)
 					const bool upnp = n.upnp && n.room_public.empty() && (n.room_mode != 0 || !arg_value(a, "--link").empty());
-					room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), S.version);
+					room_announce_start(me, upnp, locked ? "" : n.lobby, exe_relative("recomp.log"), S.version);
 				}
 			}
 			else MessageBoxA(nullptr, ("Linked play is off: " + err + ".").c_str(), game_name, MB_ICONWARNING);
@@ -1616,7 +1689,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const double pr0 = prof.on ? perf_now_ms() : 0.0;
 		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
 		if (prof.on) rec.msg = float(perf_now_ms() - pr0);
-		if (g_hide_mouse && !menu.is_open()) hide_pointer_over(hwnd);
+		if (g_hide_mouse && !menu.takes_input()) hide_pointer_over(hwnd);
 		if (g_toggle_fs)
 		{
 			g_toggle_fs = false;
@@ -1944,7 +2017,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					g_quit = true;
 				}
 			}
-			link_notice_tick(m.link, S.network, menu);
+			if (link_notice_tick(m.link, S.network, menu)) g_quit = true;
 			if (g_quit) {}
 			else if (m.cpu_debug().recomp_stopped || (m.dcs() && m.dcs()->cpu_debug().recomp_stopped))
 			{

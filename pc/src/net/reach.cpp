@@ -26,9 +26,10 @@ namespace {
 
 // The lines: fields between "|", the first says which kind. Another kind than these is for another version: left out.
 //   MIDV2|o|<id>|<mark>|<minutes>|<game>|<revision>|<release>|<cabinets>|<players>|<w or p>|<name>   a room is open
+//   MIDV2|k|...                                                  the same for a private room (0.8.0 leaves it out: it cannot give a code)
 //   MIDV2|x|<id>|<proof>                                                                             it is closed
-//   MIDV2|j|<guest's key>|<sealed: addresses>                 (the room's topic) somebody asks to come in
-//   MIDV2|a|<guest's key>|<sealed: salt, addresses>           the host's answer to that one
+//   MIDV2|j|<guest's key>|<sealed: addresses>                 (the room's topic) somebody asks to come in; for a private room with "code:<code>" behind the addresses
+//   MIDV2|a|<guest's key>|<sealed: salt, addresses>           the host's answer to that one; "!code" in place of the addresses: that was not the code
 // <mark> is made from <proof>, which only the host knows until it closes the room: nobody else can close it.
 constexpr const char *kTopic = "midv-recomp-rooms-2";
 constexpr const char *kGames[] = {"usa", "world", "offroad", "exotica", "calspeed", "rush", "rock", "rush2049"};
@@ -93,6 +94,7 @@ struct State
 	bool hosting = false;
 	Room mine;
 	Key key{};
+	std::string code;                // a private room's
 	Flag open;
 	int room_port = 0;
 	double opened = 0, next_line = 0;
@@ -102,6 +104,7 @@ struct State
 	// the line to somebody else's
 	Line line = Line::None;
 	std::string reason;
+	bool wrong_code = false;
 	Flag joining;
 	std::unique_ptr<Tunnel> tunnel = std::make_unique<Tunnel>();
 	std::mutex tunnel_lock;          // (starting and stopping; taken before `lock`)
@@ -186,7 +189,7 @@ void listed_line(const std::string &text, double time)
 	std::lock_guard<std::mutex> g(s.lock);
 	const auto it = s.rooms.find(f[2]);
 	if (f[1] == "x") { if (it != s.rooms.end() && mark_of(f[3]) == it->second.mark) s.rooms.erase(it); return; }
-	if (f[1] != "o" || f.size() < 12) return;
+	if ((f[1] != "o" && f[1] != "k") || f.size() < 12) return;
 	if (it != s.rooms.end() ? it->second.mark != f[3] : s.rooms.size() >= 200) return;
 	Listed l;
 	l.room.id = f[2];
@@ -199,6 +202,7 @@ void listed_line(const std::string &text, double time)
 	l.room.cabinets = std::clamp(std::atoi(f[8].c_str()), 2, 4);
 	l.room.players = std::clamp(std::atoi(f[9].c_str()), 1, l.room.cabinets);
 	l.room.playing = f[10] == "p";
+	l.room.locked = f[1] == "k";
 	l.room.name = plain(f[11]);
 	if (l.room.name.empty()) l.room.name = "Room";
 	s.rooms[f[2]] = l;
@@ -217,7 +221,7 @@ void put_line(State &s, double t)
 	const int every = t - s.opened < 3600.0 ? 5 : 10;
 	s.next_line = t + every * 60.0;
 	const Room &r = s.mine;
-	send(s, kTopic, "MIDV2|o|" + r.id + "|" + mark_of(proof_of(s.key)) + "|" + std::to_string(every * 2 + 1) + "|" + r.game + "|" + r.version + "|" + r.release + "|" +
+	send(s, kTopic, std::string("MIDV2|") + (r.locked ? "k" : "o") + "|" + r.id + "|" + mark_of(proof_of(s.key)) + "|" + std::to_string(every * 2 + 1) + "|" + r.game + "|" + r.version + "|" + r.release + "|" +
 	                                    std::to_string(r.cabinets) + "|" + std::to_string(r.players) + "|" + (r.playing ? "p" : "w") + "|" + r.name);
 }
 
@@ -234,11 +238,12 @@ void somebody_asks(const std::string &text, const Flag &open)
 	if (f.size() < 4 || f[0] != "MIDV2" || f[1] != "j" || !is_id(f[2])) return;
 	State &s = st();
 	Key guest, key;
-	std::string room_topic;
+	std::string room_topic, code;
 	{
 		std::lock_guard<std::mutex> g(s.lock);
 		if (!s.hosting || s.open != open) return;
 		key = s.key;
+		code = s.code;
 		room_topic = topic_of(s.mine.id);
 		// (asked again: its answer did not come through; the same one once more)
 		if (const auto it = s.guests.find(f[2]); it != s.guests.end())
@@ -252,6 +257,18 @@ void somebody_asks(const std::string &text, const Flag &open)
 	if (!seal::key_of(f[2], guest)) return;
 	const Key shared = seal::x25519(key, guest.data());
 	if (!seal::unlock_text(f[3], seal::derive(shared, "ask"), told)) return;
+	if (!code.empty() && ("," + told + ",").find(",code:" + code + ",") == std::string::npos)
+	{
+		// (told so without an address or a line; with a second's rest after each, and 500 who may ask in all, nobody guesses it)
+		std::lock_guard<std::mutex> g(s.lock);
+		s.last_guest = now();
+		const std::string no = "MIDV2|a|" + f[2] + "|" + seal::lock_text(seal::hex(seal::random_key().data(), 16) + ",!code", seal::derive(shared, "answer"));
+		s.guests[f[2]] = {no, 0};
+		send(s, room_topic, no);
+		room::log("public rooms: somebody asks to come in without the right password - turned away");
+		return;
+	}
+	if (const size_t c = told.find(",code:"); c != std::string::npos) told.erase(c);
 	const Key salt = seal::random_key();
 	const Key session = seal::derive(shared, salt.data());
 	uint32_t number;
@@ -282,7 +299,7 @@ void fail(const Flag &stop, const std::string &why)
 	room::log("public rooms: not joined - %s", why.c_str());
 }
 // one try; false: the room has answered, but the line did not come about
-bool join_once(const std::string &id, const std::string &server, bool upnp, bool last, const Flag &stop)
+bool join_once(const std::string &id, const std::string &code, const std::string &server, bool upnp, bool last, const Flag &stop)
 {
 	State &s = st();
 	Key host;
@@ -321,7 +338,7 @@ bool join_once(const std::string &id, const std::string &server, bool upnp, bool
 	for (int i = 0; i < 100 && !*stop && !have(false); i++) pause(100);
 	if (*stop) return true;
 	if (!have(false)) return fail(stop, "the rooms' server is not reached"), true;
-	const std::string ask = "MIDV2|j|" + me + "|" + seal::lock_text(mine, seal::derive(shared, "ask"));
+	const std::string ask = "MIDV2|j|" + me + "|" + seal::lock_text(mine + (code.empty() ? "" : ",code:" + code), seal::derive(shared, "ask"));
 	for (int round = 0; round < 3 && !*stop && !have(true); round++)
 	{
 		{ std::lock_guard<std::mutex> g(s.lock); send(s, topic_of(id), ask); }
@@ -334,13 +351,19 @@ bool join_once(const std::string &id, const std::string &server, bool upnp, bool
 	std::vector<uint8_t> salt;
 	if (told.empty() || !seal::unhex(told[0], salt) || salt.size() != 16) return fail(stop, "the host's answer is not understood"), true;
 	told.erase(told.begin());
+	if (!told.empty() && told[0] == "!code")
+	{
+		{ std::lock_guard<std::mutex> g(s.lock); if (s.joining == stop) s.wrong_code = true; }
+		return fail(stop, "that is not the room's password"), true;
+	}
 	const Key session = seal::derive(shared, salt.data());
 	uint32_t number;
 	std::memcpy(&number, seal::public_key(key).data(), 4);
 	{
 		std::lock_guard<std::mutex> gt(s.tunnel_lock);
 		if (*stop) return true;
-		s.tunnel->add_peer(number, seal::derive(session, "to host"), seal::derive(session, "to guest"), told);
+		if (!s.tunnel->add_peer(number, seal::derive(session, "to host"), seal::derive(session, "to guest"), told))
+			return fail(stop, "the room answers, but names no address that can be reached"), true;
 		std::lock_guard<std::mutex> g(s.lock);
 		s.line = Line::Punching;
 		s.host_peer = number;
@@ -363,15 +386,26 @@ bool join_once(const std::string &id, const std::string &server, bool upnp, bool
 	if (s.joining == stop && !*stop) s.line = Line::Connected;
 	return true;
 }
-void join_thread(const std::string id, const std::string server, const bool upnp, const Flag stop)
+void join_thread(const std::string id, const std::string code, const std::string server, const bool upnp, const Flag stop)
 {
-	if (join_once(id, server, false, !upnp, stop)) return;
+	if (join_once(id, code, server, false, !upnp, stop)) return;
 	{ State &s = st(); std::lock_guard<std::mutex> g(s.lock); if (!*stop) s.line = Line::Asking; }
 	room::log("public rooms: once more, with a port opened on this PC's router if it does that");
-	join_once(id, server, true, true, stop);
+	join_once(id, code, server, true, true, stop);
 }
 
 }
+
+std::string plain_code(const std::string &typed)
+{
+	std::string o;
+	for (const char c : typed)
+		if (o.size() < kCodeMost && ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) o += c;
+		else if (o.size() < kCodeMost && c >= 'a' && c <= 'z') o += char(c - 32);
+	return o.size() < kCodeLeast ? std::string() : o;
+}
+std::string code_of(const std::string &s) { const size_t c = s.find(':'); return c == std::string::npos ? std::string() : plain_code(s.substr(c + 1)); }
+static std::string without_code(const std::string &s) { return s.substr(0, s.find(':')); }
 
 void listen(bool on, const std::string &server)
 {
@@ -418,7 +452,7 @@ bool find(const std::string &id, Room &room)
 	State &s = st();
 	std::lock_guard<std::mutex> g(s.lock);
 	forget_old(s);
-	const auto it = s.rooms.find(id);
+	const auto it = s.rooms.find(without_code(id));
 	if (it == s.rooms.end()) return false;
 	room = it->second.room;
 	return true;
@@ -430,7 +464,7 @@ bool open(const Room &room, int room_port, bool upnp, const std::string &secret,
 	State &s = st();
 	const Flag open = flag();
 	Key key;
-	if (!seal::key_of(secret, key)) key = seal::random_key();
+	if (!seal::key_of(without_code(secret), key)) key = seal::random_key();
 	std::string server, topic;
 	{
 		std::lock_guard<std::mutex> gt(s.tunnel_lock);
@@ -439,6 +473,8 @@ bool open(const Room &room, int room_port, bool upnp, const std::string &secret,
 		s.hosting = true;
 		s.key = key;
 		s.mine = room;
+		s.code = code_of(secret);
+		s.mine.locked = !s.code.empty();
 		s.mine.id = seal::hex(seal::public_key(key).data(), 32);
 		s.mine.name = plain(room.name);
 		s.mine.release = MIDV_VERSION_TEXT;
@@ -491,7 +527,7 @@ bool open(const Room &room, int room_port, bool upnp, const std::string &secret,
 }
 
 bool hosting() { State &s = st(); std::lock_guard<std::mutex> g(s.lock); return s.hosting; }
-std::string secret() { State &s = st(); std::lock_guard<std::mutex> g(s.lock); return s.hosting ? seal::hex(s.key.data(), 32) : std::string(); }
+std::string secret() { State &s = st(); std::lock_guard<std::mutex> g(s.lock); return s.hosting ? seal::hex(s.key.data(), 32) + (s.code.empty() ? "" : ":" + s.code) : std::string(); }
 
 void update(int players, bool playing)
 {
@@ -534,8 +570,9 @@ void join(const std::string &id, bool upnp)
 	std::lock_guard<std::mutex> g(s.lock);
 	s.line = Line::Asking;
 	s.reason.clear();
+	s.wrong_code = false;
 	s.joining = flag();
-	std::thread(join_thread, id, s.server, upnp, s.joining).detach();
+	std::thread(join_thread, without_code(id), code_of(id), s.server, upnp, s.joining).detach();
 }
 Line line()
 {
@@ -546,6 +583,7 @@ Line line()
 	return s.line;
 }
 std::string reason() { State &s = st(); std::lock_guard<std::mutex> g(s.lock); return s.reason; }
+bool wrong_code() { State &s = st(); std::lock_guard<std::mutex> g(s.lock); return s.wrong_code; }
 int local_port() { State &s = st(); std::lock_guard<std::mutex> gt(s.tunnel_lock); return s.tunnel->local_port(); }
 
 void leave(bool coming_back)

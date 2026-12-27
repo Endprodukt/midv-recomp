@@ -38,7 +38,8 @@ public:
 	int local_port() const { return m_local_port; }
 
 	// the other side, with the keys for what goes there and what comes from there; punching starts at once
-	void add_peer(uint32_t id, const seal::Key &to, const seal::Key &from, const std::vector<std::string> &addresses);
+	// (the answer: how many of the addresses can be tried at all)
+	int add_peer(uint32_t id, const seal::Key &to, const seal::Key &from, const std::vector<std::string> &addresses);
 	enum class Peer { None, Trying, Connected, Lost };
 	Peer peer(uint32_t id);
 	int connected();                // how many are

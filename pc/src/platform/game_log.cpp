@@ -119,6 +119,14 @@ std::string masked(const std::string &s)
 				if (k != 4 && k != 9) code = std::isdigit(static_cast<unsigned char>(s[i + k])) || std::isupper(static_cast<unsigned char>(s[i + k]));
 			if (code && (i + 14 == s.size() || !std::isalnum(static_cast<unsigned char>(s[i + 14])))) { out += "<invite code>"; i += 14; continue; }
 		}
+		// (a private room's code, in the settings' file)
+		if (word_start && s.compare(i, 16, "room_password = ") == 0)
+		{
+			const size_t end = std::min(s.find_first_of("\r\n", i), s.size());
+			out += end > i + 16 ? "room_password = <hidden>" : "room_password = ";
+			i = end;
+			continue;
+		}
 		out += s[i++];
 	}
 	return out;

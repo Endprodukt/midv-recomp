@@ -297,6 +297,7 @@ struct Settings
 		std::string name = "Room";       // (host) the room's name in the lists
 		bool rooms_show = true;          // public rooms (net/reach.h): the list of rooms that are open now, in the launcher and in a game's menu
 		bool rooms_notice = true;        // ... and a line over the game's picture when one opens
+		std::string room_password;           // the code for a private room of one's own, as last chosen (net/reach.h's plain_code)
 		std::string rooms_server = "https://ntfy.sh";   // the ntfy server that carries the list
 		std::string lobby;               // the web address of a lobby that lists rooms on the internet ("" = none; tools/lobby)
 		// (not saved) the launcher's waiting room has started this game: 1 as the room's host, 2 joining room_address -

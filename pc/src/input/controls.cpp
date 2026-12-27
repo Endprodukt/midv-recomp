@@ -180,7 +180,7 @@ bool key_bound_anywhere(const ControlSettings &c, const char *mame)
 
 bool Controls::key_down(const std::string &mame, bool focused) const
 {
-	if (!focused && !m_s.controls.background_input) return false;
+	if (typing || (!focused && !m_s.controls.background_input)) return false;
 	// (several keys: "LEFT OR A", any of them)
 	for (const std::string &one : split_bindings(mame))
 		if (const int vk = mame_key_to_vk(one); vk && (GetAsyncKeyState(vk) & 0x8000) != 0) return true;
@@ -234,6 +234,9 @@ Controls::MenuNav Controls::menu_nav(bool sticks) const
 		if (lx >= 0 && size_t(lx) < st.axis.size()) { n.left |= st.axis[size_t(lx)] < -0.6f; n.right |= st.axis[size_t(lx)] > 0.6f; }
 		if (ly >= 0 && size_t(ly) < st.axis.size()) { n.up |= st.axis[size_t(ly)] < -0.6f; n.down |= st.axis[size_t(ly)] > 0.6f; }
 	}
+	auto pad = [&](const char *id) { const auto p = m_s.controls.pad.find(id); return p != m_s.controls.pad.end() && pad_down(p->second); };
+	n.pad_accept = pad("menu_accept");
+	n.pad_back = pad("menu_back");
 	n.accept = action_active("menu_accept");
 	n.back = action_active("menu_back");
 	n.menu = n.menu || action_active("pause");
@@ -290,10 +293,21 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	// entry there (below), so what else is bound to those two directions rests meanwhile (the pad's defaults: the radio
 	// and view 2).
 	const bool stepping = c.menu_steps && choice.up && !menu;
+	// (the chat's box: what works the keys on the screen is not the game's meanwhile)
+	std::vector<std::string> menu_buttons;
+	if (typing)
+		for (const char *id : {"menu_accept", "menu_back"})
+			if (const auto p = c.pad.find(id); p != c.pad.end()) for (const std::string &one : split_bindings(p->second)) menu_buttons.push_back(one);
 	auto pad_on = [&](const std::string &bindings) {
-		if (!stepping) return pad_down(bindings);
+		if (!stepping && !typing) return pad_down(bindings);
 		for (const std::string &one : split_bindings(bindings))
 		{
+			if (typing)
+			{
+				std::string device, what;
+				if (split_binding(one, device, what) && pov_dir(what) < 0 && std::find(menu_buttons.begin(), menu_buttons.end(), one) == menu_buttons.end() && pad_down_one(one)) return true;
+				continue;
+			}
 			std::string device, what;
 			const int dir = split_binding(one, device, what) ? pov_dir(what) : -1;
 			if (dir != 9000 && dir != 27000 && pad_down_one(one)) return true;
@@ -301,6 +315,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 		return false;
 	};
 	auto active = [&](const char *id) {
+		if (typing && (std::strcmp(id, "pause") == 0 || std::strcmp(id, "chat") == 0)) return false;
 		auto k = c.key.find(id);
 		auto p = c.pad.find(id);
 		bool on = (k != c.key.end() && key_down(k->second, focused)) || (p != c.pad.end() && !p->second.empty() && pad_on(p->second));
@@ -321,6 +336,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	active("pause");   // (not cabinet inputs: the frame loop asks action_active("pause"), the menu menu_nav())
 	active("menu_accept");
 	active("menu_back");
+	active("chat");
 	hold1(active("radio"), in1bit::RADIO);
 	hold1(active("view1"), in1bit::VIEW1);
 	hold1(active("view2"), in1bit::VIEW2);
