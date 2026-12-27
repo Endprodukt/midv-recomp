@@ -4,6 +4,14 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (26 December 2026)
+- **Another port of Cruis'n Exotica looked at** (github Zer0-NexuS/cruisnexo-recomp, the user's question, 27 December): no code of
+  ours found in it (its source compared with ours and with v0.5 to v0.7, names ignored; what is alike is MAME's), no trick for 60 pictures a
+  second (the game draws 57.13 by itself, as here). Its own code has no licence (only its `recomp_hostkit` is MIT): ideas, no copying.
+  Ideas not built: (1) online by STUN, hole punching and a public list of rooms without a server of one's own - ours needs
+  UPnP or an open port (NETWORK.md, Open); (2) skipping Exotica's waiting: in a race 55 to 65 % of the emulated time is a sort
+  loop at BDCFh that fills the time left (timer 0 against R2), in the menus over 90 % the wait at 82A2h. Tried in the headless
+  tool (translated, not the module): half of the cycles skipped, 16.2 -> 14.3 s for 5400 frames, but the game's memory differed
+  from frame 3300 on; not kept. Its shorter roadside camera in the attract mode (864Fh, 180 -> 90): no hole seen here in one demo.
 - **The launcher looks for a new release when it opens and installs it** (the user: "New update available, update now?", yes,
   no, later, with what it brings). `src/update/update.cpp` asks GitHub's list of releases, `draw_update` (launcher.cpp) shows it, in the
   window and in Big Picture (left / right scroll the notes). Yes: download into `midv-update` beside the programs, size and
