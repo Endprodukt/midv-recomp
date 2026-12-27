@@ -3,12 +3,17 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
-## State (26 December 2026)
+## State (27 December 2026)
+- **Public rooms** (the user, 27 December: "Ja, bauen. Altes System behalten"): a list of open rooms over ntfy.sh and a direct, sealed
+  line through both routers, no invite code, no port forwarding (`src/net/reach.cpp`, `tunnel.cpp`, `seal.h`; NETWORK.md, "Public rooms").
+  Page "Multiplayer" (was "Online") in the launcher, Big Picture (Y / M) and the menu of every game: list, join, open; a box in
+  the game when a room opens. Private rooms with a code and the local network are as before. Tested hidden on one PC and with
+  simulated routers. **Open: two PCs in two homes, a race with people, more than two players**; two "strict" routers cannot
+  meet (no relay). On branch `claude/launcher-update`, not in `main`, not in `RELEASE`, not pushed.
 - **Another port of Cruis'n Exotica looked at** (github Zer0-NexuS/cruisnexo-recomp, the user's question, 27 December): no code of
   ours found in it (its source compared with ours and with v0.5 to v0.7, names ignored; what is alike is MAME's), no trick for 60 pictures a
   second (the game draws 57.13 by itself, as here). Its own code has no licence (only its `recomp_hostkit` is MIT): ideas, no copying.
-  Ideas not built: (1) online by STUN, hole punching and a public list of rooms without a server of one's own - ours needs
-  UPnP or an open port (NETWORK.md, Open); (2) skipping Exotica's waiting: in a race 55 to 65 % of the emulated time is a sort
+  Ideas: (1) online by STUN, hole punching and a public list of rooms - built since, in our own way (above); not built: (2) skipping Exotica's waiting: in a race 55 to 65 % of the emulated time is a sort
   loop at BDCFh that fills the time left (timer 0 against R2), in the menus over 90 % the wait at 82A2h. Tried in the headless
   tool (translated, not the module): half of the cycles skipped, 16.2 -> 14.3 s for 5400 frames, but the game's memory differed
   from frame 3300 on; not kept. Its shorter roadside camera in the attract mode (864Fh, 180 -> 90): no hole seen here in one demo.

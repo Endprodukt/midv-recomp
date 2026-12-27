@@ -10,7 +10,8 @@ V-Unit games' twelve lines: see "Cruis'n Exotica" below; California Speed's is E
 
 Two pages of the launcher since 24 December 2026 (one, "Network / Link", before; the user: each its own tab):
 
-- **Online** - players elsewhere (`src/net/waitroom.cpp`). "Open a room" asks the router for the port (UPnP) and shows
+- **Multiplayer** ("Online" until 27 December 2026) - the public rooms (next section) and the private ones
+  (`src/net/waitroom.cpp`). "Open a private room" asks the router for the port (UPnP) and shows
   one invite code to pass on; the others type it in and press "Join the room". "Open rooms" lists the rooms that are
   open in the own network, with a Join button each.
 - **Local network** - cabinets that stand together, for example two machines side by side. A lasting setting, off by
@@ -46,6 +47,53 @@ cabinets 1 and 2. The other games were not started from a room.
 
 **Open for testing** since 20 December 2026 (greyed out before, from 11 December): the page's notice says that it is
 unfinished and hardly tested, and "Write feedback on GitHub" opens a prepared issue (`online_feedback_url`).
+
+## Public rooms (27 December 2026)
+
+The user: rooms that others see without a code, without a server of our own, to be used from the game's menu - "ich muss
+immer sehen, ob jemand gerade Räume offen hat" - and the old way kept. Three parts:
+
+**The list** (`src/net/reach.cpp`, namespace `reach`). ntfy.sh keeps messages on a "topic" for some hours and hands them to
+whoever listens. Topic `midv-recomp-rooms-2`, one line per message:
+
+    MIDV2|o|<id>|<mark>|<minutes>|<game>|<revision>|<release>|<cabinets>|<players>|<w or p>|<name>
+    MIDV2|x|<id>|<proof>
+
+`o` a room that is open (w: waiting, p: in a game), repeated every 5 minutes in the first hour, every 10 later, at once when
+the players change; it counts for `<minutes>`, so a room whose PC went off is gone by itself. `x` closed; the proof is what `<mark>` was made
+from, so only the host can close it. The id is the host's public key. No address is ever in the list. A launcher and a game
+listen (one open connection, nothing sent), and read the last 30 minutes at the start. ntfy.sh's free limits, per internet address: about 250
+messages a day, 60 at once; a room open all evening needs about 40. Messages carry `Firebase: no`.
+
+**The way in.** A guest writes to the room's own topic (`midv-room-<id's first 40>`) its fresh public key and its addresses,
+sealed for the host (X25519, ChaCha20-Poly1305: `seal.h`, checked with the vectors of RFC 7748 and 8439); the host answers with its
+own, sealed for that guest. What stands on ntfy.sh is not readable for others.
+
+**The direct line** (`src/net/tunnel.cpp`). Each side asks two STUN servers (Cloudflare, Google) for its address as
+seen from outside, then both send to each other at once until the routers let it through (UDP, IPv4 and IPv6, also the
+own network's addresses). Over it go the waiting room's and the game's TCP connections and datagrams: the guest's
+launcher and game talk to a port on 127.0.0.1, the host's end hands it to the room's port. TCP inside it is kept in order by numbered pieces and
+confirmations of its own; datagrams go as they are. All of it is sealed. Nothing in the games' link code knows of it. The room's port is not opened on the router; with `upnp` on, only the line's own port is (room port + 1) - the guest's only
+on a second try. Lost after 20 seconds of silence.
+
+In the program: the page's table (`rooms_list`) in the launcher, in Big Picture (Y or M) and in the pause menu of all eight games; "Multiplayer (2)" counts the
+rooms that can be joined. From a game's menu the game ends first and the program comes back with the room (`g_room_go`, main_win.cpp). Playing alone, a game shows a box for
+8 seconds when a room opens. After a room's game everyone is back in the room, under the same id. A pause-menu SAVE in a room's
+game no longer writes the room's address into the ini (`Settings::Network::enter_room`).
+
+`[network]`: `rooms_show = true` ("Show public rooms"; off: no connection at all), `rooms_notice = true` ("Say in a game when a room opens"),
+`rooms_server = https://ntfy.sh` (any ntfy server; everyone who wants to meet needs the same).
+
+**Tested**, on one PC. The line, in Linux with two simulated routers between two network namespaces: usual home routers 25 ms and 40 ms / 8 % loss - there in
+0.7 and 0.9 s, 2 x 300 KB unchanged, 180 of 180 and 148 of 180 datagrams back; a strict router against an open line: there; 8 seconds without a line: survived;
+the host leaves: the guest is told, the list empties; **a strict router (another port for every connection) against a usual or a strict one: not
+possible, said after 15.6 s**. With hidden launchers and a stand-in for ntfy.sh: World, Exotica, Rush and California Speed opened, joined, started
+to the selection and back in the room; joining from the menus of USA, Exotica and Rush; opening from Exotica's; a private room; no
+server; two Linux launchers in a room. The real ntfy.sh took and gave back one test line, the real STUN servers answered. **Not tested: two PCs in two
+homes, a race played by people, more than two players over the line, UPnP for the line's port.**
+
+Test aids: `CRUISN_ROOMS=http://127.0.0.1:<port>` (a stand-in for ntfy.sh; without it a hidden test asks no server), `CRUISN_STUN=ip:port,ip:port`,
+`CRUISN_ROOM=public:<game>` / `first` (joins the first room of the list), `CRUISN_NAV` (presses in the menus, not in the launcher after a room's game).
 
 ## Online play made dependable (24 December 2026)
 
@@ -751,14 +799,12 @@ Test aids: `CRUISN_ROOM=open|join`, `CRUISN_SHOT_AT`, `CRUISN_REPORT`, `MIDV_CRA
   into.
 - "Wait for the other cabinets" (framesync) was tried in the test tool only.
 - A guest that takes a number already taken, or a room with fewer cabinets than set, was not tried.
-- No relay server and no encryption: a direct TCP connection to the host. A host without a public address cannot be
-  reached; a relay would need a server that is always on.
+- No relay server: two players whose routers do not let the direct line through cannot meet. A private room is a plain
+  TCP connection to the host, not encrypted, and needs a host with a public address.
 - The lobby's service (`tools/lobby/worker.js`) was written and not run: there is no account to run it on yet. The
   program's side of it (`room::lobby_*`) was therefore not tried against it.
-- The Online and Local network pages were looked at in hidden launchers' pictures only, not used by hand.
-- A list of rooms of players elsewhere: needs a server. `tools/lobby` has a small one for Cloudflare's free plan,
-  written and never run; the launcher's page does not use it (only `[network] lobby` in the ini, announced by a game).
-  A host behind a connection without a public address (DS-Lite, carrier NAT) still cannot host: that needs a
-  meeting point for hole punching or a relay.
+- The Multiplayer and Local network pages were looked at in hidden launchers' pictures only, not used by hand.
+- `tools/lobby`, a list for Cloudflare's free plan, was written and never run; the public rooms above take its place
+  (only `[network] lobby` in the ini still uses it, announced by a game).
 - California Speed: on one PC only (two test tools, two game programs) - no two PCs, no third or fourth cabinet, no
   race to its finish, nothing played by people. The first start of a new save runs without the link (the save has no unit number yet).

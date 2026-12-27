@@ -514,7 +514,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	// I.D. (bits 14-15: 3 the master #1 ... 0 slave #4); a game without a link keeps the DIP page's.
 	{
 		Settings::Network &n = S.network;
-		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }
+		n.enter_room();
 		if (std::string v = z_arg(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
 		if (std::string v = z_arg(a, "--link-room"); !v.empty()) { n.room_mode = n.mode; n.room_players = std::atoi(v.c_str()); }   // (testing: as started from an online room of that many players)
 		if (std::string v = z_arg(a, "--link-address"); !v.empty()) n.address = v;
@@ -563,7 +563,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 				me.game = "exotica"; me.port = n.port; me.cabinets = n.cabinets; me.players = 1; me.name = n.name;
 				m.link.lan_question = room::kLanQuestion;
 				m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
-				const bool upnp = n.upnp && (n.room_mode != 0 || !z_arg(a, "--link").empty());
+				const bool upnp = n.upnp && n.room_public.empty() && (n.room_mode != 0 || !z_arg(a, "--link").empty());
 				room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), version);
 			}
 		}

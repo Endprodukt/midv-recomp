@@ -11,9 +11,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "net/reach.h"
 #include "net/room.h"
 #include "../third_party/miniz/miniz.h"
 #include "config/settings.h"
@@ -74,6 +76,7 @@ struct RoomEnd { ~RoomEnd() { g_room_stop = true; if (g_room_thread.joinable()) 
 bool g_room_from_launcher = false;
 int g_room_end_reason = 0;
 RoomReturn g_room_return;   // (launcher.h: this start is the launcher coming back after such a game)
+std::string g_room_go;      // (launcher.h: the pause menu leads to a room)
 
 // A host's room made known beside the game (a thread): the router's port (UPnP) and the lobby; the result goes to
 // recomp.log and network.log. Shared by the V-Unit games and Cruis'n Exotica (main_zeus2_win.cpp).
@@ -109,6 +112,38 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 	});
 }
 
+bool g_hidden = false;         // --hidden (tests): the window is never shown
+
+// Playing alone: the list of public rooms is listened to (net/reach.h) - the menu's Multiplayer page shows it -, and a
+// room that opens is said in a box over the game's picture for a few seconds; after the start, the ones there are.
+// [network] rooms_show, rooms_notice.
+void rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
+{
+	reach::listen(n.rooms_show && (!g_hidden || std::getenv("CRUISN_ROOMS")), n.rooms_server);   // (hidden, a test: no server)
+	if (!menu.available() || menu.is_open()) return;
+	static double next = 0, start = 0, until = 0;
+	static std::set<std::string> known;
+	static std::vector<std::string> lines;
+	const double t = double(GetTickCount64()) / 1000.0;
+	if (start == 0) start = t;
+	if (t >= next && t - start > 8.0)
+	{
+		next = t + 0.5;
+		std::vector<reach::Room> fresh;
+		if (n.rooms_show && n.rooms_notice) for (const reach::Room &r : reach::rooms()) if (!r.playing && !r.full() && known.insert(r.id).second) fresh.push_back(r);
+		if (!fresh.empty())
+		{
+			lines.clear();
+			if (fresh.size() == 1) lines.push_back((fresh[0].name.empty() || fresh[0].name == "Room" ? std::string("Somebody") : fresh[0].name) + " has a room open: " + room_game_name(fresh[0].game) + " (" + std::to_string(fresh[0].players) + " of " + std::to_string(fresh[0].cabinets) + " players)");
+			else lines.push_back(std::to_string(fresh.size()) + " public rooms are open");
+			lines.push_back("Menu > Multiplayer: join");
+			until = t + 8.0;
+		}
+	}
+	if (!lines.empty() && t >= until) lines.clear();
+	menu.notice(lines);
+}
+
 // Linked play says what the connection does, in a box over the game's picture (GameMenu::notice) and in network.log:
 // a guest that has not reached the host yet, a host whose room is still empty, a player who joined or left, a weak
 // connection (ping above 200 ms, or a tenth of the datagrams lost) and one that brings nothing at all. Once a frame
@@ -116,6 +151,7 @@ void room_announce_start(const room::Found &me, bool upnp, const std::string &lo
 // local network (off unless set), show_ping adds the ping.
 void link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu)
 {
+	if (!link.active()) rooms_notice_tick(n, menu);
 	if (!link.active() || !menu.available() || menu.is_open()) return;
 	static double t0 = 0, event_until = 0, weak_until = 0;
 	static int peers_before = -1, said = 0;
@@ -301,7 +337,6 @@ namespace {
 bool g_toggle_fs = false;
 bool g_hide_mouse = true;      // no pointer over the game's picture
 bool g_menu_esc = false;       // Esc while the options menu is open: closes it
-bool g_hidden = false;         // --hidden (tests): the window is never shown
 GameMenu *g_menu = nullptr;    // the options menu of the running game, while it exists
 const ControlSettings *g_bindings = nullptr;   // the bindings: Esc quits only while no action has it
 int  g_size_w = 0, g_size_h = 0;
@@ -619,10 +654,14 @@ int prepare_check(const std::string &a, const Settings &S)
 // the game and with it the program, and the room was gone). `args` empty: not from a room.
 struct RoomBack
 {
-	std::string args;
+	std::string args, ini;
 	bool host = false;
 	~RoomBack()
 	{
+		// (a public room stays on the list when it comes back; the line to it ends with this game either way)
+		reach::leave(!args.empty() && g_room_go.empty());
+		reach::finish();
+		if (!g_room_go.empty()) args = g_room_go + ini;   // (the pause menu's Multiplayer page: on to a room)
 		if (args.empty()) return;
 		// (a host's router port goes on to the room that opens again: this game's own asking is ended first, the port kept)
 		g_room_keep_port = host;
@@ -880,10 +919,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		g_room_return.mode = v == "host" ? 1 : 2;
 		g_room_return.game = arg_value(a, "--room-game");
 		g_room_return.address = arg_value(a, "--room-address");
+		g_room_return.id = arg_value(a, "--room-public");
 		g_room_return.port = std::atoi(arg_value(a, "--room-port").c_str());
 		g_room_return.reason = std::atoi(arg_value(a, "--room-reason").c_str());
 	}
 	RoomBack room_back;
+	if (!arg_value(a, "--ini").empty()) room_back.ini = " --ini \"" + ini + "\"";
 	if (want_launcher)
 	{
 		const LauncherResult end = launcher_run(S, ini, hub, controls);
@@ -900,16 +941,16 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			room_back.host = S.network.room_mode == 1;
 			room_back.args = std::string("--room-return ") + (room_back.host ? "host" : "join") + " --room-game " +
 			                 game_key(g) +
-			                 " --room-port " + std::to_string(S.network.port);
-			if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
-			if (!arg_value(a, "--ini").empty()) room_back.args += " --ini \"" + ini + "\"";
+			                 " --room-port " + std::to_string(S.network.room_port);
+			if (!S.network.room_public.empty()) room_back.args += " --room-public " + S.network.room_public;
+			else if (!room_back.host) room_back.args += " --room-address " + S.network.room_address;
+			room_back.args += room_back.ini;
 		}
 		// Big Picture is a place to come back to: the game it started opens the launcher again when it ends (with a pad
 		// alone there is no other way to the next game). The same restart as a room's.
 		else if (S.big_picture)
 		{
-			room_back.args = "--launcher";
-			if (!arg_value(a, "--ini").empty()) room_back.args += " --ini \"" + ini + "\"";
+			room_back.args = "--launcher" + room_back.ini;
 		}
 	}
 	// The game's own settings ("Save for this game" in the pause menu) over the common ones, and the command line over both.
@@ -971,7 +1012,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// --link-cabinets, --link-framesync 1, --link-smooth 0 for testing.
 	{
 		Settings::Network &n = S.network;
-		if (n.room_mode) { n.mode = n.room_mode; if (n.room_mode == 2) n.address = n.room_address; }   // (from the launcher's waiting room)
+		n.enter_room();   // (from the launcher's waiting room)
 		if (std::string v = arg_value(a, "--link"); !v.empty()) n.mode = v == "host" ? 1 : v == "join" ? 2 : 0;
 		if (std::string v = arg_value(a, "--link-address"); !v.empty()) n.address = v;
 		if (std::string v = arg_value(a, "--link-port"); !v.empty()) n.port = std::atoi(v.c_str());
@@ -1049,7 +1090,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 					m.link.lan_question = room::kLanQuestion;
 					m.link.lan_reply = room::lan_answer(me.game, me.port, me.cabinets, me.players, me.name);
 					// (the router's port only for a room players elsewhere join: a local network's master is not opened to the internet)
-					const bool upnp = n.upnp && (n.room_mode != 0 || !arg_value(a, "--link").empty());
+					const bool upnp = n.upnp && n.room_public.empty() && (n.room_mode != 0 || !arg_value(a, "--link").empty());
 					room_announce_start(me, upnp, n.lobby, exe_relative("recomp.log"), S.version);
 				}
 			}

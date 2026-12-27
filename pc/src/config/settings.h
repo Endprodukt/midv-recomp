@@ -295,12 +295,29 @@ struct Settings
 		bool auto_start = true;          // an online room's game goes to the selection by itself: coins and START pressed for everyone at once
 		bool upnp = true;                // (host) ask the router to open the port (net/room.h)
 		std::string name = "Room";       // (host) the room's name in the lists
+		bool rooms_show = true;          // public rooms (net/reach.h): the list of rooms that are open now, in the launcher and in a game's menu
+		bool rooms_notice = true;        // ... and a line over the game's picture when one opens
+		std::string rooms_server = "https://ntfy.sh";   // the ntfy server that carries the list
 		std::string lobby;               // the web address of a lobby that lists rooms on the internet ("" = none; tools/lobby)
 		// (not saved) the launcher's waiting room has started this game: 1 as the room's host, 2 joining room_address -
 		// in place of `mode` and `address` for this start only
 		int room_mode = 0;
 		std::string room_address;
+		int room_port = 0;               // (its port: a public room's is this end of the line to it, net/tunnel.h)
+		std::string room_public;         // a public room: its secret (host) or its name (guest), to come back to it; "" another
 		int room_players = 0;            // (not saved; host) the players the room had when it was started, the host among them
+		// the room's in place of the settings', which stay what is saved
+		void enter_room()
+		{
+			if (!room_mode) return;
+			saved_mode = mode; saved_address = address; saved_port = port; entered = true;
+			mode = room_mode;
+			if (room_mode == 2) address = room_address;
+			if (room_port) port = room_port;
+		}
+		bool entered = false;
+		int saved_mode = 0, saved_port = 7770;
+		std::string saved_address;
 	} network;
 	OutputSettings outputs;
 	uint16_t dsw = 0xf9bf;     // cabinet DIP switches (see the DIP page): link master, motion off

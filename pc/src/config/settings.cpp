@@ -659,6 +659,9 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("network", "upnp", network.upnp);
 	r.str("network", "name", network.name);
 	r.str("network", "lobby", network.lobby);
+	r.boolean("network", "rooms_show", network.rooms_show);
+	r.boolean("network", "rooms_notice", network.rooms_notice);
+	r.str("network", "rooms_server", network.rooms_server);
 	r.integer("ffb", "strength", ffb.strength, 0, 200);
 	r.integer("ffb", "strength_usa", ffb.strength_usa, 0, 300);
 	r.integer("ffb", "strength_world", ffb.strength_world, 0, 300);
@@ -1031,7 +1034,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 		  << "\n" << e.p << "_center_delta = " << e.k->center_delta << "\n";
 
 	o << "\n[network]\n; linked play: 0 off, 1 host a room (this game is cabinet 1, the master), 2 join the room at address:port"
-	  << "\nmode = " << network.mode << "\naddress = " << network.address << "\nport = " << network.port
+	  << "\nmode = " << (network.entered ? network.saved_mode : network.mode) << "\naddress = " << (network.entered ? network.saved_address : network.address) << "\nport = " << (network.entered ? network.saved_port : network.port)
 	  << "\n; cabinet: (join) this game's number if the host does not answer when the game starts (the host gives the numbers)"
 	  << "\ncabinet = " << network.cabinet
 	  << "\n; wait for the other cabinets' packets: the same picture on all of them (a local network only; not Off Road Challenge)"
@@ -1049,7 +1052,10 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\nnotices_lan = " << b(network.notices_lan)
 	  << "\nshow_ping = " << b(network.show_ping)
 	  << "\n; host: ask the router to open the port (UPnP); the room's name in the lists; lobby: the web address of a room list (docs/NETWORK.md)"
-	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby << "\n";
+	  << "\nupnp = " << b(network.upnp) << "\nname = " << network.name << "\nlobby = " << network.lobby
+	  << "\n; public rooms: rooms_show: the list of rooms that are open anywhere, in the launcher and in a game's menu; rooms_notice: a line"
+	  << "\n; over the game's picture when one opens; rooms_server: the ntfy server that carries the list (everybody in a room uses the same)"
+	  << "\nrooms_show = " << b(network.rooms_show) << "\nrooms_notice = " << b(network.rooms_notice) << "\nrooms_server = " << network.rooms_server << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
 	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica << "\nstrength_calspeed = " << ffb.strength_calspeed << "\nstrength_rush = " << ffb.strength_rush << "\nstrength_rock = " << ffb.strength_rock << "\nstrength_rush2049 = " << ffb.strength_2049
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)

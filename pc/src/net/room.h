@@ -6,6 +6,8 @@
 // Nothing here costs anything or needs an account, except the lobby, which somebody has to run.
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -51,6 +53,11 @@ extern const char *const kLanQuestion;   // what lan_find sends
 bool lobby_list(const std::string &url, const std::string &game, std::vector<Found> &rooms, std::string &error);
 bool lobby_announce(const std::string &url, const Found &room, std::string &error);
 bool lobby_remove(const std::string &url, const Found &room, std::string &error);
+
+// The web, for the public rooms (reach.h): a text sent to an address; and an answer that goes on without end, line by line
+// as it comes, until `stop` is set, `line` has nothing more to do with it or the server ends it (error says why).
+bool web_post(const std::string &url, const std::string &text, const std::string &header, std::string &error);
+bool web_lines(const std::string &url, const std::atomic<bool> *stop, const std::function<void(const std::string &)> &line, std::string &error);
 
 // network.log beside the programs: every step of opening, finding and reaching a room and of the link in the game, each
 // line with the time and the program that wrote it - what a player sends on when a connection does not come about.

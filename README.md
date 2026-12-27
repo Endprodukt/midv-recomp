@@ -86,9 +86,10 @@ backups copy them.
 internet or in the local network. So far they were tested only with several games on one PC, with simulated internet
 lines in between. Expect games that do not find each other, lose the connection or run out of step.
 
-In short: everyone opens the launcher's page **Online**, one player opens a room, the others join it with the
-room's code, and the host starts the game on all PCs at once. When the game ends, everyone is back in the room. Every
-step is written out below:
+In short: open **Multiplayer** - in the launcher, in Big Picture (Y or M) or in a running game's menu -, join one of the
+**open rooms** in the list or press **Open a public room**. The host starts the game on all PCs at once; when it ends,
+everyone is back in the room. No invite code, no port forwarding. A game you play alone says for a few seconds when somebody opens a room.
+For friends only, there is the private room with a code as before. Every step is written out below:
 [Linking several PCs, step by step](#linking-several-pcs-step-by-step).
 
 **Please tell us how it went, also when it worked:** the launcher's button **Write feedback on GitHub** opens a prepared
@@ -119,13 +120,13 @@ All PCs hang on the same router (cable is better than Wi-Fi).
 
 On the PC that hosts:
 
-1. Start `MidV Recomp Launcher.exe` and open the page **Online**.
-2. Type **Your name**, pick the **Game**, press **Open a room**.
+1. Start `MidV Recomp Launcher.exe` and choose the game, open the page **Multiplayer**.
+2. Type **Your name**, press **Open a private room**.
 3. Nothing to pass on: the room appears by itself on the other PCs of your network.
 
 On every other PC (one, two or three of them):
 
-4. Start the launcher, open **Online**, type **Your name**.
+4. Start the launcher, open **Multiplayer**, type **Your name**.
 5. Under **Open rooms** the host's room is listed after a few seconds: press **Join** behind it. (If it is not
    listed: type the host's **Invite code** into the field below and press **Join the room**.)
 6. The page now says "You are in the room. Nothing to do: your game starts by itself when the host starts it."
@@ -145,7 +146,18 @@ on the other PCs.
 
 ### Way 2: players elsewhere, over the internet
 
-The steps are the same as in way 1, with one difference: the host passes on the **Invite code** the page shows (for
+**A public room** is the easy way: one player presses **Open a public room**, and it stands in the list on the page
+**Multiplayer** of everyone who has the launcher or a game open, wherever they are. The others press **Join** behind it.
+
+- Both PCs make a direct connection through their routers; nothing has to be set there. If it does not come about, the page
+  says so after about fifteen seconds. That happens when one side's router (or its provider: mobile internet, some
+  cable lines) gives every connection another port. Then let another player host, or use a private room.
+- The list is kept by [ntfy.sh](https://ntfy.sh), a free public message service. Everyone can read there: the name you
+  typed, the game, the number of players. Your internet address is not in it; it goes, encrypted, only to the player
+  whose room you join or who joins yours.
+- **Show public rooms** on the page switches all of it off; then nothing connects to that service.
+
+**A private room** is for players you give the code to. The steps are the same as in way 1, with one difference: the host passes on the **Invite code** the page shows (for
 example in a chat), and the others type it into **Invite code** and press **Join the room**. There is one code; it also
 works for a player in the host's own network.
 
@@ -184,7 +196,7 @@ not race each other, and a slave's game says so.
 ### In the game, and when it does not work
 
 - A line at the lower edge of the picture says what the connection does (waiting for the others, a player left, a weak
-  connection). Switches for it are on the pages Online and Local network under **In the game**.
+  connection). Switches for it are on the pages Multiplayer and Local network under **In the game**.
 - Nobody joins: check that everyone has the same version, that Windows' firewall question was allowed on the host,
   and that the code was typed right (the launcher says "That is not an invite code" for a typing error).
 - **Copy the network log** and **Save a report file** on both pages collect what happened, to send with a report.

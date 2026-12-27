@@ -57,9 +57,14 @@ private:
 // A game that the online room started has ended, and the program was started again to bring the room back (main_win.cpp,
 // --room-return): the launcher opens on its Online page - mode 1 the host's room open again for `game` on `port`, 2 a
 // guest that looks for the host's room at `address`:`port` until it is there again. reason: main_win.cpp's
-// g_room_end_reason. mode 0: an ordinary start.
-struct RoomReturn { int mode = 0; std::string game, address; int port = 0, reason = 0; };
+// g_room_end_reason. id: a public room (net/reach.h) - the guest's its name, the host's its secret, "new" one that is to
+// be opened. mode 0: an ordinary start.
+struct RoomReturn { int mode = 0; std::string game, address, id; int port = 0, reason = 0; };
 extern RoomReturn g_room_return;
+// The pause menu's Multiplayer page has a room joined or opened: the game ends, and the program starts again with these
+// (the same --room-return). "" nothing of the kind.
+extern std::string g_room_go;
+const char *room_game_name(const std::string &id);   // ("world": Cruis'n World)
 
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);

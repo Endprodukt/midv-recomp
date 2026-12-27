@@ -33,7 +33,8 @@ struct Curl
 };
 // (the numbers of curl.h, part of the library's fixed interface)
 constexpr int kWriteData = 10001, kUrl = 10002, kPostFields = 10015, kUserAgent = 10018, kHttpHeader = 10023, kCustomRequest = 10036, kWriteFunction = 20011,
-              kLowSpeedLimit = 19, kLowSpeedTime = 20, kFailOnError = 45, kFollow = 52, kPostFieldSize = 60, kNoSignal = 99, kTimeoutMs = 155, kConnectTimeoutMs = 156, kResponseCode = 0x200002;
+              kLowSpeedLimit = 19, kLowSpeedTime = 20, kFailOnError = 45, kFollow = 52, kPostFieldSize = 60, kNoSignal = 99, kTimeoutMs = 155, kConnectTimeoutMs = 156, kResponseCode = 0x200002,
+              kNoProgress = 43, kProgressData = 10057, kProgressFunction = 20219;
 size_t take(char *data, size_t one, size_t n, void *to)
 {
 	auto *body = static_cast<std::string *>(to);
@@ -104,6 +105,33 @@ bool midv_download(const std::string &url, const std::function<bool(const char *
 	c.cleanup(h);
 	status = int(code);
 	return result == 0 || (code != 0 && code != 200);
+}
+
+// an answer without an end: until `take` or `stop` ends it, or nothing has come for 80 seconds
+bool midv_stream(const std::string &url, const std::function<bool(const char *, size_t)> &take, const std::atomic<bool> *stop, int &status)
+{
+	const Curl &c = curl();
+	status = 0;
+	void *h = c.ok ? c.init() : nullptr;
+	if (!h) return false;
+	c.setopt(h, kUrl, url.c_str());
+	c.setopt(h, kUserAgent, "MidVRecomp");
+	c.setopt(h, kNoSignal, 1L);
+	c.setopt(h, kFailOnError, 1L);
+	c.setopt(h, kConnectTimeoutMs, 6000L);
+	c.setopt(h, kLowSpeedLimit, 1L);
+	c.setopt(h, kLowSpeedTime, 80L);
+	c.setopt(h, kNoProgress, 0L);
+	c.setopt(h, kProgressFunction, +[](void *s, long long, long long, long long, long long) { return static_cast<const std::atomic<bool> *>(s)->load() ? 1 : 0; });
+	c.setopt(h, kProgressData, stop);
+	c.setopt(h, kWriteFunction, pass_on);
+	c.setopt(h, kWriteData, &take);
+	c.perform(h);
+	long code = 0;
+	c.getinfo(h, kResponseCode, &code);
+	c.cleanup(h);
+	status = int(code);
+	return code != 0;
 }
 
 std::vector<std::string> midv_adapter_ips()

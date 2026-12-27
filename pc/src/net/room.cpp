@@ -540,6 +540,60 @@ bool lobby_remove(const std::string &url, const Found &r, std::string &error)
 	return http(L"DELETE", base(url) + "/rooms?port=" + std::to_string(r.port), body, error);
 }
 
+bool web_post(const std::string &url, const std::string &text, const std::string &header, std::string &error)
+{
+	std::string body;
+	return http(L"POST", url, body, error, text, wide(header + "\r\n"));
+}
+
+bool web_lines(const std::string &url, const std::atomic<bool> *stop, const std::function<void(const std::string &)> &line, std::string &error)
+{
+	std::string open;
+	const auto take = [&](const char *d, size_t n) {
+		open.append(d, n);
+		size_t at = 0;
+		for (size_t end; !*stop && (end = open.find('\n', at)) != std::string::npos; at = end + 1) if (end > at) line(open.substr(at, end - at));
+		open.erase(0, at);
+		return !*stop && open.size() < 65536;
+	};
+#ifndef _WIN32
+	int status = 0;
+	if (!midv_stream(url, take, stop, status)) { error = "no connection"; return false; }
+	error = status == 200 ? "the server has ended the connection" : "the answer was " + std::to_string(status);
+	return status == 200;
+#else
+	const std::wstring wurl = wide(url);
+	URL_COMPONENTS u{};
+	u.dwStructSize = sizeof u;
+	wchar_t host[256] = {}, path[1024] = {};
+	u.lpszHostName = host; u.dwHostNameLength = 255;
+	u.lpszUrlPath = path; u.dwUrlPathLength = 1023;
+	if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &u)) { error = "not a web address"; return false; }
+	HINTERNET ses = WinHttpOpen(L"MidVRecomp", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	HINTERNET con = ses ? WinHttpConnect(ses, host, u.nPort, 0) : nullptr;
+	HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+	bool ok = false;
+	error = "no connection";
+	// (the server says something every 45 seconds: a line that is quiet for longer is dead)
+	if (req) WinHttpSetTimeouts(req, 6000, 6000, 10000, 80000);
+	if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr))
+	{
+		DWORD status = 0, len = sizeof status;
+		WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+		ok = status == 200;
+		error = ok ? "the server has ended the connection" : "the answer was " + std::to_string(status);
+		char buf[4096];
+		// (asked how much is there first: a read waits until its buffer is full)
+		for (DWORD there = 0, got = 0; ok && WinHttpQueryDataAvailable(req, &there) && there;)
+			if (!WinHttpReadData(req, buf, std::min<DWORD>(there, sizeof buf), &got) || !got || !take(buf, got)) break;
+	}
+	if (req) WinHttpCloseHandle(req);
+	if (con) WinHttpCloseHandle(con);
+	if (ses) WinHttpCloseHandle(ses);
+	return ok;
+#endif
+}
+
 // ---- network.log
 namespace {
 std::mutex g_log_lock;

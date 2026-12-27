@@ -89,9 +89,12 @@ Keys in the game (defaults)
   holds, F12 saves the frame on display as screenshots\frame_0001.png ... beside the programs.
   Wheels, pedals, shifters and pads are bound in the launcher under Controls.
 
-Online play: OPEN FOR TESTING (launcher > Network / Link)
+Online play: OPEN FOR TESTING (launcher > Multiplayer, also in the menu of a running game)
   Not finished and hardly tested: expect games that do not find each other, lose the connection or run out of step.
-  One player opens a room and passes on the invite code, the others join with it, the host starts the game for all.
+  One player opens a public room, the others see it in the list and join, the host starts the game for all. No invite
+  code and no port forwarding. A private room works with an invite code, as before.
+  The list is kept by ntfy.sh, a free public message service: everyone can read the name you typed, the game and the
+  number of players there, not your internet address. "Show public rooms" off: no connection to it.
   Everyone needs the same version of MidV Recomp. Please tell us how it went, also when it worked: the page's button
   "Write feedback on GitHub" opens a prepared report in your browser.
 
