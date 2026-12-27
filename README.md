@@ -204,6 +204,45 @@ not race each other, and a slave's game says so.
 - **Copy the network log** and **Save a report file** on both pages collect what happened, to send with a report.
 - More, also for the command line: [pc/docs/NETWORK.md](pc/docs/NETWORK.md).
 
+## HD texture packs (optional)
+
+Upscaled textures for all eight games, one download per game. The games run without them; take only what you play.
+
+| Game | Download | Size |
+| --- | --- | --- |
+| Cruis'n USA | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-USA.zip) | 287 MB |
+| Cruis'n World | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-World.zip) | 752 MB |
+| Off Road Challenge | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Off-Road-Challenge.zip) | 511 MB |
+| Cruis'n Exotica | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-Cruisn-Exotica.zip) | 1.08 GB |
+| California Speed | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-California-Speed.zip) | 281 MB |
+| San Francisco Rush | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush.zip) | 315 MB |
+| San Francisco Rush The Rock | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-The-Rock.zip) | 496 MB |
+| San Francisco Rush 2049 | [Texture pack](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-2049.zip) | 474 MB |
+
+Unpack the zip into the folder with `MidV Recomp Launcher`, choose the game in the launcher, tick **Use replacement textures** on the page
+**Video** and save. It shows from the next start of the game. The three San Francisco Rush packs need version 0.8 or newer. All packs
+on one page: [HD texture packs](https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures).
+
+**How they were made**
+
+1. **Export.** The textures come from the games themselves. For the Cruis'n games, Off Road Challenge and California Speed a test
+   version of the program without a picture drove the races by itself, many times over - tracks, cars in their
+   colours, menus - and wrote down each texture the game used. For the San Francisco Rush games they were read
+   straight from the game's disk image.
+2. **Sorting.** Photographed pictures (roads, houses, landscapes) and drawn ones (writing, signs, displays, most cars) were
+   separated, partly by eye, because they need different treatment.
+3. **Upscaling with AI models**, mostly to four times the width and height: `4x-PBRify_UpscalerV4` by Kim2091 for the photographed
+   pictures, `4xHDcube4` for the drawn ones, run with the tools of [chaiNNer](https://chainner.app). The models were picked by
+   comparing many of them on the games' own pictures: they should make a picture sharper, not invent something new.
+4. **Corrections.** Colours were brought back to the original's where a model had shifted them, edges around cut-out pictures cleaned
+   and joints in skies and roads levelled, depending on the game.
+5. **Packing** into one file per game in the graphics card's own format (BC7), with smaller sizes for the distance, so that the game
+   loads it quickly.
+
+Nothing was redrawn by hand. A texture that never came up during the export, and moving pictures such as the films, look as in the
+original. The packs are made from the games' own artwork, which belongs to its owners; this is an unofficial fan project. Details and
+how to build a pack yourself: [pc/docs/TEXTURES.md](pc/docs/TEXTURES.md).
+
 ## Main features
 
 **Picture**
@@ -212,7 +251,8 @@ not race each other, and a slave's game says so.
 - Draw distance from 25 % to 600 % (not in California Speed), full-detail models at any distance
 - Soft shadows, exact polygon corners, cars hidden correctly behind ground and scenery
 - An evenly turning camera in the views from behind the car (Cruis'n USA, Cruis'n World)
-- Texture packs (upscaled replacements of the games' pictures; [how to build one](pc/docs/TEXTURES.md))
+- Texture packs (upscaled replacements of the games' pictures): [ready to download](#hd-texture-packs-optional), or
+  [build one](pc/docs/TEXTURES.md)
 - Analog controls with a live response graph each (Controls > Analog): deadzone, full point and linearity for the
   accelerator and brake (pedals or triggers); for a controller stick direct or relative steering (the stick turns the
   wheel, which stays where it is when let go) with sensitivity and linearity; wheels stay 1:1

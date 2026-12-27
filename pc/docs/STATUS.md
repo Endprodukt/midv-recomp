@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **HD texture packs to download** (the user, 27 December): eight zips, one a game, at the release entry `hd-textures` (not the latest release;
+  the updater does not take it for one: no number in its tag, no package's name). README, "HD texture packs", has the links and how they were
+  made. A new pack: zip of `textures/<game>/replace/pack.ctp`, `gh release upload hd-textures <zip> --clobber`, the size in README and entry.
 - **Release v0.8.0** (27 December, on the user's word: main pushed, Windows and Linux package): everything below up to it. A release needs
   `assets/version.h` raised, the starters built too (targets `cruisn_usa` ... `cruisn_rush2049`), packages named `...-Windows-x64.zip` and
   `...-Linux-x64.tar.gz` and notes with a part "## New since": that part is what the launcher shows. 0.7 and older do not look for updates.

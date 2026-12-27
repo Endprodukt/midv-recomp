@@ -139,7 +139,9 @@ Folders the program creates when asked to
   textures/usa/replace, textures/world/replace  a texture pack (pack.ctp) that is drawn in their place
   bezels                                        frames for beside the picture, PNGs with a transparent screen
                                                 (Video > Bezel, one per game; none included)
-  No texture pack is included: a pack is made of the games' own pictures. How to build one from your export
+  No texture pack is included. Ready ones for all eight games, as downloads of their own:
+  https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures
+  How to build one from your export
   (upscale the PNGs, then tools/texpack/mkpack.py from the repository): pc/docs/TEXTURES.md on GitHub.
 
 Credits and licences: see the launcher's About page and LICENSES.txt.
