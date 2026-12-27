@@ -9,7 +9,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Page "Multiplayer" (was "Online") in the launcher, Big Picture (Y / M) and the menu of every game: list, join, open; a box in
   the game when a room opens. Private rooms with a code and the local network are as before. Tested hidden on one PC and with
   simulated routers. **Open: two PCs in two homes, a race with people, more than two players**; two "strict" routers cannot
-  meet (no relay). On branch `claude/launcher-update`, not in `main`, not in `RELEASE`, not pushed.
+  meet (no relay). In `main`, `RELEASE` and (on their word) the user's game folder since 27 December; not pushed, in no release.
 - **Another port of Cruis'n Exotica looked at** (github Zer0-NexuS/cruisnexo-recomp, the user's question, 27 December): no code of
   ours found in it (its source compared with ours and with v0.5 to v0.7, names ignored; what is alike is MAME's), no trick for 60 pictures a
   second (the game draws 57.13 by itself, as here). Its own code has no licence (only its `recomp_hostkit` is MIT): ideas, no copying.
