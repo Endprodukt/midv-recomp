@@ -844,12 +844,16 @@ void main()
 static const char *const kVoodooVert = R"GLSL(
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;   // pa.x: the page's width in arcade pixels
 layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
-layout(location = 0) flat out uint f_tri;
+layout(location = 0) flat out uvec4 f_w[15];      // the triangle's words from the 7th on: the pixels take them from here, not from the buffer
 void main()
 {
 	uint t = uint(VID) / 3u, c = uint(VID) - t * 3u;
 	float x = uintBitsToFloat(u_tri.d[t * 64u + c * 2u]), y = uintBitsToFloat(u_tri.d[t * 64u + c * 2u + 1u]);
-	f_tri = t;
+	for (uint i = 0u; i < 15u; i++)
+	{
+		uint a = t * 64u + 6u + i * 4u;
+		f_w[i] = uvec4(u_tri.d[a], u_tri.d[a + 1u], i < 14u ? uvec2(u_tri.d[a + 2u], u_tri.d[a + 3u]) : uvec2(0u));
+	}
 	// (row 0 of the page at -1: the first row of the image in OpenGL's and in Vulkan's framebuffer alike). The depth:
 	// the triangle's floor (word 54's high half, VoodooGpu::triangle), which lets the card drop hidden pixels early
 	float zf = float(u_tri.d[t * 64u + 54u] >> 16) / 65536.0;
@@ -861,7 +865,7 @@ void main()
 )GLSL";
 
 static const char *const kVoodooFrag = R"GLSL(
-layout(location = 0) flat in uint f_tri;
+layout(location = 0) flat in uvec4 f_w[15];
 layout(BIND(0)) uniform usampler2D u_texram;      // the TMUs' memory, 1024 words a row: TMU 0 rows 0-1023, TMU 1 from 1024
 layout(BIND(1)) uniform sampler2D u_lut;          // texel lookups and fog tables, a row each (voodoo_lut)
 layout(BIND(2)) uniform sampler2DArray u_repl;    // replacement pictures, a layer each (voodoo_texrepl.h), in four
@@ -871,7 +875,6 @@ layout(BIND(9)) uniform sampler2DArray u_repl3;
 // pa: the page's width in arcade pixels, 512, the scale, the margin; pb: 1 above 1x (the bilinear filter's full fractions),
 // the LOD's shift for the scale (256 * log2 of it)
 layout(std140, BIND(3)) uniform Params { vec4 pa; vec4 pb; vec4 pc; } u_par;
-layout(std430, BIND(4)) readonly buffer VTri { uint d[]; } u_tri;
 layout(std430, BIND(5)) readonly buffer VTex { uint d[]; } u_tex;
 #ifdef VULKAN
 layout(input_attachment_index = 0, BIND(6)) uniform subpassInput u_dst;   // the page itself, the attachment drawn to
@@ -884,19 +887,49 @@ layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_prefog;   // (the colour before fog; not used by the blend, which is done here)
 layout(depth_greater) out float gl_FragDepth;        // (never nearer than the triangle's floor: the vertex shader's depth)
 
-uint T(uint i) { return u_tri.d[f_tri * 64u + i]; }
-int TI(uint i) { return int(T(i)); }
-float TF(uint i) { return uintBitsToFloat(T(i)); }
+// The triangle's state as constants (GpuVoodooState): a shader made for one state has none of the others' work in it -
+// everything below that asks for a mode's bit is decided when the card's program is made. SP_ON 0: the shader for all
+// states, which reads them from the triangle. Vulkan sets the constants with the pipeline (vk_backend.cpp,
+// voodoo_state_pipeline). OpenGL has the shader for all states only: made ready by GL_KHR_parallel_shader_compile or not,
+// NVIDIA's driver finished each program at its first draw, 100 ms and more in the middle of a race (27 December 2026).
+#ifdef VULKAN
+layout(constant_id = 0) const uint SP_ON = 0u;
+layout(constant_id = 1) const uint SP_FBZCP = 0u;
+layout(constant_id = 2) const uint SP_FBZMODE = 0u;
+layout(constant_id = 3) const uint SP_ALPHA = 0u;
+layout(constant_id = 4) const uint SP_FOG = 0u;
+layout(constant_id = 5) const uint SP_FLAGS = 0u;
+layout(constant_id = 6) const uint SP_TEX0 = 0u;
+layout(constant_id = 7) const uint SP_TEX1 = 0u;
+#else
+#define SP_ON 0u
+#define SP_FBZCP 0u
+#define SP_FBZMODE 0u
+#define SP_ALPHA 0u
+#define SP_FOG 0u
+#define SP_FLAGS 0u
+#define SP_TEX0 0u
+#define SP_TEX1 0u
+#endif
+
+// (a word of the triangle; macros, so that the index stays a constant)
+#define T(i) (f_w[((i) - 6u) >> 2][((i) - 6u) & 3u])
+#define TI(i) int(T(i))
+#define TF(i) uintBitsToFloat(T(i))
 uint X(uint k, uint i) { return u_tex.d[k * 24u + i]; }
 uint bits(uint v, uint at, uint n) { return (v >> at) & ((1u << n) - 1u); }
 bool bit(uint v, uint at) { return ((v >> at) & 1u) != 0u; }
 // word 62 bit 0: smooth colours (the setting "no dithering", VoodooGpu::set_smooth): no RGB565 and no dither in the
 // blend, the LOD's dither replaced by its mean
-bool no_dither() { return bit(T(62u), 0u); }
+bool no_dither() { return bit(SP_ON != 0u ? SP_FLAGS : T(62u), 0u); }
+bool is_rect() { return bit(SP_ON != 0u ? SP_FLAGS : T(62u), 1u); }
 int toint(float v) { return int(clamp(v, -2147483520.0, 2147483520.0)); }
 
-const int kDither4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
-const int kDither2[16] = int[16](8, 10, 8, 10, 11, 9, 11, 9, 8, 10, 8, 10, 11, 9, 11, 9);
+// The 4x4 and the 2x2 dither matrix, i = y & 3, x & 3: 0 8 2 10, 12 4 14 6, 3 11 1 9, 15 7 13 5 and 8 10 8 10, 11 9 11 9
+// twice; four bits a value. (No constant arrays in this shader: Intel's compiler lays an indexed one out in memory again for
+// every pixel - kLog2's 128 values were half of a race picture's time on an Intel UHD 770.)
+int dither4(int i) { return int(((i < 8 ? 0x6e4ca280u : 0x5d7f91b3u) >> uint((i & 7) * 4)) & 15u); }
+int dither2(int i) { return int(((i < 8 ? 0x9b9ba8a8u : 0x9b9ba8a8u) >> uint((i & 7) * 4)) & 15u); }
 
 )GLSL" R"GLSL(
 // what the Voodoo's frame buffer keeps of a colour: RGB565, dithered (dither_helper: the hardware's rounding with the 4x4
@@ -906,7 +939,7 @@ ivec3 rgb565(ivec3 c, uint fbzmode, ivec2 xy)
 	ivec3 q;
 	if (bit(fbzmode, 8u))
 	{
-		int i = ((xy.y & 3) << 2) | (xy.x & 3), d = bit(fbzmode, 11u) ? kDither2[i] : kDither4[i];
+		int i = ((xy.y & 3) << 2) | (xy.x & 3), d = bit(fbzmode, 11u) ? dither2(i) : dither4(i);
 		q.rb = ((c.rb << 1) - (c.rb >> 4) + (c.rb >> 7) + d) >> 4;
 		q.g = ((c.g << 2) - (c.g >> 4) + (c.g >> 6) + d) >> 4;
 	}
@@ -935,26 +968,23 @@ ivec3 blend_factor(uint f, bool src, ivec4 s, ivec4 d, ivec4 pf)
 	if (f == 15u) return src ? ivec3(min(s.a, 256 - d.a) + 1) : pf.rgb + 1;
 	return ivec3(0);
 }
-const int kLog2[128] = int[128](
-	0, 2, 5, 8, 11, 14, 16, 19, 22, 25, 27, 30, 33, 35, 38, 40, 43, 46, 48, 51, 53, 56, 58, 61, 63, 65, 68, 70, 73, 75, 77, 80,
-	82, 84, 87, 89, 91, 93, 96, 98, 100, 102, 104, 106, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127, 129, 132, 134, 136, 138, 140, 141, 143, 145, 147,
-	149, 151, 153, 155, 157, 159, 161, 162, 164, 166, 168, 170, 172, 173, 175, 177, 179, 181, 182, 184, 186, 188, 189, 191, 193, 194, 196, 198, 200, 201, 203, 205,
-	206, 208, 209, 211, 213, 214, 216, 218, 219, 221, 222, 224, 225, 227, 229, 230, 232, 233, 235, 236, 238, 239, 241, 242, 244, 245, 247, 248, 250, 251, 253, 254);
 
-// fast_log2: log2 in 1/256 steps, the fraction from the mantissa's top 7 bits
+// fast_log2: log2 in 1/256 steps, the fraction from the mantissa's top 7 bits - MAME's table of 128 values is
+// floor(256 * log2(1 + i / 128)), every one of them; the nearest any of them comes to the next whole number is 0.0016
+// from above and 0.0045 from below, the card's log2 is good to 0.0002 here
 int fast_log2(float v)
 {
 	if (v < 0.0) return 0;
 	if (v == 0.0) return -1023 * 256;
 	uint b = floatBitsToUint(v);
-	return ((int((b >> 23) & 255u) - 127) << 8) | kLog2[(b >> 16) & 127u];
+	return ((int((b >> 23) & 255u) - 127) << 8) | int(floor(256.0 * log2(1.0 + float((b >> 16) & 127u) / 128.0) + 0.0015));
 }
 
 // a plane of the triangle (start, d/dx, d/dy at words s, s + 4, s + 8 for the colours, s, s + 1, s + 2 for z): MAME's
 // integer sum at the integer place, and what lies between places
-int plane(uint s, uint dx, uint dy, ivec2 ip, vec2 fp)
+int plane(int v, int dx, int dy, ivec2 ip, vec2 fp)
 {
-	return TI(s) + ip.x * TI(dx) + ip.y * TI(dy) + int(floor(fp.x * float(TI(dx)) + fp.y * float(TI(dy))));
+	return v + ip.x * dx + ip.y * dy + int(floor(fp.x * float(dx) + fp.y * float(dy)));
 }
 
 // compute_wfloat: the 16.32 W (here as a number) as the Voodoo's 4.12 floating point depth
@@ -1022,9 +1052,9 @@ ivec4 texel_at(uint k, uint fmt, uint texbase, int s, int t)
 // a replacement picture is drawn (for the chroma key). keep: the picture kept inside its texture (bit 0 s, bit 1 t), in the
 // repeat rep (s low, t high)
 )GLSL" R"GLSL(
-ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, ivec2 xy, uint keep, uint rep, out ivec4 orig)
+ivec4 fetch_texel(uint k, uint mode, uint repl, float iters, float itert, float iterw, inout int lod, ivec2 xy, uint keep, uint rep, out ivec4 orig)
 {
-	uint mode = X(k, 0u), fmt = bits(mode, 8u, 4u), lm = X(k, 4u);
+	uint fmt = bits(mode, 8u, 4u), lm = X(k, 4u);
 	int lodmin = int(X(k, 1u)), lodmax = int(X(k, 2u)), lodbias = int(X(k, 3u));
 	uint lodmask = lm & 0x1ffu;
 	int wmask = int(bits(lm, 16u, 8u)), hmask = int(bits(lm, 24u, 8u));
@@ -1045,7 +1075,6 @@ ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, 
 	if (bit(keep, 0u)) { s -= bitfieldExtract(int(rep), 0, 16) * ((wmask + 1) << 8); mode |= 0x40u; }
 	if (bit(keep, 1u)) { t -= bitfieldExtract(int(rep), 16, 16) * ((hmask + 1) << 8); mode |= 0x80u; }
 	// a replacement picture: over the whole texture, filtered with its own levels
-	uint repl = X(k, 20u);
 	vec4 rc = vec4(0.0);
 	if (repl != 0u)
 	{
@@ -1060,7 +1089,7 @@ ivec4 fetch_texel(uint k, float iters, float itert, float iterw, inout int lod, 
 		if (bit(repl, 31u)) rc.a = 1.0;
 	}
 	lod += lodbias;
-	if (bit(mode, 4u)) lod += no_dither() ? 120 : kDither4[((xy.y & 3) << 2) | (xy.x & 3)] << 4;   // (120: the dither's mean)
+	if (bit(mode, 4u)) lod += no_dither() ? 120 : dither4(((xy.y & 3) << 2) | (xy.x & 3)) << 4;   // (120: the dither's mean)
 	lod = min(max(lod, lodmin), lodmax);
 	int ilod = lod >> 8;
 	ilod += int((~lodmask >> uint(ilod)) & 1u);
@@ -1152,16 +1181,16 @@ ivec4 argb(uint c) { return ivec4(bits(c, 16u, 8u), bits(c, 8u, 8u), bits(c, 0u,
 void main()
 {
 	float sc = u_par.pa.z;
-	uint fbzcp = T(55u), fbzmode = T(56u), alphamode = T(57u), fogmode = T(58u);
+	bool sp = SP_ON != 0u;
+	uint fbzcp = sp ? SP_FBZCP : T(55u), fbzmode = sp ? SP_FBZMODE : T(56u), alphamode = sp ? SP_ALPHA : T(57u), fogmode = sp ? SP_FOG : T(58u);
 	// the fade at the end of the draw distance (word 62 bits 22-26: the part that is missing): fewer of the triangle's
 	// pixels, in the V-Unit shader's pattern and with its rule for the arcade's own resolution. The pixels that are there
 	// are drawn as always, with their depth: nothing has to be sorted for it.
-	uint gone = bits(T(62u), 22u, 5u);
+	uint gone = sp && !bit(SP_FLAGS, 3u) ? 0u : bits(T(62u), 22u, 5u);
 	if (gone != 0u)
 	{
-		const int bayer[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 		ivec2 bp = ivec2(gl_FragCoord.xy) & 3;
-		float th = sc > 1.0 ? (float(bayer[bp.y * 4 + bp.x]) + 0.5) / 16.0 : 0.5;
+		float th = sc > 1.0 ? (float(dither4(bp.y * 4 + bp.x)) + 0.5) / 16.0 : 0.5;
 		if (1.0 - float(gone) / 31.0 <= th) discard;
 	}
 	// the place: arcade pixels of the page; the Voodoo's y (fbzMode's y origin: counted up from the origin's row). The
@@ -1172,13 +1201,13 @@ void main()
 	// A rectangle of the 2D pictures (word 62 bit 1): half a pixel of the page, the same rule on the finer grid. (Half an
 	// arcade pixel there took the first pixels inside a rectangle up to a texel before its picture's edge: a repeating
 	// texture showed its other edge - the lines along the tiles of California Speed's map.)
-	float before = bit(T(62u), 1u) ? 0.5 / sc : 0.5;
+	float before = is_rect() ? 0.5 / sc : 0.5;
 	vec2 pc = gl_FragCoord.xy / sc - before;
 	// (with the y origin at the bottom the Voodoo's rows count the other way: its "before" is the page's "after"; at 1x
 	//  both are the row's number)
 	float yv = bit(fbzmode, 17u) ? float(TI(59u)) + 1.0 - gl_FragCoord.y / sc - before : pc.y;
 	// a rectangle: the place inside the pixels the Voodoo covers with it (word 62 bit 1, VoodooGpu: no change at 1x)
-	if (bit(T(62u), 1u))
+	if (is_rect())
 	{
 		uint cf = T(62u), cxw = T(63u);
 		pc.x = clamp(pc.x, float(cxw & 0xffffu), float(cxw >> 16) - 1.0);
@@ -1201,7 +1230,7 @@ void main()
 	// depth
 	float w = TF(23u) + rel.x * TF(24u) + rel.y * TF(25u);
 	int wf = wfloat(w);
-	int iterz = plane(20u, 21u, 22u, ip, fp);
+	int iterz = plane(TI(20u), TI(21u), TI(22u), ip, fp);
 	int depth = bit(fbzmode, 3u) ? wf : clamped_z(iterz, fbzcp);
 	if (bit(fbzmode, 16u)) depth = clamp(depth + bitfieldExtract(int(T(53u)), 0, 16), 0, 0xffff);
 	gl_FragDepth = max(float(depth) / 65536.0, gl_FragCoord.z);
@@ -1209,27 +1238,32 @@ void main()
 	// the texture pipeline: TMU 1, then TMU 0 with TMU 1's texel as its c_other
 	ivec4 texel = ivec4(0), orig = ivec4(0);
 	int lodshift = int(u_par.pb.y);
-	uint keep = sc > 1.0 && !bit(T(62u), 1u) ? bits(T(62u), 2u, 2u) : 0u;   // (VoodooGpu: a cut-out picture past its texture's edge)
+	uint keep = sc > 1.0 && !is_rect() && !(sp && !bit(SP_FLAGS, 2u)) ? bits(T(62u), 2u, 2u) : 0u;   // (VoodooGpu: a cut-out picture past its texture's edge)
 	for (int i = 1; i >= 0; i--)
 	{
-		uint k = T(46u + uint(i));
-		if (k == 0u) continue;
+		// (the constant: the texture's mode, bit 31 that there is one, bit 30 that a replacement picture is drawn)
+		uint st = i == 0 ? SP_TEX0 : SP_TEX1;
+		if (sp && !bit(st, 31u)) continue;
+		uint k = i == 0 ? T(46u) : T(47u);
+		if (!sp && k == 0u) continue;
 		k -= 1u;
-		uint b = 26u + 9u * uint(i);
-		float s = TF(b) + rel.x * TF(b + 3u) + rel.y * TF(b + 6u);
-		float t = TF(b + 1u) + rel.x * TF(b + 4u) + rel.y * TF(b + 7u);
-		float tw = TF(b + 2u) + rel.x * TF(b + 5u) + rel.y * TF(b + 8u);
-		int lod = TI(44u + uint(i)) - lodshift;
+		uint mode = sp ? st & 0x3fffffffu : X(k, 0u), repl = sp && !bit(st, 30u) ? 0u : X(k, 20u);
+		vec3 a = i == 0 ? vec3(TF(26u), TF(27u), TF(28u)) : vec3(TF(35u), TF(36u), TF(37u));
+		vec3 ax = i == 0 ? vec3(TF(29u), TF(30u), TF(31u)) : vec3(TF(38u), TF(39u), TF(40u));
+		vec3 ay = i == 0 ? vec3(TF(32u), TF(33u), TF(34u)) : vec3(TF(41u), TF(42u), TF(43u));
+		float s = a.x + rel.x * ax.x + rel.y * ay.x;
+		float t = a.y + rel.x * ax.y + rel.y * ay.y;
+		float tw = a.z + rel.x * ax.z + rel.y * ay.z;
+		int lod = (i == 0 ? TI(44u) : TI(45u)) - lodshift;
 		ivec4 o;
-		ivec4 c = fetch_texel(k, s, t, tw, lod, xy, i == 0 ? keep : 0u, T(63u), o);
-		uint mode = X(k, 0u);
+		ivec4 c = fetch_texel(k, mode, repl, s, t, tw, lod, xy, i == 0 ? keep : 0u, T(63u), o);
 		orig = combine_texture(k, mode, o, orig, lod);
 		texel = combine_texture(k, mode, c, texel, lod);
 	}
 
 	// the colour combine unit (combine_color)
-	ivec4 it = ivec4(clamped_c(plane(8u, 12u, 16u, ip, fp), fbzcp), clamped_c(plane(9u, 13u, 17u, ip, fp), fbzcp),
-	                 clamped_c(plane(10u, 14u, 18u, ip, fp), fbzcp), clamped_c(plane(11u, 15u, 19u, ip, fp), fbzcp));
+	ivec4 it = ivec4(clamped_c(plane(TI(8u), TI(12u), TI(16u), ip, fp), fbzcp), clamped_c(plane(TI(9u), TI(13u), TI(17u), ip, fp), fbzcp),
+	                 clamped_c(plane(TI(10u), TI(14u), TI(18u), ip, fp), fbzcp), clamped_c(plane(TI(11u), TI(15u), TI(19u), ip, fp), fbzcp));
 	ivec4 c0 = argb(T(48u)), c1 = argb(T(49u));
 	uint sel = bits(fbzcp, 0u, 2u);
 	ivec4 co = ivec4(sel == 0u ? it.rgb : sel == 1u ? texel.rgb : sel == 2u ? c1.rgb : ivec3(0), 0);
@@ -1290,7 +1324,7 @@ void main()
 				dv >>= 4;
 				fb = e.b + dv;
 			}
-			else if (z == 1u) fb = plane(11u, 15u, 19u, ip, fp) << 8;
+			else if (z == 1u) fb = plane(TI(11u), TI(15u), TI(19u), ip, fp) << 8;
 			else if (z == 2u) fb = clamped_z(iterz, fbzcp) >> 8;
 			else fb = clamped_w(w, fbzcp);
 			fb = bitfieldExtract(fb + 1, 0, 16);
@@ -1301,7 +1335,7 @@ void main()
 	}
 	// (word 62 bit 28: the card blends this triangle, VoodooGpu::triangle - the colour times alpha + 1 and, as the output's
 	// alpha, the page's share 256 - alpha; half a step less, for the Voodoo cuts off what the card rounds)
-	if (bit(T(62u), 28u))
+	if (bit(sp ? SP_FLAGS : T(62u), 28u))
 	{
 		o_color = vec4((vec3(color.rgb * (color.a + 1)) - 127.5) / 65280.0, float(256 - color.a) / 256.0);
 		o_prefog = vec4(prefog) / 255.0;
@@ -1312,12 +1346,12 @@ void main()
 		// alpha_blend: the destination as the frame buffer holds it, with the dither subtraction
 		// (word 62 bit 27: the triangle's alpha is 255 all over, and nothing of the page is left under it - it is not read,
 		// a triangle under this one may be of the same draw: VoodooGpu::solid)
-		ivec4 dst = bit(T(62u), 27u) ? ivec4(0) : ivec4(round(DST_TEXEL() * 255.0));
+		ivec4 dst = bit(sp ? SP_FLAGS : T(62u), 27u) ? ivec4(0) : ivec4(round(DST_TEXEL() * 255.0));
 		if (!no_dither()) dst.rgb = rgb565_near(dst.rgb);
 		if (!bit(fbzmode, 18u)) dst.a = 255;
 		if (bit(fbzmode, 19u) && bit(fbzmode, 8u) && !no_dither())
 		{
-			int i = ((xy.y & 3) << 2) | (xy.x & 3), ds = (15 - (bit(fbzmode, 11u) ? kDither2[i] : kDither4[i])) >> 1;
+			int i = ((xy.y & 3) << 2) | (xy.x & 3), ds = (15 - (bit(fbzmode, 11u) ? dither2(i) : dither4(i))) >> 1;
 			dst.rgb += ivec3(ds, ds >> 1, ds);
 		}
 		ivec3 ss = blend_factor(bits(alphamode, 8u, 4u), true, color, dst, prefog);

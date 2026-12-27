@@ -4,6 +4,10 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **The Rush games and California Speed on an Intel graphics chip** (the user: Rush 2049 "nur in Einzelbildern" on a Surface, i5-1035,
+  Iris Plus): a race picture at 4x took this PC's UHD 770 40 ms, 15 now with Vulkan; the same pictures to the bit (RUSH2049.md, "On an
+  Intel graphics chip"). Vulkan is the renderer to choose there. Not run on the Surface itself; OpenGL not measured on Intel. On branch
+  `claude/2049-surface-performance-a118e6`, not in a package.
 - **README short** (the user, 27 December: too long, downloads easy to find): downloads, install, one table of the games with ROM set and
   texture pack. The long parts moved to ONLINE.md, ACCURACY.md and, shortened, SIXTY_HZ.md. It links the packages by name: at a release put
   the new version's links and sizes in. Keep new texts there as short.

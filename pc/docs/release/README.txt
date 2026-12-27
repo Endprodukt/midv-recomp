@@ -133,6 +133,7 @@ The picture (launcher > Video; on by default except Supersampling, each can be t
   on a screen of 1440 rows "4x" is rendered at 8x, four times the pixels (the Video page shows the figure for your
   window). California Speed and the Rush games draw every pixel with the Voodoo card's whole pipeline and need a
   strong graphics card for that: if one of them slows down, switch Supersampling off first.
+  On a notebook or tablet with Intel graphics choose Vulkan, 2x and draw distance 100 % for these games.
 
 Folders the program creates when asked to
   textures/usa/dump, textures/world/dump        the game's pictures, exported while playing (Video > Textures)

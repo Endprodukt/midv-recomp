@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <string>
@@ -89,6 +90,30 @@ struct GpuVoodooBatch
 		       depth_write == o.depth_write && rgb_write == o.rgb_write && alpha_write == o.alpha_write && blend == o.blend &&
 		       src_rgb == o.src_rgb && dst_rgb == o.dst_rgb && src_a == o.src_a && dst_a == o.dst_a && dst_alpha == o.dst_alpha;
 	}
+};
+
+// What of a triangle's words decides which way kVoodooFrag takes, and nothing else: the triangles that agree in it can be
+// drawn by a shader made for that state (the shader's SP_ constants, in this order after SP_ON). A race uses some fifty.
+struct GpuVoodooState
+{
+	uint32_t v[7] = {};          // fbzColorPath, fbzMode, alphaMode, fogMode, the flags, TMU 0's and TMU 1's texture
+	GpuVoodooState() = default;
+	GpuVoodooState(const uint32_t *tri, const uint32_t *tex)   // (tri: a triangle's 64 words, tex: the batch's textures, 24 words each)
+	{
+		const uint32_t fl = tri[62];
+		const bool rect = (fl & 2) != 0;
+		v[0] = tri[55]; v[1] = tri[56]; v[2] = tri[57] & 0xffffff; v[3] = tri[58];   // (alphaMode's top byte, the reference, is not read there)
+		// bit 0 smooth colours, 1 a rectangle, 2 kept inside its texture, 3 fading, 27 solid, 28 blended by the card
+		v[4] = (fl & 0x18000003u) | (!rect && (fl & 12) ? 4u : 0u) | ((fl >> 22) & 31 ? 8u : 0u);
+		for (int t = 0; t < 2; t++)
+			if (const uint32_t k = tri[46 + t])
+			{
+				const uint32_t *x = tex + size_t(k - 1) * 24;
+				v[5 + t] = (x[0] & 0x3fffffffu) | 0x80000000u | (x[20] ? 0x40000000u : 0u);
+			}
+	}
+	bool operator==(const GpuVoodooState &o) const { return std::memcmp(v, o.v, sizeof(v)) == 0; }
+	struct Hash { size_t operator()(const GpuVoodooState &s) const { uint64_t h = 0; for (uint32_t w : s.v) h = (h ^ w) * 0x9e3779b97f4a7c15ull, h ^= h >> 29; return size_t(h); } };
 };
 
 struct VideoOptions

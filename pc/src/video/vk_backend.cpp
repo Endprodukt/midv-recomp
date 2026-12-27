@@ -7,6 +7,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 
 #include "../calltrace.h"
@@ -175,6 +180,8 @@ public:
 					VkPhysicalDeviceProperties pp;
 					vkGetPhysicalDeviceProperties(devs[i], &pp);
 					int score = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+					// (tests: CRUISN_GPU, a part of the card's name - a run on the processor's own graphics)
+					if (const char *want_gpu = std::getenv("CRUISN_GPU"); want_gpu && std::strstr(pp.deviceName, want_gpu)) score = 3;
 					if (best < 0 || score > m_score)
 					{
 						best = int(i); m_score = score; m_qfam = f; m_pd = devs[i];
@@ -2398,6 +2405,19 @@ private:
 
 	void voodoo_destroy()
 	{
+		if (m_vd_maker)
+		{
+			{ std::lock_guard<std::mutex> l(m_vd_maker->mx); m_vd_maker->quit = true; }
+			m_vd_maker->cv.notify_one();
+			m_vd_maker->th.join();
+			voodoo_take_pipelines();
+			m_vd_maker.reset();
+		}
+		for (auto &k : m_vd_states)
+			for (auto &p : k.second) if (p.second->pipe) vkDestroyPipeline(m_dev, p.second->pipe, nullptr);
+		m_vd_states.clear();
+		m_vd_last = nullptr;
+		m_vd_state_count = 0;
 		voodoo_destroy_pages();
 		for (Img *i : {&m_vd_ram, &m_vd_lut, &m_vd_blit}) destroy_img(*i);
 		for (auto &p : m_vd_pipes) vkDestroyPipeline(m_dev, p.second, nullptr);
@@ -2453,11 +2473,16 @@ private:
 
 	// a pipeline on the Voodoo's pages: with a batch's state the triangles (kVoodooVert / kVoodooFrag), without one a
 	// rectangle (kRectVert) drawn over what is there
-	bool voodoo_pipeline(VkPipeline &out, VkShaderModule vs, VkShaderModule fs, const GpuVoodooBatch *b, std::string &err)
+	bool voodoo_pipeline(VkPipeline &out, VkShaderModule vs, VkShaderModule fs, const GpuVoodooBatch *b, std::string &err, const GpuVoodooState *state = nullptr)
 	{
 		VkPipelineShaderStageCreateInfo st[2]{};
 		st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
 		st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
+		uint32_t consts[8] = {1};   // (kVoodooFrag's SP_ constants)
+		VkSpecializationMapEntry entries[8];
+		for (uint32_t i = 0; i < 8; i++) entries[i] = {i, i * 4, 4};
+		const VkSpecializationInfo si{8, entries, sizeof(consts), consts};
+		if (state) { std::memcpy(consts + 1, state->v, sizeof(state->v)); st[1].pSpecializationInfo = &si; }
 		VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
 		VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
 		ia.topology = b ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -2496,6 +2521,70 @@ private:
 		gp.pDepthStencilState = &dss; gp.pDynamicState = &ds; gp.layout = m_vd_pl; gp.renderPass = m_rp_vd;
 		VKCHECK(vkCreateGraphicsPipelines(m_dev, VK_NULL_HANDLE, 1, &gp, nullptr, &out), "vkCreateGraphicsPipelines(voodoo)");
 		return true;
+	}
+
+	// The pipeline for the triangles of one state: made on a thread of its own (it takes the driver some milliseconds to
+	// a tenth of a second); until it is there, `any` draws them - the same picture, slower. (CRUISN_VOODOO_ANY: tests, always `any`)
+	struct VdState { VkPipeline pipe = VK_NULL_HANDLE; GpuVoodooBatch b; GpuVoodooState s; };
+	struct VdMaker
+	{
+		std::mutex mx;
+		std::condition_variable cv;
+		std::deque<VdState *> todo;
+		std::vector<std::pair<VdState *, VkPipeline>> made;
+		bool quit = false;
+		std::thread th;
+	};
+	VkPipeline voodoo_state_pipeline(uint64_t key, const GpuVoodooBatch &b, const GpuVoodooState &s, VkPipeline any)
+	{
+		if (m_vd_last && m_vd_last_key == key && m_vd_last->s == s) return m_vd_last->pipe ? m_vd_last->pipe : any;
+		static const bool off = std::getenv("CRUISN_VOODOO_ANY") != nullptr;
+		auto &of_key = m_vd_states[key];
+		auto it = of_key.find(s);
+		if (it == of_key.end())
+		{
+			if (off || m_vd_state_count >= kVdMaxStates) return any;
+			m_vd_state_count++;
+			it = of_key.emplace(s, std::make_unique<VdState>()).first;
+			it->second->b = b; it->second->s = s;
+			if (!m_vd_maker) { m_vd_maker = std::make_unique<VdMaker>(); m_vd_maker->th = std::thread([this] { voodoo_make_pipelines(); }); }
+			{ std::lock_guard<std::mutex> l(m_vd_maker->mx); m_vd_maker->todo.push_back(it->second.get()); }
+			m_vd_maker->cv.notify_one();
+		}
+		m_vd_last = it->second.get();
+		m_vd_last_key = key;
+		return m_vd_last->pipe ? m_vd_last->pipe : any;
+	}
+
+	void voodoo_make_pipelines()
+	{
+#ifdef _WIN32
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+		VdMaker &m = *m_vd_maker;
+		std::unique_lock<std::mutex> l(m.mx);
+		for (;;)
+		{
+			m.cv.wait(l, [&] { return m.quit || !m.todo.empty(); });
+			if (m.quit) return;
+			VdState *s = m.todo.front();
+			m.todo.pop_front();
+			l.unlock();
+			std::string err;
+			VkPipeline p = VK_NULL_HANDLE;
+			if (!voodoo_pipeline(p, m_vd_vs, m_vd_fs, &s->b, err, &s->s)) { std::fprintf(stderr, "voodoo pipeline of a state: %s\n", err.c_str()); p = VK_NULL_HANDLE; }
+			l.lock();
+			if (p) m.made.push_back({s, p});
+		}
+	}
+
+	// (once a frame, on the game's thread: the pipelines the maker has finished are taken into use)
+	void voodoo_take_pipelines()
+	{
+		if (!m_vd_maker) return;
+		std::lock_guard<std::mutex> l(m_vd_maker->mx);
+		for (auto &p : m_vd_maker->made) p.first->pipe = p.second;
+		m_vd_maker->made.clear();
 	}
 
 	void voodoo_begin_pass(int fb, const VkRect2D *scissor = nullptr)
@@ -2543,7 +2632,7 @@ private:
 	{
 		if (count <= 0 || !voodoo_ready()) return;
 		CallPhase ph("voodoo triangles", page, (long long)count * kVoodooTriWords * 4);
-		// the pipeline of this state (made the first time it is used)
+		// the pipeline of this state (made the first time it is used), for any triangle
 		const uint64_t key = uint64_t(b.depth_func & 7) | uint64_t(b.depth_write) << 3 | uint64_t(b.rgb_write) << 4 | uint64_t(b.alpha_write) << 5 | uint64_t(b.mix) << 6;
 		VkPipeline &pipe = m_vd_pipes[key];
 		if (!pipe)
@@ -2573,9 +2662,21 @@ private:
 			m_instbuf_off = tex_off + tex_bytes;
 			const uint32_t dyn[3] = {ubo, uint32_t(off), uint32_t(tex_off)};
 			voodoo_begin_pass(page, &sc);
-			vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 			vkCmdBindDescriptorSets(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_vd_pl, 0, 1, &m_vd_set_draw[std::clamp(page, 0, 3)], 3, dyn);
-			vkCmdDraw(m_cb, uint32_t(n) * 3, 1, 0, 0);
+			// the triangles in their order, those that follow one another in the same state by the shader made for it
+			const uint32_t *t = tris + size_t(done) * kVoodooTriWords;
+			VkPipeline bound = VK_NULL_HANDLE;
+			int from = 0;
+			for (int i = 0; i < n; i++)
+			{
+				const VkPipeline p1 = voodoo_state_pipeline(key, b, GpuVoodooState(t + size_t(i) * kVoodooTriWords, tex), pipe);
+				if (p1 == bound) continue;
+				if (i > from) vkCmdDraw(m_cb, uint32_t(i - from) * 3, 1, uint32_t(from) * 3, 0);
+				vkCmdBindPipeline(m_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p1);
+				bound = p1;
+				from = i;
+			}
+			vkCmdDraw(m_cb, uint32_t(n - from) * 3, 1, uint32_t(from) * 3, 0);
 			vkCmdEndRenderPass(m_cb);
 			done += n;
 		}
@@ -2630,6 +2731,7 @@ private:
 	void voodoo_latch(int page, int visible_rows, int lut_row, int black_margin) override
 	{
 		if (!voodoo_ready()) return;
+		voodoo_take_pipelines();
 		CallPhase ph("voodoo latch", page);
 		begin_cb();
 		page = std::clamp(page, 0, 2);
@@ -2681,6 +2783,12 @@ private:
 	VkShaderModule m_vd_vs = VK_NULL_HANDLE, m_vd_fs = VK_NULL_HANDLE;
 	VkPipeline m_vd_pipe_blit = VK_NULL_HANDLE, m_vd_pipe_latch = VK_NULL_HANDLE;
 	std::unordered_map<uint64_t, VkPipeline> m_vd_pipes;   // the triangles' pipelines by their state
+	static constexpr int kVdMaxStates = 1024;
+	std::unordered_map<uint64_t, std::unordered_map<GpuVoodooState, std::unique_ptr<VdState>, GpuVoodooState::Hash>> m_vd_states;   // ...and those made for one state of the triangles
+	std::unique_ptr<VdMaker> m_vd_maker;
+	VdState *m_vd_last = nullptr;
+	uint64_t m_vd_last_key = 0;
+	int m_vd_state_count = 0;
 	std::vector<uint32_t> m_vd_blit_rows;
 
 	bool m_has_dual = false, m_zeus_ready = false;
