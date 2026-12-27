@@ -4,8 +4,8 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
-- **After the first race between two homes** (the user with a guest in France, v0.8.1, Exotica: 0.5 s to a direct line, ping 38 ms). On
-  `claude/launcher-update`, not in v0.8.1's packages; tested hidden only (two and three programs on one PC), Linux built:
+- **After the first race between two homes** (the user with a guest in France, v0.8.1, Exotica: 0.5 s to a direct line, ping 38 ms).
+  In release v0.8.2; tested hidden only (two and three programs on one PC):
   - Everyone chooses the track, one choice is drawn (NETWORK.md, "Everyone chooses the track"); all eight games.
   - The numbers over the cars in a linked race at 16:9 / 21:9: Exotica's "P1" to "P4" went to the edge with the HUD (`car_label`,
     `m_label_dx`). Looked at in the other seven at 21:9: right, or none over the cars (Off Road Challenge: on its map only).
@@ -13,9 +13,11 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   - California Speed's first start in a room raced alone (NETWORK.md).
   - A guest who left the room was put back into it at once: the line ends with the button now.
   - The page Multiplayer: "Options" and "Trouble" fold, closed at first. The keys on the screen open with a pad from the chat's line too.
+  - Open: **display sync slows the whole game when the graphics card cannot keep up** (one game frame a pass, main_win.cpp's loop; a ROG Ally X
+    player's log, v0.8.0: USA at 54 of 57.9, World at 47). Without it up to three game frames a pass catch up. Offered to the user, not decided.
   - Open: Cruis'n USA's exit from the garage shows a gap in the tunnel's wall at 21:9 (seen in passing).
 - **Chat: the cursor stays in the line after sending** (the user, 27 December, after v0.8.1: "wenn ich eingabe gedrueckt habe muss ich wieder ins
-  schreibfenster klicken"). Corrected on `claude/launcher-update` (`chat_panel`), not in v0.8.1's packages: for the next release.
+  schreibfenster klicken"). Corrected (`chat_panel`), in release v0.8.2.
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
