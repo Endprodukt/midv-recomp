@@ -93,6 +93,7 @@ Online play: OPEN FOR TESTING (launcher > Multiplayer, also in the menu of a run
   Not finished and hardly tested: expect games that do not find each other, lose the connection or run out of step.
   One player opens a public room, the others see it in the list and join, the host starts the game for all. No invite
   code and no port forwarding. A private room works with an invite code, as before.
+  After a race everyone is back in the room; the host can pick another game there ("Game"), nobody has to leave.
   The list is kept by ntfy.sh, a free public message service: everyone can read the name you typed, the game and the
   number of players there, not your internet address. "Show public rooms" off: no connection to it.
   Everyone needs the same version of MidV Recomp. Please tell us how it went, also when it worked: the page's button

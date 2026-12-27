@@ -35,7 +35,7 @@ Below, the section "In the game" with the switches of the next section, and unde
 file" (see "The logs" below).
 
 No server: the host's launcher is the meeting place, on the port its game uses afterwards. The waiting room speaks
-lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name", "START|game", "FULL"); the game's link is another
+lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name", "START|game", "FULL", "ROMS|game|0 or 1"); the game's link is another
 connection on the same port, made when the game runs. The numbers in the game are given again by the host's game in
 the order the games connect, so a player's number in the race can differ from the one in the list.
 
@@ -47,6 +47,17 @@ cabinets 1 and 2. The other games were not started from a room.
 
 **Open for testing** since 20 December 2026 (greyed out before, from 11 December): the page's notice says that it is
 unfinished and hardly tested, and "Write feedback on GitHub" opens a prepared issue (`online_feedback_url`).
+
+## Another game in the same room (27 December 2026)
+
+The host's page has a list "Game" while the room is open (`room_game_choice`, launcher.cpp; `WaitRoom::change_game`): any time before
+the start, so after a race as well, when everyone is back in the room. The others stay in; the list of players that goes to
+them carries the game anyway, their page says "The host has changed the game: ... is next.", and the start names the game. Launchers from before
+follow too. The public list shows the new game a moment later (`reach::change`; going through the games puts one line there, not eight). A game whose ROM
+set the host has not got cannot be chosen, nor Cruis'n USA with more than two players. A guest's launcher tells the host whether it has the set
+("ROMS|game|0"): the host sees "no ROM set for this game there" behind the name, the guest is told as well. The host can start
+all the same. Another revision set for the game (Game settings, Version) goes to an open room too. Only the host chooses.
+Test aid: `CRUISN_ROOM_GAME=<game>`, a hundred pictures before `CRUISN_ROOM_START`.
 
 ## Public rooms (27 December 2026)
 

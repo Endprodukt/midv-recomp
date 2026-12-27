@@ -140,6 +140,8 @@ Back on the host's PC:
    Nobody has to put in coins or press START.
 9. When the game ends (Esc), the launcher comes back with the room: the host's room is open again, and the other
    players are put back into it by themselves. When the host ends the game, it ends for everyone.
+10. Another game next? The host picks it under **Game** in the room. Everybody stays in the room; each player needs
+    that game's ROM set (who has not got it is marked in the list).
 
 Cruis'n World exists in three revisions (Game settings, Version). In a room everyone plays the host's, whatever is set
 on the other PCs.

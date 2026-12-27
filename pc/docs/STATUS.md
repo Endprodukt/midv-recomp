@@ -4,6 +4,15 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **A room's game can be changed while the room is open** (the user: "dann muss man nicht erst einen neuen Room machen"): the host's
+  choice "Game" on the page Multiplayer, also between two races; the others stay in and go along (NETWORK.md, "Another game in the
+  same room"). Tested hidden: World to Off Road and Exotica with the games started and back in the room, a guest without the ROM
+  set, three players (no Cruis'n USA then), Big Picture. In the branch `claude/launcher-update`, not in `main`, `RELEASE` or the game folder.
+- **Buttons whose words were cut off on a screen with Windows' scaling** (the user's Surface; "Open a public roo"): widths in the
+  launcher's pages were plain pixels, the letters grow with the scaling. All go by the letters' size now (`ui::px`, launcher.cpp): use
+  it for every new width. Seen at 100, 150 and 200 % and in Big Picture (test aid `CRUISN_SCALE=<factor>` with `CRUISN_SHOT`). Same branch.
+- **First room between two real PCs** (network.log of the user's PC, 27 December, 10:09: a Surface as host in the same network, Cruis'n
+  World 2.4): joined, started together, 40 seconds linked at 1 ms without a lost datagram, back in the room. Not the internet yet.
 - **Public rooms** (the user, 27 December: "Ja, bauen. Altes System behalten"): a list of open rooms over ntfy.sh and a direct, sealed
   line through both routers, no invite code, no port forwarding (`src/net/reach.cpp`, `tunnel.cpp`, `seal.h`; NETWORK.md, "Public rooms").
   Page "Multiplayer" (was "Online") in the launcher, Big Picture (Y / M) and the menu of every game: list, join, open; a box in

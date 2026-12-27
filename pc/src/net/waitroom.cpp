@@ -180,6 +180,7 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 	m_in.clear();
 	m_version.clear();
 	m_other_release.clear();
+	m_roms_told.clear();
 	m_note = "Connected. Waiting for the host's list...";
 	if (!quiet) room::log("waiting room: connected to %s:%d, waiting for the host's list", address.c_str(), port);
 	// (the name, then this launcher's release: a host from before reads the name only)
@@ -211,7 +212,7 @@ void WaitRoom::roster()
 {
 	m_members.clear();
 	m_members.push_back({1, m_name});
-	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name, g.ping_ms, g.release == MIDV_VERSION_TEXT ? std::string() : g.release});
+	for (const Guest &g : m_guests) m_members.push_back({g.cabinet, g.name, g.ping_ms, g.release == MIDV_VERSION_TEXT ? std::string() : g.release, g.no_roms});
 	std::sort(m_members.begin(), m_members.end(), [](const Member &a, const Member &b) { return a.cabinet < b.cabinet; });
 	m_changed = true;
 }
@@ -302,6 +303,13 @@ void WaitRoom::poll()
 					g.release = f.size() >= 3 ? plain(f[2]) : std::string("before 0.6.1");
 					roster();
 					room::log("waiting room: cabinet %d is \"%s\", MidV Recomp %s", g.cabinet, g.name.c_str(), g.release.c_str());
+				}
+				else if (f.size() >= 3 && f[0] == "ROMS")
+				{
+					if (f[1] != m_game || g.no_roms == (f[2] == "0")) continue;
+					g.no_roms = f[2] == "0";
+					roster();
+					room::log("waiting room: cabinet %d (\"%s\") %s", g.cabinet, g.name.c_str(), g.no_roms ? "has no ROM set for this game" : "has the game's ROM set");
 				}
 				else if (f.size() >= 2 && f[0] == "PONG" && std::atoi(f[1].c_str()) == g.ping_n && g.ping_sent > 0)
 				{
@@ -403,6 +411,29 @@ void WaitRoom::poll()
 			m_note = "The host has closed the room.";
 		}
 	}
+}
+
+bool WaitRoom::change_game(const std::string &game, int most, const std::string &version)
+{
+	if (m_mode != 1 || m_started || int(m_guests.size()) + 1 > most) return false;
+	m_game = game;
+	m_most = std::clamp(most, 2, 4);
+	m_version = version.empty() ? std::string() : plain(version);
+	// (the cabinets move up: a game for two has no third one)
+	int cabinet = 1;
+	std::sort(m_guests.begin(), m_guests.end(), [](const Guest &a, const Guest &b) { return a.cabinet < b.cabinet; });
+	for (Guest &g : m_guests) { g.cabinet = ++cabinet; g.no_roms = false; }
+	roster();   // (and with it the list to everyone, at the next picture)
+	room::log("waiting room: the game is now %s%s%s (up to %d cabinets), %d in the room", m_game.c_str(), m_version.empty() ? "" : ", revision ", m_version.c_str(), m_most, int(m_members.size()));
+	return true;
+}
+
+void WaitRoom::tell_roms(bool there)
+{
+	const std::string line = "ROMS|" + m_game + "|" + (there ? "1" : "0");
+	if (m_mode != 2 || !m_cabinet || line == m_roms_told) return;
+	m_roms_told = line;
+	send_line(SOCKET(m_sock), line);
 }
 
 void WaitRoom::start()

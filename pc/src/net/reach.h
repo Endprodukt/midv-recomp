@@ -34,6 +34,7 @@ bool open(const Room &room, int room_port, bool upnp, const std::string &secret,
 bool hosting();
 std::string secret();
 void update(int players, bool playing);   // (called every frame: only a change goes out)
+void change(const std::string &game, const std::string &version, int cabinets);   // the room plays another game from now on
 std::string trouble();               // what stands in the way ("" nothing): not on the list, a strict router
 
 // ---- guest: the line to a room. Connected: the room is at 127.0.0.1:local_port(), for the waiting room and the game

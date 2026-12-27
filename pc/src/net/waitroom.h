@@ -2,7 +2,8 @@
 // is there, and the host starts the game for all of them at once.
 //
 // It uses the room's own port: the host's launcher listens where its game will listen afterwards, the others connect
-// to it. Lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name...", "START|game", "FULL"). When the host
+// to it. Lines of text ("HELLO|name", "ROSTER|game|cabinet|1:name|2:name...", "START|game", "FULL",
+// "ROMS|game|0 or 1"). When the host
 // starts, every launcher closes this connection and starts its game - the host's as the room's host, the others' joining
 // it - and the games find each other as they do without a waiting room (machine/vunit_comm.h). No server.
 #pragma once
@@ -31,6 +32,13 @@ public:
 	void close(bool keep_port = false);
 	void poll();    // every frame of the launcher
 	void start();   // host: tells everyone to start
+	// host: another game for the same room and the same players (everyone's list carries the game, and the start does).
+	// false: more players are in than the game takes
+	bool change_game(const std::string &game, int most, const std::string &version);
+	// guest: whether this PC has what the room's game needs; the host sees it beside the name (told once for each game)
+	void tell_roms(bool there);
+	bool roms_told() const { return !m_roms_told.empty(); }
+	bool roms_missing() const { return !m_roms_told.empty() && m_roms_told.back() == '0'; }
 
 	bool hosting() const { return m_mode == 1; }
 	bool joined() const { return m_mode == 2; }
@@ -46,7 +54,7 @@ public:
 	int port() const { return m_port; }
 	int cabinet() const { return m_cabinet; }                  // this player's cabinet (1 the host; 0 not told yet)
 	// (ping_ms: between this player's launcher and the host's, as the host measures it; -1 not known, and the host itself)
-	struct Member { int cabinet; std::string name; int ping_ms = -1; std::string release; };   // (release: (host) a guest's when it is another than this one's)
+	struct Member { int cabinet; std::string name; int ping_ms = -1; std::string release; bool no_roms = false; };   // (release: (host) a guest's when it is another than this one's; no_roms: (host) it has said that the game's ROM set is missing there)
 	const std::vector<Member> &members() const { return m_members; }
 	const std::string &note() const { return m_note; }         // what happened last (the router's answer, a lost connection)
 	const std::string &internet_code() const { return m_code; }   // (host) the invite code for players elsewhere, once the router has opened the port
@@ -57,9 +65,9 @@ private:
 	// eight times: "PINGS|2:35|3:80". A launcher that does not know the lines leaves them out. Both sides read their
 	// sockets once a picture, so each notes when the line arrived (arrival.h) and the guest adds how long the question
 	// lay before its answer went, in microseconds: "PONG|n|1234" - without it the time read up to 30 ms high.)
-	struct Guest { uintptr_t sock; std::string in; std::string name; int cabinet; std::string release; int ping_n = 0; double ping_sent = 0, ping_next = 0; int ping_last[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; int ping_ms = -1; std::shared_ptr<ArrivalWatch> watch; };
+	struct Guest { uintptr_t sock; std::string in; std::string name; int cabinet; std::string release; int ping_n = 0; double ping_sent = 0, ping_next = 0; int ping_last[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; int ping_ms = -1; std::shared_ptr<ArrivalWatch> watch; bool no_roms = false; };
 	int m_mode = 0;
-	std::string m_game, m_name, m_address, m_note, m_in, m_version, m_other_release;
+	std::string m_game, m_name, m_address, m_note, m_in, m_version, m_other_release, m_roms_told;
 	bool m_host_in_game = false, m_quiet = false;
 	int m_port = 0, m_most = 2, m_cabinet = 0;
 	bool m_started = false, m_wsa = false;

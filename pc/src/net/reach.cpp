@@ -503,6 +503,18 @@ void update(int players, bool playing)
 	if (s.next_line != kNever) put_line(s, now());
 }
 
+void change(const std::string &game, const std::string &version, int cabinets)
+{
+	State &s = st();
+	std::lock_guard<std::mutex> g(s.lock);
+	if (!s.hosting) return;
+	s.mine.game = game;
+	s.mine.version = version;
+	s.mine.cabinets = cabinets;
+	// (a moment later: who goes through the games one by one puts one line on the list, not eight)
+	if (s.next_line != kNever) s.next_line = std::min(s.next_line, now() + 1.5);
+}
+
 std::string trouble()
 {
 	State &s = st();

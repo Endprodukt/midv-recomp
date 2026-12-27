@@ -587,6 +587,10 @@ bool con_tabs(const char *const *names, int count, int &cur)
 
 namespace ui
 {
+// (a width or height given for the letters' plain size, 16 pixels: as large as the letters are now - a screen with
+// Windows' scaling, as a Surface has, and Big Picture. In plain pixels the buttons' words were cut off there, 27 Dec 2026)
+float px(float v) { return v * ImGui::GetFontSize() / 16.0f; }
+ImVec2 px(float w, float h) { return ImVec2(px(w), px(h)); }
 bool Checkbox(const char *label, bool *v) { return g_console ? con_check(label, v) : ImGui::Checkbox(label, v); }
 bool SliderInt(const char *label, int *v, int lo, int hi, const char *fmt = "%d", ImGuiSliderFlags flags = 0)
 {
@@ -831,7 +835,7 @@ void page_home(Launcher &L)
 	{
 		char folder[512];
 		std::snprintf(folder, sizeof(folder), "%s", L.s.rom_folder.c_str());
-		ImGui::SetNextItemWidth(-220);
+		ImGui::SetNextItemWidth(ui::px(-220));
 		if (edited(L, ImGui::InputText("ROM folder", folder, sizeof(folder)))) { L.s.rom_folder = folder; L.s.resolve_roms(); }
 		ui::SameLine();
 		if (ui::Button("Browse..."))
@@ -942,7 +946,7 @@ void bezel_section(Launcher &L)
 		if (&r - rows != game_order_index(shown(L).game)) continue;
 		ImGui::PushID(r.game);
 		std::string &file = *r.file;
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		if (ui::BeginCombo("Bezel", file.empty() ? "None" : file.c_str()))
 		{
 			if (ImGui::Selectable("None", file.empty())) { file.clear(); L.dirty = true; }
@@ -960,7 +964,7 @@ void bezel_section(Launcher &L)
 			const Launcher::BezelThumb *t = there ? &bezel_thumb(L, file) : nullptr;
 			if (t && t->tex)
 			{
-				ImGui::Image(ImTextureID(intptr_t(t->tex)), ImVec2(240.0f, 240.0f * float(t->h) / float(t->w)));
+				ImGui::Image(ImTextureID(intptr_t(t->tex)), ui::px(240.0f, 240.0f * float(t->h) / float(t->w)));
 				ui::SameLine();
 			}
 			if (!t) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "The file is not in the bezels folder.");
@@ -1008,11 +1012,11 @@ void page_video(Launcher &L)
 			if (L.in_game) { L.pending_renderer = v.renderer; v.renderer = running; }
 			L.dirty = true;
 		};
-		if (ui::Button("Original", ImVec2(180, 34))) preset(Settings::kPresetOriginal);
+		if (ui::Button("Original", ui::px(180, 34))) preset(Settings::kPresetOriginal);
 		if (original) ImGui::PopStyleColor();
 		ui::SameLine();
 		if (modern) ImGui::PushStyleColor(ImGuiCol_Button, on);
-		if (ui::Button("Modern", ImVec2(180, 34))) preset(Settings::kPresetModern);
+		if (ui::Button("Modern", ui::px(180, 34))) preset(Settings::kPresetModern);
 		if (modern) ImGui::PopStyleColor();
 		help("Original: the cabinet's picture and pace - 4:3 at 512x400 from the software renderer, the game's own draw distance, models, "
 		     "shadows and textures, no corrections, 57.9 pictures a second with the game's slowdowns, the opponents "
@@ -1072,10 +1076,10 @@ void page_video(Launcher &L)
 			if (ImGui::Selectable(p.name, p.w == v.window_w && p.h == v.window_h)) { v.window_w = p.w; v.window_h = p.h; L.dirty = true; }
 		ui::EndCombo();
 	}
-	ImGui::SetNextItemWidth(120);
+	ImGui::SetNextItemWidth(ui::px(120));
 	edited(L, ImGui::InputInt("Width", &v.window_w, 0, 0));
 	ui::SameLine();
-	ImGui::SetNextItemWidth(120);
+	ImGui::SetNextItemWidth(ui::px(120));
 	edited(L, ImGui::InputInt("Height", &v.window_h, 0, 0));
 	v.window_w = std::clamp(v.window_w, 320, 16384);
 	v.window_h = std::clamp(v.window_h, 240, 16384);
@@ -1110,7 +1114,7 @@ void page_video(Launcher &L)
 	ui::SeparatorText("Image quality");
 	ImGui::BeginDisabled(!gpu);
 	int sc = v.internal_scale;
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	if (edited(L, ui::SliderInt("Internal resolution", &sc, 1, 8, "%dx"))) v.internal_scale = sc;
 	ui::SameLine();
 	ImGui::TextDisabled("%d x %d", g.cols * v.internal_scale, g.rows * v.internal_scale);
@@ -1222,9 +1226,9 @@ void page_video(Launcher &L)
 	help("The arcade draws car shadows as dithered pixel patterns. Modern replaces them with a smooth blended shadow at the internal resolution. F4 cycles the style in game. "
 	     "Cruis'n Exotica draws them as a half see-through picture with stepped edges; Modern: as dark as set, its edges as soft as set.");
 	ImGui::BeginDisabled(v.shadows != ShadowMode::Modern);
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Shadow darkness", &v.shadow_strength, 0, 100, "%d%%"));
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Shadow softness", &v.shadow_softness, 0, 100, "%d"));
 	ImGui::EndDisabled();
 	ImGui::EndDisabled();
@@ -1296,7 +1300,7 @@ void page_video(Launcher &L)
 
 	ImGui::Spacing();
 	ImGui::Separator();
-	if (ui::Button("Save settings##video", ImVec2(180, 34)))
+	if (ui::Button("Save settings##video", ui::px(180, 34)))
 	{
 		L.dirty = false;
 		L.status = save_settings(L) ? "Saved." : "Saving failed.";
@@ -1324,9 +1328,9 @@ void page_audio(Launcher &L)
 {
 	AudioSettings &a = L.s.audio;
 	edited(L, ui::Checkbox("Sound enabled", &a.enabled));
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Volume", &a.volume, 0, 200, "%d%%"));
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Buffered audio (ms)", &a.latency_ms, 20, 300));
 	help("How much sound is kept queued. Lower = less delay but more risk of crackle on a slow system.");
 	const Shown g = shown(L);
@@ -1335,7 +1339,7 @@ void page_audio(Launcher &L)
 		ui::SeparatorText("Stereo or 5.1");
 		static const char *const outputs[] = {"Stereo", "Surround 5.1"};
 		int out = a.surround ? 1 : 0;
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		if (combo(L, "Stereo / surround 5.1", out, outputs)) a.surround = out != 0;
 		help(g.r2049 ? "The cabinet has five speakers: a pair above the monitor, a pair in the headrest and a woofer in the seat. Surround puts "
 		               "each on its own channel. The system's playback device must be set to 5.1 or 7.1, else the game plays in stereo."
@@ -1365,7 +1369,7 @@ void page_audio(Launcher &L)
 			help("The game's woofer channel carries the whole sound and is far louder than the other four. On an ordinary pair of "
 			     "speakers it covers them and hardly any stereo is left. On: only its bass (below 120 Hz) is played, and left and "
 			     "right are heard again. Off: as the board gives it, and as MAME plays it.");
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			edited(L, ui::SliderInt("Music", &a.music_level, 25, 200, "%d%%"));
 			help("How loud the music is. The game mixes it far below the engines in a race. 100 %: as the game does it, and as MAME "
 			     "plays it. A change is heard from the next piece of music on.");
@@ -1381,7 +1385,7 @@ void page_audio(Launcher &L)
 			ImGui::PushID(i);
 			char label[64];
 			std::snprintf(label, sizeof(label), "%s: volume", names[i]);
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			edited(L, ui::SliderInt(label, &a.mix_level[i], 0, 200, "%d%%"));
 			if (!a.surround || (seat && g.r2049 && !a.surround_lfe))   // (surround has a channel for each; Rush 2049's woofer without one plays in front)
 			{
@@ -1389,7 +1393,7 @@ void page_audio(Launcher &L)
 				const int p = a.mix_position[i];
 				char place[16];
 				if (p) std::snprintf(place, sizeof(place), "%s %d", p < 0 ? "L" : "R", std::abs(p)); else std::snprintf(place, sizeof(place), "both");
-				ImGui::SetNextItemWidth(300);
+				ImGui::SetNextItemWidth(ui::px(300));
 				edited(L, ui::SliderInt(label, &a.mix_position[i], -100, 100, place));
 				help("Where this speaker is heard: L 100 only on the left, both on the two sides alike, R 100 only on the right.");
 			}
@@ -1452,7 +1456,7 @@ void capture_popup(Launcher &L)
 	ImGui::OpenPopup("Bind input");
 	ImVec2 c = ImGui::GetMainViewport()->GetCenter();
 	ImGui::SetNextWindowPos(c, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(520, 0));
+	ImGui::SetNextWindowSize(ui::px(520, 0));
 	// (no navigation inside: Enter, Space or the pad's accept are what is being bound, not a press of "Cancel")
 	if (!ImGui::BeginPopupModal("Bind input", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav)) return;
 
@@ -1476,8 +1480,8 @@ void capture_popup(Launcher &L)
 	else
 		ImGui::TextDisabled("Esc cancels; nothing within %.0f s, too (%.0f).", limit, std::ceil(std::max(0.0, left)));
 	ImGui::Spacing();
-	ImGui::ProgressBar(std::clamp(float((now_sec() - L.cap_started) / limit), 0.0f, 1.0f), ImVec2(-1, 6), "");
-	bool done = ui::Button("Cancel", ImVec2(120, 0));   // (the mouse; the popup takes no keys or pad buttons for itself)
+	ImGui::ProgressBar(std::clamp(float((now_sec() - L.cap_started) / limit), 0.0f, 1.0f), ImVec2(-1, ui::px(6)), "");
+	bool done = ui::Button("Cancel", ui::px(120, 0));   // (the mouse; the popup takes no keys or pad buttons for itself)
 
 	// a key or button into the action's list: replaces the one clicked (cap_slot), or comes after the others ("+");
 	// a list that has it already keeps it once
@@ -1576,7 +1580,7 @@ void controls_devices(Launcher &L)
 	                   "their axis and button counts. Bind the steering by turning the wheel: the device that moves is taken, and the "
 	                   "motor is found on whichever of the two has it.");
 	if (ui::Button("Refresh devices")) L.hub.refresh();
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	if (edited(L, ImGui::InputText("Ignore (names, comma separated)", L.ignore_buf, sizeof(L.ignore_buf)))) L.s.controls.ignore_devices = L.ignore_buf;
 	ui::SameLine();
 	if (ui::Button("Apply")) { L.hub.shutdown(); L.hub.init(GetActiveWindow(), L.s.controls.ignore_devices, L.s.controls.allow_duplicate_devices, L.s.controls.sdl_gamepads, L.s.controls.known_pads); }
@@ -1639,7 +1643,7 @@ void controls_devices(Launcher &L)
 		{
 			char lbl[32];
 			std::snprintf(lbl, sizeof(lbl), "%s %+.2f", d.axes[a].c_str(), st->axis[a]);
-			ImGui::ProgressBar((st->axis[a] + 1.0f) * 0.5f, ImVec2(260, 0), lbl);
+			ImGui::ProgressBar((st->axis[a] + 1.0f) * 0.5f, ui::px(260, 0), lbl);
 		}
 		std::string pressed;
 		for (size_t b = 0; b < st->button.size(); b++) if (st->button[b]) pressed += std::to_string(b + 1) + " ";
@@ -1665,8 +1669,10 @@ void controls_bindings(Launcher &L)
 		if (!g.rushes && std::string(r.id) == "clutch") continue;   // (the third pedal: the Rush games')
 		ImGui::PushID(r.id);
 		ImGui::Text("%-12s", r.label);
-		ui::SameLine(120);
-		if (ui::Button((L.ctl.axis_label(*r.b) + "##a").c_str(), ImVec2(420, 0)))
+		ui::SameLine(ui::px(120));
+		// (what the bin and the bar to its right leave)
+		const float left = ImGui::GetContentRegionAvail().x - ui::px(140) - ImGui::GetFrameHeight() - 2 * ImGui::GetStyle().ItemSpacing.x;
+		if (ui::Button((L.ctl.axis_label(*r.b) + "##a").c_str(), ImVec2(std::min(ui::px(420), left), 0)))
 		{
 			bool left = true;
 			start_capture(L, Launcher::Cap::Axis, r.id, left);
@@ -1674,7 +1680,7 @@ void controls_bindings(Launcher &L)
 		ui::SameLine();
 		if (icon_button("##clear", Icon::Bin, "Clear: every device's default")) { *r.b = AxisBinding{}; L.dirty = true; }
 		ui::SameLine();
-		ImGui::ProgressBar((r.live + 1.0f) * 0.5f, ImVec2(140, 0), "");
+		ImGui::ProgressBar((r.live + 1.0f) * 0.5f, ui::px(140, 0), "");
 		ImGui::PopID();
 	}
 	}
@@ -1686,7 +1692,7 @@ void controls_bindings(Launcher &L)
 	static const char *const shifters[] = {"Buttons (sticky)", "Buttons (toggling)", "Sequential", "H-Pattern"};
 	int sm = int(c.shifter);
 	{
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	if (combo(L, "Shifter type", sm, shifters)) c.shifter = ShifterMode(sm);
 	help("Sticky: a gear button keeps that gear until another (or Neutral) is pressed.\n"
 	     "Toggling: pressing the engaged gear again returns to neutral.\n"
@@ -1732,6 +1738,8 @@ void controls_bindings(Launcher &L)
 			auto cell = [&](bool keys, float width) {
 				std::string &list = keys ? c.key[a.id] : c.pad[a.id];
 				std::vector<std::string> v = split_bindings(list);
+				// (as wide as the letters ask for, and no wider than the column leaves beside the two pictures)
+				width = std::min(ui::px(width), ImGui::GetContentRegionAvail().x - 2 * ImGui::GetFrameHeight() - 8);
 				const int n = std::max(1, int(v.size()));
 				const Launcher::Cap kind = keys ? Launcher::Cap::Key : Launcher::Cap::Pad;
 				for (int i = 0; i < n; i++)
@@ -1821,11 +1829,12 @@ void controls_bindings(Launcher &L)
 void response_graph(const char *id, bool centred, float top, const std::function<float(float)> &f, bool live_on, float live_x,
                     const char *ylabel, const char *xl, const char *xr, const char *empty)
 {
-	const ImVec2 sz(300, centred ? 170 : 130);
+	const float k = ui::px(1);   // (a pixel at the letters' plain size)
+	const ImVec2 sz(300 * k, (centred ? 170 : 130) * k);
 	const ImVec2 p0 = ImGui::GetCursorScreenPos();
 	ImGui::InvisibleButton(id, sz);
 	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const float x0 = p0.x + 2, y0 = p0.y + 2, w = sz.x - 4, h = sz.y - 22;
+	const float x0 = p0.x + 2, y0 = p0.y + 2, w = sz.x - 4, h = sz.y - 22 * k;
 	const ImU32 grid = ImGui::GetColorU32(ImGuiCol_Border), text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
 	const ImU32 curve = ImGui::GetColorU32(ImGuiCol_PlotLines), live = ImGui::GetColorU32(ImGuiCol_PlotLinesHovered);
 	const float lo = centred ? -1.0f : 0.0f;
@@ -1834,11 +1843,11 @@ void response_graph(const char *id, bool centred, float top, const std::function
 		return ImVec2(x0 + (x - lo) / (1.0f - lo) * w, y0 + h - ys * h);
 	};
 	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), ImGui::GetColorU32(ImGuiCol_FrameBg));
-	for (int k = 1; k < 4; k++)
+	for (int i = 1; i < 4; i++)
 	{
-		const float t = centred && k == 2 ? 2.0f : 1.0f;
-		dl->AddLine(ImVec2(x0 + w * k / 4, y0), ImVec2(x0 + w * k / 4, y0 + h), grid, t);
-		dl->AddLine(ImVec2(x0, y0 + h * k / 4), ImVec2(x0 + w, y0 + h * k / 4), grid, t);
+		const float t = (centred && i == 2 ? 2.0f : 1.0f) * k;
+		dl->AddLine(ImVec2(x0 + w * i / 4, y0), ImVec2(x0 + w * i / 4, y0 + h), grid, t);
+		dl->AddLine(ImVec2(x0, y0 + h * i / 4), ImVec2(x0 + w, y0 + h * i / 4), grid, t);
 	}
 	if (top > 1.0f)
 	{   // the full answer at 100 %
@@ -1847,20 +1856,20 @@ void response_graph(const char *id, bool centred, float top, const std::function
 	}
 	dl->AddLine(pt(lo, lo), pt(1, 1), text);    // straight, for comparison
 	ImVec2 prev = pt(lo, f(lo));
-	for (int k = 1; k <= 128; k++)
+	for (int i = 1; i <= 128; i++)
 	{
-		const float x = lo + (1.0f - lo) * float(k) / 128.0f;
+		const float x = lo + (1.0f - lo) * float(i) / 128.0f;
 		const ImVec2 q = pt(x, f(x));
-		dl->AddLine(prev, q, curve, 2.5f);
+		dl->AddLine(prev, q, curve, 2.5f * k);
 		prev = q;
 	}
 	if (live_on)
 	{
 		dl->AddLine(ImVec2(pt(live_x, 0).x, y0), ImVec2(pt(live_x, 0).x, y0 + h), live);
-		dl->AddCircleFilled(pt(live_x, f(live_x)), 6.0f, live);
+		dl->AddCircleFilled(pt(live_x, f(live_x)), 6.0f * k, live);
 	}
 	dl->AddText(ImVec2(x0 + 4, y0 + 2), text, ylabel);
-	if (!live_on) dl->AddText(ImVec2(x0 + 4, y0 + 18), text, empty);
+	if (!live_on) dl->AddText(ImVec2(x0 + 4, y0 + 18 * k), text, empty);
 	dl->AddText(ImVec2(x0, y0 + h + 3), text, xl);
 	dl->AddText(ImVec2(x0 + w - ImGui::CalcTextSize(xr).x, y0 + h + 3), text, xr);
 }
@@ -1870,10 +1879,10 @@ void response_bar(float v, bool centred, const char *l, const char *mid, const c
 {
 	ImDrawList *dl = ImGui::GetWindowDrawList();
 	const ImVec2 b0 = ImGui::GetCursorScreenPos();
-	const float bh = 16, bx0 = b0.x + 2, bw = 296, base = centred ? bx0 + bw * 0.5f : bx0;
+	const float bh = ui::px(16), bx0 = b0.x + 2, bw = ui::px(300) - 4, base = centred ? bx0 + bw * 0.5f : bx0;
 	const float vx = centred ? base + std::clamp(v, -1.0f, 1.0f) * bw * 0.5f : bx0 + std::clamp(v, 0.0f, 1.0f) * bw;
 	const ImU32 text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-	ImGui::Dummy(ImVec2(300, bh + 20));
+	ImGui::Dummy(ImVec2(ui::px(300), bh + ui::px(20)));
 	dl->AddRectFilled(ImVec2(bx0, b0.y), ImVec2(bx0 + bw, b0.y + bh), ImGui::GetColorU32(ImGuiCol_FrameBg));
 	dl->AddRectFilled(ImVec2(std::min(base, vx), b0.y + 2), ImVec2(std::max(base, vx), b0.y + bh - 2), ImGui::GetColorU32(ImGuiCol_PlotHistogram));
 	if (centred) dl->AddLine(ImVec2(base, b0.y), ImVec2(base, b0.y + bh), ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
@@ -1917,18 +1926,18 @@ void analog_steering(Launcher &L)
 	const bool stick = shown != kSteerWheel, rel = stick && c.stick_mode == 1;
 
 	ImGui::BeginGroup();
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Deadzone", shown == kSteerPadStick ? &c.stick_deadzone : &c.steer_deadzone, 0, 30, "%d%%"));
 	help("Around the centre, nothing steers up to this share of the travel. A pad's left stick with nothing bound and a bound "
 	     "wheel or stick each keep their own value; the one in use is shown. If the stick drifts, raise it. With 0 % a small push "
 	     "still does little when Linearity is low.");
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Range (full lock at)", &c.steer_range, 20, 200, "%d%%"));
 	help("The share of the travel that gives full lock. Lower it if the wheel base turns further than you want to use.");
 	ImGui::Spacing();
 	ImGui::TextDisabled("Controller stick only (a wheel steers 1:1):");
 	static const char *const modes[] = {"Direct: the stick's position is the wheel's", "Relative: the stick turns the wheel"};
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	if (ui::BeginCombo("Stick steering", modes[c.stick_mode ? 1 : 0]))
 	{
 		for (int i = 0; i < 2; i++)
@@ -1939,25 +1948,25 @@ void analog_steering(Launcher &L)
 	     "Direct: push the stick halfway, the wheel turns halfway; let go, it is straight again.\n"
 	     "Relative: the stick turns the wheel, the further the faster; let go, the wheel stays where it is (or goes back "
 	     "at 'Return to centre'). A long bend is one push and let go instead of holding the stick at one angle.");
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Sensitivity", &c.stick_sensitivity, 10, 300, "%d%%"));
 	help(c.stick_mode == 1 ? "How fast the wheel turns. 100 %: a full push turns it from straight to full lock in about a quarter second."
 	                       : "How far the wheel turns for a push. 100 %: a full push is full lock; above, full lock comes before the stick's end; "
 	                         "below, the stick never reaches full lock.");
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Linearity", &c.stick_linearity, 0, 100, "%d%%"));
 	help("100 %: the response grows straight with the push. Lower: small pushes do much less (finer steering on the straight), "
 	     "the full push still does the full amount.");
 	if (c.stick_mode == 0)
 	{
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		edited(L, ui::SliderInt("Smoothing", &c.stick_smoothing, 0, 300, "%d ms"));
 		help("The wheel follows the stick at a limited speed: the time from straight to full lock at a full push. Back towards "
 		     "the centre it is twice as fast. 0: the wheel jumps with the stick, every twitch of the thumb is the wheel's.");
 	}
 	if (c.stick_mode == 1)
 	{
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		edited(L, ui::SliderInt("Return to centre", &c.stick_return, 0, 300, "%d%%"));
 		help("With the stick let go: 0 % - the wheel stays where it is; 100 % - it goes back as fast as a full push turns it.");
 	}
@@ -2017,13 +2026,13 @@ void analog_pedal(Launcher &L, const char *action, const char *title, AxisBindin
 	analog_source(L, action, *trigger ? std::string("Xbox / PlayStation pad, ") + trigger + " (the default with nothing bound)" : std::string("No pedal bound: the key alone"), analog && !b.bound());
 	ImGui::PushID(action);
 	ImGui::BeginGroup();
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Deadzone (starts at)", &dz, 0, 50, "%d%%"));
 	help("Nothing happens up to this share of the travel: a pedal or trigger that does not rest exactly at zero.");
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Full at", &full, 50, 100, "%d%%"));
 	help("From this share of the travel on it is fully pressed: a pedal or trigger that does not reach its end, or for less travel.");
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	edited(L, ui::SliderInt("Linearity", &lin, 0, 100, "%d%%"));
 	help("100 %: the answer grows straight with the travel. Lower: the first part of the travel does less (finer at the start), "
 	     "the full press still does the full amount.");
@@ -2060,11 +2069,11 @@ void controls_analog(Launcher &L)
 	{
 		ImGui::PushID(it.label);
 		ui::SeparatorText(it.label);
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		edited(L, ui::SliderInt("Sensitivity", &it.k->sensitivity, 1, 400, "%d%%"));
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		edited(L, ui::SliderInt("Key delta", &it.k->key_delta, 1, 200));
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		edited(L, ui::SliderInt("Centre delta", &it.k->center_delta, 0, 200));
 		ImGui::PopID();
 	}
@@ -2080,9 +2089,9 @@ void controls_analog(Launcher &L)
 	     "back to the middle when they are let go. A wheel or a stick chooses as before either way.");
 	edited(L, ui::Checkbox("Read keyboard and controllers when the window is in the background", &c.background_input));
 	ui::SeparatorText("Monitor (what goes to the game, the keyboard included)");
-	ImGui::ProgressBar((L.ctl.steer_value() + 1) * 0.5f, ImVec2(300, 0), "steer");
-	ImGui::ProgressBar(L.ctl.accel_value(), ImVec2(300, 0), "accelerator");
-	ImGui::ProgressBar(L.ctl.brake_value(), ImVec2(300, 0), "brake");
+	ImGui::ProgressBar((L.ctl.steer_value() + 1) * 0.5f, ui::px(300, 0), "steer");
+	ImGui::ProgressBar(L.ctl.accel_value(), ui::px(300, 0), "accelerator");
+	ImGui::ProgressBar(L.ctl.brake_value(), ui::px(300, 0), "brake");
 }
 
 void controls_ffb(Launcher &L)
@@ -2114,7 +2123,7 @@ void controls_ffb(Launcher &L)
 	{
 		int &strength = g.r2049 ? f.strength_2049 : g.rock ? f.strength_rock : g.rush ? f.strength_rush : g.calspeed ? f.strength_calspeed :
 		                g.exotica ? f.strength_exotica : g.offroad ? f.strength_offroad : g.world ? f.strength_world : f.strength_usa;
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		edited(L, ui::SliderInt("Strength", &strength, 0, 300, "%d%%"));
 	}
 	help("Strength of everything sent to the wheel in this game (each game has its own): the game's force, and in Modern mode every effect below. The wheel's own driver strength still applies on top.");
@@ -2129,7 +2138,7 @@ void controls_ffb(Launcher &L)
 	}
 	help("Briefly pushes the wheel and watches which way the steering axis moves, then sets the direction. Keep your hands off the wheel.");
 	help("Turn on if the wheel pulls away from the road instead of towards it.");
-	if (ui::Button("Test wheel (short pulse)", ImVec2(220, 0)))
+	if (ui::Button("Test wheel (short pulse)", ui::px(220, 0)))
 		L.status = (tgt >= 0 && L.hub.test_pulse(tgt)) ? "Test pulse sent to " + L.hub.info(tgt).name + (L.hub.ffb_active() && !L.hub.ffb_has_damper() ? kNoDamperNote : "")
 		                                               : "No wheel with a motor found.";
 	if (f.mode == FfbMode::Modern)
@@ -2138,18 +2147,18 @@ void controls_ffb(Launcher &L)
 		if (ImGui::CollapsingHeader("Effect strengths", ImGuiTreeNodeFlags_DefaultOpen))
 		{
 			auto fx = [&](const char *label, int &v, const char *tip) {
-				ImGui::SetNextItemWidth(300);
+				ImGui::SetNextItemWidth(ui::px(300));
 				edited(L, ui::SliderInt(label, &v, 0, 200, "%d%%"));
 				help(tip);
 			};
 			// an effect that is one event (a hit, a bump): its strength, and to the right of its name how long it lasts
 			auto fxl = [&](const char *label, int &v, int &ms, const char *tip) {
 				ImGui::PushID(label);
-				ImGui::SetNextItemWidth(300);
+				ImGui::SetNextItemWidth(ui::px(300));
 				edited(L, ui::SliderInt(label, &v, 0, 200, "%d%%"));
 				help(tip);
-				ui::SameLine(520);
-				ImGui::SetNextItemWidth(130);
+				ui::SameLine(ui::px(520));
+				ImGui::SetNextItemWidth(ui::px(130));
 				edited(L, ImGui::DragInt("##ms", &ms, 2.0f, 30, 1500, "%d ms", ImGuiSliderFlags_AlwaysClamp));
 				help("How long the effect lasts, in milliseconds: the time until it has faded to a tenth. Drag, or double-click to type.");
 				ImGui::PopID();
@@ -2179,10 +2188,10 @@ void controls_ffb(Launcher &L)
 			fx("Revving", f.fx_rev, "The engine revved while the car stands or crawls, as on the start line: the wheel shakes with the revs, "
 			                        "jerks to the left while they rise and settles as they fall; the rev limiter buzzes. Fades out by about 12 mph.");
 			fx("Engine", f.fx_engine, "Vibration that follows the engine revs.");
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			edited(L, ui::SliderInt("Engine pulse at idle", &f.engine_ms_idle, 4, 200, "%d ms"));
 			help("Time between two engine pulses at idle. Larger = coarser, slower throb; smaller = finer buzz.");
-			if (!g.offroad) ImGui::SetNextItemWidth(300);
+			if (!g.offroad) ImGui::SetNextItemWidth(ui::px(300));
 			if (!g.offroad) edited(L, ui::SliderInt("Engine pulse at full revs", &f.engine_ms_max, 4, 200, "%d ms"));
 			if (!g.offroad) help("Time between two engine pulses at the rev limit. The pulse moves between the two values with the revs.");
 			fx("Tyre rattle", f.fx_skid, "Vibration while the tyres slide.");
@@ -2196,10 +2205,10 @@ void controls_ffb(Launcher &L)
 	}
 	ui::SeparatorText("Gamepad rumble");
 	edited(L, ui::Checkbox(kLinux ? "Rumble on gamepads" : "Rumble on gamepads (XInput and SDL3)", &f.rumble));
-	ImGui::SetNextItemWidth(300);
+	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Rumble strength", &f.rumble_strength, 0, 200, "%d%%"));
 	ImGui::Spacing();
-	if (ui::Button("Test rumble (short pulse)", ImVec2(220, 0)))
+	if (ui::Button("Test rumble (short pulse)", ui::px(220, 0)))
 	{
 		// the gamepads only: the wheel has its own test button above
 		int sent = 0; std::string names;
@@ -2451,7 +2460,7 @@ void page_game_exotica(Launcher &L)
 		ImGui::PushID(a.n);
 		const int v = exotica_adjustment(L, a, tk);
 		int nv = v;
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		if (a.names)
 		{
 			if (ui::BeginCombo(a.label, a.names[v - a.min]))
@@ -2526,7 +2535,7 @@ void page_game_calspeed(Launcher &L)
 		int v = it != L.s.adjustments_calspeed.end() ? it->second : valid ? calspeed_options::field(word[o.adj == calspeed_options::kCoinAdj ? 0 : 1], o) : o.def;
 		if (v < 0 || v >= o.count) v = o.def;
 		int nv = v;
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		if (o.count == 2 && o.choices[0] == std::string("No"))
 		{
 			bool on = v != 0;
@@ -2615,7 +2624,7 @@ void page_game_rush(Launcher &L, bool rock)
 		int v = it != own.end() ? it->second : valid ? calspeed_options::field(word[o.adj], o) : o.def;
 		if (v < 0 || v >= o.count) v = o.def;
 		int nv = v;
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		if (o.count == 2 && o.choices[0] == std::string("No"))
 		{
 			bool on = v != 0;
@@ -2689,7 +2698,7 @@ void page_game_rush2049(Launcher &L)
 		int v = it != own.end() ? it->second : valid ? calspeed_options::field(word[o.adj], o) : o.def;
 		if (v < 0 || v >= o.count) v = o.def;
 		int nv = v;
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		if (o.count == 2 && o.choices[0] == std::string("No"))
 		{
 			bool on = v != 0;
@@ -2770,7 +2779,7 @@ void page_game(Launcher &L)
 		int v = int(selected_cells(L) ? cmos::get_world(L.nv, a.index) : cmos::get(L.nv, a.index));
 		v = std::clamp(v, a.min, a.max);
 		int nvv = v;
-		ImGui::SetNextItemWidth(260);
+		ImGui::SetNextItemWidth(ui::px(260));
 		switch (a.kind)
 		{
 		case cmos::AdjInfo::OnOff:
@@ -2876,7 +2885,7 @@ bool dip_bit(Launcher &L, const char *label, uint16_t bit, const char *on, const
 	int idx = isset ? 0 : 1;       // 0 = off-name, 1 = on-name
 	const char *items[2] = {off, on};
 	bool ch = false;
-	ImGui::SetNextItemWidth(220);
+	ImGui::SetNextItemWidth(ui::px(220));
 	if (ui::BeginCombo(label, items[idx]))
 	{
 		for (int i = 0; i < 2; i++)
@@ -2939,7 +2948,7 @@ void page_dip(Launcher &L)
 			{0x0a, "Hungary"}, {0x08, "General"}};
 		const char *cur = "Other";
 		for (const auto &c : countries) if (c.v == (dsw & 0x1f)) cur = c.name;
-		ImGui::SetNextItemWidth(220);
+		ImGui::SetNextItemWidth(ui::px(220));
 		if (ui::BeginCombo("Country code", cur))
 		{
 			for (const auto &c : countries)
@@ -2949,7 +2958,7 @@ void page_dip(Launcher &L)
 		help("The country's pricing and language of the coin texts.");
 		static const char *const modes[] = {"Mode 1", "Mode 2", "Mode 3", "Mode 4"};
 		int mode = 3 - ((dsw >> 5) & 3);
-		ImGui::SetNextItemWidth(220);
+		ImGui::SetNextItemWidth(ui::px(220));
 		if (combo(L, "Coin mode", mode, modes)) dsw = uint16_t((dsw & ~0x0060) | ((3 - mode) << 5));
 		help("The coinage set of the country chosen (USA: 1, 3, 7 and 8).");
 		dip_bit(L, "Test switch", 0x0080, "On", "Off", "On: the game starts in its test menu.");
@@ -2964,7 +2973,7 @@ void page_dip(Launcher &L)
 		        "On here without a linked game, the game looks for the other cabinets at its start and then races alone.");
 		static const char *const ids[] = {"Master #1", "Slave #2", "Slave #3", "Slave #4"};
 		int id = 3 - ((dsw >> 14) & 3);
-		ImGui::SetNextItemWidth(220);
+		ImGui::SetNextItemWidth(ui::px(220));
 		if (combo(L, "Linking I.D.", id, ids)) dsw = uint16_t((dsw & ~0xc000) | ((3 - id) << 14));
 		ImGui::Spacing();
 		ImGui::Text("DSW = 0x%04X", dsw);
@@ -3018,7 +3027,7 @@ void page_dip(Launcher &L)
 	uint16_t coin = dsw & 0xfe00;
 	const char *curname = "Custom";
 	for (const Coinage &c : kCoinage) if (c.value == coin) curname = c.name;
-	ImGui::SetNextItemWidth(220);
+	ImGui::SetNextItemWidth(ui::px(220));
 	if (ui::BeginCombo("Coinage", curname))
 	{
 		for (const Coinage &c : kCoinage)
@@ -3047,13 +3056,13 @@ void page_outputs(Launcher &L)
 	}
 	else if (combo(L, "Output", m, modes)) o.mode = OutputMode(m);
 	ImGui::BeginDisabled(o.mode != OutputMode::Network);
-	ImGui::SetNextItemWidth(160);
+	ImGui::SetNextItemWidth(ui::px(160));
 	edited(L, ImGui::InputInt("TCP port", &o.port, 0, 0));
 	o.port = std::clamp(o.port, 1, 65535);
 	ImGui::EndDisabled();
 	char gn[64];
 	std::snprintf(gn, sizeof(gn), "%s", o.game_name.c_str());
-	ImGui::SetNextItemWidth(260);
+	ImGui::SetNextItemWidth(ui::px(260));
 	if (edited(L, ImGui::InputText("Game name", gn, sizeof(gn)))) o.game_name = gn;
 	{
 		std::string set = L.s.zip_name(g.game);
@@ -3108,6 +3117,9 @@ std::string revision_text(const std::string &v) { return v.rfind("world-", 0) ==
 // (id: a public room - it is waited for on the list instead, and the line to it made again)
 struct Rejoin { bool on = false; std::string address; int port = 0; double next = 0, until = 0; std::string id; } g_rejoin;
 std::string g_room_say, g_room_error;
+// (a guest: the game the room was for a moment ago, and that the host has chosen another one)
+std::string g_guest_game, g_guest_set;
+bool g_game_changed = false;
 
 // A public room (net/reach.h): the line to it is made first, then it is joined like one in this PC's own network, at this
 // end of the line. g_public: that room's id, as long as this PC is in it or on the way.
@@ -3149,6 +3161,55 @@ bool public_open(Launcher &L, int game, const std::string &secret, std::string &
 	if (reach::open(r, n.port, n.upnp, secret, error)) return true;
 	g_room.close();
 	return false;
+}
+
+// The host's choice of another game for the room that is open: everyone stays in it (the user, 27 December 2026: "dann
+// muss man nicht erst einen neuen Room machen"). Between two races as well: the host's room opens again after each.
+void room_change_game(const Launcher &L, int index)
+{
+	const int most = index == 0 ? 2 : 4;
+	if (g_room.change_game(kRoomGames[index], most, room_version(L, index))) reach::change(kRoomGames[index], room_version(L, index), most);
+}
+bool rom_ready(Launcher &L, int game);
+void room_game_choice(Launcher &L)
+{
+	const int now = room_game_index(g_room.game()), here = int(g_room.members().size());
+	auto why_not = [&](int i) { return i == now ? "" : !rom_ready(L, room_game(i)) ? "   (no ROMs here)" : i == 0 && here > 2 ? "   (two players only)" : ""; };
+	int step = 0, to = now;
+	ImGui::SetNextItemWidth(ui::px(300));
+	if (g_console ? con_begin_combo("Game", kRoomGameNames[now], &step) : ImGui::BeginCombo("Game", kRoomGameNames[now]))
+	{
+		for (int i = 0; i < 8; i++)
+		{
+			const std::string why = why_not(i);
+			if (ImGui::Selectable((kRoomGameNames[i] + why).c_str(), i == now, why.empty() ? 0 : ImGuiSelectableFlags_Disabled)) to = i;
+		}
+		ui::EndCombo();
+	}
+	help("The game this room plays. You can change it at any time while the room is open, also after a race: the other players stay in the room and "
+	     "their launchers go along by themselves. Everyone needs the ROM set of the game; who has not got it is marked in the list below.");
+	// (Big Picture's left / right: on to the next one that can be played)
+	for (int i = now + step; step && i >= 0 && i < 8; i += step) if (!*why_not(i)) { to = i; break; }
+	if (to != now) room_change_game(L, to);
+	if (now == 1 && !g_room.version().empty()) ImGui::TextDisabled("Revision %s, as set for the game on this PC (Game settings, Version).", revision_text(g_room.version()).c_str());
+}
+// a guest, every frame in the room: the host has another game, and whether this PC has what it needs
+void guest_game_tick(Launcher &L)
+{
+	if (!g_room.joined() || !g_room.cabinet()) { if (!g_room.active() && !g_rejoin.on) { g_guest_game.clear(); g_game_changed = false; } return; }
+	const std::string set = g_room.game() + "|" + g_room.version();
+	if (!g_guest_game.empty() && g_guest_game != g_room.game()) g_game_changed = true;
+	g_guest_game = g_room.game();
+	if (set == g_guest_set && g_room.roms_told()) return;
+	g_guest_set = set;
+	// (Rush 2049's two programs are two sets: the host's counts)
+	const int game = room_game_index(g_room.game());
+	const std::string own = L.s.version_2049, host = g_room.version();
+	const bool other = game == 7 && (host == "sf2049-1.04" || host == "sf2049se-1.00") && host != own;
+	if (other) { L.s.version_2049 = host; L.s.resolve_roms(false); }
+	const bool there = rom_ready(L, room_game(game));
+	if (other) { L.s.version_2049 = own; L.s.resolve_roms(false); }
+	g_room.tell_roms(there);
 }
 
 // Rooms that are open in this PC's own network, looked for beside the launcher while the Online page shows them (a
@@ -3216,7 +3277,10 @@ void room_tick(Launcher &L, HWND hwnd)
 			g_room.join(g_rejoin.address, g_rejoin.port, L.s.network.name, e, 500, true);
 		}
 	}
+	guest_game_tick(L);
 	if (!g_room.active()) return;
+	// (the host has set another revision of the room's game since)
+	if (const int g = room_game_index(g_room.game()); g_room.hosting() && !g_room.started() && room_version(L, g) != g_room.version()) room_change_game(L, g);
 	g_room.poll();
 	if (g_rejoin.on && g_room.active() && g_room.cabinet()) { g_rejoin.on = false; g_room_say.clear(); }   // (back in the room)
 	if (!g_room.started()) return;
@@ -3275,7 +3339,7 @@ void network_notice()
 	                   "several games on one PC and simulated internet lines. Expect games that do not find each other, lose the connection "
 	                   "or run out of step. Everyone needs the same version of MidV Recomp.");
 	ImGui::PopStyleColor();
-	if (ui::Button("Write feedback on GitHub", ImVec2(260, 0)))
+	if (ui::Button("Write feedback on GitHub", ui::px(260, 0)))
 		ShellExecuteA(nullptr, "open", online_feedback_url().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 	help("Opens your browser with a prepared report: what you played, with how many, what worked and what did not. Nothing is sent by itself; "
 	     "you fill it in and send it there (a free GitHub account is needed). Good news helps as well.");
@@ -3322,13 +3386,13 @@ void network_trouble(Launcher &L)
 	ImGui::Spacing();
 	ui::SeparatorText("Trouble");
 	static double copied = -10;
-	if (ui::Button("Copy the network log", ImVec2(220, 0))) { ImGui::SetClipboardText(room::log_tail().c_str()); copied = ImGui::GetTime(); }
+	if (ui::Button("Copy the network log", ui::px(220, 0))) { ImGui::SetClipboardText(room::log_tail().c_str()); copied = ImGui::GetTime(); }
 	help("network.log beside the programs: every step of opening, finding and joining a room and of the link in the game, with the time and "
 	     "Windows' error. Paste it into your report when a connection does not work; it can contain IP addresses, remove them before you post it in public.");
 	if (ImGui::GetTime() - copied < 3.0) { ui::SameLine(); ImGui::TextDisabled("Copied."); }
 	static double saved = -10;
 	static bool saved_ok = false;
-	if (ui::Button("Save a report file", ImVec2(220, 0)))
+	if (ui::Button("Save a report file", ui::px(220, 0)))
 	{
 		const std::string path = exe_relative("midv-report.txt");
 		saved_ok = false;
@@ -3425,9 +3489,9 @@ void page_online(Launcher &L)
 			ui::SeparatorText("Open a room");
 			ImGui::Text("Game: %s", kRoomGameNames[game]);
 			const std::string go = std::string("--room-return host --room-game ") + kRoomGames[game] + " --room-port " + std::to_string(n.port);
-			if (ui::Button("Open a public room", ImVec2(240, 0))) { L.room_go = go + " --room-public new"; L.game_action = 3; }
+			if (ui::Button("Open a public room", ui::px(240, 0))) { L.room_go = go + " --room-public new"; L.game_action = 3; }
 			help(kPublicHelp);
-			if (ui::Button("Open a private room", ImVec2(240, 0))) { L.room_go = go; L.game_action = 3; }
+			if (ui::Button("Open a private room", ui::px(240, 0))) { L.room_go = go; L.game_action = 3; }
 			help("Only for the players you give the invite code to. Your router has to open the port for it (it is asked), or you forward it.");
 		}
 		ImGui::Spacing();
@@ -3455,7 +3519,7 @@ void page_online(Launcher &L)
 		ImGui::TextColored(green, "%s", !g_public.empty() ? "Connecting to the room ..."
 		                                : g_room.host_in_game() ? "The host's game is still running. You are back in the room as soon as it ends - nothing to do."
 		                                                        : "Looking for the host's room - you are back in it as soon as the host is. Nothing to do.");
-		if (ui::Button("Stop looking", ImVec2(180, 0))) { g_rejoin.on = false; g_room_say.clear(); if (!g_public.empty()) { g_public.clear(); reach::leave(); } }
+		if (ui::Button("Stop looking", ui::px(180, 0))) { g_rejoin.on = false; g_room_say.clear(); if (!g_public.empty()) { g_public.clear(); reach::leave(); } }
 	}
 	else if (!g_room.active() && !g_public.empty())
 	{
@@ -3463,12 +3527,12 @@ void page_online(Launcher &L)
 		ui::SeparatorText("Joining");
 		if (reach::find(g_public, r)) ImGui::Text("%s - %s", kRoomGameNames[room_game_index(r.game)], r.name.c_str());
 		ImGui::TextColored(green, "%s", reach::line() == reach::Line::Asking ? "Asking the host to let you in ..." : "Making the direct connection to the host ...");
-		if (ui::Button("Cancel", ImVec2(180, 0))) { g_public.clear(); reach::leave(); }
+		if (ui::Button("Cancel", ui::px(180, 0))) { g_public.clear(); reach::leave(); }
 	}
 	else if (!g_room.active())
 	{
 		const auto your_name = [&] {
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			if (edited(L, ImGui::InputText("Your name", name, sizeof name))) n.name = name;
 			help("What the other players see: in the room, and for a public room in the list.");
 		};
@@ -3484,14 +3548,14 @@ void page_online(Launcher &L)
 		ui::SeparatorText("Open a room");
 		ImGui::Text("Game: %s", kRoomGameNames[game]);
 		help("The game chosen on the Games page.");
-		if (ui::Button("Open a public room", ImVec2(220, 0)))
+		if (ui::Button("Open a public room", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();
 			if (!public_open(L, game, "", g_room_error)) g_room_error = "The room could not be opened: " + g_room_error + ".";
 		}
 		help(kPublicHelp);
 		ui::SameLine();
-		if (ui::Button("Open a private room", ImVec2(220, 0)))
+		if (ui::Button("Open a private room", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();
 			if (!g_room.open(n.port, kRoomGames[game], n.name, game == 0 ? 2 : 4, n.upnp, g_room_error, room_version(L, game))) g_room_error = "The room could not be opened: " + g_room_error + ".";
@@ -3502,10 +3566,10 @@ void page_online(Launcher &L)
 
 		// ---- somebody else's room
 		ui::SeparatorText("Join with an invite code");
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		ImGui::InputText("Invite code", code, sizeof code);
 		help("The code the host of a private room gives you (like K7QF-2M9A-XP3D).");
-		if (ui::Button("Join the room", ImVec2(220, 0)))
+		if (ui::Button("Join the room", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();
 			std::string a; int p = n.port;
@@ -3517,7 +3581,8 @@ void page_online(Launcher &L)
 	{
 		const int room_game = room_game_index(g_room.game());
 		ui::SeparatorText(g_room.hosting() ? "Your room" : "In the room");
-		ImGui::Text("%s%s%s", kRoomGameNames[room_game], g_room.version().empty() || room_game != 1 ? "" : ", revision ", g_room.version().empty() || room_game != 1 ? "" : revision_text(g_room.version()).c_str());
+		if (g_room.hosting()) room_game_choice(L);
+		else ImGui::Text("%s%s%s", kRoomGameNames[room_game], g_room.version().empty() || room_game != 1 ? "" : ", revision ", g_room.version().empty() || room_game != 1 ? "" : revision_text(g_room.version()).c_str());
 		{
 			// what is happening right now, and what there is to do
 			const int here = int(g_room.members().size());
@@ -3531,6 +3596,9 @@ void page_online(Launcher &L)
 			else now = std::to_string(here) + " players are here. Start the game when everyone is in.";
 			ImGui::TextColored(green, "%s", now.c_str());
 		}
+		if (!g_room.hosting() && g_game_changed) ImGui::TextColored(green, "The host has changed the game: %s is next.", kRoomGameNames[room_game]);
+		if (!g_room.hosting() && g_room.roms_missing())
+			ImGui::TextColored(orange, "This PC has no ROM set for %s: you cannot play along until it is in your ROM folder, or the host chooses another game.", kRoomGameNames[room_game]);
 		// (two revisions of a game do not race each other, and neither do two releases of this program)
 		if (!g_room.hosting() && room_game == 1 && !g_room.version().empty() && g_room.version() != L.s.version_world)
 			ImGui::TextDisabled("The host plays revision %s: for this room your game starts in it too (your own setting stays %s).", revision_text(g_room.version()).c_str(), revision_text(L.s.version_world).c_str());
@@ -3554,6 +3622,7 @@ void page_online(Launcher &L)
 				ui::SameLine();
 				ImGui::TextColored(orange, "  MidV Recomp %s - another release than yours (%s)", m.release.c_str(), MIDV_VERSION_TEXT);
 			}
+			if (m.no_roms) { ui::SameLine(); ImGui::TextColored(orange, "  no ROM set for this game there"); }
 		}
 		ImGui::Spacing();
 		if (g_room.hosting())
@@ -3588,7 +3657,7 @@ void page_online(Launcher &L)
 				}
 			}
 			ImGui::Spacing();
-			if (ui::Button("Start the game for everyone", ImVec2(260, 0))) { g_room_say.clear(); g_room.start(); }
+			if (ui::Button("Start the game for everyone", ui::px(260, 0))) { g_room_say.clear(); g_room.start(); }
 			help("Every launcher in the room starts the game now, yours as the host. The games load behind their loading picture and go to the "
 			     "selection of track and car together: the coins and START are pressed for everyone at the same moment "
 			     "(\"Go to the selection for everyone\" below; off: everyone puts in coins and presses START). "
@@ -3596,7 +3665,7 @@ void page_online(Launcher &L)
 			ui::SameLine();
 		}
 		else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-		if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ImVec2(180, 0))) { g_room_say.clear(); g_room.close(); }   // (public_tick ends the line)
+		if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ui::px(180, 0))) { g_room_say.clear(); g_room.close(); }   // (public_tick ends the line)
 	}
 	ImGui::Spacing();
 	ui::SeparatorText("Public rooms");
@@ -3627,24 +3696,24 @@ void page_lan(Launcher &L)
 	{
 		static const char *const roles[] = {"Master", "Slave"};
 		int role = n.mode == 2 ? 1 : 0;
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		if (combo(L, "This cabinet is", role, roles)) n.mode = role ? 2 : 1;
 		help("One cabinet is the master, every other one a slave. Start the master's game first.");
 		if (n.mode == 2)
 		{
 			static const char *const numbers[] = {"2", "3", "4"};
 			int c = std::clamp(n.cabinet, 2, 4) - 2;
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			if (combo(L, "Cabinet number", c, numbers)) n.cabinet = c + 2;
 			help("The master is cabinet 1; each slave has another number. Cruis'n USA links two cabinets: its slave is 2.");
 			static char addr[128]; static bool addr_init = false;
 			if (!addr_init) { std::snprintf(addr, sizeof addr, "%s", n.address.empty() ? "auto" : n.address.c_str()); addr_init = true; }
-			ImGui::SetNextItemWidth(300);
+			ImGui::SetNextItemWidth(ui::px(300));
 			if (edited(L, ImGui::InputText("Master's address", addr, sizeof addr))) n.address = addr[0] ? addr : "auto";
 			help("\"auto\": the slave finds the master in the network by itself when a game starts. Or the master's address, for example 192.168.1.20.");
 		}
 		else ImGui::TextDisabled("Cabinet number 1.  This cabinet's address: %s", room::local_ip().c_str());
-		ImGui::SetNextItemWidth(300);
+		ImGui::SetNextItemWidth(ui::px(300));
 		edited(L, ImGui::InputInt("Port", &n.port, 0, 0));
 		n.port = std::clamp(n.port, 1, 65535);
 		help("The same on all cabinets (TCP and UDP).");
@@ -5141,6 +5210,8 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (!owner_dpi)
 		if (HDC dc = GetDC(nullptr)) { dpi = UINT(GetDeviceCaps(dc, LOGPIXELSX)); ReleaseDC(nullptr, dc); }
 	float scale = float(dpi) / 96.0f;
+	// (testing aid: CRUISN_SCALE=<factor>, a screen with another scaling, for CRUISN_SHOT's picture)
+	if (const char *sc = in_game || !std::getenv("CRUISN_SHOT") ? nullptr : std::getenv("CRUISN_SCALE")) scale = std::clamp(float(std::atof(sc)), 0.5f, 4.0f);
 	int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
 	RECT r{0, 0, LONG(1120 * scale), LONG(760 * scale)};
 	// (testing aid: CRUISN_SIZE=<width>x<height>, the launcher's window for CRUISN_SHOT's picture)
@@ -5238,7 +5309,9 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	// is when CRUISN_SHOT's picture is taken, 20 without it)
 	// (CRUISN_ROOM=open:<game> and =join:<address> for another game or host, =code:<address> as with an invite code
 	// that names this address; CRUISN_ROOM_START=<pictures>: the host
-	// starts the game after that many pictures of the launcher, once a second player is in)
+	// starts the game after that many pictures of the launcher, once a second player is in; CRUISN_ROOM_GAME=<game>:
+	// it changes the room to that game first, a hundred pictures before)
+	const char *const room_change_to = in_game ? nullptr : std::getenv("CRUISN_ROOM_GAME");
 	const int room_start_at = in_game || !std::getenv("CRUISN_ROOM_START") ? 0 : std::atoi(std::getenv("CRUISN_ROOM_START"));
 	bool first_room = false;
 	if (const char *rm = in_game || g_room_return.mode ? nullptr : std::getenv("CRUISN_ROOM"))
@@ -5270,6 +5343,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 				g_room_say += (g_room_say.empty() ? "" : " ") + ("The room could not be opened: " + e + ".");
 		}
 		else g_rejoin = {true, g_room_return.address, g_room_return.port, 0.0, double(GetTickCount64()) / 1000.0 + 600.0, g_room_return.id};
+		g_guest_game = g_room_return.game;
 		g_room_return.mode = 0;
 	}
 	if (std::getenv("CRUISN_REPORT"))   // (testing aid: the report file's text into midv-report.txt, without opening its folder)
@@ -5386,6 +5460,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		if (in_game) ask_leaving(L);
 		draw_ask(L, ui_scale, hwnd, large_shown);
 		if (!in_game) draw_update(L, ui_scale, large_shown);
+		if (room_change_to && test_frames == room_start_at - 100 && g_room.hosting()) room_change_game(L, room_game_index(room_change_to));
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
 			L.game_action = test_action == "attract" ? 2 : test_action == "exit" || test_action == "controls" ? 3 : 1;
