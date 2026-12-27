@@ -3171,9 +3171,10 @@ void room_change_game(const Launcher &L, int index)
 	if (g_room.change_game(kRoomGames[index], most, room_version(L, index))) reach::change(kRoomGames[index], room_version(L, index), most);
 }
 bool rom_ready(Launcher &L, int game);
-void room_game_choice(Launcher &L)
+// the list of games for a room, open or about to be (value: kRoomGames; here: how many players are in). true: another one is chosen
+bool room_game_combo(Launcher &L, int &value, int here)
 {
-	const int now = room_game_index(g_room.game()), here = int(g_room.members().size());
+	const int now = value;
 	auto why_not = [&](int i) { return i == now ? "" : !rom_ready(L, room_game(i)) ? "   (no ROMs here)" : i == 0 && here > 2 ? "   (two players only)" : ""; };
 	int step = 0, to = now;
 	ImGui::SetNextItemWidth(ui::px(300));
@@ -3186,11 +3187,28 @@ void room_game_choice(Launcher &L)
 		}
 		ui::EndCombo();
 	}
-	help("The game this room plays. You can change it at any time while the room is open, also after a race: the other players stay in the room and "
-	     "their launchers go along by themselves. Everyone needs the ROM set of the game; who has not got it is marked in the list below.");
 	// (Big Picture's left / right: on to the next one that can be played)
 	for (int i = now + step; step && i >= 0 && i < 8; i += step) if (!*why_not(i)) { to = i; break; }
-	if (to != now) room_change_game(L, to);
+	value = to;
+	return to != now;
+}
+// The game for a new room, chosen beside the buttons that open it (the user, 27 December 2026: "das ist sonst unpraktisch mit
+// auf games zurueck gehen"). It starts with the launcher's or the running game, and follows when that one changes.
+int new_room_game(Launcher &L, int own)
+{
+	static int pick = -1, follows = -1;
+	if (follows != own) follows = pick = own;
+	room_game_combo(L, pick, 1);
+	help("The game your room is for. You can change it later too, while the room is open. Cruis'n USA is for two players, the others for up to four.");
+	return pick;
+}
+void room_game_choice(Launcher &L)
+{
+	int now = room_game_index(g_room.game());
+	const bool other = room_game_combo(L, now, int(g_room.members().size()));
+	help("The game this room plays. You can change it at any time while the room is open, also after a race: the other players stay in the room and "
+	     "their launchers go along by themselves. Everyone needs the ROM set of the game; who has not got it is marked in the list below.");
+	if (other) room_change_game(L, now);
 	if (now == 1 && !g_room.version().empty()) ImGui::TextDisabled("Revision %s, as set for the game on this PC (Game settings, Version).", revision_text(g_room.version()).c_str());
 }
 // a guest, every frame in the room: the host has another game, and whether this PC has what it needs
@@ -3487,8 +3505,8 @@ void page_online(Launcher &L)
 		{
 			ImGui::TextDisabled("Joining or opening a room ends this game and goes to the room.");
 			ui::SeparatorText("Open a room");
-			ImGui::Text("Game: %s", kRoomGameNames[game]);
-			const std::string go = std::string("--room-return host --room-game ") + kRoomGames[game] + " --room-port " + std::to_string(n.port);
+			const int pick = new_room_game(L, game);
+			const std::string go = std::string("--room-return host --room-game ") + kRoomGames[pick] + " --room-port " + std::to_string(n.port);
 			if (ui::Button("Open a public room", ui::px(240, 0))) { L.room_go = go + " --room-public new"; L.game_action = 3; }
 			help(kPublicHelp);
 			if (ui::Button("Open a private room", ui::px(240, 0))) { L.room_go = go; L.game_action = 3; }
@@ -3507,7 +3525,6 @@ void page_online(Launcher &L)
 	if (!g_console) network_notice();   // (in Big Picture's menu at the end: the cursor starts at the rooms)
 	static char name[32]; static bool name_init = false;
 	if (!name_init) { std::snprintf(name, sizeof name, "%s", n.name.c_str()); name_init = true; }
-	const int game = game_order_index(L.settings_game());   // (kRoomGames: the room is for the game chosen on the Games page)
 	static char code[128] = "";
 
 	// (Greyed out from 11 to 20 December 2026; since then open for testing, the user's decision.)
@@ -3546,8 +3563,7 @@ void page_online(Launcher &L)
 
 		// ---- a room of one's own
 		ui::SeparatorText("Open a room");
-		ImGui::Text("Game: %s", kRoomGameNames[game]);
-		help("The game chosen on the Games page.");
+		const int game = new_room_game(L, game_order_index(L.settings_game()));
 		if (ui::Button("Open a public room", ui::px(220, 0)))
 		{
 			g_room_error.clear(); g_room_say.clear();

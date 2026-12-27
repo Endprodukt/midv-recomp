@@ -148,7 +148,7 @@ on the other PCs.
 
 ### Way 2: players elsewhere, over the internet
 
-**A public room** is the easy way: one player presses **Open a public room**, and it stands in the list on the page
+**A public room** is the easy way: one player chooses the game, presses **Open a public room**, and it stands in the list on the page
 **Multiplayer** of everyone who has the launcher or a game open, wherever they are. The others press **Join** behind it.
 
 - Both PCs make a direct connection through their routers; nothing has to be set there. If it does not come about, the page

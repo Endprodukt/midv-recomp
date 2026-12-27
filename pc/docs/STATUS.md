@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **A new room's game is chosen where the room is opened** (the user: "das ist sonst unpraktisch mit auf games zurueck gehen"): the choice
+  "Game" beside "Open a public room" / "Open a private room", in the launcher, Big Picture and every game's own menu (from there the
+  running game ends and the room of the other game opens). It starts with the current game. Tested hidden in all three.
 - **A room's game can be changed while the room is open** (the user: "dann muss man nicht erst einen neuen Room machen"): the host's
   choice "Game" on the page Multiplayer, also between two races; the others stay in and go along (NETWORK.md, "Another game in the
   same room"). Tested hidden: World to Off Road and Exotica with the games started and back in the room, a guest without the ROM
