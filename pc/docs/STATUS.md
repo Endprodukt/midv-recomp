@@ -4,13 +4,16 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
+- **Release v0.8.0** (27 December, on the user's word: main pushed, Windows and Linux package): everything below up to it. A release needs
+  `assets/version.h` raised, the starters built too (targets `cruisn_usa` ... `cruisn_rush2049`), packages named `...-Windows-x64.zip` and
+  `...-Linux-x64.tar.gz` and notes with a part "## New since": that part is what the launcher shows. 0.7 and older do not look for updates.
 - **A new room's game is chosen where the room is opened** (the user: "das ist sonst unpraktisch mit auf games zurueck gehen"): the choice
   "Game" beside "Open a public room" / "Open a private room", in the launcher, Big Picture and every game's own menu (from there the
   running game ends and the room of the other game opens). It starts with the current game. Tested hidden in all three.
 - **A room's game can be changed while the room is open** (the user: "dann muss man nicht erst einen neuen Room machen"): the host's
   choice "Game" on the page Multiplayer, also between two races; the others stay in and go along (NETWORK.md, "Another game in the
   same room"). Tested hidden: World to Off Road and Exotica with the games started and back in the room, a guest without the ROM
-  set, three players (no Cruis'n USA then), Big Picture. In `main`, `RELEASE` and (on their word) the user's game folder since 27 December, about 10:35; not pushed.
+  set, three players (no Cruis'n USA then), Big Picture. In `main`, `RELEASE` and (on their word) the user's game folder since 27 December, about 10:35.
 - **Buttons whose words were cut off on a screen with Windows' scaling** (the user's Surface; "Open a public roo"): widths in the
   launcher's pages were plain pixels, the letters grow with the scaling. All go by the letters' size now (`ui::px`, launcher.cpp): use
   it for every new width. Seen at 100, 150 and 200 % and in Big Picture (test aid `CRUISN_SCALE=<factor>` with `CRUISN_SHOT`). In the same places; not seen on the Surface itself.
@@ -21,7 +24,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Page "Multiplayer" (was "Online") in the launcher, Big Picture (Y / M) and the menu of every game: list, join, open; a box in
   the game when a room opens. Private rooms with a code and the local network are as before. Tested hidden on one PC and with
   simulated routers. **Open: two PCs in two homes, a race with people, more than two players**; two "strict" routers cannot
-  meet (no relay). In `main`, `RELEASE` and (on their word) the user's game folder since 27 December; not pushed, in no release.
+  meet (no relay). In `main`, `RELEASE` and (on their word) the user's game folder since 27 December.
 - **Another port of Cruis'n Exotica looked at** (github Zer0-NexuS/cruisnexo-recomp, the user's question, 27 December): no code of
   ours found in it (its source compared with ours and with v0.5 to v0.7, names ignored; what is alike is MAME's), no trick for 60 pictures a
   second (the game draws 57.13 by itself, as here). Its own code has no licence (only its `recomp_hostkit` is MIT): ideas, no copying.
@@ -40,7 +43,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Tested hidden: the real way from GitHub (v0.7.0 over a pretended 0.6.0) on Windows, afterwards byte-equal to the package,
   and on Linux; with a server of its own wrong checksum, broken download, 404, cancel, window closed meanwhile, a file in
   use, names that point out of the folder, a start through a game's starter. Not seen on a real Steam Deck.
-  In `main`, `RELEASE` and (on their word) the user's game folder since the night of 26 December; not pushed, in no release.
+  In `main`, `RELEASE` and (on their word) the user's game folder since the night of 26 December.
   Test aids: `CRUISN_UPDATE_HAVE=<version>`, `CRUISN_UPDATE_FEED=http://127.0.0.1:<port>/feed`.
   **What a release needs for it:** `assets/version.h` raised (the tag's number is compared with it, a build with the number of the
   release is never asked), packages named `...-Windows-x64.zip` and `...-Linux-x64.tar.gz`, not marked as a pre-release, and in the
