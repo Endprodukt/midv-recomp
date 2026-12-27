@@ -39,6 +39,7 @@ Back on the host's PC:
    list, press **Start the game for everyone**.
 8. On every PC the game starts by itself, shows "GAME STARTING - GET READY" until all have loaded - a slow PC is
    waited for, nobody starts without it -, and then opens on the selection of track and car for everyone together.
+   Every player chooses a track; when all have, one of the choices is drawn.
    Nobody has to put in coins or press START.
 9. When the game ends (Esc), the launcher comes back with the room: the host's room is open again, and the other
    players are put back into it by themselves. When the host ends the game, it ends for everyone.

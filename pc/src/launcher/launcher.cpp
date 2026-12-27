@@ -3508,8 +3508,8 @@ std::string online_feedback_url()
 void network_notice()
 {
 	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.7f, 0.2f, 1));
-	ImGui::TextWrapped("OPEN FOR TESTING - not finished. Online play and play in the local network have hardly been tested, so far only with "
-	                   "several games on one PC and simulated internet lines. Expect games that do not find each other, lose the connection "
+	ImGui::TextWrapped("OPEN FOR TESTING - not finished. Online play and play in the local network have hardly been tested: one race "
+	                   "between two homes so far, the rest with several games on one PC. Expect games that do not find each other, lose the connection "
 	                   "or run out of step. Everyone needs the same version of MidV Recomp.");
 	ImGui::PopStyleColor();
 	if (ui::Button("Write feedback on GitHub", ui::px(260, 0)))
@@ -3536,7 +3536,7 @@ void network_in_game(Launcher &L, bool online)
 		edited(L, ui::Checkbox("Everyone chooses the track", &n.fair_pick));
 		help("Linked cabinets have one track selection: the first player to press the gas chooses for all. With this every player of an "
 		     "online room chooses a track; when all have, or the time is nearly up, one of the choices is drawn. Off: as on the cabinets. "
-		     "The host's switch counts, and every player needs a version from after 0.8.1.");
+		     "The host's switch counts, and every player needs version 0.8.2 or newer.");
 		edited(L, ui::Checkbox("Connection notices", &n.notices));
 		help("A line at the lower edge of the game's picture says what the connection does: waiting for the other players, a player joined or "
 		     "left, the host is not reached, a weak connection (ping above 200 ms or a tenth of the packets lost), a connection that brings nothing. "

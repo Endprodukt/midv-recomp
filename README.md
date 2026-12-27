@@ -12,8 +12,8 @@ and compiled, with a new renderer, widescreen, force feedback and online play ar
 
 | | |
 | --- | --- |
-| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.8.1-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.8.1/MidV-Recomp-0.8.1-Windows-x64.zip) (183 MB) |
-| **Linux, Steam Deck** | [MidV-Recomp-0.8.1-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.8.1/MidV-Recomp-0.8.1-Linux-x64.tar.gz) (216 MB) |
+| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.8.2-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.8.2/MidV-Recomp-0.8.2-Windows-x64.zip) (183 MB) |
+| **Linux, Steam Deck** | [MidV-Recomp-0.8.2-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.8.2/MidV-Recomp-0.8.2-Linux-x64.tar.gz) (216 MB) |
 | **HD textures** (optional) | [one pack per game](#games), or [all on one page](https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures) |
 
 You need your own ROMs (none are included) and a graphics card with OpenGL 4.5 or Vulkan.
@@ -79,10 +79,10 @@ Cruis'n USA, World and Off Road Challenge show about 29 pictures a second in a r
 
 Open **Multiplayer** in the launcher or in a running game. Press **Open a public room**, or **Join** behind a room in the list.
 No code, no port forwarding. The host starts the game for everyone and can change the game between races. For friends only
-there are private rooms with a password. Two players in Cruis'n USA, up to four in the others; everyone needs the same
+there are private rooms with a password. Every player chooses a track, one of the choices is drawn. Two players in Cruis'n USA, up to four in the others; everyone needs the same
 version of MidV Recomp.
 
-**Still open for testing**, above all between two homes. Please
+**Still open for testing:** one race between two homes has worked so far. Please
 [tell us how it went](https://github.com/Endprodukt/midv-recomp/issues/new?title=Online%20test%3A%20), also when it worked.
 Step by step, and help when it does not connect: [ONLINE.md](pc/docs/ONLINE.md).
 
