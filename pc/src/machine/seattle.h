@@ -222,6 +222,7 @@ public:
 		if (m_version != "calspeed-2.1a" || (p != 4 && p != 6 && p != 7)) return w;
 		w.up = true; w.screen = p;
 		w.chosen = ram32(p == 4 ? 0x80701D94u : p == 6 ? 0x803B57BCu : 0x80701D98u);
+		if (p == 4) w.shared = 14.7f;   // (linked cabinets choose one track, the first gas's; the time measured, 27 December 2026)
 		return w;
 	}
 	// The game's phase (80019C28 sets it; 8001E1D8's table runs it): 11 the start lights, 12 the race, 15 over the finish line and 13 out of time

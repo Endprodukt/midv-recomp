@@ -67,6 +67,15 @@ public:
 	void start_ready();                          // this game is ready
 	bool start_word() const { return m_go; }     // the word has been given
 	void start_now();                            // (host) the word without waiting any longer
+	// One choice for all (an online room, main_win.cpp's room_pick_tick): each game says where its player is, the host draws
+	// whose choice counts.
+	bool one_choice = false;                     // (host) the room chooses so
+	bool pick_ready() const;                     // there are other games, and all of them know this
+	void pick_tell(int s, uint8_t wheel = 0x80); // this game: 0 not at the selection, 1 at it, 2 its player has chosen, with the wheel there
+	void pick_count(int &chosen, int &all) const;
+	void pick_decide(bool own = false);          // (host) the word, by lot among those who have chosen; own: every choice counts, for its player
+	int pick_word() { const int w = m_pick_word; m_pick_word = 0; return w; }   // 1 another player's choice counts, 2 this one's; once
+	uint8_t pick_wheel() const { return m_pick_wheel; }   // ... and the wheel of the one whose choice counts
 	uint64_t frames_in = 0, frames_out = 0;
 	size_t waiting() const { return m_pend[0].size() + m_pend[1].size() + m_pend[2].size() + m_pend[3].size(); }   // packets the game has not read yet
 	// Whole packets as they are, for a game whose link is not this bus (Cruis'n Exotica's FireWire, machine/midzeus2.cpp):
@@ -155,6 +164,7 @@ private:
 		double heard = 0;                // when anything last arrived from it, either way
 		bool chat = false;               // its game has the chat (net/chat.h)
 		chat::Limit limit;
+		bool picks = false; int pick = 0; uint8_t pick_wheel = 0x80;        // (one choice for all) its game knows it / where its player is
 		bool ready = false, ready_told = false;   // (the start for all) it has said it is ready / it was told that this game is
 		// how many of this side's datagrams get lost: the other side counts those it gets and says so in each of its own
 		uint32_t dgrams_out = 0, dgrams_in = 0;
@@ -199,6 +209,9 @@ private:
 	std::deque<std::pair<double, std::array<uint8_t, 0x300>>> m_lagq;
 	int m_assigned = 0, m_assigned_cabinets = 0;
 	bool m_ready = false, m_go = false;      // (the start for all)
+	int m_pick = 0, m_pick_word = 0, m_pick_chosen = 0, m_pick_all = 0;   // (one choice for all; the last two: a guest's, from the host)
+	uint8_t m_pick_wheel = 0x80, m_pick_own_wheel = 0x80;
+	void pick_counts();
 	bool send_to(Peer &p, const uint8_t *data, size_t n);
 	// the second way
 	bool m_new = true, m_udp_on = true;      // (tests: VUNITCOMM_OLD=1 the connection as before 22 December 2026, VUNITCOMM_UDP=0 without the datagrams)

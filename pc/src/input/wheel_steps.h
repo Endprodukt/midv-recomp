@@ -24,6 +24,9 @@ struct WheelChoice
 	bool turning = false;   // the wheel off its centre moves the choice on (a carousel); false: the wheel's place is the choice
 	uint32_t screen = 0;    // which screen (any number that differs between the screens of one game)
 	uint32_t chosen = 0;    // what is chosen now (any number that changes with the choice)
+	float shared = 0.0f;    // linked cabinets choose this together, the first gas for all of them: the seconds the game gives for it
+	bool follow = false;    // ... but the others are not taken along: each has to choose the same (the Rush games)
+	bool own = false;       // ... or each for itself, but the players had better stay together (Off Road Challenge: the first at the track chooses it)
 };
 
 class WheelSteps

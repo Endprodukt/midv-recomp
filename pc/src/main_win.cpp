@@ -155,6 +155,7 @@ bool rooms_notice_tick(const Settings::Network &n, GameMenu &menu)
 // while the menu is closed; shared by all five games. [network] notices switches it for online play, notices_lan for the
 // local network (off unless set), show_ping adds the ping.
 // true: the program ends, a room's host has started (rooms_notice_tick).
+std::string g_pick_said;   // (room_pick_tick)
 bool link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &menu)
 {
 	if (!link.active()) return rooms_notice_tick(n, menu);
@@ -233,6 +234,7 @@ bool link_notice_tick(VunitComm &link, const Settings::Network &n, GameMenu &men
 		said = kind;
 	}
 	if (!(n.room_mode ? n.notices : n.notices_lan)) lines.clear();
+	if (!g_pick_said.empty() && !warning) lines = {g_pick_said};   // (whatever the switch says: the gas does nothing else meanwhile)
 	if (n.show_ping && st.peers && lines.empty())
 	{
 		if (st.ping_ms >= 0) std::snprintf(text, sizeof text, "Ping %d ms", st.ping_ms); else std::snprintf(text, sizeof text, "Ping not measured");
@@ -250,7 +252,7 @@ struct RoomStart { bool hide = false, coin = false, start = false, give_up = fal
 // from the word on each game presses four coins and START. Until the selection stands the loading picture stays over the
 // game. `attract` is what the game's program knows: the attract mode runs, nobody plays - a game is ready when that has
 // held for a second (the start-up's screens take no START), and while it still holds after a START the coins and START
-// are pressed again, six times at most.
+// are pressed again, nine times at most.
 // Nobody goes alone (the user, 24 December 2026: "es muessen alle Teilnehmer warten, im Ladescreen, bis alle
 // startbereit sind"; before, the host gave the word after 45 seconds and a guest went by itself after 60): a game
 // that is connected is waited for as long as it loads, five minutes at most. A game that has not connected within 90
@@ -317,11 +319,14 @@ RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attr
 		k++;
 		for (int c = 0; c < 4; c++) r.coin |= k >= 10 + 40 * c && k < 20 + 40 * c;
 		r.start = k >= 200 && k < 208;
-		left = k >= 208 && !attract ? left + 1 : 0;
+		left = (k >= 208 || rounds > 0) && !attract ? left + 1 : 0;
+		// (another try is over with its first press that is taken: California Speed's guest had its track selection from the
+		// second try's first coin on, and that try's START chose a track behind the loading picture, 27 December 2026)
+		if (rounds > 0 && !attract) r.coin = r.start = false;
 		if (left >= 45) { state = 3; room::log("room start: done, the selection is shown"); return r; }
-		if (k >= 420)
+		if (k >= 300)
 		{
-			if (++rounds >= 6) { state = 3; room::log("room start: the game has not taken START in six tries - no automatic start"); return r; }
+			if (++rounds >= 9) { state = 3; room::log("room start: the game has not taken START in nine tries - no automatic start"); return r; }
 			room::log("room start: the attract mode still runs - coins and START again");
 			k = 0;
 		}
@@ -337,6 +342,89 @@ RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attr
 		r.caption = caption;
 	}
 	return r;
+}
+
+// One track for all, and every player has a say (the user, 27 December 2026, after the first race between two homes: "ich
+// hatte keine chance ein level zu waehlen"). Linked cabinets share the track selection and the first gas chooses for all of
+// them: a guest with the foot down chose while the host's loading picture still lay over the selection. In an online room
+// ([network] fair_pick, the host's) a press of the gas at that selection (WheelChoice::shared) is kept from the game: it
+// holds the player's wheel where it is and tells the host. When every player has chosen, or the time is nearly up, the host
+// draws one of them (VunitComm::pick_decide) and that player's game gets its gas; the others are taken along, as ever (the
+// Rush games do not take them along - two players with two tracks raced each alone -: there every game gets the drawn
+// player's wheel and the gas). The
+// gas is kept back too from the word to start until the picture opens, and after the choice until it has been let go (a
+// foot still down would choose the car). Should the host's word not come, whoever has chosen presses for himself.
+// Once a frame, after the controls and room_start_tick; hidden: the loading picture is up. Shared by all the games.
+void room_pick_tick(VunitComm &link, const Settings::Network &n, const WheelChoice &c, bool hidden, uint8_t &wheel, uint8_t &gas, bool &start)
+{
+	enum { Idle, Choosing, Chosen, Word, Done };
+	static int state = Idle, press = 0;
+	static bool armed = false, let_go = true, mine = false, own = false, follow = false;
+	static uint8_t held = 0x80;
+	static uint32_t screen = 0, up_screen = 0;
+	static double up_at = 0, word_at = 0;
+	static bool was_up = false;
+	if (!n.room_mode) return;
+	const double t = double(GetTickCount64()) / 1000.0;
+	const bool up = c.up && c.shared > 0.0f;
+	if (up && (!was_up || c.screen != up_screen)) { up_at = t; up_screen = c.screen; }
+	was_up = up;
+	// (testing: CRUISN_PICK=<wheel>,<frames after the picture has opened to the gas>[,<frames to the next>]; without the
+	// third the foot stays down)
+	static const char *const test = std::getenv("CRUISN_PICK");
+	static int shown = 0;
+	if (test && !hidden && c.up)
+	{
+		int w = 128, at = 60, every = 0;
+		std::sscanf(test, "%d,%d,%d", &w, &at, &every);
+		wheel = uint8_t(w);
+		if (++shown >= at && (every > 0 ? (shown - at) % every < 20 : shown < at + 600)) gas = 255;
+	}
+	const bool foot = gas >= 128 || start;
+	const int before = state;
+	g_pick_said.clear();
+	if (!link.active() || !link.pick_ready()) { state = Idle; let_go = true; link.pick_tell(0); return; }
+	if (hidden) { if (link.start_word()) { gas = 0; let_go = false; } return; }
+	if (!up && state != Word) { state = Idle; link.pick_tell(0); }
+	if (up && (state == Idle || c.screen != screen)) { state = Choosing; armed = false; screen = c.screen; own = c.own; follow = c.follow; mine = false; link.pick_word(); link.pick_tell(1); }
+	if (state == Choosing || state == Chosen)
+	{
+		int chosen = 0, all = 0;
+		link.pick_count(chosen, all);
+		if (!foot) armed = true;
+		if (state == Choosing && foot && armed) { state = Chosen; held = wheel; link.pick_tell(2, held); }
+		link.pick_count(chosen, all);
+		char text[96];
+		if (state == Chosen) std::snprintf(text, sizeof text, "%s - waiting for the others (%d of %d)", c.own ? "Chosen" : "Your track is chosen", chosen, all);
+		else if (c.own) std::snprintf(text, sizeof text, "%d of %d have chosen - the track is chosen together", chosen, all);
+		else if (chosen > 0) std::snprintf(text, sizeof text, "Choose a track - %d of %d have chosen", chosen, all);
+		else std::snprintf(text, sizeof text, "Everyone chooses a track, one of the choices is drawn");
+		g_pick_said = text;
+		const double left = c.shared - (t - up_at);
+		if (n.room_mode == 1 && ((all > 0 && chosen == all) || (left < 1.5 && chosen > 0))) link.pick_decide(c.own);
+		if (const int w = link.pick_word()) 
+		{
+			mine = w == 2; state = Word; press = 0; word_at = t;
+			if (follow && !mine) { held = link.pick_wheel(); press = -30; }   // (the wheel first, half a second for the game to follow it)
+		}
+		else if (state == Chosen && left < 0.6) { mine = true; state = Word; press = 0; word_at = t; room::log("selection: no word from the host, this player's choice is pressed"); }
+		if (state == Chosen || (state == Word && (mine || follow))) wheel = held;
+		gas = 0; start = false; let_go = false;
+	}
+	else if (state == Word)
+	{
+		const bool still = up && c.screen == screen && t - word_at < 3.0;
+		if (!own) g_pick_said = mine ? "Your track was drawn" : "Another player's track was drawn";
+		gas = 0; start = false; let_go = false;
+		if ((mine || follow) && still) { wheel = held; if (++press > 0 && press % 30 < 12) gas = 255; }
+		if (!still && t - word_at > (own ? 0.2 : 2.0)) { state = up ? Done : Idle; link.pick_tell(0); }
+	}
+	else if (!let_go)
+	{
+		if (!foot) let_go = true;
+		else { gas = 0; start = false; }
+	}
+	if (state != before) room::log("selection: %s", state == Choosing ? "the shared one is up" : state == Chosen ? "this player has chosen" : state == Word ? (mine ? "this player's choice counts" : "another player's choice counts") : "over");
 }
 
 namespace {
@@ -1098,6 +1186,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.link.framesync = n.framesync && !offroad;
 			m.link.smooth = n.smooth;
 			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
+			m.link.one_choice = n.room_mode == 1 && n.fair_pick;
 			m.link.game_version = S.version;
 			m.link.player_name = n.name;
 			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
@@ -1866,6 +1955,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				const RoomStart rs = room_start_tick(m.link, S.network, m.in_attract());
 				if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; g_quit = true; }
 				if (rs.coin) m.inputs.in0 &= ~in0bit::COIN1;
+				{
+					bool st = !(m.inputs.in0 & in0bit::START);
+					room_pick_tick(m.link, S.network, m.wheel_choice(), rs.hide, m.inputs.wheel, m.inputs.accel, st);
+					if (!st) m.inputs.in0 |= in0bit::START;
+				}
 				if (rs.start) m.inputs.in0 &= ~in0bit::START;
 				static bool room_muted = false;
 				if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }

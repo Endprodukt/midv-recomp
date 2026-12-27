@@ -190,6 +190,7 @@ WheelChoice Seattle::r49_wheel_choice() const
 	const uint32_t screen = ram32(m_r49->kSelectScreen);
 	if (screen > 8 || (m_r49->kSelectIdle >> screen & 1)) return w;
 	w.up = true; w.screen = screen + 1; w.chosen = ram32(m_r49->kSelectEntry) & 0xff;
+	if (screen == 0) { w.shared = 31.0f; w.follow = true; }   // (the first gas sets the track of all linked cabinets, the others stay on the screen; the time measured, 27 December 2026)
 	return w;
 }
 

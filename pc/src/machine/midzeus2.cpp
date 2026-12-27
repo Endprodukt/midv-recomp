@@ -421,7 +421,7 @@ std::vector<std::pair<uint32_t, uint32_t>> MidZeus2::patch_sites() const
 // drawn, one beside it is not - with widescreen the margins showed the sky where hills and ground should be. Found by
 // the words ADDF (c_x),R2 / BLTD / SUBF R4,R2 / SUBF R4,R2 / CMPF (right),R2. apply_wide_cull() moves both edges out each
 // frame: c_x by the margin, right by twice it. (c_x is also the centre of the 2D markers at C372, which a race draws only
-// over flagged cars.)
+// over flagged cars - the "P1" to "P4" of a linked race: they come out to the right by the margin, m_label_dx takes it back.)
 void MidZeus2::find_wide_cull()
 {
 	m_cull_centre = m_cull_right = 0;
@@ -461,6 +461,7 @@ void MidZeus2::apply_wide_cull()
 	if (r != wr) m_cull_right_word = r;
 	if (!m_cull_centre_word || !m_cull_right_word) return;
 	const bool on = m_wide_cull > 0 && m_cull_centre_word == c3x_word(256.0f) && m_cull_right_word == c3x_word(511.0f);
+	m_zeus->m_label_dx = on ? -float(m_wide_cull) : 0.0f;
 	c = on ? wc : m_cull_centre_word;
 	r = on ? wr : m_cull_right_word;
 }
@@ -1216,6 +1217,7 @@ WheelChoice MidZeus2::wheel_choice()
 	w.screen = peek(0x114F);
 	w.up = w.screen >= 2 && w.screen < 64;
 	w.chosen = peek(0x114E);
+	if (w.screen == 11) w.shared = 12.7f;   // (the tracks; the first gas chooses for all linked cabinets; the time measured, 27 December 2026)
 	return w;
 }
 

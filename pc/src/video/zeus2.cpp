@@ -2056,7 +2056,8 @@ void zeus2_renderer::draw_wide(const vertex_t *clipvert, int numverts, zeus2_pol
 	const int s = m_state->m_hd_scale, m = m_state->m_wide_margin;
 	const int rx = int(m_state->m_renderRegs[0x3]), ry = int(m_state->m_renderRegs[0x4]);
 	float dx = 0.0f;
-	if (m > 0 && m_state->m_hud_spread > 0 && m_state->m_hud_shown)
+	if (m > 0 && m_state->m_hud_shown && extra.hud_candidate(clipvert, numverts) && extra.car_label(clipvert, numverts)) dx = m_state->m_label_dx;
+	else if (m > 0 && m_state->m_hud_spread > 0 && m_state->m_hud_shown)
 	{
 		// The HUD to the screen edges (the V-Unit games' setting): during a race the 2D polygons, drawn without the depth
 		// test or at depth 0, move with the margin when they lie in the outer thirds of the render window.

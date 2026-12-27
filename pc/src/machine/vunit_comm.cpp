@@ -19,6 +19,7 @@
 #include "net/room.h"
 
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -3133,6 +3134,10 @@ const uint8_t kStartReady[4] = {0xfc, 'R', 'D', 'Y'}, kStartGo[4] = {0xfc, 'G', 
 // that has said it knows them - the host in its FE packet, a guest in its FD -: another would take them for its game's)
 const uint8_t kChat[4] = {0xfc, 'C', 'H', 'T'};
 constexpr size_t kChatFlag = 50;   // (in the FE packet, behind the revision)
+// (one choice for all: these three, 'S' and a guest's state, 'N' and the host's count - chosen, all -, 'G' and the word;
+// only to games that have said they know them, as the chat)
+const uint8_t kPick[3] = {0xfc, 'P', 'K'};
+constexpr size_t kPickFlag = 51;
 void chat_packet(uint8_t (&f)[0x300], const std::string &name, const std::string &text)
 {
 	const size_t a = std::min<size_t>(name.size(), 24), b = std::min<size_t>(text.size(), 250);
@@ -3156,6 +3161,61 @@ void VunitComm::chat_out()
 		chat_packet(f, player_name, text);
 		for (Peer &p : m_peers) if (p.chat) send_to(p, f, sizeof f);
 	}
+}
+
+bool VunitComm::pick_ready() const
+{
+	bool all = !m_peers.empty() && (m_mode != 1 || one_choice);
+	for (const Peer &p : m_peers) all &= p.picks;
+	return all;
+}
+
+void VunitComm::pick_tell(int s, uint8_t wheel)
+{
+	if (s == m_pick) return;
+	m_pick = s; m_pick_own_wheel = wheel;
+	if (m_mode == 1) { pick_counts(); return; }
+	uint8_t f[0x300] = {};
+	std::memcpy(f, kPick, 3);
+	f[3] = 'S'; f[4] = uint8_t(s); f[5] = wheel;
+	for (Peer &p : m_peers) if (p.picks) send_to(p, f, sizeof f);
+}
+
+// (host) how many have chosen, counted anew and told to all
+void VunitComm::pick_counts()
+{
+	m_pick_all = int(m_peers.size()) + 1;
+	m_pick_chosen = m_pick == 2 ? 1 : 0;
+	for (const Peer &p : m_peers) m_pick_chosen += p.pick == 2 ? 1 : 0;
+	uint8_t f[0x300] = {};
+	std::memcpy(f, kPick, 3);
+	f[3] = 'N'; f[4] = uint8_t(m_pick_chosen); f[5] = uint8_t(m_pick_all);
+	for (Peer &p : m_peers) if (p.picks) send_to(p, f, sizeof f);
+}
+
+void VunitComm::pick_count(int &chosen, int &all) const { chosen = m_pick_chosen; all = m_pick_all; }
+
+void VunitComm::pick_decide(bool own)
+{
+	if (m_mode != 1) return;
+	std::vector<int> who;   // (-1 this game, else a peer)
+	if (m_pick == 2) who.push_back(-1);
+	for (size_t i = 0; i < m_peers.size(); i++) if (m_peers[i].pick == 2) who.push_back(int(i));
+	if (who.empty()) return;
+	const int one = who[std::random_device{}() % who.size()];
+	m_pick_wheel = one < 0 ? m_pick_own_wheel : m_peers[size_t(one)].pick_wheel;
+	for (size_t i = 0; i < m_peers.size(); i++)
+	{
+		uint8_t f[0x300] = {};
+		std::memcpy(f, kPick, 3);
+		f[3] = 'G'; f[4] = int(i) == one || (own && m_peers[i].pick == 2) ? 2 : 1; f[5] = m_pick_wheel;
+		if (m_peers[i].picks) send_to(m_peers[i], f, sizeof f);
+		m_peers[i].pick = 0;
+	}
+	m_pick_word = one < 0 || (own && m_pick == 2) ? 2 : 1;
+	m_pick = m_pick_chosen = 0;
+	if (own) room::log("selection: %d of %d have chosen, all go on", int(who.size()), int(m_peers.size()) + 1);
+	else room::log("selection: %d of %d have chosen, the choice of cabinet %d counts", int(who.size()), int(m_peers.size()) + 1, one < 0 ? 1 : m_peers[size_t(one)].cabinet);
 }
 
 void VunitComm::start_ready() { m_ready = true; }
@@ -3427,6 +3487,13 @@ void VunitComm::take(size_t i, const std::array<uint8_t, 0x300> &f)
 				if (j != i && m_peers[j].chat) send_to(m_peers[j], f.data(), 0x300);
 		return;
 	}
+	if (std::memcmp(f.data(), kPick, 3) == 0)
+	{
+		if (m_mode == 1 && f[3] == 'S') { m_peers[i].pick = std::min<int>(f[4], 2); m_peers[i].pick_wheel = f[5]; pick_counts(); }
+		if (m_mode == 2 && f[3] == 'N') { m_pick_chosen = f[4]; m_pick_all = f[5]; }
+		if (m_mode == 2 && f[3] == 'G') { m_pick_word = f[4] == 2 ? 2 : 1; m_pick_wheel = f[5]; m_pick = m_pick_chosen = 0; }
+		return;
+	}
 	if (std::memcmp(f.data(), kStartGo, 4) == 0)
 	{
 		if (m_mode == 2 && !m_go) { m_go = true; room::log("link: the host gives the word to start"); }
@@ -3602,7 +3669,7 @@ void VunitComm::check_sockets()
 				tell[8] = uint8_t(game_version.size());
 				std::memcpy(tell + 9, game_version.data(), game_version.size());
 			}
-			tell[kChatFlag] = 1;
+			tell[kChatFlag] = 1; tell[kPickFlag] = one_choice ? 1 : 0;
 			send_to(m_peers.back(), tell, sizeof tell);
 			vc_log("VUNIT_COMM: a guest has joined as cabinet %d (%d guests)\n", cabinet, int(m_peers.size()));
 		}
@@ -3702,7 +3769,7 @@ void VunitComm::check_sockets()
 			if (p.in.size() < 0x300) break;
 			std::memcpy(f.data(), p.in.data(), 0x300);
 			p.in.erase(p.in.begin(), p.in.begin() + 0x300);
-			const uint8_t change[0x300] = {0xfd, 2, 1};   // (1: this game has the chat)
+			const uint8_t change[0x300] = {0xfd, 2, 1, 1};   // (this game has the chat, the one choice for all)
 			if (f[0] == 0xfe)   // (the host's word to a guest: its cabinet and the room's size - not the games' business)
 			{
 				if (m_mode == 2)
@@ -3716,6 +3783,7 @@ void VunitComm::check_sockets()
 							room::log("link: the host plays %s, this game %s - two revisions do not race each other: set the same one on all PCs", m_host_version.c_str(), game_version.c_str());
 					}
 					p.chat = f[3] >= 2 && f[kChatFlag] == 1;
+					p.picks = f[3] >= 2 && f[kPickFlag] == 1;
 					// the host knows the second way: this side changes to it after an FD, the host after its own
 					if (f[3] >= 2 && m_new && !p.new_tx) { p.key = get32(f.data() + 4); send_to(p, change, sizeof change); p.new_tx = true; }
 				}
@@ -3724,7 +3792,7 @@ void VunitComm::check_sockets()
 			if (f[0] == 0xfd)   // (from here on the other side sends the second way)
 			{
 				p.new_rx = true;
-				if (m_mode == 1) p.chat = f[2] == 1;
+				if (m_mode == 1) { p.chat = f[2] == 1; p.picks = f[3] == 1; }
 				if (m_mode == 1 && m_new && !p.new_tx) { send_to(p, change, sizeof change); p.new_tx = true; }
 				room::log("link: %s and this game use the second way (short packets%s)", m_mode == 1 ? ("cabinet " + std::to_string(p.cabinet)).c_str() : "the host's game", m_udp_on && m_udp != ~uintptr_t(0) ? ", datagrams beside TCP" : "");
 				continue;

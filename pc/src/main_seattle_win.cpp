@@ -68,6 +68,7 @@ struct RoomStart { bool hide = false, coin = false, start = false, give_up = fal
 extern bool g_room_from_launcher;   // (main_win.cpp: the launcher's room started this game and comes back when it ends)
 extern int g_room_end_reason;
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
+void room_pick_tick(VunitComm &link, const Settings::Network &n, const WheelChoice &c, bool hidden, uint8_t &wheel, uint8_t &gas, bool &start);
 
 namespace {
 
@@ -691,6 +692,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			else { n.address = found; room::log("local network: the master's game of %s is at %s", G.key, found.c_str()); }
 		}
 		std::string err;
+		m.link.one_choice = n.room_mode == 1 && n.fair_pick;
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
@@ -726,7 +728,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// launcher's (or the save's). A first start has no record yet: the game makes it, the options go in at the next (Rush:
 	// the clean, calibrated save goes in before the start, default_rush_nvram.h, and the wheel test is left out).
 	m.inputs.dips = G.dsw;
-	m.load_nvram(nv_dir);
+	const bool had_save = m.load_nvram(nv_dir);
 	if (G.r2049()) rush2049_nvram::prepare(m.cmos_words(), m.is_se());
 	else if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
 	auto apply_options = [&]() {
@@ -746,7 +748,8 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// (View 3 on the car selection takes another colour - Game page, [game] rush_colour_pick - on a cabinet of its own only)
 	m.colour_pick = !link_unit && (G.game == kGameRock ? S.rock_colour_pick : S.rush_colour_pick);
 	if (std::string v = s_arg(a, "--colour-pick"); !v.empty()) m.colour_pick = v != "0";
-	if (!apply_options() && link_unit && !G.rush()) room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
+	// (without a save the memory is all zeros, whose record passes for a good one: apply_options' answer does not tell)
+	const bool link_first = (!apply_options() || !had_save) && link_unit && !G.rush();
 	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
 	if (s_quit) return 0;
@@ -779,6 +782,16 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		}
 	};
 	power_up();
+	// (a first start with a link: the game has made its save by now, the car number goes in and it starts anew. Before, the
+	// number went in at the next start only, and whoever played the game for the first time in a room raced alone.)
+	if (link_first && !s_quit)
+	{
+		make_dirs(nv_dir);
+		m.save_nvram(nv_dir);
+		m.load_nvram(nv_dir);
+		if (apply_options()) { room::log("link: a first start - the car number is in the save now, the game starts anew"); m.reset(); power_up(); }
+		else room::log("link: the save has no game options yet (first start) - the car number goes in at the next start");
+	}
 	// (an online room's start, main_win.cpp's room_start_tick: the loading picture stays until the selection stands)
 	if (S.network.room_mode && S.network.auto_start && m.link.active() && shot.empty()) say("GAME STARTING - GET READY");
 	else splash.hide();
@@ -1169,6 +1182,13 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				if (autopilot && frame > 700) pilot.step(m);
 			}
 			else s_map_inputs(mi, pressed, m.inputs);
+			if (!rs.start)
+			{
+				uint8_t &gas = m.inputs.analog[G.r2049() ? 2 : G.rush() ? 4 : 1], &wheel = m.inputs.analog[G.rush() ? 7 : 0];
+				bool st = !(m.inputs.system & 4);
+				room_pick_tick(m.link, S.network, m.wheel_choice(), rs.hide, wheel, gas, st);
+				if (!st) m.inputs.system |= 4;
+			}
 			static bool room_muted = false;
 			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
 			if (rs.hide && splash.shown()) splash.set_caption(rs.caption);

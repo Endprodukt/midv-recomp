@@ -4341,6 +4341,9 @@ WheelChoice MidVUnit::wheel_choice() const
 		if (step != 1 && step != 3 && step != 0xA) return w;
 		w.up = true; w.screen = step; w.turning = step == 1;
 		w.chosen = m_ram0[step == 1 ? 0x1BED2 : step == 3 ? 0x1BED0 : 0x1BDF1];
+		// (linked cabinets: each its truck and its transmission, one track - the first gas's; the times measured, 27 December 2026)
+		w.shared = step == 1 ? 16.6f : step == 3 ? 10.3f : 15.5f;
+		w.own = step != 0xA;
 		return w;
 	}
 	if (!m_choice_pose) return w;
@@ -4352,9 +4355,17 @@ WheelChoice MidVUnit::wheel_choice() const
 	w.screen = m_ram0[m_choice_poses];
 	w.up = w.screen >= 2 && w.screen < 64;
 	w.chosen = m_ram0[m_choice_pose];
+	// (the tracks are the screen with many entries, the cars have 2 or 4; linked cabinets choose one track, the first gas's;
+	// the times measured, 27 December 2026)
+	if (mode == 3 && w.up && w.screen >= 8) w.shared = m_world ? 13.3f : 12.6f;
 	return w;
 }
-bool MidVUnit::offroad_race_scene() const { const uint32_t mode = offroad_mode(); return (mode == 3 || mode == 4) && m_ram0[0x1BE1C] == 0x10; }
+// (A linked race keeps the step it waited for the others in, 0xC: taken for a menu it was shown in 4:3, 27 December 2026.)
+bool MidVUnit::offroad_race_scene() const
+{
+	const uint32_t mode = offroad_mode(), step = m_ram0[0x1BE1C];
+	return (mode == 3 || mode == 4) && (step == 0x10 || (step == 0xC && link.active()));
+}
 bool MidVUnit::offroad_attract() const { const uint32_t mode = offroad_mode(); return mode == 0 || mode == 1 || mode == 6 || mode == 7; }
 // The 3D world fills the picture in the demo race, the race and its end. The selection screens are 3D rooms too, but made
 // for the 4:3 picture with a panel below them: they stay between the bars, like the screens after a race.

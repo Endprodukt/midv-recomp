@@ -107,7 +107,8 @@ void Zeus2Gpu::poly(zeus2_device &z, const zeus2_poly_extra_data &e, const zeus2
 	// the HUD to the screen edges (as src/video/zeus2.cpp does for the CPU's wide picture): during a race the 2D polygons,
 	// drawn without the depth test or at depth 0, move with the margin when they lie in the outer thirds
 	float dx = 0.0f;
-	if (m > 0 && m_hud > 0 && z.m_hud_shown)
+	if (m > 0 && z.m_hud_shown && e.hud_candidate(v, n) && e.car_label(v, n)) dx = z.m_label_dx;
+	else if (m > 0 && m_hud > 0 && z.m_hud_shown)
 	{
 		if (e.hud_candidate(v, n))
 		{

@@ -85,6 +85,21 @@ struct zeus2_poly_extra_data
 		for (int i = 1; i < n; i++) if (v[i].p[0] != v[0].p[0]) return false;
 		return !depth_test_enable || v[0].p[0] == 0.0f;
 	}
+	// "P1" to "P4" over the other players' cars in a linked race: flat letters of 7 x 6 pixels like the HUD's, but they
+	// belong to the cars. (Everything of the HUD stands on whole pixels + 0.6; taken for the HUD, a label in an outer third
+	// jumped to the screen edge, the user, 27 December 2026.) They move by zeus2_device::m_label_dx.
+	template <class V> static bool car_label(const V *v, int n)
+	{
+		if (n != 4) return false;
+		float x0 = v[0].x, x1 = x0, y0 = v[0].y, y1 = y0;
+		for (int i = 1; i < n; i++)
+		{
+			x0 = std::min(x0, v[i].x); x1 = std::max(x1, v[i].x);
+			y0 = std::min(y0, v[i].y); y1 = std::max(y1, v[i].y);
+		}
+		auto hud_grid = [](float a) { return std::fabs(a - std::floor(a) - 0.6f) < 0.02f; };
+		return std::fabs(x1 - x0 - 7.0f) < 0.1f && std::fabs(y1 - y0 - 6.0f) < 0.1f && !(hud_grid(x0) && hud_grid(y0));
+	}
 };
 
 /*************************************
@@ -356,6 +371,7 @@ public:
 	void sky_period_update();
 	static float sky_period_of(const std::vector<SkyTile> &t);
 	bool m_hud_shown = false;    // the machine says a race is on (so the 2D polygons are the HUD)
+	float m_label_dx = 0.0f;       // (the "P1" over a linked player's car: how far the widened object test puts it beside the car, MidZeus2::apply_wide_cull)
 	// The board's rasteriser (a switch of the PC version): off, the polygons go to the GPU renderer only (m_gpu), and the
 	// frame buffer keeps the clears and the host's writes - three quarters of the machine's time in a race was MAME's
 	// rasteriser drawing a picture nobody saw. The game reads its pictures back only in the power-up's tests (frame_read,

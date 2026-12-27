@@ -282,6 +282,7 @@ WheelChoice Seattle::rush_wheel_choice() const
 		const int half = std::max(0x1000 / std::max(2 * int(m_rush_sections), 1), 1);
 		w.chosen = uint32_t(std::clamp((ram16(r.wheel_pos) + 0x800 / int(m_rush_section_part)) / half, 0, 2 * int(m_rush_sections) - 1) >> 1);
 	}
+	if (s == rush_state::Track && m_rush_sections == 10) { w.shared = 15.0f; w.follow = true; }   // (linked cabinets race together on the same track only; the time measured, 27 December 2026)
 	return w;
 }
 

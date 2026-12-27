@@ -664,6 +664,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("network", "notices_lan", network.notices_lan);
 	r.boolean("network", "show_ping", network.show_ping);
 	r.boolean("network", "auto_start", network.auto_start);
+	r.boolean("network", "fair_pick", network.fair_pick);
 	r.boolean("network", "upnp", network.upnp);
 	r.str("network", "name", network.name);
 	r.str("network", "lobby", network.lobby);
@@ -1057,6 +1058,9 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; auto_start: a game started from an online room goes to its selection by itself - behind the loading picture the"
 	  << "\n; coins and START are pressed for every player at the same moment (false: everyone puts in coins and presses START)"
 	  << "\nauto_start = " << b(network.auto_start)
+	  << "\n; fair_pick: in an online room every player chooses a track, and the host's game draws whose choice counts once all"
+	  << "\n; have chosen or the time is nearly up. false: the first player to press the gas chooses for all, as on the cabinets."
+	  << "\nfair_pick = " << b(network.fair_pick)
 	  << "\nnotices = " << b(network.notices)
 	  << "\nnotices_lan = " << b(network.notices_lan)
 	  << "\nshow_ping = " << b(network.show_ping)

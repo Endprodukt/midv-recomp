@@ -623,6 +623,14 @@ void SeparatorText(const char *label)
 	ImGui::SeparatorText(up);
 	ImGui::PopStyleColor();
 }
+// A part of a page that is opened and closed; closed at first, as it was left after that. true: open
+bool Fold(const char *label)
+{
+	if (g_console) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(con_accent()));
+	const bool open = ImGui::CollapsingHeader(label);
+	if (g_console) ImGui::PopStyleColor();
+	return open;
+}
 // (a line fills the page's width: what follows it goes below)
 void SameLine(float offset = 0.0f, float spacing = -1.0f)
 {
@@ -687,6 +695,7 @@ bool edited(Launcher &L, bool changed)
 // ---- the keys on the screen (the user, 27 December 2026: "tastatur und virtuelle tastatur fuer geraete die keine haben"):
 // for a pad (its d-pad and accept), a finger or the mouse; a keyboard writes into the same text beside them.
 bool g_pad_accept = false;        // (feed_nav) accept is down on a pad, not on the keyboard
+bool g_pad_press = false;         // ... and was not in the picture before
 bool g_keys_open = false;         // (drawn in this picture) the keyboard's Enter and Backspace are the text's then
 
 size_t letters_of(const std::string &s) { size_t n = 0; for (const char c : s) n += (static_cast<unsigned char>(c) & 0xc0) != 0x80; return n; }
@@ -766,7 +775,8 @@ bool text_field(const char *label, char *buf, size_t size, const char *hint = ""
 	// only the one the cursor was on already brings the keys)
 	static ImGuiID was_on = 0;
 	const ImGuiID item = ImGui::GetItemID();
-	const bool chosen = g_pad_accept && (ImGui::IsItemActivated() || GImGui->NavActivatePressedId == item), here = was_on == item;
+	// (a field the cursor was put into is written in already, and accept does not reach it as a press: g_pad_press)
+	const bool chosen = (g_pad_accept && (ImGui::IsItemActivated() || GImGui->NavActivatePressedId == item)) || (g_pad_press && ImGui::IsItemActive()), here = was_on == item;
 	if (ImGui::IsItemFocused()) was_on = item;
 	else if (here) was_on = 0;
 	if (chosen && !here) ImGui::ClearActiveID();
@@ -3523,6 +3533,10 @@ void network_in_game(Launcher &L, bool online)
 		help("A game started from an online room does not stop at its attract mode: behind the loading picture (\"GAME STARTING - GET READY\") "
 		     "every player's game waits until all are loaded - as long as that takes -, then the coins and START are pressed for everyone at the "
 		     "same moment and the picture opens on the selection of track and car. Off: the attract mode shows, everyone puts in coins and presses START.");
+		edited(L, ui::Checkbox("Everyone chooses the track", &n.fair_pick));
+		help("Linked cabinets have one track selection: the first player to press the gas chooses for all. With this every player of an "
+		     "online room chooses a track; when all have, or the time is nearly up, one of the choices is drawn. Off: as on the cabinets. "
+		     "The host's switch counts, and every player needs a version from after 0.8.1.");
 		edited(L, ui::Checkbox("Connection notices", &n.notices));
 		help("A line at the lower edge of the game's picture says what the connection does: waiting for the other players, a player joined or "
 		     "left, the host is not reached, a weak connection (ping above 200 ms or a tenth of the packets lost), a connection that brings nothing. "
@@ -3824,7 +3838,16 @@ void page_room(Launcher &L)
 		ui::SameLine();
 	}
 	else if (!g_room.note().empty()) ImGui::TextWrapped("%s", g_room.note().c_str());
-	if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ui::px(180, 0))) { g_room_say.clear(); g_room.close(); }   // (public_tick ends the line)
+	if (ui::Button(g_room.hosting() ? "Close the room" : "Leave the room", ui::px(180, 0))) 
+	{
+		// (a guest's line ends with it: public_tick took a line that still stood for the way into the room and went in again
+		// at once - the first race between two homes, 27 December 2026: the guest "wurde 3 mal wieder automatisch reingesetzt")
+		const bool guest = !g_room.hosting();
+		g_room_say.clear(); g_room_error.clear();
+		g_rejoin.on = false;
+		g_room.close();
+		if (guest && !g_public.empty()) { g_public.clear(); reach::leave(); }
+	}
 }
 
 // The button that opens a private room, and its password beside it. true: pressed, with one that will do
@@ -3885,6 +3908,7 @@ void page_online(Launcher &L)
 			help("A room that is in no list, for the players you give the invite code to. Your router has to open the port for it (it is asked), or you forward it.");
 		}
 		ImGui::Spacing();
+		if (!ui::Fold("Options")) return;
 		ui::SeparatorText("Public rooms");
 		edited(L, ui::Checkbox("Show public rooms", &n.rooms_show));
 		help("The list is kept by ntfy.sh, a free public message service: the program listens there as long as this is on. Off: no connection to it.");
@@ -3963,14 +3987,18 @@ void page_online(Launcher &L)
 		}
 	}
 	else page_room(L);
+	// (folded, the user, 27 December 2026: "sonst ueberlaedt einen das fenster")
 	ImGui::Spacing();
+	if (ui::Fold("Options"))
+	{
 	ui::SeparatorText("Public rooms");
 	edited(L, ui::Checkbox("Show public rooms", &n.rooms_show));
 	help("The list is kept by ntfy.sh, a free public message service: the launcher and the games listen there as long as this is on. Off: no connection to it.");
 	edited(L, ui::Checkbox("Say in a game when a room opens", &n.rooms_notice));
 	help("A line at the lower edge of the game's picture for a few seconds when somebody opens a public room; the pause menu's Multiplayer page joins it.");
 	network_in_game(L, true);
-	network_trouble(L);
+	}
+	if (ui::Fold("Trouble: the log and a report file")) network_trouble(L);
 	if (g_console) network_notice();
 }
 
@@ -4195,11 +4223,17 @@ bool feed_nav(Launcher &L)
 			n.prev |= k == 'p'; n.next |= k == 'n'; n.rooms |= k == 'y';
 		}
 	}
+	const bool pad_was = g_pad_accept;
 	g_pad_accept = n.pad_accept || (nav_script && n.accept);
-	if (g_keys_open) { n.accept = g_pad_accept; n.back = n.pad_back; io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard; }   // (the keys on the screen, and a keyboard beside them)
+	g_pad_press = g_pad_accept && !pad_was;
+	// (the press that opened the keys from a field being written in is over first: it wrote the letter the cursor stands on)
+	static bool kept = false;
+	if (!g_pad_accept) kept = false;
+	if (g_keys_open) { n.accept = g_pad_accept && !kept; n.back = n.pad_back; io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard; }   // (the keys on the screen, and a keyboard beside them)
 	else
 	{
 		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+		kept = io.WantTextInput && g_pad_accept;
 		if (io.WantTextInput) n.accept = n.back = false;             // typing: Enter and Backspace are the text field's
 	}
 	const bool keys_open = g_keys_open;

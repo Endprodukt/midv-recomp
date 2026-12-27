@@ -211,6 +211,7 @@ void WaitRoom::close(bool keep_port)
 	m_line_only = false;
 	m_members.clear();
 	m_in.clear();
+	if (m_note.rfind("In the room.", 0) == 0 || m_note.rfind("Connected.", 0) == 0) m_note.clear();   // (no longer so)
 	chat::way(chat::Way::Room, false);
 }
 

@@ -51,6 +51,7 @@ struct RoomStart { bool hide = false, coin = false, start = false, give_up = fal
 extern bool g_room_from_launcher;   // (main_win.cpp: the launcher's room started this game and comes back when it ends)
 extern int g_room_end_reason;
 RoomStart room_start_tick(VunitComm &link, const Settings::Network &n, bool attract);
+void room_pick_tick(VunitComm &link, const Settings::Network &n, const WheelChoice &c, bool hidden, uint8_t &wheel, uint8_t &gas, bool &start);
 
 namespace {
 
@@ -542,6 +543,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			else { n.address = found; room::log("local network: the master's game of exotica is at %s", found.c_str()); }
 		}
 		std::string err;
+		m.link.one_choice = n.room_mode == 1 && n.fair_pick;
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
@@ -954,8 +956,14 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			if (rs.give_up) { g_room_end_reason = S.network.room_mode == 1 ? 3 : 2; z_quit = true; }
 			if (!rs.hide) room_wanted = false;
 			ZScript pressed = sc;
-			pressed.system |= uint16_t((rs.coin ? 1 : 0) | (rs.start ? 4 : 0));
+			pressed.system |= uint16_t(rs.coin ? 1 : 0);
 			z_map_inputs(mi, controls, pressed, m.inputs);
+			{
+				bool st = !(m.inputs.system & 4);
+				room_pick_tick(m.link, S.network, m.wheel_choice(), rs.hide, m.inputs.wheel, m.inputs.gas, st);
+				if (!st) m.inputs.system |= 4;
+				if (rs.start) m.inputs.system &= uint16_t(~4);
+			}
 			static bool room_muted = false;
 			if (rs.hide && !room_muted) { room_muted = true; audio.set_volume(0.0f); }
 			if (rs.hide && splash.shown()) splash.set_caption(rs.caption);

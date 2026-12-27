@@ -797,7 +797,7 @@ mode runs (two packets of the transport's own, FC "RDY" and FC "GO!"), the host 
 room has, and all press four coins and START. The picture opens on the selection of track and car. What "the attract
 mode runs" is: the V-Unit games' mode word (`in_attract`), California Speed's phase below 4, Cruis'n Exotica's first
 coloured picture after the power-up's screens. If the attract mode still runs after a START the coins and START go
-again, six times at most (Off Road Challenge needs the second: the first START falls into "initializing offroad
+again, nine times at most (Off Road Challenge needs the second: the first START falls into "initializing offroad
 network"). A game that does not come: until 24 December 2026 the host started after 45 seconds and a guest without a
 word after 60; since then nobody goes alone, see "Online play made dependable" above. A game that comes later is given
 the word at once. Test switch `--link-room <players>` (a game started with `--link` as if
@@ -810,6 +810,22 @@ The loading picture's course was read with `MIDV_SPLASH_SHOT=<name>` (`platform/
 loading picture on the screen; with it every change of the picture goes to `<name>_<n>.png` and a line in `<name>.txt`)
 in all five games: the game's picture, "GAME STARTING - GET READY", "WAITING FOR THE OTHER PLAYERS ...", gone at the
 selection. On a real screen nobody has looked at it.
+
+**Everyone chooses the track** (27 December 2026, `[network] fair_pick`, on; the host's switch counts). Linked cabinets have one
+track selection and the first gas chooses for all: in the first race between two homes (Cruis'n Exotica) the guest had chosen
+while the host's loading picture was still up. Now each game keeps its player's choice back and tells the host (packets FC "PK"); when
+all have chosen, or 1.5 seconds before the selection's time is up, the host draws one of the choices. `room_pick_tick` in main_win.cpp,
+`VunitComm::pick_*`; `WheelChoice::shared` is set where the selection is a common one (its time in seconds).
+- USA, World, Exotica, California Speed: the drawn player's game gets its gas, the others follow by themselves.
+- San Francisco Rush, The Rock, Rush 2049 (`follow`): every cabinet chooses for itself, two tracks were two races alone. All games
+  get the drawn player's wheel and the gas.
+- Off Road Challenge: truck and transmission each for himself (`own`), but all go on together; the track is drawn.
+- Every game must know it (capability 51): with a v0.8.1 or older in the room it is as before (tested both ways round).
+- Tested with two hidden programs in all eight games, with three in World and Rush 2049; the lot fell on host and guests, and all
+  raced the drawn track. Not tested: four players, over a slow line. Test aid: `CRUISN_PICK=<wheel>,<frames>[,<every>]`.
+
+**California Speed's first start in a room raced alone**: the car number lies in the save, and without one it went in at the next
+start only. The game now makes its save, gets the number and powers up again (main_seattle_win.cpp, `link_first`).
 
 **The logs.** Beside the programs, all text:
 

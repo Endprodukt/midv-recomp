@@ -292,6 +292,7 @@ struct Settings
 		bool notices = true;             // online play says over the game's picture what the connection does (waiting, joined, weak, interrupted)
 		bool notices_lan = false;        // ... and play in the local network as well (off: the user, 23 December 2026)
 		bool show_ping = false;          // ... and the ping all the time
+		bool fair_pick = true;           // ... every player chooses a track there, one of the choices is drawn (off: the first to press the gas)
 		bool auto_start = true;          // an online room's game goes to the selection by itself: coins and START pressed for everyone at once
 		bool upnp = true;                // (host) ask the router to open the port (net/room.h)
 		std::string name = "Room";       // (host) the room's name in the lists
