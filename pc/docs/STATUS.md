@@ -4,8 +4,8 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (27 December 2026)
-- **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; after 0.8.1's packages, so they are
-  not in them): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
+- **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
+  release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
   Also a guest of 0.8.0 could not reach a host whose room port lies below 1024 ("no direct connection to it comes about"): corrected on both sides.
 - **Cruis'n Exotica: check points without time and sound** (GitHub issue 21: "Sahara ... none of the checkpoints are recognized").
@@ -40,8 +40,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   (`Zeus2Gpu::poly`, thirds of the picture), the left one stays.
 - **The Rush games and California Speed on an Intel graphics chip** (the user: Rush 2049 "nur in Einzelbildern" on a Surface, i5-1035,
   Iris Plus): a race picture at 4x took this PC's UHD 770 40 ms, 15 now with Vulkan; the same pictures to the bit (RUSH2049.md, "On an
-  Intel graphics chip"). Vulkan is the renderer to choose there. Not run on the Surface itself; OpenGL not measured on Intel. On branch
-  `claude/2049-surface-performance-a118e6`, not in a package.
+  Intel graphics chip"). Vulkan is the renderer to choose there. Not run on the Surface itself; OpenGL not measured on Intel. In release v0.8.1.
 - **README short** (the user, 27 December: too long, downloads easy to find): downloads, install, one table of the games with ROM set and
   texture pack. The long parts moved to ONLINE.md, ACCURACY.md and, shortened, SIXTY_HZ.md. It links the packages by name: at a release put
   the new version's links and sizes in. Keep new texts there as short.
