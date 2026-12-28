@@ -9,7 +9,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   Checked headless in both games, with the modules of v0.8.2 too: no new ones needed (the hook lies at a function's start).
 - **Rush 2049's music: 140 % by default instead of 200** (the user: "sehr laut"). New key `[audio] music_volume`; a saved 200 under the
   old key was the default and becomes 140, any other value stays. Not judged by ear.
-- **Built 28 December, 09:14, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main 04785bd - issues 23 and 24, less processor
+- **Built 28 December, 12:24, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main ca25a80 - the two points above, issues 23 and 24, less processor
   time, no 0.11 s pauses - with a new `exotica-2.4.dll` (the other modules as in v0.8.2). A release needs that module too, and Linux's. For the user's test.
 - **Issue 24, Exotica: a finished tour wiped the scores and players' records** (not in v0.8.2, for the next release). The cabinet's own
   fault: after a race the game stores the checksum of its scores (2.4: 5CA8, the timekeeper's place 38h), and only then enters the
