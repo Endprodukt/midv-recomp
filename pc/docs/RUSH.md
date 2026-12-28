@@ -123,8 +123,9 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
   two things were worse than MAME: the change to the device's rate was linear (13 dB down at 31 kHz's top; now a 128 tap
   windowed sinc, `src/audio/resampler.h`, -104 dB error at 8 kHz) and there was no 20 Hz high-pass. What the user
   heard in 2049 is the cabinet's mix folded to two speakers, in MAME alike: so by default (Modern; not Original) the woofer
-  is bass only and the music's volume 200 % (`[audio] woofer_bass_only`, `music_level`; `Dcs2::music_level` scales the
-  word after the host's command 5513h, at most 1FFh: 200h wraps to silence). In a race the music rises from 26 to 8 dB below
+  is bass only and the music louder (`[audio] woofer_bass_only`, `music_volume`: 140 % since 28 December, "sehr laut" at the
+  200 % before; the old key `music_level` counts when it is not that 200; `Dcs2::music_level` scales the
+  word after the host's command 5513h, at most 1FFh: 200h wraps to silence). In a race the music rises, at 200 %, from 26 to 8 dB below
   the rest to 7 below to 4 above (Special Edition), side against middle from -21 to -10 dB.
   Tests: `--audio-n`, `--mix`, `--mix-out` of the headless tool.
 - **The bonnet in View 2, widescreen** (`Seattle::hook_rush_bonnet`): the player's car is a list of objects (800DA508 +
@@ -134,6 +135,11 @@ Each with its switch, on in "Modern", off in "Original" (then the board runs as 
 - **The announcer at the start** (`Seattle::rush_full_announcer`, San Francisco Rush alone; `[game] rush_full_announcer`):
   game() stops his comment four seconds after "go" (800287DC compares the race's time with 4001 ms), a comment takes 8.2
   to 9.5 s. On, the comparison sees 0 until 12 s. The Rock stores "none" as its announcer, so the setting is not there.
+- **The car selection's lamps** (`Seattle::rush_view_lamps`; `[game] rush_view_lamps` / `rock_view_lamps`; Modern on, Original
+  off): with the music button held CarSel acts on View 2 (computer cars) and View 3 (gFeedbackLevel), but calls
+  BlinkUnlessPressed (Rush 8004B524, The Rock 80050D68: a0 the lamp's bit, a1 the button's) for View 1 and View 2. The
+  sources' slip by one button, it seems: in a tournament, where View 2 is not to act, it leaves out View 1's lamp. The hook at that
+  function moves lamp and button on by one; its other callers use the start and music lamps only. Test: `--view-lamps`.
 - **The announcer's level** (`Seattle::set_rush_announcer_level`; `[game] rush_announcer_level` / `rock_announcer_level`): every
   sample of the sound ROMs has a description of 16h words (Rush EF8000 on), its word +0Ch points to the table of 128
   gains by volume that all share (Rush EFB9B7, The Rock EFC8E3). The descriptions of the race's speech get a table of

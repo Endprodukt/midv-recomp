@@ -29,6 +29,7 @@ const RushAddrs kRush = {
 	0x8007036C, 0x27BDFFC8, 0x800707A8,
 	0x800287DC, 0x2C420FA1,
 	0x801245A0, 0x800DA508, 0x80175420,
+	0x8004B524,
 };
 const RushAddrs kRock = {
 	0x8011FD88, 0x8011FCEA, 0x8011FCA8, 0x8011FCD8,
@@ -47,6 +48,7 @@ const RushAddrs kRock = {
 	0x80077004, 0x27BDFFC8, 0x80077438,
 	0, 0,
 	0x8011FABC, 0x8010C740, 0x80178950,
+	0x80050D68,
 };
 
 // (the window's words the bonnet is drawn with: hook_rush_bonnet)
@@ -164,6 +166,14 @@ void Seattle::rush_install()
 	// 2026. The stop comes when every comment is over.
 	if (r.announcer_stop) m_cpu->add_pc_hook(r.announcer_stop, [this, &r](mips::Mips3 &c) {
 		if (rush_full_announcer && uint32_t(c.r[2]) < 12000 && ram32(r.announcer_stop) == r.announcer_stop_word) c.r[2] = 0;
+	});
+	// The car selection with the music button held (rush_view_lamps): View 2 sets the computer cars and View 3 the wheel's force,
+	// but CarSel blinks the lamps of View 1 and View 2, one button off (in a tournament, where the computer cars are not to be
+	// set, it leaves out View 1's). Each lamp and the button that holds it lit move on by one. No other caller blinks a view's lamp.
+	m_cpu->add_pc_hook(r.blink, [this](mips::Mips3 &c) {
+		if (!rush_view_lamps || !rush_loaded()) return;
+		const uint32_t lamp = uint32_t(c.r[4]), button = uint32_t(c.r[5]);
+		if ((lamp == 0x80 && button == 1) || (lamp == 0x40 && button == 2)) { c.r[4] = lamp >> 1; c.r[5] = button << 1; }
 	});
 	// the car's colour (colour_pick, below)
 	m_cpu->add_pc_hook(r.car_sel, [this](mips::Mips3 &) { hook_rush_car_sel(); });

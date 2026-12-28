@@ -93,7 +93,7 @@ struct AudioSettings
 	// part of the woofer's channel, which else covers the other four on two speakers, and the music from the disk louder - in
 	// a race the game mixes it 6 to 26 dB below everything else
 	bool woofer_lowpass = true;
-	int music_level = 200;        // percent of the game's own (Seattle::set_music_level)
+	int music_level = 140;        // percent of the game's own (Seattle::set_music_level); 200 until 28 December 2026: too loud
 	int mix_level[kSpeakers] = {100, 100, 100, 100, 100};      // percent
 	int mix_position[kSpeakers] = {-100, 100, -100, 100, 0};   // stereo: -100 left .. 100 right
 };
@@ -263,6 +263,9 @@ struct Settings
 	// San Francisco Rush, The Rock: a car stays whole where a ray of light lies between it and the camera (the first
 	// track's tunnel; the game cuts the car away there for a few pictures, in MAME too: Seattle::rush_solid_first)
 	bool rush_solid_first = true, rock_solid_first = true;
+	// San Francisco Rush, The Rock: the car selection's blinking lamps on the buttons that set something with the music
+	// button held, View 2 and View 3 (Seattle::rush_view_lamps; the user, 28 December 2026)
+	bool rush_view_lamps = true, rock_view_lamps = true;
 	// San Francisco Rush: the announcer at the start finishes his comment; the game stops him four seconds after
 	// "go" (Seattle::rush_full_announcer)
 	bool rush_full_announcer = true;

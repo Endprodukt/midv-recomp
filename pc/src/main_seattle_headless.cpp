@@ -124,7 +124,7 @@ int main(int argc, char **argv)
 	std::string audio_n;
 	surround::Settings mix_settings;
 	std::vector<std::pair<std::string, surround::Settings>> mix_outs;
-	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false, full_announcer = false;
+	bool pace = false, ether_unpaced = false, no_lod = false, full_rate = false, fast_copy = true, colour_pick = false, solid_first = false, full_announcer = false, view_lamps = false;
 	int announcer_level = 100, music_level = 100, sound_thread = 0;
 	int service_tour = -1, autopilot = 0, menu_wheel = 128, pilot_log = 0;
 	uint32_t serial_offset = 0;
@@ -197,6 +197,7 @@ int main(int argc, char **argv)
 		else if (a == "--announcer-level") announcer_level = std::atoi(next());   // (Seattle::set_rush_announcer_level)
 		else if (a == "--music-level") music_level = std::atoi(next());   // (Seattle::set_music_level)
 		else if (a == "--sound-thread") sound_thread = std::atoi(next());   // (Seattle::sound_thread)
+		else if (a == "--view-lamps") view_lamps = true;   // (Seattle::rush_view_lamps)
 		else if (a == "--full-announcer") full_announcer = true;   // (Seattle::rush_full_announcer)
 		else if (a == "--no-lod") no_lod = true;   // (Seattle::no_lod: every car at full detail; with it the race runs overclocked)
 		else if (a == "--service-tour") service_tour = std::atoi(next());   // (from that frame: the service menu's sound tests, below)
@@ -258,6 +259,7 @@ int main(int argc, char **argv)
 	m.no_lod = no_lod;
 	m.rush_solid_first = solid_first;
 	m.rush_full_announcer = full_announcer;
+	m.rush_view_lamps = view_lamps;
 	m.draw_distance = draw_distance;
 	m.distance_fade = distance_fade;
 	m.set_wide_columns(wide_columns);

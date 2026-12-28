@@ -168,6 +168,9 @@ public:
 	bool rush_solid_first = false;
 	// San Francisco Rush: the announcer at the start finishes his comment (the game stops him after four seconds; rush.cpp)
 	bool rush_full_announcer = false;
+	// San Francisco Rush, The Rock: on the car selection with the music button held the lamps of View 2 and View 3 blink, the
+	// buttons that set something there; the game blinks View 1 and View 2 (rush.cpp)
+	bool rush_view_lamps = false;
 	// The sound board beside the machine's schedule (emu/side_clock.h): 0 in it as MAME's, 1 beside it on its own thread,
 	// 2 beside it without the thread (tests: the same to the bit as 1). Before load().
 	int sound_thread = 0;

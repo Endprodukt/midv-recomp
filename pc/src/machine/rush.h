@@ -58,6 +58,8 @@ struct RushAddrs
 	// among them, this_node the player's: the numbers of the instances: the body, the bonnet, from +10h on
 	// the wheels' parts) and the instances (60h each)
 	uint32_t view, car_objects, instances;
+	// BlinkUnlessPressed (a0 the lamp's bit, a1 the button's: the lamp blinks, and is lit while the button is held)
+	uint32_t blink;
 };
 
 // gstate's values

@@ -4,6 +4,11 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (28 December 2026)
+- **Rush, The Rock: the car selection's lamps on the right buttons** (the user; not released). With Radio held the game blinks View 1
+  and 2 while View 2 and 3 set something: "Blinking lamps on the right buttons" (Game settings; Modern on, Original off), RUSH.md.
+  Checked headless in both games, with the modules of v0.8.2 too: no new ones needed (the hook lies at a function's start).
+- **Rush 2049's music: 140 % by default instead of 200** (the user: "sehr laut"). New key `[audio] music_volume`; a saved 200 under the
+  old key was the default and becomes 140, any other value stays. Not judged by ear.
 - **Built 28 December, 09:14, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main 04785bd - issues 23 and 24, less processor
   time, no 0.11 s pauses - with a new `exotica-2.4.dll` (the other modules as in v0.8.2). A release needs that module too, and Linux's. For the user's test.
 - **Issue 24, Exotica: a finished tour wiped the scores and players' records** (not in v0.8.2, for the next release). The cabinet's own
@@ -155,7 +160,7 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   race (`zeus2_device::vsync_start`, `m_full2d_before`). Only every second or third frame was looked at outside World's Egypt.
 - **The user's five points on the Rush games** (26 December, evening):
   - Sound: RUSH.md, "Against MAME". New sinc resampler and 20 Hz high-pass for every game; Rush 2049 "Woofer: bass only"
-    on and "Music" 200 % by default, both off in Original. Old key `woofer_lowpass`: true is honoured, false ignored.
+    on and "Music" 200 % (now 140) by default, both off in Original. Old key `woofer_lowpass`: true is honoured, false ignored.
     **Open:** not judged by ear.
   - The hitch after the menu: a changed setting restarted the wheel, Windows refused it, and every recovery held the game
     for 0.4 s. The wheel and the outputs are restarted only where their own settings changed, and `ffb_recover` works on a
@@ -266,10 +271,6 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   game itself: its signal is at 57 % in a tenth of the frames where Cruis'n USA's force is at 24 %, so 40 % in Rush is
   about 100 % in USA. No strength was changed for that (saved settings). MameHooker does not drive the wheel (`wheel=` is
   empty). Not felt on the wheel by us.
-- **Not a fault: Radio held on Rush's car selection lights View 1 and View 2** (the user asked). Read in CarSel (8004AB94
-  on; The Rock the same): the game blinks those two lamps, but acts on View 2 (the computer cars) and View 3
-  (gFeedbackLevel, the wheel's force in three steps) - View 3 has no lamp there. View 1 changes nothing more than without
-  Radio.
 - **Audio page: 5.1 is to be seen, and a Default button** (the user, 26 December: "sound option: default, das fehlt. ich
   sehe keine option um den sound auf 5.1 zu stellen."). The choice was there in the Rush games, but closed it read only
   "Stereo / Output". Now it is called "Stereo / surround 5.1", and under it stands how many channels Windows' playback

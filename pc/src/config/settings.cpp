@@ -260,9 +260,10 @@ template <typename F> void preset_fields(Settings &s, int which, F &&field)
 	field(s.rush_full_rate, modern); field(s.rock_full_rate, modern); field(s.rush2049_full_rate, modern);
 	field(s.rush_colour_pick, modern); field(s.rock_colour_pick, modern);
 	field(s.rush_solid_first, modern); field(s.rock_solid_first, modern);
+	field(s.rush_view_lamps, modern); field(s.rock_view_lamps, modern);
 	field(s.rush_full_announcer, modern);
 	field(s.rush_announcer_level, modern ? 300 : 100); field(s.rock_announcer_level, modern ? 200 : 100);
-	field(s.audio.woofer_lowpass, modern); field(s.audio.music_level, modern ? 200 : 100);
+	field(s.audio.woofer_lowpass, modern); field(s.audio.music_level, modern ? 140 : 100);
 	field(s.network.smooth, modern);
 	field(s.native_rate, false);   // (a try: in neither preset yet, see settings.h)
 	if (!modern)
@@ -483,6 +484,8 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.boolean("game", "rock_colour_pick", rock_colour_pick);
 		r.boolean("game", "rush_solid_first", rush_solid_first);
 		r.boolean("game", "rock_solid_first", rock_solid_first);
+		r.boolean("game", "rush_view_lamps", rush_view_lamps);
+		r.boolean("game", "rock_view_lamps", rock_view_lamps);
 		r.boolean("game", "rush_full_announcer", rush_full_announcer);
 		r.integer("game", "rush_announcer_level", rush_announcer_level, 100, 400);
 		r.integer("game", "rock_announcer_level", rock_announcer_level, 100, 400);
@@ -555,7 +558,12 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.integer("audio", "latency_ms", audio.latency_ms, 20, 400);
 	r.boolean("audio", "surround", audio.surround);
 	r.boolean("audio", "surround_lfe", audio.surround_lfe);
-	r.integer("audio", "music_level", audio.music_level, 25, 200);
+	// (a file from before 28 December 2026: "music_level" stood there with its default, 200, without anybody's choice; another
+	// value was one)
+	int music_before = 200;
+	r.integer("audio", "music_level", music_before, 25, 200);
+	if (music_before != 200) audio.music_level = music_before;
+	r.integer("audio", "music_volume", audio.music_level, 25, 200);
 	r.boolean("audio", "woofer_bass_only", audio.woofer_lowpass);
 	// (a file from before these two: "woofer_lowpass" stood there with its default, off, without anybody's choice; on was one)
 	bool lowpass_before = false;
@@ -829,13 +837,18 @@ bool Settings::load_text(const std::string &text, bool own_only)
 				if (auto it = old.find(from); it != old.end()) adjustments_world[to] = it->second;
 		}
 	}
-	if (!own_only && !r.get("audio", "music_level"))
+	const bool no_music = !r.get("audio", "music_level") && !r.get("audio", "music_volume"), no_lamps = !r.get("game", "rush_view_lamps");
+	if (!own_only && (no_music || no_lamps))
 	{
-		// (a file from before the music's level: who has the preset Original keeps the game's own mix)
+		// (a file from before the music's level or the car selection's lamps: who has the preset Original keeps the game's own)
 		Settings as_before = *this;
-		as_before.audio.woofer_lowpass = false;
-		as_before.audio.music_level = 100;
-		if (as_before.is_preset(kPresetOriginal)) audio = as_before.audio;
+		if (no_music) { as_before.audio.woofer_lowpass = false; as_before.audio.music_level = 100; }
+		if (no_lamps) as_before.rush_view_lamps = as_before.rock_view_lamps = false;
+		if (as_before.is_preset(kPresetOriginal))
+		{
+			audio = as_before.audio;
+			rush_view_lamps = as_before.rush_view_lamps; rock_view_lamps = as_before.rock_view_lamps;
+		}
 	}
 	return true;
 }
@@ -937,6 +950,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock, San Francisco Rush 2049: likewise a game picture every frame (false: every second, as the board)\nrush_full_rate = " << b(rush_full_rate) << "\nrock_full_rate = " << b(rock_full_rate) << "\nrush2049_full_rate = " << b(rush2049_full_rate)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: View 3 on the car selection steps through the car's colours, in a\n; game alone (a linked cabinet keeps the colour of its place). false = as the cabinet: the colour of its place\nrush_colour_pick = " << b(rush_colour_pick) << "\nrock_colour_pick = " << b(rock_colour_pick)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: a car stays whole where a ray of light lies between it and the\n; camera (the first track's tunnel). false = as the game does it: the car is cut away there for a few pictures\nrush_solid_first = " << b(rush_solid_first) << "\nrock_solid_first = " << b(rock_solid_first)
+	  << "\n; San Francisco Rush, San Francisco Rush The Rock: with Radio held on the car selection the lamps of View 2 (computer cars)\n; and View 3 (the wheel's force) blink, the buttons that set something. false = as the game does it: View 1 and View 2 blink\nrush_view_lamps = " << b(rush_view_lamps) << "\nrock_view_lamps = " << b(rock_view_lamps)
 	  << "\n; San Francisco Rush: the announcer at the start finishes his comment. false = as the game\n; does it: he is stopped four seconds after the start, in the middle of a sentence\nrush_full_announcer = " << b(rush_full_announcer)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock: how loud the announcer is in the race, in percent of the game's own level\n; (100 to 400; 100 = as the game)\nrush_announcer_level = " << rush_announcer_level << "\nrock_announcer_level = " << rock_announcer_level
 	  << "\n; Cruis'n World, experimental: time the board's drawing hardware takes per pixel, in nanoseconds (50 = about the board:\n; the garage of the car selection then runs at three vblanks per picture as on the cabinet, which looks less smooth). 0 = none\nworld_draw_ns = " << world_draw_ns << "\n\n";
@@ -973,10 +987,10 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 
 	o << "[audio]\nenabled = " << b(audio.enabled) << "\nvolume = " << audio.volume << "\nlatency_ms = " << audio.latency_ms
 	  << "\n; the San Francisco Rush games' speakers: surround = 5.1 where Windows' playback device has it (else stereo), surround_lfe = the seat's"
-	     "\n; speaker on the subwoofer channel, woofer_bass_only = only the bass of Rush 2049's woofer channel, music_level = Rush 2049's"
+	     "\n; speaker on the subwoofer channel, woofer_bass_only = only the bass of Rush 2049's woofer channel, music_volume = Rush 2049's"
 	     "\n; music in percent of the game's own level (25 to 200), level_* in percent (0 to 200),"
 	     "\n; position_* in stereo: -100 left, 0 both sides, 100 right"
-	  << "\nsurround = " << b(audio.surround) << "\nsurround_lfe = " << b(audio.surround_lfe) << "\nwoofer_bass_only = " << b(audio.woofer_lowpass) << "\nmusic_level = " << audio.music_level;
+	  << "\nsurround = " << b(audio.surround) << "\nsurround_lfe = " << b(audio.surround_lfe) << "\nwoofer_bass_only = " << b(audio.woofer_lowpass) << "\nmusic_volume = " << audio.music_level;
 	for (int i = 0; i < AudioSettings::kSpeakers; i++)
 		o << "\nlevel_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_level[i] << "\nposition_" << AudioSettings::kSpeakerKey[i] << " = " << audio.mix_position[i];
 	o << "\n\n";

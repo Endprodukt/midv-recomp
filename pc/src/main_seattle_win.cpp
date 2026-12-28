@@ -625,6 +625,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// Rush, The Rock: the cars before the other sorted objects (Game page, [game] rush_solid_first; --solid-first 0|1 for tests)
 	m.set_rush_announcer_level(G.game == kGameRock ? S.rock_announcer_level : S.rush_announcer_level);
 	m.set_music_level(S.audio.music_level);
+	m.rush_view_lamps = G.game == kGameRock ? S.rock_view_lamps : S.rush_view_lamps;
 	m.rush_full_announcer = S.rush_full_announcer;   // (the start's announcer finishes, [game] rush_full_announcer)
 	m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 	if (std::string v = s_arg(a, "--solid-first"); !v.empty()) m.rush_solid_first = v != "0";
@@ -853,6 +854,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		m.no_lod = S.video.no_lod;
 		m.rush_solid_first = G.game == kGameRock ? S.rock_solid_first : S.rush_solid_first;
 		m.set_music_level(S.audio.music_level);
+		m.rush_view_lamps = G.game == kGameRock ? S.rock_view_lamps : S.rush_view_lamps;
 		m.rush_full_announcer = S.rush_full_announcer;
 		m.set_rush_announcer_level(G.game == kGameRock ? S.rock_announcer_level : S.rush_announcer_level);
 		m.draw_distance = std::max(1.0f, float(S.video.draw_distance) / 100.0f);

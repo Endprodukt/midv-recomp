@@ -2721,6 +2721,9 @@ void page_game_rush(Launcher &L, bool rock)
 	edited(L, ui::Checkbox("View 3 changes the car's colour", rock ? &L.s.rock_colour_pick : &L.s.rush_colour_pick));
 	help("On the car selection each press of View 3 takes the next of the eight colours, for this game. In a linked game every "
 	     "cabinet keeps its own colour. Off: as the cabinet, whose colour is its place's. Takes effect at the next start.");
+	edited(L, ui::Checkbox("Blinking lamps on the right buttons", rock ? &L.s.rock_view_lamps : &L.s.rush_view_lamps));
+	help("With Radio held on the car selection, View 2 sets the computer cars and View 3 the strength of the wheel. On: the lamps of "
+	     "these two buttons blink. Off: as the game does it, which blinks View 1 and View 2.");
 	ui::SeparatorText("Picture");
 	edited(L, ui::Checkbox("Whole cars in rays of light", rock ? &L.s.rock_solid_first : &L.s.rush_solid_first));
 	help("The game draws the rays of light in the first track's tunnel before the cars and lets them hide what lies behind "
