@@ -4,6 +4,14 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (28 December 2026)
+- **Issue 24, Exotica: a finished tour wiped the scores and players' records** (not in v0.8.2, for the next release). The cabinet's own
+  fault: after a race the game stores the checksum of its scores (2.4: 5CA8, the timekeeper's place 38h), and only then enters the
+  tour's time in the ranking (5CCB). At the next start the sum is wrong and all is made anew (54A1), unless another race was driven
+  with a PIN in between. The sum is stored again after that entry now (`MidZeus2::fix_tour_save`, always on, a hook, so Exotica needs its new
+  module; headless `NOTOURFIX=1` is the game as it was). A save left wrong by an older version is still wiped at its next start.
+  Checked headless: the tour's end forced in one race with a new player, then started again, with and without the correction.
+  To repeat: `AUTOPILOT=300 MENUWHEEL=16 ADJ=1C=1 POKE="EA=8C?78=1,EB=B?78=1,EC=100?78=1,5B5=100?EB=C,5B4=100?EB=C"`, 11,300 frames,
+  `--save-nvram`. Versions before 2.4 not tried; no whole tour driven by hand.
 - **Issue 23, World 1.3 / 2.4 from non-merged or split sets** (not in v0.8.2, for the next release): only `crusnwld.zip` was ever
   opened, so a version it does not hold was refused although `crusnwld13.zip` / `crusnwld24.zip` lay beside it. `MidVUnit::load_roms`
   takes the version's own zip now, `Settings::resolve_roms` accepts one of them without `crusnwld.zip`. Checked with sets cut from the

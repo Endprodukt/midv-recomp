@@ -264,10 +264,12 @@ void MidZeus2::reset()
 	find_events();
 	find_ring();
 	find_shadow();
+	find_tour_save();
 	m_cpu->on_hook = [this]() {
 		const uint32_t pc = m_cpu->pc();
 		if (pc == m_ring_at) return ring_hook();
 		if (pc == m_shadow_at) return shadow_hook();
+		if (pc == m_tour_at) return tour_save_hook();
 		if (pc == m_dd_kz_at) return dd_kz_hook();
 		if (pc == m_dd_pool_at) return dd_pool_hook();
 		if (pc == m_df_at) return df_hook();
@@ -694,6 +696,43 @@ bool MidZeus2::shadow_hook()
 		for (int i = 0; i < 3; i++) v += c3x_float(peek(matrix + row * 3 + i)) * d[i];
 		if (std::fabs(v) > 32000.0f) { m_cpu->set_reg(0, 0x7fffffff); break; }   // (beyond any limit: the game leaves the shadow out)
 	}
+	return false;
+}
+
+// The tour's time in the ranking (fix_tour_save). The scores and the players' records (ZPRAM words 0 to 1FFEFh, a byte
+// each) have their sum in the timekeeper's place 38h; at the power-up (2.4: 54A1) a wrong sum makes them all anew. After
+// a race the game enters the results and stores the sum (5CA8), and only then, after the tour's last race, puts the
+// tour's time into its ranking (5CCB) - the sum is wrong until the next race's. The cabinet's own fault. In 2.4 at 5CC4:
+//   CALL place / BHS over / STI R2,(w) / LDI -1,R7 / LDI (record),AR2 / CMPI -1,AR2 / BEQ over / CALL enter
+//   LDI (process),AR2                              the hook: the sum stored again
+// Found by these words (the addresses in them masked).
+void MidZeus2::find_tour_save()
+{
+	m_tour_at = ~0u;
+	m_cpu->hook_pc[kTourHook] = ~0u;
+	if (!fix_tour_save) return;
+	static const uint32_t kWords[9][2] = {
+		{0x62000000, 0xff000000}, {0x6A04000B, 0xffffffff}, {0x15220000, 0xffff0000}, {0x0867FFFF, 0xffffffff},
+		{0x082A0000, 0xffff0000}, {0x04EAFFFF, 0xffffffff}, {0x6A050006, 0xffffffff}, {0x62000000, 0xff000000},
+		{0x082A0000, 0xffff0000}};
+	int n = 0;
+	uint32_t at = 0;
+	for (uint32_t a = 0; a + 9 <= 0x20000; a++)
+	{
+		bool ok = true;
+		for (int i = 0; i < 9 && ok; i++) ok = (m_ram0[a + i] & kWords[i][1]) == kWords[i][0];
+		if (ok) { n++; at = a + 8; }
+	}
+	if (n != 1) return;
+	m_tour_at = at;
+	m_cpu->hook_pc[kTourHook] = at;
+}
+
+bool MidZeus2::tour_save_hook()
+{
+	uint32_t sum = 0;
+	for (uint32_t a = 0; a < 0x1fff0; a++) sum += m_nvram[a] & 0xff;
+	set_adjustment(0x38, sum);
 	return false;
 }
 

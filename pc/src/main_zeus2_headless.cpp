@@ -134,6 +134,7 @@ int main(int argc, char **argv)
 	m.fixed_clock = fixed;
 	m.fixed_time = clock_time;
 	if (std::getenv("NOBLINKFIX")) m.fix_menu_blink = false;
+	if (std::getenv("NOTOURFIX")) m.fix_tour_save = false;   // (the save as the game leaves it after a tour: MidZeus2::fix_tour_save)
 	if (std::getenv("NOLOD")) m.no_lod = true;
 	if (const char *dd = std::getenv("DD")) m.draw_distance = std::atoi(dd);   // DD=<percent>: the draw distance (MidZeus2::draw_distance)
 	if (std::getenv("DFADE")) m.distance_fade = true;

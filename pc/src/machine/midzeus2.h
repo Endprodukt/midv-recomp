@@ -72,6 +72,10 @@ public:
 	// the next screen's objects - on the car selection a block of the floor, which then keeps the blink's green palette
 	// (a palette of 36 colours on a texture of 55: green noise in the floor). See find_menu_blink().
 	bool fix_menu_blink = true;
+	// Another one (on unless switched off before reset()): the scores and the players' records survive a finished tour
+	// (issue 24). The game wipes them all at its start when their checksum is wrong, and it enters the tour's time in the
+	// ranking after the race's save has made the checksum. See find_tour_save().
+	bool fix_tour_save = true;
 	// Full detail at any distance (the launcher's "no level of detail", [video] no_lod; set before reset()): the program
 	// in RAM is patched so that no object is drawn from a cruder model when it is far, a far car keeps its wheels,
 	// driver and shadow, and its parts are placed as near it. See apply_no_lod(). Off: the game as it is.
@@ -325,6 +329,11 @@ private:
 	static constexpr int kShadowHook = kRingHook + 1;   // hook slot 42
 	void find_shadow();
 	bool shadow_hook();
+	// the tour's time entered in the ranking (fix_tour_save): the place after it
+	uint32_t m_tour_at = ~0u;
+	static constexpr int kTourHook = kShadowHook + 1;   // hook slot 43
+	void find_tour_save();
+	bool tour_save_hook();
 	uint32_t m_dd_ahead_game = 0, m_dd_ahead_written = ~0u, m_dd_far_game = 0, m_dd_far_written = ~0u, m_dd_near_game = 0, m_dd_near_written = ~0u;
 	// the fade at the draw distance (distance_fade): the hook after an object is brought in, the four lists the game draws
 	// (their heads), the objects in them, and those being faded in (the upper half of their word 10h before,
