@@ -433,7 +433,7 @@ pilot driving, free play):
 | direct, cabinet 3 quits in the race | the three others race on to the results | | |
 
 Before the master answered for the slaves (the bus alone): direct the same race, 10 ms each way 60 % / 41 %, 25 ms
-no start. A stretch of two races at 60 ms: see STATUS.md. Not tried: the game programs (only the test tools: the same
+no start. A stretch of two races at 60 ms: see STATUS_HISTORY.md. Not tried: the game programs (only the test tools: the same
 machine, not the program's start of the link, its windows or the launcher's pages), two PCs, the internet, people.
 
 ## California Speed (18 December 2026)
