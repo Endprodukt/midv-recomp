@@ -35,7 +35,7 @@ constexpr int kRate = 48000, kFrame = 960;       // 20 ms
 constexpr double kStep = 0.02;
 constexpr int kBitrate = 24000;
 constexpr int kTail = 8;                         // frames sent after the key is let go: the last word's end
-constexpr int kHold = 20, kBefore = 3;           // without the key: so many quiet frames end it; so many before the first loud one go along
+constexpr int kHold = 20, kBefore = 3;           // below the noise threshold: so many quiet frames end it; so many before the first loud one go along
 constexpr int kLeast = 2, kMost = 10, kCap = 25; // a speaker's buffer, frames
 constexpr double kKeyStale = 0.5;                // seconds without a picture (a game loads): the key counts as let go
 
@@ -459,13 +459,14 @@ void Engine::run()
 			leveled = true;
 			// a test sends nothing, whatever the key does
 			if (!o.on || test || o.mic_off || others.empty()) { silence(); continue; }
-			if (o.push_to_talk)
+			// (the noise threshold holds with the key too: a fan is not sent while nothing is said)
+			if (o.push_to_talk && !pressed)
 			{
-				if (pressed) { quiet = 0; send(f); }
-				else if (talking) { if (++quiet > kTail) silence(); else send(f); }
+				before.clear();
+				if (talking) { if (++quiet > kTail) silence(); else send(f); }
 			}
-			else if (!o.shown) silence();
-			else if (db >= o.gate_db)
+			else if (!o.push_to_talk && !o.shown) silence();
+			else if (db >= o.gate_db || o.gate_db <= kGateOff)
 			{
 				if (!talking) for (const auto &q : before) send(q);
 				before.clear();

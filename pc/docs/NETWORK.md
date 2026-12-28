@@ -181,7 +181,8 @@ a sound stream of their own (`AudioOut`, 30 ms): Windows or the sound server mix
 **The microphone** (`src/platform/audio_capture.h`; Linux: `platform/linux/audio.cpp`) is open only with voice chat on, not muted, and somebody in the room who can hear it
 - or while "Test the microphone" runs, and then nothing is sent. Empty `voice_mic` is Windows' default for calls and follows it; a chosen one that is gone is looked for
 every two seconds, never replaced by another. Push to talk (action `talk`, G by default, one binding per family of games as the others; 160 ms go on after the key) counts as
-let go when no picture came for half a second. Without it everything louder than `voice_gate` is sent, 60 ms from before and 400 ms after; where nothing can be drawn over
+let go when no picture came for half a second. The noise threshold (`voice_gate`, -45 dB, -70: off; the user: "es muss ein noise floor threshold geben den man einstellen
+kann") holds with the key and without: only what is louder is sent, 60 ms from before and 400 ms after; the level's bar is grey below it. Where nothing can be drawn over
 the picture (the CPU's renderer) only push to talk sends, for who speaks is always shown: "You are speaking" and the others' names, over the game and in the launcher.
 
 [network] `voice`, `voice_push_to_talk`, `voice_mic`, `voice_mic_volume`, `voice_mic_off`, `voice_gate`, `voice_volume`. Who was muted stays so when the program starts anew
@@ -194,6 +195,7 @@ with the room (environment `CRUISN_VOICE_MUTED`), not longer. network.log has a 
 - An older guest (v0.8.2) among two new ones, an older host, the host with voice off, a microphone gone for six seconds, muted, the own microphone off: as described above.
 - The link with and without voices, World with two programs for 62 s (into the race) and with four for 42 s: 57.8 to 57.9 frames a second in both, the same number of packets, longest pause
   between the game's packets 34 to 97 ms with and 34 to 102 ms without. California Speed the same. The voice thread takes 1 to 3 % of one core.
+- The noise threshold: 3 s of noise at -52 dB and 3 s at -25 dB in turn. At -45 dB only the loud part is sent, plus 0.4 s after it, with push to talk held and without; off or at -60 dB: both; at -15 dB: nothing.
 - Linux: two programs in a room and in World; push to talk bound on the page with a virtual pad's button and held, in the room and in the game: sent only while held.
 - The sound stream's 30 ms: 16 to 39 ms queued, never dry in 6 s (Windows, silence played).
 Not checked: a real microphone or headset (Windows' were only listed, Linux' SDL recording never opened), two real homes, a real pad or wheel for push to talk, a Steam Deck, echo from loudspeakers (nothing removes it: a headset, or push to talk).

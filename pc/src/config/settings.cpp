@@ -1099,7 +1099,8 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; the password of a private room of one's own: 4 to 12 letters or digits, asked for when somebody joins it"
 	  << "\nroom_password = " << network.room_password
 	  << "\n; voice: the voice chat of the rooms, in the launcher and in the game. voice_push_to_talk: speaks while its key is held"
-	  << "\n; ([digital] and [gamepad] talk); false: whenever the microphone hears something louder than voice_gate (dB, -70 to -10)."
+	  << "\n; ([digital] and [gamepad] talk); false: by itself when something is said."
+	  << "\n; voice_gate: the noise threshold in dB, -70 (off) to -10; what the microphone hears below it is not sent, with the key held too"
 	  << "\n; voice_mic: the microphone's name, empty the system's default one; voice_mic_volume, voice_volume (the others): percent"
 	  << "\nvoice = " << b(network.voice) << "\nvoice_push_to_talk = " << b(network.voice_push_to_talk) << "\nvoice_gate = " << network.voice_gate
 	  << "\nvoice_mic = " << network.voice_mic << "\nvoice_mic_off = " << b(network.voice_mic_off)

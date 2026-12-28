@@ -15,6 +15,7 @@
 
 namespace voice_chat {
 
+constexpr float kGateOff = -70.0f;
 struct Options
 {
 	bool on = false;
@@ -23,7 +24,7 @@ struct Options
 	std::string device;            // AudioIn's name; empty: the system's default one
 	float mic_volume = 1.0f;       // 0..3
 	float volume = 1.0f;           // of the others, 0..2
-	float gate_db = -45.0f;        // without push to talk: louder than this is sent
+	float gate_db = -45.0f;        // the noise threshold: only what is louder is sent; kGateOff: everything
 	bool hidden = false;           // a test without a window: no device at all (see voice_chat.cpp for a test's own sound)
 	bool shown = true;             // this picture can show who speaks; where nothing can, only push to talk sends
 };

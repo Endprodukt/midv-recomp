@@ -3777,7 +3777,7 @@ void voice_settings(Launcher &L)
 	const voice_chat::State v = voice_chat::state();
 	edited(L, ui::Checkbox("Push to talk", &n.voice_push_to_talk));
 	help("On: the others hear you only while you hold the key - a key, a pad's or a wheel's button: click the box below and press it (also on the Controls page, under Menu). "
-	     "Off: they hear you whenever your microphone picks up something louder than the sensitivity below.");
+	     "Off: they hear you whenever your microphone picks up something louder than the noise threshold below.");
 	if (n.voice_push_to_talk)
 	{
 		talk_bind(L);
@@ -3813,12 +3813,10 @@ void voice_settings(Launcher &L)
 	}
 	ImGui::SetNextItemWidth(ui::px(300));
 	edited(L, ui::SliderInt("Microphone volume", &n.voice_mic_volume, 0, 300, "%d%%"));
-	if (!n.voice_push_to_talk)
-	{
-		ImGui::SetNextItemWidth(ui::px(300));
-		edited(L, ui::SliderInt("Sensitivity", &n.voice_gate, -70, -10, "from %d dB"));
-		help("How loud something has to be to be sent. Further left: quiet speech gets through, and so does more noise. The line in the level below shows where it is.");
-	}
+	ImGui::SetNextItemWidth(ui::px(300));
+	edited(L, ui::SliderInt("Noise threshold", &n.voice_gate, -70, -10, float(n.voice_gate) <= voice_chat::kGateOff ? "off" : "%d dB"));
+	help("What is quieter than this is not sent: fans, keys, the room's noise - with push to talk too. Test the microphone and say nothing: set it so that the bar "
+	     "stays left of the line and grey. When you speak it has to turn green. All the way left: off, everything is sent.");
 	static bool testing = false;
 	static double drawn = 0;
 	if (ImGui::GetTime() - drawn > 0.5) testing = false;   // (the page was left)
@@ -3833,8 +3831,8 @@ void voice_settings(Launcher &L)
 		const auto at = [&](float db) { return a.x + w * std::clamp((db + 70.0f) / 70.0f, 0.0f, 1.0f); };
 		ImDrawList *dl = ImGui::GetWindowDrawList();
 		dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), IM_COL32(70, 78, 96, 255), 2.0f);
-		dl->AddRectFilled(a, ImVec2(at(v.level_db), a.y + h), v.level_db > -3.0f ? IM_COL32(255, 120, 60, 255) : IM_COL32(110, 215, 110, 255), 2.0f);
-		if (!n.voice_push_to_talk) dl->AddLine(ImVec2(at(float(n.voice_gate)), a.y - 2), ImVec2(at(float(n.voice_gate)), a.y + h + 2), IM_COL32(255, 255, 255, 255), 2.0f);
+		dl->AddRectFilled(a, ImVec2(at(v.level_db), a.y + h), v.level_db > -3.0f ? IM_COL32(255, 120, 60, 255) : v.level_db < float(n.voice_gate) ? IM_COL32(140, 146, 158, 255) : IM_COL32(110, 215, 110, 255), 2.0f);
+		if (float(n.voice_gate) > voice_chat::kGateOff) dl->AddLine(ImVec2(at(float(n.voice_gate)), a.y - 2), ImVec2(at(float(n.voice_gate)), a.y + h + 2), IM_COL32(255, 255, 255, 255), 2.0f);
 		ImGui::Dummy(ImVec2(w, h));
 		ImGui::TextDisabled("%s", v.mic_name.c_str());
 	}
