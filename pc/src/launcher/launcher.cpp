@@ -41,6 +41,7 @@
 #include "../outputs/outputs.h"
 #include "../outputs/lamp_names.h"
 #include "../platform/audio_wasapi.h"
+#include "../audio/voice_chat.h"
 #include "../platform/monitors.h"
 #include "../platform/game_log.h"
 #include "../update/update.h"
@@ -626,6 +627,8 @@ void SeparatorText(const char *label)
 // A part of a page that is opened and closed; closed at first, as it was left after that. true: open
 bool Fold(const char *label)
 {
+	static const bool all = std::getenv("CRUISN_FOLDS") != nullptr;   // (testing aid: all of them open, for CRUISN_SHOT's picture)
+	if (all) ImGui::SetNextItemOpen(true);
 	if (g_console) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(con_accent()));
 	const bool open = ImGui::CollapsingHeader(label);
 	if (g_console) ImGui::PopStyleColor();
@@ -1781,6 +1784,58 @@ void controls_devices(Launcher &L)
 	}
 }
 
+// An action's keys or buttons: each binding its own box (a click binds it anew), then "+" (one more) on the last line
+// and a bin (clears that one). The page calls capture_popup after it
+void binding_cell(Launcher &L, const std::string &action, bool keys, float width)
+{
+	ControlSettings &c = L.s.controls;
+	std::string &list = keys ? c.key[action] : c.pad[action];
+	std::vector<std::string> v = split_bindings(list);
+	// (as wide as the letters ask for, and no wider than the column leaves beside the two pictures)
+	width = std::min(ui::px(width), ImGui::GetContentRegionAvail().x - 2 * ImGui::GetFrameHeight() - 8);
+	const int n = std::max(1, int(v.size()));
+	const Launcher::Cap kind = keys ? Launcher::Cap::Key : Launcher::Cap::Pad;
+	for (int i = 0; i < n; i++)
+	{
+		ImGui::PushID(i + (keys ? 0 : 1000));
+		const std::string one = i < int(v.size()) ? v[size_t(i)] : std::string();
+		const std::string text = keys ? key_display_name(one.empty() ? "NONE" : one) : L.ctl.pad_label(one);
+		if (ui::Button((text + "##b").c_str(), ImVec2(width, 0))) start_capture(L, kind, action, true, i);
+		ui::SameLine(0, 4);
+		if (i == n - 1) { if (icon_button("##add", Icon::Plus, keys ? "One more key for this action" : "One more button for this action")) start_capture(L, kind, action, true, -1); }
+		else ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+		ui::SameLine(0, 4);
+		ImGui::BeginDisabled(one.empty());
+		if (icon_button("##del", Icon::Bin, "Remove this binding"))
+		{
+			v.erase(v.begin() + i);
+			list = keys && v.empty() ? std::string("NONE") : join_bindings(v);
+			L.dirty = true;
+		}
+		ImGui::EndDisabled();
+		if (keys && !one.empty() && mame_key_to_vk(one))
+		{
+			// a key shared with another action (MAME itself shares Ctrl and Alt) is flagged, not refused
+			for (const ActionInfo &o : action_table())
+			{
+				if (std::string(o.id) == action) continue;
+				const std::vector<std::string> ov = split_bindings(c.key[o.id]);
+				if (std::find(ov.begin(), ov.end(), one) == ov.end()) continue;
+				ui::SameLine(); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "also: %s", o.label);
+				break;
+			}
+		}
+		if (!keys && !one.empty())
+		{
+			size_t bar = one.rfind('|');
+			std::string dev = bar == std::string::npos ? std::string() : one.substr(0, bar);
+			while (!dev.empty() && (dev.back() == ' ' || dev.back() == '\t')) dev.pop_back();
+			if (dev.empty() || !L.ctl.binding_device_present(dev)) { ui::SameLine(); ImGui::TextDisabled("(not attached)"); }
+		}
+		ImGui::PopID();
+	}
+}
+
 void controls_bindings(Launcher &L)
 {
 	ControlSettings &c = L.s.controls;
@@ -1864,58 +1919,10 @@ void controls_bindings(Launcher &L)
 			ImGui::TableNextRow();
 			std::string label = std::string(a.id) == "start" ? "Start" : a.label;
 			ImGui::TableNextColumn(); ImGui::TextUnformatted(label.c_str());
-			// each binding its own box (a click binds it anew), then "+" (one more) on the last line and a bin (clears that one)
-			auto cell = [&](bool keys, float width) {
-				std::string &list = keys ? c.key[a.id] : c.pad[a.id];
-				std::vector<std::string> v = split_bindings(list);
-				// (as wide as the letters ask for, and no wider than the column leaves beside the two pictures)
-				width = std::min(ui::px(width), ImGui::GetContentRegionAvail().x - 2 * ImGui::GetFrameHeight() - 8);
-				const int n = std::max(1, int(v.size()));
-				const Launcher::Cap kind = keys ? Launcher::Cap::Key : Launcher::Cap::Pad;
-				for (int i = 0; i < n; i++)
-				{
-					ImGui::PushID(i + (keys ? 0 : 1000));
-					const std::string one = i < int(v.size()) ? v[size_t(i)] : std::string();
-					const std::string text = keys ? key_display_name(one.empty() ? "NONE" : one) : L.ctl.pad_label(one);
-					if (ui::Button((text + "##b").c_str(), ImVec2(width, 0))) start_capture(L, kind, a.id, true, i);
-					ui::SameLine(0, 4);
-					if (i == n - 1) { if (icon_button("##add", Icon::Plus, keys ? "One more key for this action" : "One more button for this action")) start_capture(L, kind, a.id, true, -1); }
-					else ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
-					ui::SameLine(0, 4);
-					ImGui::BeginDisabled(one.empty());
-					if (icon_button("##del", Icon::Bin, "Remove this binding"))
-					{
-						v.erase(v.begin() + i);
-						list = keys && v.empty() ? std::string("NONE") : join_bindings(v);
-						L.dirty = true;
-					}
-					ImGui::EndDisabled();
-					if (keys && !one.empty() && mame_key_to_vk(one))
-					{
-						// a key shared with another action (MAME itself shares Ctrl and Alt) is flagged, not refused
-						for (const ActionInfo &o : action_table())
-						{
-							if (!for_game(o) || std::string(o.id) == a.id) continue;
-							const std::vector<std::string> ov = split_bindings(c.key[o.id]);
-							if (std::find(ov.begin(), ov.end(), one) == ov.end()) continue;
-							ui::SameLine(); ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "also: %s", o.label);
-							break;
-						}
-					}
-					if (!keys && !one.empty())
-					{
-						size_t bar = one.rfind('|');
-						std::string dev = bar == std::string::npos ? std::string() : one.substr(0, bar);
-						while (!dev.empty() && (dev.back() == ' ' || dev.back() == '\t')) dev.pop_back();
-						if (dev.empty() || !L.ctl.binding_device_present(dev)) { ui::SameLine(); ImGui::TextDisabled("(not attached)"); }
-					}
-					ImGui::PopID();
-				}
-			};
 			ImGui::TableNextColumn();
-			cell(true, 150);
+			binding_cell(L, a.id, true, 150);
 			ImGui::TableNextColumn();
-			cell(false, 260);
+			binding_cell(L, a.id, false, 260);
 			ImGui::TableNextColumn();
 			if (L.ctl.action_active(a.id)) ImGui::TextColored(ImVec4(0.3f, 1, 0.3f, 1), "*");
 			ImGui::PopID();
@@ -3729,6 +3736,175 @@ void chat_panel()
 	again = !g_keys_open && !g_pad_accept;
 }
 
+// What push to talk is bound to, to show
+std::string talk_binding(Launcher &L)
+{
+	std::string s;
+	const std::string key = L.s.controls.key["talk"], pad = L.s.controls.pad["talk"];
+	if (!key.empty() && key != "NONE") s = key_display_name(key);
+	if (!pad.empty()) s += (s.empty() ? "" : " or ") + L.ctl.pad_label(pad);
+	return s;
+}
+
+// Push to talk's key and button, bound where the voice chat is set (the user, 28 December 2026: "den button fuer push to
+// talk muss man dort direkt einstellen koennen"). A room can play a game of the other family than the one shown, so both
+// families of games get what is bound here - except where the other one uses it for something else
+void talk_bind(Launcher &L)
+{
+	const std::string key = L.s.controls.key["talk"], pad = L.s.controls.pad["talk"];
+	ImGui::PushID("talk");
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted("Key"); ImGui::SameLine(ui::px(90)); ImGui::BeginGroup(); binding_cell(L, "talk", true, 150); ImGui::EndGroup();
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted("Button"); ImGui::SameLine(ui::px(90)); ImGui::BeginGroup(); binding_cell(L, "talk", false, 260); ImGui::EndGroup();
+	capture_popup(L);
+	ImGui::PopID();
+	if (L.in_game || L.s.own_bindings) return;
+	const auto also = [](std::map<std::string, std::string> &other, const std::string &now) {
+		for (const std::string &one : split_bindings(now))
+			for (const auto &kv : other)
+				if (const std::vector<std::string> v = split_bindings(kv.second); kv.first != "talk" && std::find(v.begin(), v.end(), one) != v.end()) return;
+		other["talk"] = now;
+	};
+	if (L.s.controls.key["talk"] != key) also(L.s.other_key, L.s.controls.key["talk"]);
+	if (L.s.controls.pad["talk"] != pad) also(L.s.other_pad, L.s.controls.pad["talk"]);
+}
+
+// The voice chat's settings: how it is spoken, which microphone, how loud
+void voice_settings(Launcher &L)
+{
+	Settings::Network &n = L.s.network;
+	const voice_chat::State v = voice_chat::state();
+	edited(L, ui::Checkbox("Push to talk", &n.voice_push_to_talk));
+	help("On: the others hear you only while you hold the key - a key, a pad's or a wheel's button: click the box below and press it (also on the Controls page, under Menu). "
+	     "Off: they hear you whenever your microphone picks up something louder than the sensitivity below.");
+	if (n.voice_push_to_talk)
+	{
+		talk_bind(L);
+		if (talk_binding(L).empty()) ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "Nothing is set for it: click a box and press a key or a button.");
+	}
+	{
+		// (the first choice follows the system's default microphone; a chosen one that is not plugged in stays chosen)
+		const std::vector<std::string> list = voice_chat::devices();
+		const std::string def = "The system's default microphone";
+		bool there = n.voice_mic.empty();
+		for (const std::string &d : list) there |= d == n.voice_mic;
+		std::vector<std::string> all{std::string()};
+		if (!there) all.push_back(n.voice_mic);
+		all.insert(all.end(), list.begin(), list.end());
+		int now = 0, step = 0;
+		for (size_t i = 0; i < all.size(); i++) if (all[i] == n.voice_mic) now = int(i);
+		const auto text = [&](size_t i) { return i == 0 ? def : i == 1 && !there ? all[i] + " (not connected)" : all[i]; };
+		int to = now;
+		ImGui::SetNextItemWidth(ui::px(360));
+		if (g_console ? con_begin_combo("Microphone", text(size_t(now)).c_str(), &step) : ImGui::BeginCombo("Microphone", text(size_t(now)).c_str()))
+		{
+			for (size_t i = 0; i < all.size(); i++)
+			{
+				ImGui::PushID(int(i));
+				if (ImGui::Selectable(text(i).c_str(), int(i) == now)) to = int(i);
+				ImGui::PopID();
+			}
+			ui::EndCombo();
+		}
+		to = std::clamp(to + step, 0, int(all.size()) - 1);
+		if (to != now) { n.voice_mic = all[size_t(to)]; edited(L, true); }
+		help("The microphone or headset you speak into. A microphone that is unplugged and comes back is used again by itself.");
+	}
+	ImGui::SetNextItemWidth(ui::px(300));
+	edited(L, ui::SliderInt("Microphone volume", &n.voice_mic_volume, 0, 300, "%d%%"));
+	if (!n.voice_push_to_talk)
+	{
+		ImGui::SetNextItemWidth(ui::px(300));
+		edited(L, ui::SliderInt("Sensitivity", &n.voice_gate, -70, -10, "from %d dB"));
+		help("How loud something has to be to be sent. Further left: quiet speech gets through, and so does more noise. The line in the level below shows where it is.");
+	}
+	static bool testing = false;
+	static double drawn = 0;
+	if (ImGui::GetTime() - drawn > 0.5) testing = false;   // (the page was left)
+	drawn = ImGui::GetTime();
+	if (ui::Button(testing ? "Stop the test" : "Test the microphone", ui::px(220, 0))) testing = !testing;
+	help("Shows what the microphone picks up. Nothing is sent to anybody meanwhile.");
+	voice_chat::test_mic(testing);
+	if (v.mic)
+	{
+		const float w = std::min(ui::px(300), ImGui::GetContentRegionAvail().x), h = ImGui::GetFontSize() * 0.7f;
+		const ImVec2 a = ImGui::GetCursorScreenPos();
+		const auto at = [&](float db) { return a.x + w * std::clamp((db + 70.0f) / 70.0f, 0.0f, 1.0f); };
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), IM_COL32(70, 78, 96, 255), 2.0f);
+		dl->AddRectFilled(a, ImVec2(at(v.level_db), a.y + h), v.level_db > -3.0f ? IM_COL32(255, 120, 60, 255) : IM_COL32(110, 215, 110, 255), 2.0f);
+		if (!n.voice_push_to_talk) dl->AddLine(ImVec2(at(float(n.voice_gate)), a.y - 2), ImVec2(at(float(n.voice_gate)), a.y + h + 2), IM_COL32(255, 255, 255, 255), 2.0f);
+		ImGui::Dummy(ImVec2(w, h));
+		ImGui::TextDisabled("%s", v.mic_name.c_str());
+	}
+	ImGui::SetNextItemWidth(ui::px(300));
+	edited(L, ui::SliderInt("Volume of the others", &n.voice_volume, 0, 200, "%d%%"));
+	help("How loud the others' voices are, beside the game's own volume (Audio page).");
+}
+
+// The voice chat on the Multiplayer page, all of it under one line that folds (the user, 28 December 2026: "man muss alle
+// optionen fuer voice chat ausblenden koennen"). room: in a room or in its game
+void voice_panel(Launcher &L, bool room)
+{
+	Settings::Network &n = L.s.network;
+	if (!ui::Fold(!n.voice ? "Voice chat: off###voice" : n.voice_mic_off ? "Voice chat: on, microphone muted###voice" : "Voice chat: on###voice")) return;
+	if (edited(L, ui::Checkbox("Voice chat", &n.voice))) L.mode_changed = true;
+	help("Speak with the others in the room, here and during the game. Your microphone is only on in a room with somebody who can hear you. "
+	     "The others need MidV Recomp with the voice chat too, and have to switch it on.");
+	const voice_chat::State v = voice_chat::state();
+	if (n.voice && room)
+	{
+		edited(L, ui::Checkbox("Mute my microphone", &n.voice_mic_off));
+		if (v.others.empty()) ImGui::TextDisabled("%s", "Nobody else here has voice chat switched on yet. Your microphone is off.");
+		for (const voice_chat::Speaker &o : v.others)
+		{
+			ImGui::PushID(o.cabinet);
+			bool muted = o.muted;
+			if (ui::Checkbox(("Mute " + o.name).c_str(), &muted)) voice_chat::mute(o.name, muted);
+			if (o.speaking) { ui::SameLine(); ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "speaks"); }
+			ImGui::PopID();
+		}
+		if (!v.others.empty())
+		{
+			const std::string at = talk_binding(L);
+			if (v.sending) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "The others hear you.");
+			else if (n.voice_mic_off) ImGui::TextDisabled("Your microphone is muted.");
+			else if (n.voice_push_to_talk && !at.empty()) ImGui::TextDisabled("Hold %s to speak.", at.c_str());
+			else if (!n.voice_push_to_talk && v.mic) ImGui::TextDisabled("Speak: the others hear you as soon as you do.");
+		}
+	}
+	if (!v.problem.empty()) ImGui::TextColored(ImVec4(1, 0.7f, 0.2f, 1), "%s", v.problem.c_str());
+	voice_settings(L);
+}
+
+// Who speaks right now - this player too: over whatever is shown, at the left edge of a game's picture or in the
+// launcher's lower right corner, where no button is (corner: how far above the lower edge; -1: not there). False: nobody
+bool voice_marks(float size, bool draw, float corner = -1.0f)
+{
+	const voice_chat::State v = voice_chat::state();
+	std::vector<std::string> who;
+	if (v.sending) who.push_back("You are speaking");
+	for (const voice_chat::Speaker &o : v.others) if (o.speaking && !o.muted) who.push_back(o.name);
+	if (who.empty()) return false;
+	if (!draw) return true;
+	const ImGuiViewport *vp = ImGui::GetMainViewport();
+	ImFont *const f = ImGui::GetFont();
+	ImDrawList *dl = ImGui::GetForegroundDrawList();
+	const float line = size * 1.5f;
+	float y = corner >= 0 ? vp->Pos.y + vp->Size.y - corner - size * 0.9f - line * float(who.size()) : vp->Pos.y + vp->Size.y * 0.81f;
+	for (const std::string &w : who)
+	{
+		const ImVec2 t = f->CalcTextSizeA(size, FLT_MAX, 0.0f, w.c_str());
+		const float x = corner >= 0 ? vp->Pos.x + vp->Size.x - t.x - size * 2.8f : vp->Pos.x + size * 0.9f;
+		dl->AddRectFilled(ImVec2(x, y), ImVec2(x + t.x + size * 1.9f, y + line - size * 0.15f), IM_COL32(12, 14, 20, 190), size * 0.25f);
+		dl->AddCircleFilled(ImVec2(x + size * 0.75f, y + line * 0.45f), size * 0.26f, &w == &who[0] && v.sending ? IM_COL32(255, 190, 70, 255) : IM_COL32(110, 215, 110, 255));
+		dl->AddText(f, size, ImVec2(x + size * 1.4f, y + (line - size * 0.15f - size) * 0.5f), IM_COL32(240, 242, 248, 255), w.c_str());
+		y += line;
+	}
+	return true;
+}
+
 // (the Multiplayer page, in the launcher and over a game) on the way into a public room
 void page_joining()
 {
@@ -3790,6 +3966,7 @@ void page_room(Launcher &L)
 		if (m.no_roms) { ui::SameLine(); ImGui::TextColored(orange, "  no ROM set for this game there"); }
 	}
 	chat_panel();
+	voice_panel(L, true);
 	ImGui::Spacing();
 	if (g_room.hosting())
 	{
@@ -3887,6 +4064,7 @@ void page_online(Launcher &L)
 			if (ui::Button("Write to the other players", ui::px(260, 0))) { L.chat_next = true; L.game_action = 1; }
 			help("The game goes on, with a line to write in over its picture - with the keyboard or with keys on the screen. In the race the key for the chat opens it too (T, Controls page).");
 		}
+		if (linked && n.room_mode) voice_panel(L, true);
 		if (!linked && g_room.active()) page_room(L);
 		else if (!linked && !g_public.empty()) page_joining();
 		else
@@ -3916,6 +4094,7 @@ void page_online(Launcher &L)
 		help("The list is kept by ntfy.sh, a free public message service: the program listens there as long as this is on. Off: no connection to it.");
 		edited(L, ui::Checkbox("Say when a room opens", &n.rooms_notice));
 		help("A line at the lower edge of the game's picture for a few seconds when somebody opens a public room.");
+		if (!linked && !g_room.active()) voice_panel(L, false);
 		return;
 	}
 	ImGui::TextWrapped("Races against players elsewhere - two in Cruis'n USA, up to four in the other games. One player opens a room, the others join it, "
@@ -3999,6 +4178,7 @@ void page_online(Launcher &L)
 	edited(L, ui::Checkbox("Say in a game when a room opens", &n.rooms_notice));
 	help("A line at the lower edge of the game's picture for a few seconds when somebody opens a public room; the pause menu's Multiplayer page joins it.");
 	network_in_game(L, true);
+	if (!g_room.active()) voice_panel(L, false);
 	}
 	if (ui::Fold("Trouble: the log and a report file")) network_trouble(L);
 	if (g_console) network_notice();
@@ -5467,6 +5647,7 @@ GameMenu::Action GameMenu::frame()
 	m_impl->fit();
 	Launcher &L = m_impl->L;
 	L.hub.tick();
+	voice_frame(L.s, L.ctl, !IsWindowVisible(m_impl->hwnd));
 	if (feed_nav(L)) L.game_action = 1;        // back, with the focus on the list of pages: continue the game
 	ask_keep(L);
 	::room_tick(L, m_impl->hwnd);
@@ -5500,6 +5681,7 @@ GameMenu::Action GameMenu::frame()
 		draw_password(L, m_impl->scale, false);
 		ImGui::End();
 	}
+	voice_marks(ImGui::GetFontSize(), true);
 	ImGui::Render();
 	if (m_impl->draw_by) m_impl->to_backend();
 	const int a = L.room_starts ? 3 : L.game_action;
@@ -5519,7 +5701,8 @@ void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
 	if (m_chat != 1)
 		for (const chat::Line &l : chat::lines()) if (chat::now() - l.at < 9.0) said.push_back(l);
 	if (said.size() > 5) said.erase(said.begin(), said.end() - 5);
-	if (lines.empty() && said.empty() && m_chat != 1)
+	const bool speaks = voice_marks(0, false);
+	if (lines.empty() && said.empty() && !speaks && m_chat != 1)
 	{
 		if (m_notice && m_impl->draw_by) m_impl->draw_by->set_menu(nullptr);
 		m_notice = false;
@@ -5569,6 +5752,7 @@ void GameMenu::notice(const std::vector<std::string> &lines, bool warning)
 		ImGui::PopTextWrapPos();
 		ImGui::End();
 	}
+	if (speaks) voice_marks(ImGui::GetFontSize() * letters, true);
 	if (m_chat == 1) chat_draw();
 	ImGui::Render();
 	if (m_impl->draw_by) m_impl->to_backend();
@@ -5953,6 +6137,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 			DispatchMessageA(&msg);
 		}
 		controls.update(scratch, GetForegroundWindow() == hwnd);
+		voice_frame(settings, controls, !show);
 		hub.tick();
 		if (feed_nav(L))
 		{
@@ -6034,6 +6219,7 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 		draw_ask(L, ui_scale, hwnd, large_shown);
 		draw_password(L, ui_scale, large_shown);
 		if (!in_game) draw_update(L, ui_scale, large_shown);
+		voice_marks(ImGui::GetFontSize(), true, in_game ? -1.0f : L.big || L.big_return ? kBigBar * ImGui::GetIO().DisplaySize.y / 760.0f : 0.0f);
 		if (room_change_to && test_frames == room_start_at - 100 && g_room.hosting()) room_change_game(L, room_game_index(room_change_to));
 		if (room_start_at && !room_returned && test_frames >= room_start_at && g_room.hosting() && g_room.members().size() >= 2 && !g_room.started()) g_room.start();
 		if (in_game && !test_action.empty() && ++test_frames == 120)
@@ -6093,6 +6279,27 @@ static int run_window(Settings &settings, const std::string &ini_path, InputHub 
 	if (in_game && L.game_action == 3) g_room_go = L.room_go;
 	if (!in_game && !(L.play && L.s.network.room_mode)) { g_room.close(); reach::leave(); }   // (a room that is not played in: over)
 	return in_game ? (L.game_action ? L.game_action : 1) : L.update_restart ? 2 : L.play ? 1 : 0;
+}
+
+void voice_frame(const Settings &s, Controls &controls, bool hidden, bool shown)
+{
+	const Settings::Network &n = s.network;
+	voice_chat::Options o;
+	o.on = n.voice;
+	o.push_to_talk = n.voice_push_to_talk;
+	o.mic_off = n.voice_mic_off;
+	o.device = n.voice_mic;
+	o.mic_volume = float(n.voice_mic_volume) / 100.0f;
+	o.volume = float(n.voice_volume) / 100.0f;
+	o.gate_db = float(n.voice_gate);
+	o.hidden = hidden;
+	o.shown = shown;
+	bool talk = controls.action_active("talk");
+	// (a line is being written, the chat's or a name: the key's letter belongs there, a pad's button does not)
+	if (talk && (controls.typing || (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput)))
+		if (const auto k = s.controls.key.find("talk"); k != s.controls.key.end())
+			for (const std::string &one : split_bindings(k->second)) if (GetAsyncKeyState(mame_key_to_vk(one)) & 0x8000) talk = false;
+	voice_chat::update(o, talk);
 }
 
 const char *room_game_name(const std::string &id) { return kRoomGameNames[room_game_index(id)]; }

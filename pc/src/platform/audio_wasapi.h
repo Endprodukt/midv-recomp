@@ -29,6 +29,7 @@ public:
 	// thread: not for a window's own)
 	static int device_channels();
 	void clear();
+	bool lost() const;                              // the device is gone (unplugged): start() again takes the new default one
 	double dry_ms() const;                          // how long the sound had nothing to play so far, for recomp.log
 	void set_volume(float v);                       // 0..2 (1 = unity)
 	void set_latency_ms(int ms);                    // target amount of queued audio

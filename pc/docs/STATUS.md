@@ -4,6 +4,9 @@ Short and current; the long accounts are in the other files of this folder (GRAP
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
 ## State (28 December 2026)
+- **Voice chat in the rooms and their games** (the user; branch `claude/pensive-darwin-cdb704`, not released): push to talk on any key or button (G), bound on the page
+  itself, or by loudness; choice of microphone, volumes, mute, who speaks is shown; all of it under one folding line. Off by default. NETWORK.md, "Voice chat". Checked hidden
+  with up to four programs in all eight games. Open: real microphones and headsets, two real homes, a real pad or wheel, a Steam Deck; no echo removal; no voice while a game loads (0.5 to 7 s).
 - **Rush, The Rock: the car selection's lamps on the right buttons** (the user; not released). With Radio held the game blinks View 1
   and 2 while View 2 and 3 set something: "Blinking lamps on the right buttons" (Game settings; Modern on, Original off), RUSH.md.
   Checked headless in both games, with the modules of v0.8.2 too: no new ones needed (the hook lies at a function's start).

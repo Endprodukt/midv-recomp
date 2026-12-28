@@ -156,6 +156,51 @@ A trap: two programs on one PC can listen on the same port (SO_REUSEADDR), so te
 Test aids: `CRUISN_ROOM=private:<game>` (password: the ini's `room_password`, also for `first` and `CRUISN_JOIN`), `CRUISN_JOIN` (a game joins the first room of the list),
 `CRUISN_CHAT=<text>` (written as soon as somebody can read it), `CRUISN_CHAT_OPEN` (the box over the game, with its keys).
 
+### Voice chat (28 December 2026)
+
+The user: "können wir voice chat für die rooms hinzufügen? diese müssen dann aber auch im spiel funktionieren", with push to talk on any key and a choice
+of microphones. Off until the player switches it on (page Multiplayer, "Voice chat"); in rooms and their games, not between cabinets of a local network.
+Everything of it stands under one line that folds, closed at first ("Voice chat: on"), and push to talk's key and button are bound right there (`talk_bind`; the boxes are
+the Controls page's, `binding_cell`): what is bound there holds for both families of games, except where the other family uses it for something else.
+
+**Its way** (`src/net/voice.h`). No connection of its own: datagrams of its own kind (`D8 01`, the connection's key, the speaker's cabinet, flags, number, frame; ten bytes
+and the frame) over the UDP socket that is there already - the waiting room's on the room's port, in the game the link's -, and so through a public room's
+sealed direct line too. The host passes each voice on, also with its own voice chat off. All of it on the thread that reads the socket (`DatagramReader`): a menu, a
+loading track hold nobody up, and no packet of the game waits for a voice. The host gives each guest a key over TCP, only to a program that said it knows the
+voice chat ("HELLO|name|release|chat|voice", "VOICES|key"; byte 52 of the FE packet, byte 4 of the FD packet): an older one in the same room
+gets nothing of it. A hello a second says who listens; nobody is sent to who does not. At most 75 datagrams a second are taken from one player. A room by invite code or in
+the own network carries the voices as open as it carries the game; a public or private room's line is sealed. Where no datagram gets through (UDP
+blocked), the game goes on over TCP and there is no voice: a voice over TCP would come late and hold up the game's own packets.
+
+**Its sound** (`src/audio/voice_chat.h`, one thread, launcher and game alike). Opus 1.6.1 (`third_party/opus`, BSD: made for speech, free, takes losses), 48 kHz mono, 20 ms a
+frame, about 24 kbit/s - with every header some 50 kbit/s a voice -, each frame with a coarse copy of the one before, so that a single lost datagram is filled from
+the next. 48 kHz is what Windows mixes in; 20 ms is Opus' usual frame: shorter ones send more headers than speech, longer ones add delay. Each speaker has a buffer of
+60 ms at first; it grows by a frame when one comes too late (200 ms at most) and shrinks after ten quiet seconds (40 ms at least), by blending two frames. The voices go to
+a sound stream of their own (`AudioOut`, 30 ms): Windows or the sound server mixes it with the game's, whose sound path is not touched; a soft limit above 70 %.
+
+**The microphone** (`src/platform/audio_capture.h`; Linux: `platform/linux/audio.cpp`) is open only with voice chat on, not muted, and somebody in the room who can hear it
+- or while "Test the microphone" runs, and then nothing is sent. Empty `voice_mic` is Windows' default for calls and follows it; a chosen one that is gone is looked for
+every two seconds, never replaced by another. Push to talk (action `talk`, G by default, one binding per family of games as the others; 160 ms go on after the key) counts as
+let go when no picture came for half a second. Without it everything louder than `voice_gate` is sent, 60 ms from before and 400 ms after; where nothing can be drawn over
+the picture (the CPU's renderer) only push to talk sends, for who speaks is always shown: "You are speaking" and the others' names, over the game and in the launcher.
+
+[network] `voice`, `voice_push_to_talk`, `voice_mic`, `voice_mic_volume`, `voice_mic_off`, `voice_gate`, `voice_volume`. Who was muted stays so when the program starts anew
+with the room (environment `CRUISN_VOICE_MUTED`), not longer. network.log has a line for each speaker every ten seconds: frames, lost, too late, filled in, the buffer.
+
+**Checked** (28 December, all on one PC, hidden, spoken WAV files as microphones; what was heard was compared with what was said):
+- Room, game, back in the room: all eight games, two programs each, World with three and four too; also a public room with a stand-in for ntfy.sh. Every voice arrived in every
+  direction, 0 frames lost, 45 to 90 ms from microphone file to mix - the devices' own time comes on top. While the game loads there is a gap: 0.5 to 2 s, up to 7 s (The Rock).
+- `VUNITCOMM_NET=40,30,5` (40 ms, 30 ms jitter, 5 % loss): 126 to 157 ms, 22 to 35 of about 490 frames lost and filled in, understandable by its likeness to the original (0.91 of 1).
+- An older guest (v0.8.2) among two new ones, an older host, the host with voice off, a microphone gone for six seconds, muted, the own microphone off: as described above.
+- The link with and without voices, World with two programs for 62 s (into the race) and with four for 42 s: 57.8 to 57.9 frames a second in both, the same number of packets, longest pause
+  between the game's packets 34 to 97 ms with and 34 to 102 ms without. California Speed the same. The voice thread takes 1 to 3 % of one core.
+- Linux: two programs in a room and in World; push to talk bound on the page with a virtual pad's button and held, in the room and in the game: sent only while held.
+- The sound stream's 30 ms: 16 to 39 ms queued, never dry in 6 s (Windows, silence played).
+Not checked: a real microphone or headset (Windows' were only listed, Linux' SDL recording never opened), two real homes, a real pad or wheel for push to talk, a Steam Deck, echo from loudspeakers (nothing removes it: a headset, or push to talk).
+
+Test aids: `CRUISN_VOICE_MIC=<wav>` (48 kHz, mono, 16 bit; played round and round as the microphone), `CRUISN_VOICE_OUT=<wav>` (what is heard, instead of a device),
+`CRUISN_VOICE_TALK=1` or `<on>,<off>` seconds (the key), `CRUISN_VOICE_GONE=<from>,<to>` (the microphone unplugged), `CRUISN_FOLDS=1` (every folded part of a page open), `VUNITCOMM_NET` as the link's. A hidden program opens no device.
+
 ## Online play made dependable (24 December 2026)
 
 The user's report of 23 December, two PCs over the internet, Cruis'n World: the host - the slower PC - started the game,

@@ -36,6 +36,7 @@ struct AudioOut::Impl
 	HANDLE event = nullptr;
 	std::thread thread;
 	std::atomic<bool> running{false};
+	std::atomic<bool> gone{false};     // (lost())
 	UINT32 buffer_frames = 0;
 
 	// source ring: frames of left and right (float); the V-Unit games' mono sound is put in as both. Cruis'n
@@ -86,7 +87,7 @@ struct AudioOut::Impl
 			WaitForSingleObject(event, 100);
 			if (!running) break;
 			UINT32 padding = 0;
-			if (FAILED(client->GetCurrentPadding(&padding))) continue;
+			if (const HRESULT hr = client->GetCurrentPadding(&padding); FAILED(hr)) { if (hr == AUDCLNT_E_DEVICE_INVALIDATED) { gone = true; Sleep(20); } continue; }
 			UINT32 frames = buffer_frames - padding;
 			if (frames == 0) continue;
 			BYTE *data = nullptr;
@@ -260,6 +261,7 @@ bool AudioOut::start(bool surround)
 		d.render->ReleaseBuffer(d.buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
 
 	d.running = true;
+	d.gone = false;
 	d.thread = std::thread([&d] { d.render_loop(); });
 	SetThreadPriority(d.thread.native_handle(), THREAD_PRIORITY_HIGHEST);
 	return SUCCEEDED(d.client->Start());
@@ -320,6 +322,7 @@ void AudioOut::push_frames(const int16_t *samples, int channels, int frames, dou
 	}
 }
 
+bool AudioOut::lost() const { return m_impl->gone; }
 int AudioOut::channels() const { return m_impl->ch; }
 const char *AudioOut::surround_note() const { return m_impl->note.c_str(); }
 

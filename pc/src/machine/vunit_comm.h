@@ -91,6 +91,7 @@ public:
 	// (24 December 2026: a room's host on Cruis'n World 2.4 and a guest on 1.3; the host's game started anew). Empty: not said.
 	std::string game_version;
 	std::string player_name;         // this player's, for the chat
+	bool voice = false;              // a room's game: the voice chat goes on over this connection (net/voice.h)
 	const std::string &host_version() const { return m_host_version; }   // (guest) "" not told
 
 private:
@@ -164,6 +165,7 @@ private:
 		double heard = 0;                // when anything last arrived from it, either way
 		bool chat = false;               // its game has the chat (net/chat.h)
 		chat::Limit limit;
+		bool voice = false;              // its game has the voice chat (net/voice.h)
 		bool picks = false; int pick = 0; uint8_t pick_wheel = 0x80;        // (one choice for all) its game knows it / where its player is
 		bool ready = false, ready_told = false;   // (the start for all) it has said it is ready / it was told that this game is
 		// how many of this side's datagrams get lost: the other side counts those it gets and says so in each of its own
@@ -238,4 +240,5 @@ private:
 	std::map<uintptr_t, double> m_tcp_due;
 	void drop(size_t i);
 	void chat_out();
+	void voice_line();
 };

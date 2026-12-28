@@ -597,19 +597,19 @@ bool Settings::load_text(const std::string &text, bool own_only)
 			// (a file from before the menu had its own actions: its empty "pause" button gets the default, the pad's Home)
 			if (std::string(a.id) == "pause" && pad[a.id].empty() && !r.get("gamepad", "menu_accept")) pad[a.id] = a.def_pad;
 		}
-		// (a file from before the chat had its key: not where the player has put something else on it)
-		auto chat_key = [&](std::map<std::string, std::string> &k, const char *section) {
-			if (r.get(section, "chat")) return;
-			const std::string mine = " " + k["chat"] + " ";   // ("LEFT OR A": several keys of one action)
-			for (const auto &other : k) if (other.first != "chat" && (" " + other.second + " ").find(mine) != std::string::npos) { k["chat"] = "NONE"; return; }
+		// (a file from before the chat - and the voice chat - had its key: not where the player has put something else on it)
+		auto new_key = [&](std::map<std::string, std::string> &k, const char *section, const char *id) {
+			if (r.get(section, id)) return;
+			const std::string mine = " " + k[id] + " ";   // ("LEFT OR A": several keys of one action)
+			for (const auto &other : k) if (other.first != id && (" " + other.second + " ").find(mine) != std::string::npos) { k[id] = "NONE"; return; }
 		};
-		chat_key(key, "digital");
+		for (const char *id : {"chat", "talk"}) new_key(key, "digital", id);
 		// the Rush games' set; a file from before there were two has none: the same as the others' then
 		std::map<std::string, std::string> &rkey = rush_bindings ? controls.key : other_key, &rpad = rush_bindings ? controls.pad : other_pad;
 		rush_set_read = ini.count("digital_rush") || ini.count("gamepad_rush");
 		if (!rush_set_read) { rkey = key; rpad = pad; }
 		else for (const ActionInfo &a : action_table()) { r.str("digital_rush", a.id, rkey[a.id]); r.str("gamepad_rush", a.id, rpad[a.id]); }
-		if (rush_set_read) chat_key(rkey, "digital_rush");
+		if (rush_set_read) for (const char *id : {"chat", "talk"}) new_key(rkey, "digital_rush", id);
 		// (the Rush cabinets have no start button - the user, 25 December 2026: nothing is bound to it there, the gas starts a game)
 		rush_has_no_start();
 	}
@@ -685,6 +685,13 @@ bool Settings::load_text(const std::string &text, bool own_only)
 	r.boolean("network", "rooms_notice", network.rooms_notice);
 	r.str("network", "rooms_server", network.rooms_server);
 	r.str("network", "room_password", network.room_password);
+	r.boolean("network", "voice", network.voice);
+	r.boolean("network", "voice_push_to_talk", network.voice_push_to_talk);
+	r.boolean("network", "voice_mic_off", network.voice_mic_off);
+	r.str("network", "voice_mic", network.voice_mic);
+	r.integer("network", "voice_mic_volume", network.voice_mic_volume, 0, 300);
+	r.integer("network", "voice_volume", network.voice_volume, 0, 200);
+	r.integer("network", "voice_gate", network.voice_gate, -70, -10);
 	r.integer("ffb", "strength", ffb.strength, 0, 200);
 	r.integer("ffb", "strength_usa", ffb.strength_usa, 0, 300);
 	r.integer("ffb", "strength_world", ffb.strength_world, 0, 300);
@@ -1090,7 +1097,13 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\n; over the game's picture when one opens; rooms_server: the ntfy server that carries the list (everybody in a room uses the same)"
 	  << "\nrooms_show = " << b(network.rooms_show) << "\nrooms_notice = " << b(network.rooms_notice) << "\nrooms_server = " << network.rooms_server
 	  << "\n; the password of a private room of one's own: 4 to 12 letters or digits, asked for when somebody joins it"
-	  << "\nroom_password = " << network.room_password << "\n";
+	  << "\nroom_password = " << network.room_password
+	  << "\n; voice: the voice chat of the rooms, in the launcher and in the game. voice_push_to_talk: speaks while its key is held"
+	  << "\n; ([digital] and [gamepad] talk); false: whenever the microphone hears something louder than voice_gate (dB, -70 to -10)."
+	  << "\n; voice_mic: the microphone's name, empty the system's default one; voice_mic_volume, voice_volume (the others): percent"
+	  << "\nvoice = " << b(network.voice) << "\nvoice_push_to_talk = " << b(network.voice_push_to_talk) << "\nvoice_gate = " << network.voice_gate
+	  << "\nvoice_mic = " << network.voice_mic << "\nvoice_mic_off = " << b(network.voice_mic_off)
+	  << "\nvoice_mic_volume = " << network.voice_mic_volume << "\nvoice_volume = " << network.voice_volume << "\n";
 	o << "\n[ffb]\nenabled = " << b(ffb.enabled) << "\ndevice = " << ffb.device << "\nstrength = " << ffb.strength
 	  << "\n; the strength per game, percent (strength and device_gain stay at 100: older files had them as further sliders)\nstrength_usa = " << ffb.strength_usa << "\nstrength_world = " << ffb.strength_world << "\nstrength_offroad = " << ffb.strength_offroad << "\nstrength_exotica = " << ffb.strength_exotica << "\nstrength_calspeed = " << ffb.strength_calspeed << "\nstrength_rush = " << ffb.strength_rush << "\nstrength_rock = " << ffb.strength_rock << "\nstrength_rush2049 = " << ffb.strength_2049
 	  << "\ndevice_gain = " << ffb.device_gain << "\ninvert = " << b(ffb.invert) << "\nrumble = " << b(ffb.rumble)

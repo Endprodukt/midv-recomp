@@ -11,7 +11,7 @@ not forked: `src/platform/linux` gives them the Windows calls they use.
 | `base.cpp` | files (`\` is `/`; a name that is not there as written is looked for in any case; `fopen` too, through the linker's `--wrap`), time, events, threads, processes, memory, modules (`dlopen`), a crash's report |
 | `window.cpp` | windows, messages, keys, monitors, dialogs, `wgl*` and the Vulkan surface over SDL3 |
 | `imgui_window.cpp` | the menu's window side (instead of `imgui_impl_win32.cpp`); a text field starts SDL's text input, which brings up Steam's keyboard |
-| `audio.cpp` | the shared-mode part of WASAPI that `audio_wasapi.cpp` uses, over an SDL audio stream; the menu's sounds |
+| `audio.cpp` | the shared-mode part of WASAPI that `audio_wasapi.cpp` uses, over an SDL audio stream; the menu's sounds; the voice chat's microphone |
 | `input.cpp` | DirectInput's part for wheels and plain joysticks, over SDL's joysticks and haptics (constant force, damper) |
 | `net.cpp` | the lobby's HTTP (libcurl, loaded at run time), the network adapters; sockets are the system's |
 | `splash.cpp`, `resources.cpp`, `main.cpp` | the loading picture, the pictures of `assets/cruisn_launcher.rc`, the start |

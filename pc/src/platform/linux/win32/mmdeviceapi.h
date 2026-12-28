@@ -9,6 +9,7 @@ using REFERENCE_TIME = LONGLONG;
 #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000u
 #define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x8000000
 #define AUDCLNT_BUFFERFLAGS_SILENT 2
+#define AUDCLNT_E_DEVICE_INVALIDATED HRESULT(0x88890004)   // (never answered here: SDL takes a stream on to the next default device itself)
 enum EDataFlow { eRender };
 enum ERole { eConsole };
 struct IAudioRenderClient

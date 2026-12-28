@@ -39,6 +39,7 @@
 #include "machine/offroad_pilot.h"
 #include "outputs/outputs.h"
 #include "platform/audio_wasapi.h"
+#include "audio/voice_chat.h"
 #include "platform/cursor.h"
 #include "platform/splash.h"
 #ifndef _WIN32
@@ -1072,6 +1073,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		g_room_return.reason = std::atoi(arg_value(a, "--room-reason").c_str());
 	}
 	RoomBack room_back;
+	struct VoiceEnd { ~VoiceEnd() { voice_chat::stop(); } } voice_end;   // (the microphone is closed however the program ends, and before it starts anew)
 	if (!arg_value(a, "--ini").empty()) room_back.ini = " --ini \"" + ini + "\"";
 	// (how the program comes back when a room's game ends)
 	auto back_to_room = [&]() {
@@ -1187,6 +1189,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			m.link.smooth = n.smooth;
 			m.link.room_cabinets = world || offroad ? n.cabinets : 2;
 			m.link.one_choice = n.room_mode == 1 && n.fair_pick;
+			m.link.voice = n.room_mode != 0;
 			m.link.game_version = S.version;
 			m.link.player_name = n.name;
 			if (n.mode == 2 && (n.address.empty() || n.address == "auto"))
@@ -2112,6 +2115,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 				}
 			}
 			if (link_notice_tick(m.link, S.network, menu)) g_quit = true;
+			voice_frame(S, controls, g_hidden, menu.available());
 			if (g_quit) {}
 			else if (m.cpu_debug().recomp_stopped || (m.dcs() && m.dcs()->cpu_debug().recomp_stopped))
 			{

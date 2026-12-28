@@ -1,6 +1,7 @@
 #include "waitroom.h"
 
 #include "room.h"
+#include "voice.h"
 #include "../../assets/version.h"
 
 #include <algorithm>
@@ -97,7 +98,7 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	if (u != INVALID_SOCKET)
 	{
 		setsockopt(u, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof yes);
-		if (bind(u, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0 && ioctlsocket(u, FIONBIO, &nb) == 0) m_udp = uintptr_t(u); else closesocket(u);
+		if (bind(u, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0 && ioctlsocket(u, FIONBIO, &nb) == 0) { m_udp = uintptr_t(u); open_datagrams(); } else closesocket(u);
 	}
 	m_mode = 1;
 	m_port = port; m_game = game; m_name = plain(name); m_most = std::clamp(most, 2, 4);
@@ -186,9 +187,11 @@ bool WaitRoom::join(const std::string &address, int port, const std::string &nam
 	if (!quiet) room::log("waiting room: connected to %s:%d, waiting for the host's list", address.c_str(), port);
 	// (the name, then this launcher's release: a host from before reads the name only)
 	// (and that it has the chat: the host answers "CHATS" when it has it too)
+	// (and the voice chat: its answer to that is "VOICES" with this launcher's key)
 	m_chat = false;
+	m_voice = 0;
 	chat::clear();
-	send_line(SOCKET(m_sock), "HELLO|" + m_name + "|" MIDV_VERSION_TEXT "|chat");
+	send_line(SOCKET(m_sock), "HELLO|" + m_name + "|" MIDV_VERSION_TEXT "|chat|voice");
 	return true;
 }
 
@@ -199,6 +202,9 @@ void WaitRoom::close(bool keep_port)
 	if (m_mode == 1 && m_router_open && !keep_port) room::upnp_close(m_port);
 	m_router_open = false;
 	m_watch.stop();
+	voice::off(voice::Way::Room);
+	m_datagrams.stop();
+	m_voice = 0;
 	for (Guest &g : m_guests) closesocket(SOCKET(g.sock));
 	m_guests.clear();
 	for (uintptr_t *s : {&m_listen, &m_udp, &m_sock})
@@ -220,6 +226,30 @@ bool WaitRoom::can_chat() const
 	if (m_mode == 2) return m_chat && m_cabinet;
 	for (const Guest &g : m_guests) if (g.chat) return true;
 	return false;
+}
+
+void WaitRoom::open_datagrams()
+{
+	// (Windows reports a datagram nobody took as an error of the next read: not wanted)
+	BOOL off = FALSE;
+	DWORD got = 0;
+	WSAIoctl(SOCKET(m_udp), _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr);
+	m_datagrams.start(m_udp);
+}
+
+// who is there for the voice chat, and where: a guest knows the host's address, the host learns each guest's
+void WaitRoom::voice_line()
+{
+	if (m_udp == ~uintptr_t(0)) return;
+	std::vector<voice::Peer> peers;
+	if (m_mode == 1) { for (const Guest &g : m_guests) if (g.voice) peers.push_back({g.voice, g.cabinet, 0, 0}); }
+	else if (m_voice && m_cabinet)
+	{
+		sockaddr_in to{};
+		int len = sizeof to;
+		if (getpeername(SOCKET(m_sock), reinterpret_cast<sockaddr *>(&to), &len) == 0) peers.push_back({m_voice, 1, to.sin_addr.s_addr, to.sin_port});
+	}
+	voice::line(voice::Way::Room, m_udp, m_mode == 1, m_cabinet, m_name, peers);
 }
 
 void WaitRoom::roster()
@@ -269,19 +299,18 @@ void WaitRoom::poll()
 			if (!m_code.empty()) room::log("waiting room: invite code %s", m_code.c_str());
 		}
 		// rooms looked for on the local network
-		for (int k = 0; k < 8 && m_udp != ~uintptr_t(0); k++)
-		{
-			char q[64];
-			sockaddr_in from{};
-			int flen = sizeof from;
-			const int n = recvfrom(SOCKET(m_udp), q, sizeof q, 0, reinterpret_cast<sockaddr *>(&from), &flen);
-			if (n <= 0) break;
-			if (!m_line_only && size_t(n) == std::strlen(room::kLanQuestion) && std::memcmp(q, room::kLanQuestion, size_t(n)) == 0)
+		std::vector<DatagramReader::Datagram> asked;
+		m_datagrams.take(asked);
+		for (const DatagramReader::Datagram &q : asked)
+			if (!m_line_only && q.bytes.size() == std::strlen(room::kLanQuestion) && std::memcmp(q.bytes.data(), room::kLanQuestion, q.bytes.size()) == 0)
 			{
+				sockaddr_in from{};
+				from.sin_family = AF_INET;
+				from.sin_addr.s_addr = q.ip;
+				from.sin_port = q.port;
 				const std::string a = room::lan_answer(m_game, m_port, m_most, int(m_members.size()), m_name);
-				sendto(SOCKET(m_udp), a.data(), int(a.size()), 0, reinterpret_cast<sockaddr *>(&from), flen);
+				sendto(SOCKET(m_udp), a.data(), int(a.size()), 0, reinterpret_cast<sockaddr *>(&from), sizeof from);
 			}
-		}
 		for (;;)
 		{
 			sockaddr_in from{};
@@ -325,6 +354,8 @@ void WaitRoom::poll()
 					g.release = f.size() >= 3 ? plain(f[2]) : std::string("before 0.6.1");
 					g.chat = f.size() >= 4 && f[3] == "chat";
 					if (g.chat) send_line(SOCKET(g.sock), "CHATS");
+					g.voice = f.size() >= 5 && f[4] == "voice" && m_udp != ~uintptr_t(0) ? voice::new_key() : 0;
+					if (g.voice) send_line(SOCKET(g.sock), "VOICES|" + std::to_string(g.voice));
 					roster();
 					room::log("waiting room: cabinet %d is \"%s\", MidV Recomp %s", g.cabinet, g.name.c_str(), g.release.c_str());
 				}
@@ -425,6 +456,13 @@ void WaitRoom::poll()
 				}
 			}
 			else if (f[0] == "CHATS") m_chat = true;
+			else if (f.size() >= 2 && f[0] == "VOICES" && !m_voice)
+			{
+				const SOCKET u = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+				u_long nb = 1;
+				if (u != INVALID_SOCKET && ioctlsocket(u, FIONBIO, &nb) == 0) { m_udp = uintptr_t(u); open_datagrams(); m_voice = uint32_t(std::strtoul(f[1].c_str(), nullptr, 10)); }
+				else if (u != INVALID_SOCKET) closesocket(u);
+			}
 			else if (f.size() >= 3 && f[0] == "CHAT") chat::add(plain(f[1]), f[2]);
 			else if (f.size() >= 3 && f[0] == "VERSION")
 			{
@@ -444,6 +482,7 @@ void WaitRoom::poll()
 			m_note = "The host has closed the room.";
 		}
 	}
+	if (m_mode) voice_line();
 }
 
 bool WaitRoom::change_game(const std::string &game, int most, const std::string &version)

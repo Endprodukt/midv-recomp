@@ -304,6 +304,14 @@ struct Settings
 		bool rooms_notice = true;        // ... and a line over the game's picture when one opens
 		std::string room_password;           // the code for a private room of one's own, as last chosen (net/reach.h's plain_code)
 		std::string rooms_server = "https://ntfy.sh";   // the ntfy server that carries the list
+		// The voice chat of the rooms (audio/voice_chat.h); off until the player switches it on
+		bool voice = false;
+		bool voice_push_to_talk = true;  // speaks while the key is held (the action "talk"); off: whenever the microphone hears more than voice_gate
+		bool voice_mic_off = false;      // the own microphone muted; the others are still heard
+		std::string voice_mic;           // the microphone's name as the system shows it, "" its default one
+		int voice_mic_volume = 100;      // percent, 0..300
+		int voice_volume = 100;          // of the others, percent, 0..200
+		int voice_gate = -45;            // dB, -70..-10
 		std::string lobby;               // the web address of a lobby that lists rooms on the internet ("" = none; tools/lobby)
 		// (not saved) the launcher's waiting room has started this game: 1 as the room's host, 2 joining room_address -
 		// in place of `mode` and `address` for this start only

@@ -337,6 +337,7 @@ void Controls::update(MachineInputs &out, bool focused, bool menu)
 	active("menu_accept");
 	active("menu_back");
 	active("chat");
+	active("talk");
 	hold1(active("radio"), in1bit::RADIO);
 	hold1(active("view1"), in1bit::VIEW1);
 	hold1(active("view2"), in1bit::VIEW2);

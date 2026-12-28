@@ -1,7 +1,9 @@
 // The Linux build's sound: the shared stream src/platform/audio_wasapi.cpp writes into (win32/mmdeviceapi.h), and the
-// menu's sounds (win32/mmsystem.h), both played by SDL3 (PipeWire's or PulseAudio's server, or ALSA).
+// menu's sounds (win32/mmsystem.h), both played by SDL3 (PipeWire's or PulseAudio's server, or ALSA). And the voice
+// chat's microphone (platform/audio_capture.h).
 #include "win32/mmdeviceapi.h"
 #include "win32/mmsystem.h"
+#include "../audio_capture.h"
 
 #include <SDL3/SDL.h>
 
@@ -111,6 +113,84 @@ HRESULT CoCreateInstance(REFCLSID cls, LPVOID, DWORD, REFIID, void **out)
 	if (cls != MMDeviceEnumerator::uuid() || !audio()) return E_FAIL;
 	*out = static_cast<IMMDeviceEnumerator *>(new Enumerator);
 	return S_OK;
+}
+
+struct AudioIn::Impl
+{
+	SDL_AudioStream *stream = nullptr;
+	SDL_AudioDeviceID id = 0;     // the chosen one, 0 the default (SDL goes on to the next default one by itself)
+	std::string name;
+	Uint64 looked = 0;
+};
+
+namespace {
+// every microphone that is plugged in, until `f` says true
+template <class F> void microphones(F f)
+{
+	int n = 0;
+	SDL_AudioDeviceID *ids = audio() ? SDL_GetAudioRecordingDevices(&n) : nullptr;
+	for (int i = 0; ids && i < n; i++) if (const char *name = SDL_GetAudioDeviceName(ids[i]); name && f(ids[i], std::string(name))) break;
+	SDL_free(ids);
+}
+}
+
+AudioIn::AudioIn() : m(new Impl) {}
+AudioIn::~AudioIn() { stop(); }
+bool AudioIn::running() const { return m->stream != nullptr; }
+const std::string &AudioIn::name() const { return m->name; }
+bool AudioIn::moved() { return false; }
+
+std::vector<std::string> AudioIn::devices()
+{
+	std::vector<std::string> out;
+	microphones([&](SDL_AudioDeviceID, const std::string &name) { out.push_back(name); return false; });
+	return out;
+}
+
+bool AudioIn::start(const std::string &device, std::string &error)
+{
+	stop();
+	bool any = false;
+	microphones([&](SDL_AudioDeviceID id, const std::string &name) {
+		any = true;
+		if (!device.empty() && name == device) m->id = id;
+		return m->id != 0;
+	});
+	if (!any) { error = "The system has no microphone."; return false; }
+	if (!device.empty() && !m->id) { error = "The chosen microphone is not connected: " + device; return false; }
+	const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 1, 48000};
+	m->stream = SDL_OpenAudioDeviceStream(m->id ? m->id : SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
+	if (!m->stream || !SDL_ResumeAudioStreamDevice(m->stream))
+	{
+		error = std::string("The microphone does not start: ") + SDL_GetError();
+		stop();
+		return false;
+	}
+	m->name = device.empty() ? "The system's default microphone" : device;
+	return true;
+}
+
+void AudioIn::stop()
+{
+	SDL_DestroyAudioStream(m->stream);
+	m->stream = nullptr;
+	m->id = 0;
+	m->name.clear();
+}
+
+int AudioIn::read(int16_t *out, int most)
+{
+	if (!m->stream) return -1;
+	if (const Uint64 t = SDL_GetTicks(); t - m->looked > 1000)
+	{
+		// (a device that is gone only falls silent: it is looked for in the list)
+		m->looked = t;
+		bool there = false;
+		microphones([&](SDL_AudioDeviceID id, const std::string &) { return there = !m->id || id == m->id; });
+		if (!there) return -1;
+	}
+	const int n = SDL_GetAudioStreamData(m->stream, out, most * 2);
+	return n < 0 ? -1 : n / 2;
 }
 
 BOOL PlaySoundA(LPCSTR wav, HMODULE, DWORD)

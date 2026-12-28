@@ -77,6 +77,10 @@ extern std::string g_room_go;
 std::string room_args_now();
 const char *room_game_name(const std::string &id);   // ("world": Cruis'n World)
 
+// The voice chat of the rooms (audio/voice_chat.h), once a picture of the launcher or the game - its menu does it itself
+// while it is open -: what is set, and whether the key is held. shown: over this picture stands who speaks (GameMenu)
+void voice_frame(const Settings &settings, Controls &controls, bool hidden, bool shown = true);
+
 // Runs the launcher modally. Edits `settings` (and saves them to `ini_path` on Save / Play).
 LauncherResult launcher_run(Settings &settings, const std::string &ini_path, InputHub &hub, Controls &controls);
 // Same settings pages in a separate window when the active renderer cannot draw the menu itself (the CPU's picture).

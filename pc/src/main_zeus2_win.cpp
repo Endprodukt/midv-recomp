@@ -544,6 +544,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		}
 		std::string err;
 		m.link.one_choice = n.room_mode == 1 && n.fair_pick;
+		m.link.voice = n.room_mode != 0;
 		if (n.mode && m.link.start(n.mode == 1, n.address, n.port, err))
 		{
 			m.link.room_cabinets = n.cabinets;
@@ -1007,6 +1008,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 			}
 		}
 		if (link_notice_tick(m.link, S.network, menu)) z_quit = true;
+		voice_frame(S, controls, hidden, menu.available());
 		// (a script's events after the frame, as the headless tool takes them: the same frame numbers mean the same)
 		for (auto [it, end] = script_events.equal_range(frame); it != end; ++it) sc.apply(it->second);
 		if (m.cpu_debug().recomp_stopped || m.dcs()->cpu_debug().recomp_stopped)

@@ -38,7 +38,7 @@ target_include_directories(cpu_c3x PUBLIC src)
 
 add_library(miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC third_party/miniz)
-add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/link_smooth.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/net/chat.cpp src/net/arrival.cpp src/net/tunnel.cpp src/net/reach.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp src/emu/side_clock.cpp)
+add_library(machine STATIC src/machine/midvunit.cpp src/machine/cmos.cpp src/machine/nvram_manager.cpp src/machine/rom_patches.cpp src/machine/dcs_worker.cpp src/machine/recomp_module.cpp src/machine/telemetry.cpp src/machine/vunit_comm.cpp src/machine/link_smooth.cpp src/machine/vunit_interp.cpp src/net/room.cpp src/net/waitroom.cpp src/net/chat.cpp src/net/voice.cpp src/net/arrival.cpp src/net/tunnel.cpp src/net/reach.cpp src/video/png_io.cpp src/video/texrepl.cpp src/audio/dcs.cpp src/audio/dcs2.cpp src/emu/mame_sched.cpp src/emu/side_clock.cpp)
 if(WIN32)
   target_link_libraries(machine PUBLIC ws2_32 winhttp iphlpapi)   # (the link between cabinets: src/machine/vunit_comm.cpp)
 else()
@@ -59,6 +59,7 @@ target_link_libraries(exotica_headless PRIVATE machine_zeus2)
 include(cmake/chd.cmake)
 include(cmake/voodoo.cmake)
 include(cmake/seattle.cmake)
+include(cmake/opus.cmake)
 
 add_library(volk STATIC third_party/volk/volk.c)
 target_include_directories(volk PUBLIC third_party/volk third_party/vulkan/include)
@@ -80,7 +81,7 @@ endif()
 
 set(CRUISN_GUI_SOURCES
   src/main_win.cpp src/main_zeus2_win.cpp src/main_seattle_win.cpp
-  src/platform/audio_wasapi.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp src/platform/game_log.cpp
+  src/platform/audio_wasapi.cpp src/platform/audio_capture.cpp src/audio/voice_chat.cpp src/platform/splash.cpp src/platform/recomp_build.cpp src/platform/recomp_make.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp src/platform/monitors.cpp src/platform/game_log.cpp
   src/video/gl_backend.cpp src/video/vk_backend.cpp src/video/bezel.cpp
   src/config/settings.cpp
   src/input/devices.cpp src/input/controls.cpp src/input/ffb_modern.cpp src/input/sdl_pads.cpp
@@ -88,7 +89,7 @@ set(CRUISN_GUI_SOURCES
   src/update/update.cpp
   src/launcher/launcher.cpp)
 if(NOT WIN32)   # (their Linux counterparts: src/platform/linux)
-  list(REMOVE_ITEM CRUISN_GUI_SOURCES src/platform/splash.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp)
+  list(REMOVE_ITEM CRUISN_GUI_SOURCES src/platform/audio_capture.cpp src/platform/splash.cpp src/platform/stall_watch.cpp src/platform/vblank_clock.cpp)
   list(APPEND CRUISN_GUI_SOURCES src/platform/linux/main.cpp src/platform/linux/splash.cpp)
 endif()
 # The recompilation (tools/recomp/README.md): with CRUISN_ROMS set to the folder that holds crusnusa.zip and crusnwld.zip
@@ -113,7 +114,7 @@ if(WIN32)
   add_custom_command(TARGET cruisn_launcher POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/SDL3/bin/SDL3.dll" "$<TARGET_FILE_DIR:cruisn_launcher>/" VERBATIM)
 endif()
-target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 machine_seattle volk imgui)
+target_link_libraries(cruisn_launcher PRIVATE machine machine_zeus2 machine_seattle volk imgui opus)
 # (the map beside the program in the build folder: a crash's place in recomp.log, "MidV Recomp Launcher.exe+53500", is
 # looked up in it. Keep the map of a build that is given out; it is not part of the package.)
 if(MSVC)

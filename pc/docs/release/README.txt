@@ -97,6 +97,10 @@ Online play: OPEN FOR TESTING (launcher > Multiplayer, also in the menu of a run
   From a running game you can join as well: play on until the host starts, then the room's game opens by itself.
   Chat: on the room's page, and in the race with T (Controls page) or from the pause menu. With a pad you get keys
   on the screen.
+  Voice chat: switch it on on the Multiplayer page (off at first). Hold G to speak, or set another key, pad or wheel
+  button right there; without push to talk the others hear you whenever you speak. You choose the
+  microphone there and can test it. It works in the room and in the race. Your microphone is only on in a room with
+  somebody who can hear you. Everyone needs this version or a newer one.
   After a race everyone is back in the room; the host can pick another game there ("Game"), nobody has to leave.
   The list is kept by ntfy.sh, a free public message service: everyone can read the name you typed, the game and the
   number of players there, not your internet address. "Show public rooms" off: no connection to it.

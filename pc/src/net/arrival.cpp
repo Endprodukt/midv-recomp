@@ -1,5 +1,7 @@
 #include "arrival.h"
 
+#include "voice.h"
+
 #include <winsock2.h>
 #include <windows.h>
 
@@ -118,6 +120,7 @@ struct DatagramReader::Impl
 				int flen = sizeof from;
 				const int got = recvfrom(sock, q, sizeof q, 0, reinterpret_cast<sockaddr *>(&from), &flen);
 				if (got <= 0) break;
+				if (uint8_t(q[0]) == 0xd8 && voice::arrived(reinterpret_cast<const uint8_t *>(q), size_t(got), from.sin_addr.s_addr, from.sin_port, t)) continue;   // (the voice chat's: passed on here, at once)
 				std::lock_guard<std::mutex> g(lock);
 				// (a game that loads a track takes nothing for seconds: what comes then is dropped, as Windows did)
 				if (read.size() < 1024) read.push_back({t, from.sin_addr.s_addr, from.sin_port, std::vector<uint8_t>(q, q + got)});

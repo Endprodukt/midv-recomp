@@ -17,6 +17,7 @@
 
 #include "compat/emu_compat.h"
 #include "net/room.h"
+#include "net/voice.h"
 
 #include <algorithm>
 #include <random>
@@ -3079,6 +3080,7 @@ void VunitComm::stop()
 	m_arriving.clear();
 	if (m_listen != ~uintptr_t(0)) closesocket(SOCKET(m_listen));
 	m_listen = ~uintptr_t(0);
+	voice::off(voice::Way::Link);
 	m_reader.stop();
 	if (m_udp != ~uintptr_t(0)) closesocket(SOCKET(m_udp));
 	m_udp = ~uintptr_t(0);
@@ -3138,6 +3140,8 @@ constexpr size_t kChatFlag = 50;   // (in the FE packet, behind the revision)
 // only to games that have said they know them, as the chat)
 const uint8_t kPick[3] = {0xfc, 'P', 'K'};
 constexpr size_t kPickFlag = 51;
+// (the voice chat, net/voice.h: its datagrams go beside the games', only to games that have said they know them)
+constexpr size_t kVoiceFlag = 52;
 void chat_packet(uint8_t (&f)[0x300], const std::string &name, const std::string &text)
 {
 	const size_t a = std::min<size_t>(name.size(), 24), b = std::min<size_t>(text.size(), 250);
@@ -3147,6 +3151,15 @@ void chat_packet(uint8_t (&f)[0x300], const std::string &name, const std::string
 	f[5 + a] = uint8_t(b);
 	std::memcpy(f + 6 + a, text.data(), b);
 }
+}
+
+// (who is there for the voice chat, and where: over the second way's socket, each connection under its key)
+void VunitComm::voice_line()
+{
+	if (!voice || m_udp == ~uintptr_t(0)) return;
+	std::vector<voice::Peer> peers;
+	for (const Peer &p : m_peers) if (p.voice && p.key) peers.push_back({p.key, m_mode == 1 ? p.cabinet : 1, p.udp_ip, p.udp_port});
+	voice::line(voice::Way::Link, m_udp, m_mode == 1, m_mode == 1 ? 1 : m_assigned, player_name, peers);
 }
 
 // what this player has written, to every game that shows it
@@ -3670,6 +3683,7 @@ void VunitComm::check_sockets()
 				std::memcpy(tell + 9, game_version.data(), game_version.size());
 			}
 			tell[kChatFlag] = 1; tell[kPickFlag] = one_choice ? 1 : 0;
+			tell[kVoiceFlag] = voice ? 1 : 0;
 			send_to(m_peers.back(), tell, sizeof tell);
 			vc_log("VUNIT_COMM: a guest has joined as cabinet %d (%d guests)\n", cabinet, int(m_peers.size()));
 		}
@@ -3769,7 +3783,7 @@ void VunitComm::check_sockets()
 			if (p.in.size() < 0x300) break;
 			std::memcpy(f.data(), p.in.data(), 0x300);
 			p.in.erase(p.in.begin(), p.in.begin() + 0x300);
-			const uint8_t change[0x300] = {0xfd, 2, 1, 1};   // (this game has the chat, the one choice for all)
+			const uint8_t change[0x300] = {0xfd, 2, 1, 1, uint8_t(voice ? 1 : 0)};   // (this game has the chat, the one choice for all, the voice chat)
 			if (f[0] == 0xfe)   // (the host's word to a guest: its cabinet and the room's size - not the games' business)
 			{
 				if (m_mode == 2)
@@ -3784,6 +3798,7 @@ void VunitComm::check_sockets()
 					}
 					p.chat = f[3] >= 2 && f[kChatFlag] == 1;
 					p.picks = f[3] >= 2 && f[kPickFlag] == 1;
+					p.voice = f[3] >= 2 && f[kVoiceFlag] == 1;
 					// the host knows the second way: this side changes to it after an FD, the host after its own
 					if (f[3] >= 2 && m_new && !p.new_tx) { p.key = get32(f.data() + 4); send_to(p, change, sizeof change); p.new_tx = true; }
 				}
@@ -3792,7 +3807,7 @@ void VunitComm::check_sockets()
 			if (f[0] == 0xfd)   // (from here on the other side sends the second way)
 			{
 				p.new_rx = true;
-				if (m_mode == 1) { p.chat = f[2] == 1; p.picks = f[3] == 1; }
+				if (m_mode == 1) { p.chat = f[2] == 1; p.picks = f[3] == 1; p.voice = f[4] == 1; }
 				if (m_mode == 1 && m_new && !p.new_tx) { send_to(p, change, sizeof change); p.new_tx = true; }
 				room::log("link: %s and this game use the second way (short packets%s)", m_mode == 1 ? ("cabinet " + std::to_string(p.cabinet)).c_str() : "the host's game", m_udp_on && m_udp != ~uintptr_t(0) ? ", datagrams beside TCP" : "");
 				continue;
@@ -3821,6 +3836,7 @@ void VunitComm::check_sockets()
 	}
 	while (!m_lagq.empty() && m_lagq.front().first <= now_seconds()) { m_rxq.push_back(m_lagq.front().second); m_lagq.pop_front(); }
 	chat_out();
+	voice_line();
 	if (m_ready && !m_go)
 	{
 		// (the start for all) a guest tells the host that it is ready; the host gives the word when all of the room are

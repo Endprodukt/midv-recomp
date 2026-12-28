@@ -29,6 +29,8 @@ ACTION(menu_accept,"Menu: accept",           "ENTER",    "XInput | 1", Menu)
 ACTION(menu_back,  "Menu: back",             "BACKSPACE","XInput | 2", Menu)
 /* (only while others can read it: in a room and in linked play; a pad's way there is the options menu's Multiplayer page) */
 ACTION(chat,       "Chat (rooms, linked play)","T",      "",           Menu)
+/* (the voice chat, held while speaking; with [network] voice_push_to_talk) */
+ACTION(talk,       "Push to talk (rooms)",   "G",        "",           Menu)
 
 ACTION(steer_left, "Steer left",             "LEFT",     "",           Driving)
 ACTION(steer_right,"Steer right",            "RIGHT",    "",           Driving)
