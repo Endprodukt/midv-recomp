@@ -27,6 +27,9 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   opened, so a version it does not hold was refused although `crusnwld13.zip` / `crusnwld24.zip` lay beside it. `MidVUnit::load_roms`
   takes the version's own zip now, `Settings::resolve_roms` accepts one of them without `crusnwld.zip`. Checked with sets cut from the
   merged one (2.5, 2.4, 1.3, each merged, non-merged, split, and 1.3 alone), the Windows program hidden; Linux built only.
+  Then the reporter: a merged set fails as well. Every ROM of the three V-Unit games is looked for by its CRC first now
+  (`ZipFile::find_rom`), so folder and file names in the zip do not matter: capitals, all versions side by side, a folder around it all.
+  38 cases with sets made for it, headless (28 December). The reporter's own set was not seen. In main after the build of 18:50: not in it.
 - **After the first race between two homes** (the user with a guest in France, v0.8.1, Exotica: 0.5 s to a direct line, ping 38 ms).
   In release v0.8.2; tested hidden only (two and three programs on one PC):
   - Everyone chooses the track, one choice is drawn (NETWORK.md, "Everyone chooses the track"); all eight games.

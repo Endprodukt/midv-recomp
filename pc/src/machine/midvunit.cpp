@@ -76,6 +76,20 @@ struct ZipFile
 		return -1;
 	}
 
+	// the file that is this ROM by its CRC and size (rom_crcs.h), whatever its name and folder in the zip; -1: none
+	int find_rom(const std::string &version, int unit)
+	{
+		const int n = open ? int(mz_zip_reader_get_num_files(&z)) : 0;
+		for (int i = 0; i < n; i++)
+		{
+			mz_zip_archive_file_stat st;
+			if (!mz_zip_reader_file_stat(&z, i, &st)) continue;
+			for (const RomCrc &r : kRomCrcs)
+				if (r.unit == unit && r.crc == st.m_crc32 && r.size == st.m_uncomp_size && version == r.version) return i;
+		}
+		return -1;
+	}
+
 	bool extract(int idx, std::vector<uint8_t> &out)
 	{
 		mz_zip_archive_file_stat st;
@@ -223,7 +237,15 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 		here = root >= 0 && zf.extract(root, data) && rom_matches(version, 10, data, what);
 		if (!here && zip_path.substr(zip_dir.size()) != own_name && own.init(zip_dir + own_name)) program = &own;
 	}
-	if (zf.find("", ".u14") < 0)
+	// First of all every ROM is looked for by its CRC in these zips: sets come with other folder names, in capitals or with all
+	// versions side by side (issue 23, a merged set too). What follows by names is for a ROM that is not found so, and its message.
+	auto by_crc = [&](const std::string &key, int unit, ZipFile *&from) -> int {
+		for (ZipFile *z : {&zf, &own, &parent})
+			if (const int i = z->find_rom(key, unit); i >= 0) { from = z; return i; }
+		return -1;
+	};
+	ZipFile *at = nullptr;
+	if (zf.find("", ".u14") < 0 && by_crc(shared_key, 14, at) < 0)
 	{
 		const char *const parent_name = m_world ? "crusnwld.zip" : m_offroad ? "offroadc.zip" : "crusnusa.zip";
 		if (program == &own && own.find("", ".u14") >= 0) shared = &own;
@@ -237,7 +259,9 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	auto load_game = [&](ZipFile &source, const std::string &d, int unit, uint32_t byteoff, int lane) -> bool {
 		char suffix[16];
 		std::snprintf(suffix, sizeof(suffix), ".u%d", unit);
-		int idx = source.find(d, suffix);
+		ZipFile *from = &source;
+		int idx = by_crc(unit >= 10 && unit <= 13 ? version : shared_key, unit, from);
+		if (idx < 0) idx = source.find(d, suffix);
 		// a clone's own zip (non-merged or split): its program ROMs are at the root; they are checked against the version below
 		if (idx < 0 && !d.empty() && (!m_world || here || &source == &own) && unit >= 10 && unit <= 13) idx = source.find("", suffix);
 		if (idx < 0 && m_world && unit >= 10 && unit <= 13 && &source == &zf)
@@ -258,7 +282,7 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 			return false;
 		}
 		std::vector<uint8_t> data;
-		if (!source.extract(idx, data))
+		if (!from->extract(idx, data))
 		{
 			err = "extract failed for u" + std::to_string(unit);
 			return false;
@@ -291,14 +315,16 @@ bool MidVUnit::load_roms(const std::string &zip_path, const std::string &version
 	{
 		char suffix[16];
 		std::snprintf(suffix, sizeof(suffix), ".u%d", 2 + i);
-		int idx = shared->find("", suffix);
+		ZipFile *from = shared;
+		int idx = by_crc(shared_key, 2 + i, from);
+		if (idx < 0) idx = shared->find("", suffix);
 		if (idx < 0)
 		{
 			err = "missing sound ROM u" + std::to_string(2 + i);
 			return false;
 		}
 		std::vector<uint8_t> data;
-		if (!shared->extract(idx, data))
+		if (!from->extract(idx, data))
 		{
 			err = "extract failed for sound ROM";
 			return false;
