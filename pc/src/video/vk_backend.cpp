@@ -2312,6 +2312,7 @@ private:
 		const bool ok = voodoo_pipeline(m_vd_pipe_blit, rv, bf, nullptr, err) && voodoo_pipeline(m_vd_pipe_latch, rv, lf, nullptr, err);
 		for (VkShaderModule m : {rv, bf, lf}) vkDestroyShaderModule(m_dev, m, nullptr);
 		if (!ok) { std::fprintf(stderr, "voodoo pipelines: %s\n", err.c_str()); m_vd_pipe_blit = VK_NULL_HANDLE; }
+		if (ok) voodoo_make_general();
 		return ok;
 	}
 
@@ -2411,6 +2412,7 @@ private:
 			m_vd_maker->cv.notify_one();
 			m_vd_maker->th.join();
 			voodoo_take_pipelines();
+			for (auto &p : m_vd_maker->made_any) vkDestroyPipeline(m_dev, p.second, nullptr);
 			m_vd_maker.reset();
 		}
 		for (auto &k : m_vd_states)
@@ -2532,9 +2534,59 @@ private:
 		std::condition_variable cv;
 		std::deque<VdState *> todo;
 		std::vector<std::pair<VdState *, VkPipeline>> made;
+		std::deque<GpuVoodooBatch> todo_any;                    // the pipelines for any triangle (voodoo_make_general), made before the others...
+		std::unordered_map<uint64_t, VkPipeline> made_any;      // ...finished and not yet taken...
+		uint64_t making_any = ~0ull;                            // ...and the one in work: its key (cv_any: it is finished)
+		std::condition_variable cv_any;
 		bool quit = false;
 		std::thread th;
 	};
+	void voodoo_start_maker()
+	{
+		if (!m_vd_maker) { m_vd_maker = std::make_unique<VdMaker>(); m_vd_maker->th = std::thread([this] { voodoo_make_pipelines(); }); }
+	}
+
+	// what of a batch's state is the pipeline's
+	static uint64_t voodoo_key(const GpuVoodooBatch &b)
+	{
+		return uint64_t(b.depth_func & 7) | uint64_t(b.depth_write) << 3 | uint64_t(b.rgb_write) << 4 | uint64_t(b.alpha_write) << 5 | uint64_t(b.mix) << 6;
+	}
+
+	// The pipelines for any triangle are made at the start, on the maker's thread: each takes the driver a tenth of a second,
+	// and the game stood that long when a state was first drawn. The states are those the four games draw with.
+	void voodoo_make_general()
+	{
+		voodoo_start_maker();
+		{
+			std::lock_guard<std::mutex> l(m_vd_maker->mx);
+			for (int func : {7, 3, 1})
+				for (int k = 0; k < 4; k++)
+				{
+					GpuVoodooBatch b;
+					b.depth_func = func; b.depth_write = (k & 1) != 0; b.mix = (k & 2) != 0;
+					m_vd_maker->todo_any.push_back(b);
+				}
+		}
+		m_vd_maker->cv.notify_one();
+	}
+
+	VkPipeline voodoo_general_pipeline(uint64_t key, const GpuVoodooBatch &b)
+	{
+		VkPipeline &pipe = m_vd_pipes[key];
+		if (pipe) return pipe;
+		{
+			std::unique_lock<std::mutex> l(m_vd_maker->mx);
+			auto &todo = m_vd_maker->todo_any;
+			todo.erase(std::remove_if(todo.begin(), todo.end(), [&](const GpuVoodooBatch &o) { return voodoo_key(o) == key; }), todo.end());
+			m_vd_maker->cv_any.wait(l, [&] { return m_vd_maker->making_any != key; });
+			const auto it = m_vd_maker->made_any.find(key);
+			if (it != m_vd_maker->made_any.end()) { pipe = it->second; m_vd_maker->made_any.erase(it); return pipe; }
+		}
+		std::string err;
+		if (!voodoo_pipeline(pipe, m_vd_vs, m_vd_fs, &b, err)) { std::fprintf(stderr, "voodoo pipeline: %s\n", err.c_str()); pipe = VK_NULL_HANDLE; }
+		return pipe;
+	}
+
 	VkPipeline voodoo_state_pipeline(uint64_t key, const GpuVoodooBatch &b, const GpuVoodooState &s, VkPipeline any)
 	{
 		if (m_vd_last && m_vd_last_key == key && m_vd_last->s == s) return m_vd_last->pipe ? m_vd_last->pipe : any;
@@ -2547,7 +2599,7 @@ private:
 			m_vd_state_count++;
 			it = of_key.emplace(s, std::make_unique<VdState>()).first;
 			it->second->b = b; it->second->s = s;
-			if (!m_vd_maker) { m_vd_maker = std::make_unique<VdMaker>(); m_vd_maker->th = std::thread([this] { voodoo_make_pipelines(); }); }
+			voodoo_start_maker();
 			{ std::lock_guard<std::mutex> l(m_vd_maker->mx); m_vd_maker->todo.push_back(it->second.get()); }
 			m_vd_maker->cv.notify_one();
 		}
@@ -2565,8 +2617,23 @@ private:
 		std::unique_lock<std::mutex> l(m.mx);
 		for (;;)
 		{
-			m.cv.wait(l, [&] { return m.quit || !m.todo.empty(); });
+			m.cv.wait(l, [&] { return m.quit || !m.todo.empty() || !m.todo_any.empty(); });
 			if (m.quit) return;
+			if (!m.todo_any.empty())
+			{
+				const GpuVoodooBatch b = m.todo_any.front();
+				m.todo_any.pop_front();
+				const uint64_t key = m.making_any = voodoo_key(b);
+				l.unlock();
+				std::string err;
+				VkPipeline p = VK_NULL_HANDLE;
+				if (!voodoo_pipeline(p, m_vd_vs, m_vd_fs, &b, err)) p = VK_NULL_HANDLE;   // (made, and told, where it is used)
+				l.lock();
+				if (p) m.made_any[key] = p;
+				m.making_any = ~0ull;
+				m.cv_any.notify_all();
+				continue;
+			}
 			VdState *s = m.todo.front();
 			m.todo.pop_front();
 			l.unlock();
@@ -2632,14 +2699,10 @@ private:
 	{
 		if (count <= 0 || !voodoo_ready()) return;
 		CallPhase ph("voodoo triangles", page, (long long)count * kVoodooTriWords * 4);
-		// the pipeline of this state (made the first time it is used), for any triangle
-		const uint64_t key = uint64_t(b.depth_func & 7) | uint64_t(b.depth_write) << 3 | uint64_t(b.rgb_write) << 4 | uint64_t(b.alpha_write) << 5 | uint64_t(b.mix) << 6;
-		VkPipeline &pipe = m_vd_pipes[key];
-		if (!pipe)
-		{
-			std::string err;
-			if (!voodoo_pipeline(pipe, m_vd_vs, m_vd_fs, &b, err)) { std::fprintf(stderr, "voodoo pipeline: %s\n", err.c_str()); return; }
-		}
+		// the pipeline of this state (made at the start, else the first time it is used), for any triangle
+		const uint64_t key = voodoo_key(b);
+		const VkPipeline pipe = voodoo_general_pipeline(key, b);
+		if (!pipe) return;
 		begin_cb();
 		const int s = m_opt.scale;   // (a blended batch reads the page it draws to: voodoo_render_pass)
 		static const uint32_t none[kVoodooTexWords] = {};

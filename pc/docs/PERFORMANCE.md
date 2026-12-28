@@ -1777,6 +1777,11 @@ Of it the thread alone: Rush 6 to 8 %, Rush 2049 7 %, The Rock 3 %. Paced with s
 Rock, 2049 1.04 and Special Edition, Windows and - pictures only - Linux); against MAME's schedule the same level, music and silences. Return to
 attract out of a race, two linked cabinets into the race in all three, Linux all eight hidden. Not played by hand.
 
-**Seen, as old as v0.8.2:** the first time a kind of triangle appears, the game stands for 0.11 s (three or four times up to the first race):
-`voodoo_draw` makes the general pipeline of its state on the game's thread. The driver keeps it per program name, not always over runs.
-A pipeline cache file or making these few at the start would end it.
+**The 0.11 s pauses of the Voodoo games (in v0.8.2 too), gone with Vulkan:** the first time a kind of triangle appeared, the game stood for 0.11 s
+(Intel UHD 770: 0.4 s), three to six times up to and in the first race: `voodoo_draw` made the general pipeline of its state on the game's thread. The twelve
+states the four games use (depth function 7, 3, 1; depth write; blended by the card) are made at the start now, on the thread that makes the pipelines of single
+states (`voodoo_make_general`): four compilations of the driver, half a second beside the boot screens; one the game needs earlier is waited for.
+Measured under a new program name each time (the driver keeps its compilations per name): no frame over 41 ms after the boot screens in Rush, The Rock, Rush 2049
+and California Speed. Pictures equal (all eight), the validation layer with the synchronization check silent. Rush 2049's two of 0.45 s in its boot screens are something else (OpenGL has them too).
+*Compare Rush and The Rock only between runs started at the same time:* their races depend on when the program is started, the same program gave two pictures minutes apart.
+*OpenGL* has one program for all states; NVIDIA's driver makes one such pause at a random moment, or none (three of six runs), not at a new state: left.

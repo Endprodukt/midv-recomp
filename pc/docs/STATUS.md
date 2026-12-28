@@ -35,8 +35,9 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   (PERFORMANCE.md, the last two sections). The Rush games' sound board runs on a thread of its own (`rush_sound_thread`, `SideClock`). The program is compiled
   with the counts of a race in each game (`cmake/pgo.cmake`; `pc/third_party/pgo/midv.pgd`, not in git: **copy it into the main folder
   before a release build**, else the build is a plain one), and the Rush games' texture packs no longer cost 1 ms a picture. Taken over
-  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has no such counts; the Surface;
-  the 0.11 s pause at the first triangle of a new kind in the Voodoo games (in v0.8.2 too; PERFORMANCE.md, at the end).
+  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has no such counts; the Surface.
+- **The 0.11 s pauses in the Rush games and California Speed** (the user, 28 December; for the next release): the general pipelines are made at the start
+  in the background (`voodoo_make_general`; PERFORMANCE.md, at the end). Vulkan only; with OpenGL NVIDIA's driver makes one at times, by itself. Not played by hand.
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).
