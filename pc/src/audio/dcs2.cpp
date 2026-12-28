@@ -489,6 +489,7 @@ void Dcs2::idma_addr_w(uint32_t data)
 {
 	if (!m_denver)
 		return;
+	if (m_side) m_side->touch();
 	m_cpu->idma_addr_w(uint16_t(data));
 	if (data == 0)
 		m_start_on_next_write = 2;
@@ -498,6 +499,7 @@ void Dcs2::idma_data_w(uint32_t data, uint32_t mem_mask)
 {
 	if (!m_denver)
 		return;
+	if (m_side) m_side->touch();
 	// IDMA is to internal memory only
 	if (m_dmovlay_val)
 		denver_set_bank(0);
@@ -519,6 +521,7 @@ uint32_t Dcs2::idma_data_r()
 {
 	if (!m_denver)
 		return 0;
+	if (m_side) m_side->touch();
 	// IDMA is to internal memory only
 	denver_set_bank(0);
 	const uint32_t result = m_cpu->idma_data_r();
@@ -693,13 +696,20 @@ void Dcs2::set_output_full_line(int s)
 uint16_t Dcs2::control_r()
 {
 	// (MAME boosts the interleave here; unattached, the host syncs the board before every access instead)
-	if (m_sched && !hle_transfers)
+	if (m_sched && !m_side && !hle_transfers)
 		m_sched->add_quantum(msched::attotime::from_nsec(500), msched::attotime::from_usec(5));
 	return m_latch_control;
 }
 
+void Dcs2::side_follow()
+{
+	if (m_side)
+		m_side->follow(msched::attotime::from_usec(1), [this]() { return !(m_latch_control & LCTRL_INPUT_EMPTY); }, true);
+}
+
 void Dcs2::reset_w(int state)
 {
+	if (m_side) m_side->sync();
 	if (m_sched)
 	{
 		if (!state)
@@ -742,6 +752,7 @@ uint16_t Dcs2::latch_status_r()
 void Dcs2::fifo_notify(int count, int max)
 {
 	(void)max;
+	side_follow();
 	if (!hle_transfers || m_t_state == 0 || !fifo_data_r)
 	{
 		m_t_fifo_entries = 0;
@@ -756,6 +767,8 @@ void Dcs2::fifo_notify(int count, int max)
 void Dcs2::data_w(uint16_t data)
 {
 	stat_writes++;
+	if (m_side) m_side->sync();
+	side_follow();
 	// (the ADSP-2181 boards' host uses IDMA to transfer data: MAME does not look at their words, m_rev <= REV_DCS2)
 	if (!m_denver && preprocess_write(data))
 	{
@@ -764,7 +777,7 @@ void Dcs2::data_w(uint16_t data)
 	}
 
 	// dcs_delayed_data_w: DCS2 latches at once
-	if (m_sched)
+	if (m_sched && !m_side)
 		m_sched->add_quantum(msched::attotime::from_nsec(500), msched::attotime::from_usec(5));
 	set_line(ADSP2115_IRQ2, ASSERT_LINE);
 	if (m_last_input_empty && on_input_empty)
@@ -815,6 +828,13 @@ void Dcs2::output_latch_w(uint16_t d)
 
 void Dcs2::ack_w()
 {
+	if (m_side)
+	{
+		m_side->sync();
+		// (only for a word that was there: a host reading the empty latch in a loop waits 4444 cycles a read, data_r, and the
+		// looks at the board would cut these short)
+		if (!(m_latch_control & LCTRL_OUTPUT_EMPTY)) side_follow();
+	}
 	if (m_sched)
 	{
 		m_sched->synchronize([this](int32_t) { m_latch_control |= LCTRL_OUTPUT_EMPTY; });
@@ -825,6 +845,7 @@ void Dcs2::ack_w()
 
 uint16_t Dcs2::data_r()
 {
+	if (m_side) m_side->sync();
 	// (MAME's host CPU eats 4444 cycles when it reads an empty latch; unattached, output_empty() tells the caller)
 	if (m_host && (m_latch_control & LCTRL_OUTPUT_EMPTY))
 		m_host->eat_cycles(4444);
@@ -1201,9 +1222,10 @@ void Dcs2::set_line(int line, int state)
 	else m_cpu->set_input(line, state);
 }
 
-void Dcs2::attach(msched::scheduler &sched, msched::exec_device &host)
+void Dcs2::attach(msched::scheduler &sched, msched::exec_device &host, SideClock *side)
 {
 	m_sched = &sched;
+	m_side = side;
 	m_host = &host;
 	m_exec = &sched.add_device(m_adsp_clock, 1);
 	m_exec->icountptr = m_cpu->icount_ptr();

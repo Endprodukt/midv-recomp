@@ -620,16 +620,16 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	for (const auto &hs : set->hotspots)
 		if (hs.pc) m_cpu->add_hotspot(hs.pc, hs.op, 250);
 
+	if (sound_thread) m_side = std::make_unique<SideClock>(*m_sched, msched::attotime::from_msec(denver() ? 1 : 2), sound_thread == 1, [this]() { side_deliver(); });
 	if (flagstaff())
 	{
 		m_cage = std::make_unique<Cage>(m_cage_boot.data(), m_cage_boot.size(), m_cage_rom.data(), m_cage_rom.size(), set->cage_speedup);
-		m_cage->on_audio = [this](const int16_t *s, int n, double rate) { if (on_audio) on_audio(s, n, rate); };
-		m_cage->on_audio4 = [this](const int16_t *s, int n, double rate) { if (on_audio_n) on_audio_n(s, 4, n, rate); };
+		m_cage->on_audio = [this](const int16_t *s, int n, double rate) { sound_out(s, 0, n, rate); };
+		m_cage->on_audio4 = [this](const int16_t *s, int n, double rate) { sound_out(s, 4, n, rate); };
 		m_cage->on_irq = [this](int reason) {   // (cage_irq_handler)
-			m_io_sound_irq = uint16_t((reason & Cage::IRQ_DATA_READY ? 0x0040 : 0) | (reason & Cage::IRQ_BUFFER_EMPTY ? 0x0080 : 0));
-			ioasic_update_irq();
+			sound_irq(0xffff, uint16_t((reason & Cage::IRQ_DATA_READY ? 0x0040 : 0) | (reason & Cage::IRQ_BUFFER_EMPTY ? 0x0080 : 0)));
 		};
-		m_cage->attach(*m_sched);
+		m_cage->attach(m_side ? m_side->board() : *m_sched, m_side.get());
 		rush_install();
 		return true;
 	}
@@ -651,14 +651,14 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_dcs->polling_offset = 0x39c0;
 	m_dcs->fifo_watchdog = true;
 	}
-	m_dcs->attach(*m_sched, *m_exec);
+	m_dcs->attach(m_side ? m_side->board() : *m_sched, *m_exec, m_side.get());
 	m_dcs->on_audio = [this](const int16_t *s, int n, double rate) {
-		if (on_audio) on_audio(s, n, rate);
-		if (on_audio_n && !denver()) on_audio_n(s, 2, n, rate);   // (a stereo board: its two channels are that mix)
+		sound_out(s, 0, n, rate);
+		if (!denver()) sound_out(s, 2, n, rate);   // (a stereo board: its two channels are that mix)
 	};
-	if (denver()) m_dcs->on_audio_n = [this](const int16_t *s, int ch, int n, double rate) { if (on_audio_n) on_audio_n(s, ch, n, rate); };
-	m_dcs->on_output_full = [this](int s) { if (s) m_io_sound_irq |= 0x0040; else m_io_sound_irq &= ~0x0040; ioasic_update_irq(); };
-	m_dcs->on_input_empty = [this](int s) { if (s) m_io_sound_irq |= 0x0080; else m_io_sound_irq &= ~0x0080; ioasic_update_irq(); };
+	if (denver()) m_dcs->on_audio_n = [this](const int16_t *s, int ch, int n, double rate) { sound_out(s, ch, n, rate); };
+	m_dcs->on_output_full = [this](int s) { sound_irq(0x0040, s ? 0x0040 : 0); };
+	m_dcs->on_input_empty = [this](int s) { sound_irq(0x0080, s ? 0x0080 : 0); };
 	m_dcs->fifo_status_r = [this]() {
 		uint16_t r = ioasic_fifo_status();
 		// MAME's kludge: the DCS reads the status within 16 instructions of the read that emptied the FIFO
@@ -696,6 +696,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 
 void Seattle::reset()
 {
+	if (m_side) m_side->settle();   // (the sound board's step under way ends before anything is cleared)
 	m_lod_dist.clear();
 	m_car_moves.clear();
 	m_scene_moves.clear();
@@ -2307,10 +2308,54 @@ void Seattle::wheel_board_w(uint32_t data)
 
 // ---- I/O ASIC (midway_ioasic_device) ---------------------------------------------------------------------------------
 
+// (the sound board's calls: straight to the machine, or - the board beside it, in its own time - kept until it stands still)
+bool Seattle::board_running() const { return m_side && m_side->running(); }
+
+void Seattle::sound_irq(uint16_t mask, uint16_t bits)
+{
+	if (m_side && (bits & ~m_board_sound_irq & 0x0040)) m_side->talk(msched::attotime::from_msec(8));   // (a word for the machine)
+	m_board_sound_irq = uint16_t((m_board_sound_irq & ~mask) | bits);
+	if (board_running()) { m_side_irq_due = true; return; }
+	m_io_sound_irq = m_board_sound_irq;
+	ioasic_update_irq();
+}
+
+void Seattle::sound_out(const int16_t *s, int channels, int frames, double rate)
+{
+	if (channels ? !on_audio_n : !on_audio) return;
+	if (board_running())
+	{
+		if (m_side_blocks_used == m_side_blocks.size()) m_side_blocks.emplace_back();
+		SoundBlock &b = m_side_blocks[m_side_blocks_used++];
+		b.samples.assign(s, s + size_t(frames) * (channels ? channels : 2));
+		b.channels = channels; b.frames = frames; b.rate = rate;
+	}
+	else if (channels) on_audio_n(s, channels, frames, rate);
+	else on_audio(s, frames, rate);
+}
+
+void Seattle::side_deliver()
+{
+	if (m_side_irq_due)
+	{
+		m_side_irq_due = false;
+		m_io_sound_irq = m_board_sound_irq;
+		m_io_fifo_empty = (ioasic_fifo_status() & 8) != 0;
+		ioasic_update_irq();
+	}
+	for (size_t i = 0; i < m_side_blocks_used; i++)
+	{
+		const SoundBlock &b = m_side_blocks[i];
+		sound_out(b.samples.data(), b.channels, b.frames, b.rate);
+	}
+	m_side_blocks_used = 0;
+}
+
 void Seattle::ioasic_reset()
 {
+	if (m_side) m_side->touch();
 	m_io_shuffle_active = false;   // (m_shuffle_default 0)
-	m_io_sound_irq = 0x0080;
+	m_io_sound_irq = m_board_sound_irq = 0x0080;
 	m_io_reg[IOASIC_INTCTL] = 0;
 	ioasic_fifo_reset(1);
 	ioasic_update_irq();
@@ -2332,17 +2377,32 @@ void Seattle::ioasic_fifo_reset(int state)
 	{
 		m_fifo_in = m_fifo_out = m_fifo_bytes = 0;
 		m_force_fifo_full = 0;
-		ioasic_update_irq();
+		ioasic_fifo_changed();
 	}
+}
+
+void Seattle::ioasic_fifo_changed()
+{
+	if (board_running())
+	{
+		// (The board has emptied the FIFO, by reading or by its reset: Rush 2049's sign for the next piece of a sound from the
+		// disk. While one is loaded it comes every 1 to 2 ms, for the music of a race every 4 to 20)
+		m_side_irq_due = true;
+		m_side->talk(msched::attotime::from_usec(2500));
+		return;
+	}
+	m_io_fifo_empty = (ioasic_fifo_status() & 8) != 0;
+	ioasic_update_irq();
 }
 
 void Seattle::ioasic_fifo_w(uint16_t data)
 {
+	if (m_side) m_side->touch();
 	if (m_fifo_bytes < uint32_t(FIFO_SIZE))
 	{
 		m_fifo[m_fifo_in++ % FIFO_SIZE] = data;
 		m_fifo_bytes++;
-		ioasic_update_irq();
+		ioasic_fifo_changed();
 	}
 	if (m_dcs) m_dcs->fifo_notify(int(m_fifo_bytes), FIFO_SIZE);
 }
@@ -2355,7 +2415,7 @@ uint16_t Seattle::ioasic_fifo_r()
 		r = m_fifo[m_fifo_out];
 		m_fifo_out = (m_fifo_out + 1) % FIFO_SIZE;
 		m_fifo_bytes--;
-		ioasic_update_irq();
+		ioasic_fifo_changed();
 		if (m_fifo_bytes == 0 && m_dcs) m_fifo_force_empty_pc = m_dcs->cpu_debug().pc();
 	}
 	return r;
@@ -2366,7 +2426,7 @@ void Seattle::ioasic_update_irq()
 	uint16_t bits = 0x2000;
 	bits |= m_io_sound_irq & 0xff;
 	bits |= m_io_reg[IOASIC_UARTIN] & 0x3f00;
-	if (ioasic_fifo_status() & 8) bits |= 0x0008;
+	if (m_io_fifo_empty) bits |= 0x0008;
 	if (bits) bits |= 0x0001;
 	m_io_reg[IOASIC_INTSTAT] = bits;
 	const int st = ((m_io_reg[IOASIC_INTCTL] & 1) && (m_io_reg[IOASIC_INTSTAT] & m_io_reg[IOASIC_INTCTL] & 0x3ffe)) ? 1 : 0;

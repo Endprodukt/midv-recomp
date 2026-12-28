@@ -3,7 +3,7 @@
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
 RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md). Remove what is done.
 
-## State (27 December 2026)
+## State (28 December 2026)
 - **Issue 23, World 1.3 / 2.4 from non-merged or split sets** (not in v0.8.2, for the next release): only `crusnwld.zip` was ever
   opened, so a version it does not hold was refused although `crusnwld13.zip` / `crusnwld24.zip` lay beside it. `MidVUnit::load_roms`
   takes the version's own zip now, `Settings::resolve_roms` accepts one of them without `crusnwld.zip`. Checked with sets cut from the
@@ -22,11 +22,13 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
   - Open: Cruis'n USA's exit from the garage shows a gap in the tunnel's wall at 21:9 (seen in passing).
 - **Chat: the cursor stays in the line after sending** (the user, 27 December, after v0.8.1: "wenn ich eingabe gedrueckt habe muss ich wieder ins
   schreibfenster klicken"). Corrected (`chat_panel`), in release v0.8.2.
-- **All games lighter on the processor** (the user, 27 December: "geht noch was?"): Rush 16 %, The Rock 12 %, Rush 2049 14 %, Exotica 12 %, USA
-  and World 5 to 6 % less time a frame with the texture packs, the same pictures (PERFORMANCE.md, last section). The program is compiled
+- **All games lighter on the processor** (the user, 27 and 28 December; for the next release): against v0.8.2 Rush 18 %, The Rock 14 %, Rush
+  2049 19 %, California Speed 10 %, USA 6 %, World 5 % less time a frame with the texture packs; Exotica (race) and Off Road as before; the same pictures
+  (PERFORMANCE.md, the last two sections). The Rush games' sound board runs on a thread of its own (`rush_sound_thread`, `SideClock`). The program is compiled
   with the counts of a race in each game (`cmake/pgo.cmake`; `pc/third_party/pgo/midv.pgd`, not in git: **copy it into the main folder
   before a release build**, else the build is a plain one), and the Rush games' texture packs no longer cost 1 ms a picture. Taken over
-  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has only the second part; the Surface.
+  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has no such counts; the Surface;
+  the 0.11 s pause at the first triangle of a new kind in the Voodoo games (in v0.8.2 too; PERFORMANCE.md, at the end).
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux
   launchers. Open: a real pad, a touch screen, two PCs; two programs on one PC can open a room on the same port without a word (SO_REUSEADDR).

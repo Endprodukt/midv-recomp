@@ -23,6 +23,7 @@
 namespace mips { class Mips3; }
 class Dcs2;
 class Cage;
+class SideClock;
 class ChdReader;
 class PciIde;
 class voodoo1_device;
@@ -167,6 +168,9 @@ public:
 	bool rush_solid_first = false;
 	// San Francisco Rush: the announcer at the start finishes his comment (the game stops him after four seconds; rush.cpp)
 	bool rush_full_announcer = false;
+	// The sound board beside the machine's schedule (emu/side_clock.h): 0 in it as MAME's, 1 beside it on its own thread,
+	// 2 beside it without the thread (tests: the same to the bit as 1). Before load().
+	int sound_thread = 0;
 	// San Francisco Rush, The Rock: the level of what the announcer says in a race, 100 to 400 % of the game's (rush.cpp); after load
 	void set_rush_announcer_level(int percent);
 	// Rush 2049: the level of the music, percent of the game's; heard from the next piece on (Dcs2::music_level)
@@ -384,6 +388,7 @@ private:
 	void ioasic_fifo_reset(int state);
 	void ioasic_fifo_w(uint16_t data);
 	uint16_t ioasic_fifo_r();
+	void ioasic_fifo_changed();
 	void pic_generate_serial();
 	uint8_t pic_status_r();
 	uint8_t pic_read();
@@ -400,6 +405,7 @@ private:
 	std::unique_ptr<ChdReader> m_chd;
 	std::unique_ptr<Dcs2> m_dcs;
 	std::unique_ptr<Cage> m_cage;
+	std::unique_ptr<SideClock> m_side;      // (after the boards: its thread ends before they go)
 	std::vector<uint8_t> m_cage_boot;       // the CAGE's boot ROM (0x80000 bytes)
 	std::vector<uint32_t> m_cage_rom;       // ...and its sound ROMs (0x400000 words)
 	const SeattleBoard m_board;
@@ -479,10 +485,22 @@ private:
 	uint8_t m_widget_ethernet_addr = 0, m_widget_irq_num = 0, m_widget_irq_mask = 0;
 	int m_line_state[6] = {};
 
+	// What the sound board has for the machine while it runs beside it (sound_thread): kept until the board stands still and
+	// handed over by side_deliver
+	struct SoundBlock { std::vector<int16_t> samples; int channels = 0, frames = 0; double rate = 0; };   // (channels 0: on_audio's stereo)
+	std::vector<SoundBlock> m_side_blocks;
+	size_t m_side_blocks_used = 0;
+	bool m_side_irq_due = false;
+	bool board_running() const;   // (the caller is the board itself, in its own time)
+	void side_deliver();
+	void sound_out(const int16_t *s, int channels, int frames, double rate);
+	void sound_irq(uint16_t mask, uint16_t bits);
+
 	// I/O ASIC
 	uint32_t m_io_reg[16] = {};
 	bool m_io_shuffle_active = false;
-	uint16_t m_io_sound_irq = 0x0080;
+	uint16_t m_io_sound_irq = 0x0080, m_board_sound_irq = 0x0080;   // (the board's own, until it is handed over)
+	bool m_io_fifo_empty = true;   // (the FIFO as the interrupts see it, likewise)
 	int m_io_irq_state = 0;
 	static constexpr int FIFO_SIZE = 512;
 	uint16_t m_fifo[FIFO_SIZE] = {};

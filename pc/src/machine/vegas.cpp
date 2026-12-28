@@ -901,8 +901,9 @@ bool SeattleVegas::cs_write(int cs, uint32_t off, uint32_t data, uint32_t mask)
 		if (cs == 6 && off == 0x3000)
 		{
 			// dcs3_fifo_full_w (midway_ioasic_device::fifo_full_w)
+			if (b.m_side) b.m_side->touch();
 			b.m_force_fifo_full = 1;
-			b.ioasic_update_irq();
+			b.ioasic_fifo_changed();
 			if (b.m_dcs) b.m_dcs->fifo_notify(int(b.m_fifo_bytes), Seattle::FIFO_SIZE);
 			return true;
 		}

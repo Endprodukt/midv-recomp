@@ -473,6 +473,7 @@ bool Settings::load_text(const std::string &text, bool own_only)
 		r.integer("game", "rubberband_world", rubberband_world, 0, 300);
 		r.integer("game", "rubberband_offroad", rubberband_offroad, 0, 300);
 		r.integer("game", "dsp_thread", dsp_thread, -1, 1);
+		r.integer("game", "rush_sound_thread", rush_sound_thread, -1, 1);
 		r.boolean("game", "steady_cadence", steady_cadence);
 		r.boolean("game", "calspeed_full_rate", calspeed_full_rate);
 		r.boolean("game", "rush_full_rate", rush_full_rate);
@@ -930,6 +931,7 @@ std::string Settings::ini_text(bool own, bool with_bindings) const
 	  << "\nshow_launcher = " << b(show_launcher) << "\n; the launcher opens as Big Picture (a row of games, for a pad or a handheld) instead of the menu\nbig_picture = " << b(big_picture) << "\n; Big Picture, its menus and the pause menu make sounds\nmenu_sounds = " << b(menu_sounds) << "\n; the launcher looks for a new release on GitHub when it opens, and asks before it installs one; update_skip: the release it does not ask about again\nupdate_check = " << b(update_check) << "\nupdate_skip = " << update_skip << "\n; the pause menu in a game: false the game's menu from the right edge, true the launcher's pages in a window\npause_window = " << b(pause_window) << "\nfast_boot = " << b(fast_boot) << "\n; opponents' rubber band (catch-up boost) in percent of the original: 100 original, 50 reduced, 0 none\nrubberband = " << rubberband
 	  << "\nrubberband_usa = " << rubberband_usa << "\nrubberband_world = " << rubberband_world << "\nrubberband_offroad = " << rubberband_offroad
 	  << "\n; the sound processor on its own thread (same sound, less time per frame): -1 auto (4+ CPU threads), 0 off, 1 on\ndsp_thread = " << dsp_thread
+	  << "\n; the same for San Francisco Rush, The Rock and Rush 2049 (auto: 6+ CPU threads)\nrush_sound_thread = " << rush_sound_thread
 	  << "\n; a game picture every second refresh without exception, and the legs of Cruise the USA after the first run at the race's\n; frame rate. Cruis'n USA 4.4 / 4.5: the game runs from one vblank to its next wait, without time slices (the native\n; schedule); other revisions: the CPU gets what a frame still needs before its vblank\n; (false = the arcade machine exactly as it is, with its own slowdowns)\nsteady_cadence = " << b(steady_cadence)
 	  << "\n; California Speed: a game picture every frame in the race and the attract mode (the board runs four times as fast between two refreshes;\n; the game's clock stays its own). false = as the board: a picture every second frame, every third in busy scenes\ncalspeed_full_rate = " << b(calspeed_full_rate)
 	  << "\n; San Francisco Rush, San Francisco Rush The Rock, San Francisco Rush 2049: likewise a game picture every frame (false: every second, as the board)\nrush_full_rate = " << b(rush_full_rate) << "\nrock_full_rate = " << b(rock_full_rate) << "\nrush2049_full_rate = " << b(rush2049_full_rate)

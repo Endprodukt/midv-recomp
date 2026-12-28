@@ -11,8 +11,8 @@ import os, shutil, subprocess, sys, time, glob
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAMES = {  # game: pictures, arguments
     'rush': (1900, ['--autopilot']), 'rock': (1900, ['--autopilot']), 'rush2049': (2500, ['--inputs', os.path.join(HERE, 'rush2049.txt')]),
-    'calspeed': (3000, ['--autopilot']), 'usa': (1500, ['--autoplay', '--autopilot']), 'world': (1500, ['--autoplay', '--autopilot']),
-    'offroad': (1500, ['--autoplay', '--autopilot']), 'exotica': (1500, ['--autoplay', '--autopilot'])}
+    'calspeed': (4800, ['--autopilot']), 'usa': (1500, ['--autoplay', '--autopilot']), 'world': (1500, ['--autoplay', '--autopilot']),
+    'offroad': (1500, ['--autoplay', '--autopilot']), 'exotica': (4200, ['--inputs', os.path.join(HERE, 'exotica.txt')])}
 
 
 def main():

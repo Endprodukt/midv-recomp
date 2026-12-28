@@ -1693,7 +1693,7 @@ The user: "wir haben eben schon einige verbesserungen gefunden um noch mehr perf
 
 **1. Profile-guided optimisation** (MSVC; `cmake/pgo.cmake`, `tools/pgo/train.py`). In a Rush race more than half of the machine's
 time is our program (the Voodoo's registers and FIFO, the run loop, the scheduler), not the game's module. The compiler gets the counts of
-a race in each game (California Speed: its attract mode): the few busy functions are made for speed and inlined into each other, the rest for size. The
+a race in each game: the few busy functions are made for speed and inlined into each other, the rest for size. The
 modules (Zig) are as before. The counts, `third_party/pgo/midv.pgd` (22 MB), are not in git, like Zig; without them the build is a plain one.
 
 Making the counts anew (some 9 minutes; worth it after larger changes of the hot code - a function changed since is compiled without counts):
@@ -1724,7 +1724,7 @@ machine's time a race frame in ms, mean of two runs each (Exotica: three, 1,500 
 | Cruis'n World | 4.39 | 4.15 | -5 % |
 
 Without a pack (1 alone): Rush 10.20 to 9.26, The Rock 8.94 to 8.17, Rush 2049 9.12 to 7.93. Off Road Challenge 1.34 to 1.29. California Speed's
-script did not reach a race: not measured.
+script did not reach a race: measured in the next section.
 
 **Checked:** Rush and The Rock, a picture every 100 of 2,600 frames, Vulkan and OpenGL: 104 of 104 equal; the texture export of a race: 461
 files equal; end pictures of the other games equal. Rush 2049, California Speed and Off Road Challenge differ from run to run by the
@@ -1732,4 +1732,51 @@ PC's clock, in the old program too; there runs of old and new were found that ar
 
 **Looked at, nothing to gain:** the present (4 ms without VSync in the hidden window, waiting; no slow call with VSync); waiting loops in
 Rush and The Rock (a byte copy loop at 800BA7A4, 53,000 turns a frame, and a delay loop at 800107B0: 1 to 2 % each by estimate, not
-built). **Open:** the same for the Linux program (GCC has its own way of counting); the sound program on a thread of its own (6 to 8 %).
+built). **Open:** the same for the Linux program (GCC has its own way of counting); the sound program on a thread of its own (6 to 8 %): next section.
+
+## The Rush games' sound board on a thread of its own - 28 December 2026
+
+The user: "Uebernehmen und das mit dem sound ebenfalls", and California Speed measured too.
+
+In MAME's schedule the sound board's processor takes turns with the main CPU, and its timers cut the main CPU's time into thousands of
+slices a second. Now the board has a schedule of its own beside the machine's (`src/emu/side_clock.h`, `SideClock`), and its processor may
+run on another thread:
+
+- It stays up to two steps behind (a step: 2 ms, Rush 2049's 1 ms) and is brought to the exact time wherever the main CPU touches it (`sync`,
+  `touch`), so the game always meets the board as it is at that time. Interrupts and sound are handed over at the next step.
+- While the two talk (a sound loaded from the disk piece by piece) the board keeps within 50 us (`talk`, `follow`). Without that Rush 2049's
+  loading took four times as long.
+- The steps are fixed times of the machine and each is waited for at the next: nothing depends on when the thread ran. The main side runs a
+  step itself if the thread has not begun it.
+
+`[game] rush_sound_thread` (ini only): -1 auto = on with 6 or more CPU threads (on 4 no gain, no harm), 0 off = MAME's one schedule, 1 on.
+Tests: `--dcs-thread 0|1|2` in the program, `--sound-thread` in the headless tool; 2 is the same schedule without the thread.
+**California Speed stays without:** its sound is 0.3 of 10 ms, with the thread it was 1 % slower.
+
+All together, release v0.8.2 against now (the counts of the last section made anew, California Speed's in a race). As in the last section, with
+the HD texture packs; the machine's whole time a race frame in ms, mean of two runs:
+
+| | v0.8.2 | now | |
+|---|---|---|---|
+| San Francisco Rush | 11.95 | 9.76 | -18 % |
+| The Rock | 9.15 | 7.87 | -14 % |
+| Rush 2049 | 9.44 | 7.63 | -19 % |
+| California Speed | 11.81 | 10.60 | -10 % |
+| Cruis'n USA | 4.33 | 4.05 | -6 % |
+| Cruis'n World | 4.11 | 3.91 | -5 % |
+| Off Road Challenge | 1.32 | 1.33 | the same |
+| Cruis'n Exotica, race | 6.0 | 5.9 | the same |
+| Cruis'n Exotica, start-up and menus | 3.3 | 3.0 | -10 % |
+
+Without packs: Rush 10.78 to 9.30, The Rock 8.56 to 7.52, Rush 2049 8.92 to 7.17, California Speed 11.21 to 10.34. **Exotica's 12 % of the last
+section were its start-up and attract mode**: `--autoplay` does nothing in it, and the counts held no race of it either. With these its race was
+3 % slower than v0.8.2; now `tools/pgo/exotica.txt` drives one for the counts. A training must run each game's race: look at its end picture.
+Of it the thread alone: Rush 6 to 8 %, Rush 2049 7 %, The Rock 3 %. Paced with sound: no late game picture in Rush and Rush 2049.
+
+**Checked:** all eight games, Vulkan and OpenGL, a picture in the race: 16 of 16 equal to v0.8.2's (the Rush games with the thread off). With the thread: the sound and the last picture equal to those of the same schedule without it, bit for bit (Rush, The
+Rock, 2049 1.04 and Special Edition, Windows and - pictures only - Linux); against MAME's schedule the same level, music and silences. Return to
+attract out of a race, two linked cabinets into the race in all three, Linux all eight hidden. Not played by hand.
+
+**Seen, as old as v0.8.2:** the first time a kind of triangle appears, the game stands for 0.11 s (three or four times up to the first race):
+`voodoo_draw` makes the general pipeline of its state on the game's thread. The driver keeps it per program name, not always over runs.
+A pipeline cache file or making these few at the start would end it.

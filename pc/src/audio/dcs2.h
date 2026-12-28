@@ -11,6 +11,7 @@
 
 #include "../cpu/adsp2100/adsp2100.h"
 #include "../emu/mame_sched.h"
+#include "../emu/side_clock.h"
 
 class Dcs2
 {
@@ -49,7 +50,7 @@ public:
 	void ack_w();                     // host has read the output latch (SOUNDIN write, or the I/O ASIC's auto-ack)
 	bool output_empty() const { return (m_latch_control & 0x400) != 0; }
 	// SOUNDSTAT as MAME's I/O ASIC composes it from the board and its own FIFO status
-	uint16_t ioasic_soundstat() { return uint16_t((((control_r() >> 4) ^ 0x40) & 0x00c0) | (fifo_status() & 0x0038) | (data2_r() & 0xff00)); }
+	uint16_t ioasic_soundstat() { if (m_side) m_side->sync(); return uint16_t((((control_r() >> 4) ^ 0x40) & 0x00c0) | (fifo_status() & 0x0038) | (data2_r() & 0xff00)); }
 
 	// ---- the host side of the Denver board: the ADSP-2181's IDMA port (MAME's dsio_idma_addr_w, dsio_idma_data_w / _r;
 	// vegas_cs7_map has the address at 0x5000 and the data at 0x7000). Writing address 0 arms the start: the CPU's halt is
@@ -65,7 +66,9 @@ public:
 	// host CPU (MAME's device order), and the board's timers, interrupt lines and host calls go through it as in dcs.cpp -
 	// synchronize, add_quantum, the queued input lines, the host's eat_cycles. advance() is then not used. Without it the
 	// board keeps its own cycle count and the host advances it.
-	void attach(msched::scheduler &sched, msched::exec_device &host);
+	// side: sched is not the host's but a schedule of the board's own beside it (emu/side_clock.h); the board is then brought
+	// up to the host's time wherever the host calls it, and nothing of MAME's quanta is needed.
+	void attach(msched::scheduler &sched, msched::exec_device &host, SideClock *side = nullptr);
 	msched::exec_device *exec() const { return m_exec; }
 
 	// Sound: stereo interleaved int16 frames (left, right) at 'rate' frames per second, in emulated-time order. MAME's midvplus
@@ -213,6 +216,8 @@ private:
 	// attached to a scheduler (see attach)
 	msched::scheduler *m_sched = nullptr;
 	msched::exec_device *m_exec = nullptr, *m_host = nullptr;
+	SideClock *m_side = nullptr;
+	void side_follow();   // (the host has given the board something: its answers and interrupts come in time)
 	msched::timer *m_reg_timer = nullptr, *m_sport0_timer = nullptr, *m_internal_timer = nullptr;
 	msched::timer *m_transfer_watchdog = nullptr;   // (MAME's dcs_hle_timer: drains the I/O ASIC's FIFO in a transfer)
 

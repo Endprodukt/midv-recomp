@@ -31,6 +31,7 @@
 #include "machine/default_rush_nvram.h"
 #include "machine/rush2049_options.h"
 #include "machine/default_rush2049_nvram.h"
+#include "machine/calspeed_pilot.h"
 #include "machine/rush_pilot.h"
 #include "machine/seattle_telemetry.h"
 #include "outputs/outputs.h"
@@ -468,6 +469,11 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 
 	Seattle m(Seattle::board_of(version));
 	std::string err;
+	// (The sound processor on its own thread; --dcs-thread 0 | 1, 2: Seattle::sound_thread.
+	// Not California Speed's: it answers the game in every picture and has 0.3 ms of work - 1 % slower that way)
+	const std::string side = s_arg(a, "--dcs-thread");
+	const int thread = side.empty() ? S.rush_sound_thread : std::atoi(side.c_str());
+	m.sound_thread = !G.rush() && side.empty() ? 0 : thread < 0 ? (std::thread::hardware_concurrency() >= 6 ? 1 : 0) : thread;
 	if (!m.load(rom, chd, version, err))
 	{
 		const std::string set = G.set;
@@ -1181,7 +1187,15 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				if (static const std::string wheel = s_arg(a, "--menu-wheel"); !wheel.empty()) pilot.menu_wheel = uint8_t(std::atoi(wheel.c_str()));
 				if (autopilot && frame > 700) pilot.step(m);
 			}
-			else s_map_inputs(mi, pressed, m.inputs);
+			else
+			{
+				// (testing: --autopilot, as calspeed_headless's; machine/calspeed_pilot.h. After the power-up, and no input at all
+				// before: a pressed button there ends the wheel test before the game has seen the wheel move)
+				static const bool autopilot = a.find("--autopilot") != std::string::npos;
+				static CalspeedPilot pilot;
+				if (!autopilot) s_map_inputs(mi, pressed, m.inputs);
+				else if (frame > 1700) pilot.step(m, -1);
+			}
 			if (!rs.start)
 			{
 				uint8_t &gas = m.inputs.analog[G.r2049() ? 2 : G.rush() ? 4 : 1], &wheel = m.inputs.analog[G.rush() ? 7 : 0];

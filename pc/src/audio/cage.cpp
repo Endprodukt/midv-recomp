@@ -54,9 +54,10 @@ void Cage::set_internal_rom(const uint32_t *words)
 	m_real_rom = true;
 }
 
-void Cage::attach(msched::scheduler &sched)
+void Cage::attach(msched::scheduler &sched, SideClock *side)
 {
 	m_sched = &sched;
+	m_side = side;
 	m_exec = &sched.add_device(CPU_CLOCK, 2);
 	m_exec->icountptr = m_cpu->icount_ptr();
 	m_exec->run = [this](int cycles) { run(cycles); };
@@ -294,6 +295,7 @@ void Cage::update_control_lines()
 
 uint16_t Cage::main_r()
 {
+	if (m_side) m_side->sync();
 	m_to_main_ready = 0;
 	update_control_lines();
 	return m_latch;
@@ -303,18 +305,34 @@ void Cage::main_w(uint16_t data)
 {
 	if (trace) std::fprintf(stderr, "CAGE< %04X t=%.6f\n", data, m_sched->time().as_double());
 	stat_commands++;
-	m_sched->synchronize([this](int32_t d) {
-		m_from_main = uint16_t(d);
-		m_to_cage_ready = 1;
-		update_control_lines();
-		m_exec->set_input_line(LINE_IRQ0, msched::ASSERT);
-	}, data);
+	if (m_side)
+	{
+		m_side->sync();
+		take_word(data);
+		// (its interrupt for the word taken comes in time: looked for every 20 us until then)
+		m_side->follow(msched::attotime::from_usec(20), [this]() { return m_to_cage_ready != 0; }, false);
+		return;
+	}
+	m_sched->synchronize([this](int32_t d) { take_word(uint16_t(d)); }, data);
 }
 
-uint16_t Cage::control_r() const { return uint16_t((m_to_cage_ready ? 2 : 0) | (m_to_main_ready ? 1 : 0)); }
+void Cage::take_word(uint16_t data)
+{
+	m_from_main = data;
+	m_to_cage_ready = 1;
+	update_control_lines();
+	m_exec->set_input_line(LINE_IRQ0, msched::ASSERT);
+}
+
+uint16_t Cage::control_r()
+{
+	if (m_side) m_side->sync();
+	return uint16_t((m_to_cage_ready ? 2 : 0) | (m_to_main_ready ? 1 : 0));
+}
 
 void Cage::control_w(uint16_t data)
 {
+	if (m_side) m_side->sync();
 	m_control = data;
 	if (!(m_control & 3))
 	{

@@ -8,6 +8,7 @@
 #include "../cpu/mips3/mips3.h"
 #include "../video/voodoo/voodoo1.h"
 #include "seattle.h"
+#include "../emu/side_clock.h"
 
 namespace {
 
@@ -77,6 +78,7 @@ void Seattle::set_rush_announcer_level(int percent)
 	static const Speech rock[] = {{0xEFC8E3, 0xEF8318, 1}, {0xEFC8E3, 0xEF8A50, 1}, {0xEFC8E3, 0xEF8BB0, 1}, {0xEFC8E3, 0xEF9096, 9}};
 	constexpr uint32_t kRom = 0xC00000, kOwn = 0xC00000, kEntries = 128, kDescription = 0x16;
 	if (!flagstaff() || m_cage_rom.size() < 0x400000) return;
+	if (m_side) m_side->settle();   // (the board reads the table)
 	const bool is_rock = m_version.rfind("sfrushrk", 0) == 0;
 	const Speech *runs = is_rock ? rock : rush;
 	const float gain = float(std::clamp(percent, 100, 400)) / 100.0f;

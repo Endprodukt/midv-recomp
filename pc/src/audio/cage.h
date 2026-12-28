@@ -14,6 +14,7 @@
 
 #include "../cpu/tms320c3x/tms320c3x.h"
 #include "../emu/mame_sched.h"
+#include "../emu/side_clock.h"
 
 class Cage
 {
@@ -26,12 +27,13 @@ public:
 	Cage(const uint8_t *boot, size_t boot_bytes, const uint32_t *sound, size_t sound_words, uint32_t speedup);
 
 	// adds the C31 to the scheduler (after the main CPU) and makes its timers; once, before the first reset
-	void attach(msched::scheduler &sched);
+	// (side: sched is a schedule of the board's own beside the machine's, emu/side_clock.h)
+	void attach(msched::scheduler &sched, SideClock *side = nullptr);
 
 	// the main board's side (through the I/O ASIC)
 	uint16_t main_r();
 	void main_w(uint16_t data);
-	uint16_t control_r() const;
+	uint16_t control_r();
 	void control_w(uint16_t data);
 
 	std::function<void(int reason)> on_irq;
@@ -66,11 +68,13 @@ private:
 	void update_timer(int which);
 	void update_serial();
 	void update_control_lines();
+	void take_word(uint16_t data);
 
 	std::unique_ptr<tms320c3x_device::bus_t> m_bus;
 	std::unique_ptr<tms320c3x_device> m_cpu;
 	msched::scheduler *m_sched = nullptr;
 	msched::exec_device *m_exec = nullptr;
+	SideClock *m_side = nullptr;
 	msched::timer *m_dma_timer = nullptr, *m_timer[2] = {};
 	const uint8_t *m_boot;
 	size_t m_boot_bytes;
