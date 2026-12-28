@@ -12,7 +12,7 @@ and compiled, with a new renderer, widescreen, force feedback and online play ar
 
 | | |
 | --- | --- |
-| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.9.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.9.0/MidV-Recomp-0.9.0-Windows-x64.zip) (183 MB) |
+| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.9.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.9.0/MidV-Recomp-0.9.0-Windows-x64.zip) (182 MB) |
 | **Linux, Steam Deck** | [MidV-Recomp-0.9.0-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.9.0/MidV-Recomp-0.9.0-Linux-x64.tar.gz) (216 MB) |
 | **HD textures** (optional) | [one pack per game](#games), or [all on one page](https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures) |
 
