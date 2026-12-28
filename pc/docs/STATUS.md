@@ -13,7 +13,7 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   Checked headless in both games, with the modules of v0.8.2 too: no new ones needed (the hook lies at a function's start).
 - **Rush 2049's music: 140 % by default instead of 200** (the user: "sehr laut"). New key `[audio] music_volume`; a saved 200 under the
   old key was the default and becomes 140, any other value stays. Not judged by ear.
-- **Built 28 December, 18:50, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main 73c7d32 - the points above, issues 23 and 24,
+- **Built 28 December, 19:28, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main 49eabf5 - the points above, issues 23 and 24,
   less processor time, no 0.11 s pauses - with a new `exotica-2.4.dll` (the other modules as in v0.8.2). A release needs that module too, and Linux's. For the user's test.
 - **Issue 24, Exotica: a finished tour wiped the scores and players' records** (not in v0.8.2, for the next release). The cabinet's own
   fault: after a race the game stores the checksum of its scores (2.4: 5CA8, the timekeeper's place 38h), and only then enters the
@@ -29,7 +29,7 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   merged one (2.5, 2.4, 1.3, each merged, non-merged, split, and 1.3 alone), the Windows program hidden; Linux built only.
   Then the reporter: a merged set fails as well. Every ROM of the three V-Unit games is looked for by its CRC first now
   (`ZipFile::find_rom`), so folder and file names in the zip do not matter: capitals, all versions side by side, a folder around it all.
-  38 cases with sets made for it, headless (28 December). The reporter's own set was not seen. In main after the build of 18:50: not in it.
+  38 cases with sets made for it, headless (28 December). The reporter's own set was not seen. Linux builds too (not started there).
 - **After the first race between two homes** (the user with a guest in France, v0.8.1, Exotica: 0.5 s to a direct line, ping 38 ms).
   In release v0.8.2; tested hidden only (two and three programs on one PC):
   - Everyone chooses the track, one choice is drawn (NETWORK.md, "Everyone chooses the track"); all eight games.
