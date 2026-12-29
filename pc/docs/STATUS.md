@@ -5,12 +5,14 @@ RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH
 the days up to 25 December, with what was left open then, in STATUS_HISTORY.md). Remove what is done.
 
 ## State (29 December 2026)
+- **Release v0.10.0** (29 December, on the user's word): CART Fury as beta with a call to test it, the lean modules of the Voodoo games (Windows),
+  above-normal priority. All nine games started hidden from both packages. Linux: the six Voodoo modules made anew with the generator before.
 - **CART Fury added** (the user; in release v0.10.0 as beta): fully recompiled, with everything
   the Rush games have. CARTFURY.md, with what is checked and open. Open: an HD texture pack, reports of players. Hyperdrive (`hyprdriv`) is next, after this game is finished (the user).
 - **The six Voodoo games run on modules of a lean generator** (29 December; from the fork kristenadd/midv-recomp, extended; PERFORMANCE.md, last
   section): CART Fury 5 % less time at the user's settings, 19 % at the original ones, the other five 2 to 6 % there; pictures equal. Old modules of
-  these six are refused and made again at the first start. Linux keeps the generator before (GCC does not get through the lean files); CART Fury checked
-  there, the other five Voodoo modules to be made again. Open: service mode, linked races and long play with the new modules. Idea not begun:
+  these six are refused and made again at the first start. Linux keeps the generator before (GCC does not get through the lean files); all six made again and
+  started there for v0.10.0. Open: service mode, linked races and long play with the new modules. Idea not begun:
   the Voodoo emulation on a thread of its own.
 - **CART Fury: no lines in the selection screens and the rev counter, Boost with a binding of its own** (29 December, the user's report;
   CARTFURY.md). A file from before gives Boost what the radio had. In release v0.10.0.

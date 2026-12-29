@@ -12,8 +12,8 @@ and compiled, with a new renderer, widescreen, force feedback and online play ar
 
 | | |
 | --- | --- |
-| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.10.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Windows-x64.zip) (183 MB) |
-| **Linux, Steam Deck** | [MidV-Recomp-0.10.0-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Linux-x64.tar.gz) (216 MB) |
+| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.10.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Windows-x64.zip) (254 MB) |
+| **Linux, Steam Deck** | [MidV-Recomp-0.10.0-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Linux-x64.tar.gz) (244 MB) |
 | **HD textures** (optional) | [one pack per game](#games), or [all on one page](https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures) |
 
 You need your own ROMs (none are included) and a graphics card with OpenGL 4.5 or Vulkan.
