@@ -16,17 +16,17 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   CARTFURY.md). A file from before gives Boost what the radio had. In release v0.10.0.
 - **Games run at "above normal" priority** (29 December): the long frames in the user's Rush 2049 log came from a compiler running beside the game. PERFORMANCE.md, last section.
 - **Tests listen on this PC only** with `VUNITCOMM_LOCAL=1` (the user had to allow the network again and again): NETWORK.md.
-- **Voice chat in the rooms and their games** (the user; in main, not released): push to talk on any key or button (G), bound on the page
+- **Voice chat in the rooms and their games** (the user; in release v0.9.0): push to talk on any key or button (G), bound on the page
   itself, or by loudness; choice of microphone, volumes, mute, who speaks is shown; all of it under one folding line. Off by default. NETWORK.md, "Voice chat". Checked hidden
   with up to four programs in all eight games. Open: real microphones and headsets, two real homes, a real pad or wheel, a Steam Deck; no echo removal; no voice while a game loads (0.5 to 7 s).
-- **Rush, The Rock: the car selection's lamps on the right buttons** (the user; not released). With Radio held the game blinks View 1
+- **Rush, The Rock: the car selection's lamps on the right buttons** (the user; in release v0.9.0). With Radio held the game blinks View 1
   and 2 while View 2 and 3 set something: "Blinking lamps on the right buttons" (Game settings; Modern on, Original off), RUSH.md.
   Checked headless in both games, with the modules of v0.8.2 too: no new ones needed (the hook lies at a function's start).
 - **Rush 2049's music: 140 % by default instead of 200** (the user: "sehr laut"). New key `[audio] music_volume`; a saved 200 under the
   old key was the default and becomes 140, any other value stays. Not judged by ear.
-- **Built 28 December, 19:28, not released** (version number still 0.8.2): RELEASE and the user's game folder hold main 49eabf5 - the points above, issues 23 and 24,
-  less processor time, no 0.11 s pauses - with a new `exotica-2.4.dll` (the other modules as in v0.8.2). A release needs that module too, and Linux's. For the user's test.
-- **Issue 24, Exotica: a finished tour wiped the scores and players' records** (not in v0.8.2, for the next release). The cabinet's own
+- **Release v0.9.0** (28 December, on the user's word): the points above, issues 23 and 24, less processor time, no 0.11 s pauses. On Windows only the
+  module `exotica-2.4` is new, the others are v0.8.2's; the Linux package was built anew as a whole. All eight games started hidden from both packages. The way of the Linux package: LINUX.md, "Building" (one module at a time, or the memory runs out).
+- **Issue 24, Exotica: a finished tour wiped the scores and players' records** (in release v0.9.0). The cabinet's own
   fault: after a race the game stores the checksum of its scores (2.4: 5CA8, the timekeeper's place 38h), and only then enters the
   tour's time in the ranking (5CCB). At the next start the sum is wrong and all is made anew (54A1), unless another race was driven
   with a PIN in between. The sum is stored again after that entry now (`MidZeus2::fix_tour_save`, always on, a hook, so Exotica needs its new
@@ -34,7 +34,7 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   Checked headless: the tour's end forced in one race with a new player, then started again, with and without the correction.
   To repeat (from a save that has been started once, `--nvram`; from none the fault does not show): `AUTOPILOT=300 MENUWHEEL=16 ADJ=1C=1 POKE="EA=8C?78=1,EB=B?78=1,EC=100?78=1,5B5=100?EB=C,5B4=100?EB=C"`, 11,300 frames,
   `--save-nvram`. Versions before 2.4 not tried; no whole tour driven by hand.
-- **Issue 23, World 1.3 / 2.4 from non-merged or split sets** (not in v0.8.2, for the next release): only `crusnwld.zip` was ever
+- **Issue 23, World 1.3 / 2.4 from non-merged or split sets** (in release v0.9.0): only `crusnwld.zip` was ever
   opened, so a version it does not hold was refused although `crusnwld13.zip` / `crusnwld24.zip` lay beside it. `MidVUnit::load_roms`
   takes the version's own zip now, `Settings::resolve_roms` accepts one of them without `crusnwld.zip`. Checked with sets cut from the
   merged one (2.5, 2.4, 1.3, each merged, non-merged, split, and 1.3 alone), the Windows program hidden; Linux built only.
@@ -55,13 +55,13 @@ the days up to 25 December, with what was left open then, in STATUS_HISTORY.md).
   - Open: Cruis'n USA's exit from the garage shows a gap in the tunnel's wall at 21:9 (seen in passing).
 - **Chat: the cursor stays in the line after sending** (the user, 27 December, after v0.8.1: "wenn ich eingabe gedrueckt habe muss ich wieder ins
   schreibfenster klicken"). Corrected (`chat_panel`), in release v0.8.2.
-- **All games lighter on the processor** (the user, 27 and 28 December; for the next release): against v0.8.2 Rush 18 %, The Rock 14 %, Rush
+- **All games lighter on the processor** (the user, 27 and 28 December; in release v0.9.0): against v0.8.2 Rush 18 %, The Rock 14 %, Rush
   2049 19 %, California Speed 10 %, USA 6 %, World 5 % less time a frame with the texture packs; Exotica (race) and Off Road as before; the same pictures
   (PERFORMANCE.md, the last two sections). The Rush games' sound board runs on a thread of its own (`rush_sound_thread`, `SideClock`). The program is compiled
   with the counts of a race in each game (`cmake/pgo.cmake`; `pc/third_party/pgo/midv.pgd`, not in git: **copy it into the main folder
   before a release build**, else the build is a plain one), and the Rush games' texture packs no longer cost 1 ms a picture. Taken over
-  from `claude/game-performance-improvements-34c57f`; not in a package, not played by hand. Open: Linux has no such counts; the Surface.
-- **The 0.11 s pauses in the Rush games and California Speed** (the user, 28 December; for the next release): the general pipelines are made at the start
+  from `claude/game-performance-improvements-34c57f`; not played by hand. Open: Linux has no such counts; the Surface.
+- **The 0.11 s pauses in the Rush games and California Speed** (the user, 28 December; in release v0.9.0): the general pipelines are made at the start
   in the background (`voodoo_make_general`; PERFORMANCE.md, at the end). Vulkan only; with OpenGL NVIDIA's driver makes one at times, by itself. Not played by hand.
 - **Rooms: chat, joining from a game, private rooms with a password** (the user, 27 December; in
   release v0.8.1, whose packages were built anew for it): docs/NETWORK.md, "Private rooms", "Joining from a game", "Chat". Tested hidden with several programs on one PC and between two Linux

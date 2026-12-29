@@ -22,6 +22,9 @@ BSD-3-Clause, Copyright (c) Aaron Giles and the MAME contributors.  https://www.
 The link between cabinets (linked play) is Ariane Fugmann's "Midway V-Unit COMM" device from her MAME branch
 github.com/SailorSat/mame, midvunit_comm_0277 (not part of MAME):
 BSD-3-Clause, Copyright (c) Ariane Fugmann.
+
+The lean code generator (California Speed, the San Francisco Rush games, CART Fury) comes from kristenadd's version of
+this program, github.com/kristenadd/midv-recomp: BSD-3-Clause, Copyright (c) 2026 kristenadd.
 ------------------------------------------------------------------------------------------------------------------
 
 MAME is a registered trademark of Gregory Ember.  Other trademarks are
