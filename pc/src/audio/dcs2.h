@@ -28,12 +28,15 @@ public:
 	// idma_data_w). The Denver ASIC instead of the SDRC, its registers and the latches in the 2181's I/O space, 8 MB of sound
 	// DRAM paged into data memory 0x0000-0x1fff by DMOVLAY, two to six output channels. No HLE transfers. This variant runs
 	// only attached to a scheduler (attach); advance() does nothing for it.
-	enum class Variant { Ram2115, Rom2104, Denver2181 };
+	// CART Fury (Midway Vegas): the same dcs2_audio_2104_device as RAM-based board, set_dram_in_mb(4) - a boot ROM and 4 MB
+	// of sound DRAM the host fills, as the ADSP-2115's board.
+	enum class Variant { Ram2115, Rom2104, Denver2181, Ram2104 };
 	Dcs2(const uint16_t *rom, size_t rom_words, Variant variant);
 	~Dcs2();
 
 	static constexpr double ADSP_CLOCK = 16000000.0;   // XTAL(16'000'000) in add_mconfig_dcs2
 	static constexpr uint32_t DRAM_WORDS = (2u << 20) / 2;   // set_dram_in_mb(2)
+	static constexpr uint32_t RAM2104_DRAM_WORDS = (4u << 20) / 2;   // (Variant::Ram2104) set_dram_in_mb(4)
 	// (Variant::Denver2181)
 	static constexpr double DENVER_ADSP_CLOCK = 33333000.0;            // XTAL(33'333'000) in dcs2_audio_denver_device::device_add_mconfig
 	static constexpr uint32_t DENVER_DRAM_WORDS = (8u << 20) / 2;      // set_dram_in_mb(8)
@@ -228,6 +231,7 @@ private:
 	size_t m_rom_words;
 	bool m_rom_based = false;   // Variant::Rom2104
 	bool m_denver = false;      // Variant::Denver2181
+	bool m_2104 = false;        // an ADSP-2104: 512 words of internal program RAM
 	uint32_t m_adsp_clock = uint32_t(ADSP_CLOCK);   // (the Denver board's: DENVER_ADSP_CLOCK)
 	std::vector<uint16_t> m_dram;   // the sound data the host uploads (MAME's m_sounddata); DENVER_DRAM_WORDS on the Denver board
 

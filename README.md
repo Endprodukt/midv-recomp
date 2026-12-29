@@ -4,16 +4,16 @@
 
 <a href="https://recomplauncher.com/game/midv-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-Eight arcade racers as standalone programs for Windows and Linux: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n
-Exotica, California Speed and the three San Francisco Rush games. No emulator: the original programs are translated to C++
+Nine arcade racers as standalone programs for Windows and Linux: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n
+Exotica, California Speed, the three San Francisco Rush games and CART Fury. No emulator: the original programs are translated to C++
 and compiled, with a new renderer, widescreen, force feedback and online play around them.
 
 ## Download
 
 | | |
 | --- | --- |
-| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.9.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.9.0/MidV-Recomp-0.9.0-Windows-x64.zip) (183 MB) |
-| **Linux, Steam Deck** | [MidV-Recomp-0.9.0-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.9.0/MidV-Recomp-0.9.0-Linux-x64.tar.gz) (216 MB) |
+| **Windows** 10 / 11 (64 bit) | [MidV-Recomp-0.10.0-Windows-x64.zip](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Windows-x64.zip) (183 MB) |
+| **Linux, Steam Deck** | [MidV-Recomp-0.10.0-Linux-x64.tar.gz](https://github.com/Endprodukt/midv-recomp/releases/download/v0.10.0/MidV-Recomp-0.10.0-Linux-x64.tar.gz) (216 MB) |
 | **HD textures** (optional) | [one pack per game](#games), or [all on one page](https://github.com/Endprodukt/midv-recomp/releases/tag/hd-textures) |
 
 You need your own ROMs (none are included) and a graphics card with OpenGL 4.5 or Vulkan.
@@ -46,11 +46,15 @@ You need your own ROMs (none are included) and a graphics card with OpenGL 4.5 o
 | San Francisco Rush (beta) | 1.06 | `sfrush.zip` | `sfrush.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush.zip) 315&nbsp;MB |
 | San Francisco Rush The Rock (beta) | 1.2 | `sfrushrk.zip` | `sfrushrk.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-The-Rock.zip) 496&nbsp;MB |
 | San Francisco Rush 2049 (beta) | Special Edition 1.00<br>1.04 | `sf2049se.zip`<br>`sf2049.zip` | `sf2049se.chd`<br>`sf2049.chd` | [Download](https://github.com/Endprodukt/midv-recomp/releases/download/hd-textures/MidV-Recomp-Textures-San-Francisco-Rush-2049.zip) 474&nbsp;MB |
+| CART Fury (beta, new) | 1.00 | `cartfury.zip` | `cartfury.chd` |  |
 
 Other versions do not run, Rush 2049's Tournament Edition neither. The Rush texture packs need MidV Recomp 0.8 or newer.
 
 > **The three San Francisco Rush games are beta.** They are playable but not tested much yet. Please
 > [tell us what works and what does not](https://github.com/Endprodukt/midv-recomp/issues/new?title=Rush%20beta%3A%20).
+
+> **CART Fury is new and beta: please test it.** Every report helps, also when all works:
+> [tell us how it runs](https://github.com/Endprodukt/midv-recomp/issues/new?title=CART%20Fury%3A%20).
 
 | | |
 | --- | --- |
@@ -58,6 +62,7 @@ Other versions do not run, Rush 2049's Tournament Edition neither. The Rush text
 | ![Cruis'n Exotica](pc/docs/images/cruisn-exotica.jpg) | ![California Speed](pc/docs/images/california-speed.jpg) |
 | ![Off Road Challenge](pc/docs/images/off-road-challenge.jpg) | ![San Francisco Rush](pc/docs/images/san-francisco-rush.jpg) |
 | ![San Francisco Rush The Rock](pc/docs/images/san-francisco-rush-the-rock.jpg) | ![San Francisco Rush 2049 Special Edition](pc/docs/images/san-francisco-rush-2049.jpg) |
+| ![CART Fury](pc/docs/images/cart-fury.jpg) | |
 
 | ![The launcher](pc/docs/images/launcher.png) | ![Big Picture](pc/docs/images/big-picture.jpg) |
 | --- | --- |
@@ -94,7 +99,7 @@ game. Nothing was redrawn by hand. [Build your own pack](pc/docs/TEXTURES.md)
 
 ## How accurate is it?
 
-The software renderer's picture was compared with MAME's, pixel by pixel, for all eight games: of 178,800 pictures, 4 differ.
+The software renderer's picture was compared with MAME's, pixel by pixel, for the eight games before CART Fury: of 178,800 pictures, 4 differ.
 The graphics card's picture differs in single pixels and small steps of colour.
 Measurements and their limits: [ACCURACY.md](pc/docs/ACCURACY.md).
 
@@ -117,13 +122,14 @@ and your `midvunit.ini`.
 
 - **Cruis'n USA** and **Cruis'n World** were created by **Eugene Jarvis** and his teams at **TV Games, Inc.** and
   **Midway Games** under licence from **Nintendo**; **Off Road Challenge** and **Cruis'n Exotica** are by **Midway
-  Games**, **California Speed**, **San Francisco Rush**, **San Francisco Rush The Rock** and **San Francisco Rush 2049** by **Atari Games**.
+  Games**, **California Speed**, **San Francisco Rush**, **San Francisco Rush The Rock** and **San Francisco Rush 2049** by **Atari Games**, **CART Fury Championship Racing** by **Midway Games**.
 - **[historicalsource](https://github.com/historicalsource/cruisin-usa)** preserved and published Cruis'n USA's
   TMS320C31 assembly source. This repository is a fork of it.
 - **[MAME](https://www.mamedev.org)** - **Aaron Giles** and the MAME contributors. Their V-Unit, Zeus and Seattle drivers, CPU cores,
   Voodoo and DCS audio emulation are the foundation of the hardware side and the reference the recompiled code is tested against.
 - **[Dear ImGui](https://github.com/ocornut/imgui)**, **[miniz](https://github.com/richgel999/miniz)**,
   **[volk](https://github.com/zeux/volk)** and the Khronos **Vulkan headers**.
+- **[kristenadd](https://github.com/kristenadd/midv-recomp)** - the lean code generator for California Speed, the Rush games and CART Fury.
 - Windows version by **Endprodukt**, 2026, written with [Claude Code](https://claude.com/claude-code).
 
 ## Licence

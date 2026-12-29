@@ -10,8 +10,11 @@
 #include <windows.h>
 #include <string>
 
-// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world, _offroad, _exotica, _calspeed, _rush, _rock or _rush2049)
-#if defined(CRUISN_STARTER_rush2049)
+// (CMakeLists.txt names the game: CRUISN_STARTER_usa, _world, _offroad, _exotica, _calspeed, _rush, _rock, _rush2049 or _cartfury)
+#if defined(CRUISN_STARTER_cartfury)
+#define CRUISN_STARTER_GAME L"cartfury"
+#define CRUISN_STARTER_NAME L"CART Fury"
+#elif defined(CRUISN_STARTER_rush2049)
 #define CRUISN_STARTER_GAME L"rush2049"
 #define CRUISN_STARTER_NAME L"San Francisco Rush 2049"
 #elif defined(CRUISN_STARTER_rock)

@@ -440,11 +440,15 @@ const Seattle::GameSet Seattle::kGameSets[] = {
 	{ "sf2049se-1.00", "San Francisco Rush 2049: Special Edition", "sf2049se.u27",
 	  { 0x7, 0x4, 0x5, 0x6, 0x2, 0x0, 0x1, 0x3, 0x8, 0x9, 0xa, 0xb, 0xd, 0xc, 0xe, 0xf }, 352, 2003, 0x05,
 	  nullptr, {}, 0, {}, 80 },
+	// (CART Fury Championship Racing: MAME's SHUFFLE_CARNEVIL, PIC type 495, year offset 80)
+	{ "cartfury-1.00", "CART Fury Championship Racing", "cart_mar8_2000.u27",
+	  { 0x7, 0x3, 0x2, 0x0, 0x1, 0xc, 0xd, 0xe, 0xf, 0x4, 0x5, 0x6, 0x8, 0x9, 0xa, 0xb }, 495, 2000, 0x00,
+	  nullptr, {}, 0, {}, 80 },
 };
 
 Seattle::Seattle(SeattleBoard board)
-	: m_board(board), m_ram(board == SeattleBoard::Denver ? 0x2000000 : 0x800000, 0), m_update(0x100000, 0xff),
-	  m_cmos(board == SeattleBoard::Denver ? 0x8000 / 4 : 0x8000, 0xffffffffu),
+	: m_board(board), m_ram(board == SeattleBoard::Denver || board == SeattleBoard::Vegas ? 0x2000000 : 0x800000, 0), m_update(0x100000, 0xff),
+	  m_cmos(board == SeattleBoard::Denver || board == SeattleBoard::Vegas ? 0x8000 / 4 : 0x8000, 0xffffffffu),
 	  m_frame(size_t(FRAME_STRIDE) * 1024, 0)
 {
 	m_sched = std::make_unique<msched::scheduler>();
@@ -452,11 +456,16 @@ Seattle::Seattle(SeattleBoard board)
 	m_cpu->clock = SYSTEM_CLOCK * (flagstaff() ? 4 : 3);
 	m_cpu->system_clock = SYSTEM_CLOCK;
 	// (Denver: an RM7000 at 250 MHz on a 100 MHz system clock)
-	if (denver()) { m_cpu->clock = 250000000; m_cpu->system_clock = 100000000; m_cpu->prid = 0x2700; }
+	if (vegas_class()) { m_cpu->clock = 250000000; m_cpu->system_clock = 100000000; m_cpu->prid = 0x2700; }
 	if (denver())
 	{
 		inputs.dips = 0xfcff;   // (MAME's default for sf2049: the 640x480 picture)
 		for (int i = 0; i < 8; i++) inputs.analog[i] = i == 7 ? 0x80 : 0x00;   // (AN2 gas, AN3 clutch, AN6 brake at rest, AN7 the wheel's middle)
+	}
+	if (fury())
+	{
+		inputs.dips = 0xfffe;   // (MAME's default for cartfury: the coinage from the save)
+		for (int i = 0; i < 8; i++) inputs.analog[i] = i == 0 ? 0x80 : 0x00;   // (AN0 the wheel, AN1 gas, AN2 brake)
 	}
 	m_cpu->icache_size = m_cpu->dcache_size = 16384;
 	// MAME's device tree order: the main CPU first, then the sound board's ADSP (added in load)
@@ -476,7 +485,7 @@ Seattle::Seattle(SeattleBoard board)
 
 	// the Voodoo 1: fbmem 2 MB, TMU 4 MB (Flagstaff: two of them), status_cycles 1000
 	// (Denver: a Voodoo 3 with 16 MB, which keeps its textures there)
-	if (denver()) m_voodoo = std::make_unique<voodoo1_device>(16, 0, 0, voodoo1_device::NOMINAL_CLOCK_VOODOO3, voodoo_chip::Voodoo3);
+	if (vegas_class()) m_voodoo = std::make_unique<voodoo1_device>(16, 0, 0, voodoo1_device::NOMINAL_CLOCK_VOODOO3, voodoo_chip::Voodoo3);
 	else m_voodoo = std::make_unique<voodoo1_device>(2, 4, flagstaff() ? 4 : 0);
 	m_voodoo->set_scheduler(m_sched.get(), m_exec);
 	m_voodoo->set_status_cycles(1000);
@@ -488,7 +497,7 @@ Seattle::Seattle(SeattleBoard board)
 	m_voodoo->set_vretrace_cycles(100);
 	m_voodoo->set_screen_defaults(640, 480, 57);
 	m_voodoo->vblank_cb = [this](int s) { vblank_assert(s); };
-	if (!denver()) m_voodoo->stall_cb = [this](int s) { pci_stall(s); };   // (Denver: the chip holds the CPU itself)
+	if (!vegas_class()) m_voodoo->stall_cb = [this](int s) { pci_stall(s); };   // (Denver: the chip holds the CPU itself)
 	m_voodoo->frame_cb = [this]() {
 		int w = 0, h = 0;
 		if (m_voodoo->screen_update(m_frame.data(), FRAME_STRIDE, w, h))
@@ -503,7 +512,7 @@ Seattle::Seattle(SeattleBoard board)
 	m_voodoo->device_start();
 
 	// the IDE controller
-	if (denver())
+	if (vegas_class())
 	{
 		// the Denver's own parts; its IDE controller is a CMD PCI0646 on the Nile's INTD#
 		m_vegas = std::make_unique<SeattleVegas>(*this);
@@ -605,7 +614,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 				for (size_t k = 0; k < rom.size() / 2; k++) d[k] |= uint32_t(rom[2 * k] | (rom[2 * k + 1] << 8)) << sh;
 			}
 	}
-	else if (!denver()) need("sound102.u95", 0);
+	else if (!denver()) need(fury() ? "vegassio.bin" : "sound102.u95", 0);
 	mz_zip_reader_end(&z);
 	if (!ok) return false;
 
@@ -620,7 +629,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	for (const auto &hs : set->hotspots)
 		if (hs.pc) m_cpu->add_hotspot(hs.pc, hs.op, 250);
 
-	if (sound_thread) m_side = std::make_unique<SideClock>(*m_sched, msched::attotime::from_msec(denver() ? 1 : 2), sound_thread == 1, [this]() { side_deliver(); });
+	if (sound_thread) m_side = std::make_unique<SideClock>(*m_sched, msched::attotime::from_msec(vegas_class() ? 1 : 2), sound_thread == 1, [this]() { side_deliver(); });
 	if (flagstaff())
 	{
 		m_cage = std::make_unique<Cage>(m_cage_boot.data(), m_cage_boot.size(), m_cage_rom.data(), m_cage_rom.size(), set->cage_speedup);
@@ -646,9 +655,9 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 	m_dcs_rom.assign(0x10000 / 2, 0);
 	for (size_t i = 0; i < rom.size() && i < m_dcs_rom.size(); i++) m_dcs_rom[i] = rom[i];
 
-	// DCS2_AUDIO_2115, 2 MB DRAM, polling offset 0x39c0
-	m_dcs = std::make_unique<Dcs2>(m_dcs_rom.data(), m_dcs_rom.size(), Dcs2::Variant::Ram2115);
-	m_dcs->polling_offset = 0x39c0;
+	// DCS2_AUDIO_2115, 2 MB DRAM, polling offset 0x39c0; CART Fury: DCS2_AUDIO_2104, 4 MB, 0x0b5d
+	m_dcs = std::make_unique<Dcs2>(m_dcs_rom.data(), m_dcs_rom.size(), fury() ? Dcs2::Variant::Ram2104 : Dcs2::Variant::Ram2115);
+	m_dcs->polling_offset = fury() ? 0x0b5d : 0x39c0;
 	m_dcs->fifo_watchdog = true;
 	}
 	m_dcs->attach(m_side ? m_side->board() : *m_sched, *m_exec, m_side.get());
@@ -670,6 +679,7 @@ bool Seattle::load(const std::string &zip_path, const std::string &chd_path, con
 		return r;
 	};
 	m_dcs->fifo_data_r = [this]() { return ioasic_fifo_r(); };
+	if (fury()) { fury_install(); return true; }
 	if (denver()) { r49_install(); return true; }   // (the changes below are California Speed's)
 
 	// the PC version's changes (seattle.h): at the entries of set_projection and draw_car. Each checks the game's word
@@ -819,6 +829,7 @@ double Seattle::refresh_hz() const { return m_voodoo->screen_timing().refresh_hz
 bool Seattle::every_picture() const
 {
 	if (!full_rate || (attract_half && in_attract())) return false;
+	if (fury()) return false;   // (CART Fury makes one for every frame by itself; twice the speed does for it, run_frame)
 	// The Rush games' attract mode too (the user, 25 December 2026: "warum zeigt Attract nur 30 und nicht 60"): its cars
 	// and its clock run on the timer, measured. Not the first 2.5 s of a demo race behind a high score table: the table's
 	// letters fly in by the picture, in 50 frames instead of 130. Rush 2049 from its attract mode's first picture (kFields
@@ -826,7 +837,7 @@ bool Seattle::every_picture() const
 	if (flagstaff() && in_attract()) return rush_demo() && (rush_hud() || m_demo_frames >= 150);
 	if (denver() && in_attract()) return r49_loaded() && (m_rush_fields || ram32(m_r49->kFields) == 2);
 	// California Speed's from its first screen (phase 1; the power-up before it is phase 0 too, as the demo race is)
-	if (!flagstaff() && !denver() && m_attract_seen && phase() <= 2) return true;
+	if (!flagstaff() && !vegas_class() && m_attract_seen && phase() <= 2) return true;
 	if (!racing()) return false;
 	return denver() ? r49_state() != r49::state::Countdown : !flagstaff() || rush_state() != rush_state::Countdown;
 }
@@ -841,9 +852,9 @@ bool Seattle::run_frame()
 	// 6 frames each, where the board makes 30; the user, 25 December 2026: "Attract irgendwie komisch, vielleicht falsche
 	// Geschwindigkeit?" - the game's clock was right, measured. They get the race's help, and with
 	// full_rate the race's rate: every_picture.)
-	if (!flagstaff() && !denver() && phase() == 1) m_attract_seen = true;
+	if (!flagstaff() && !vegas_class() && phase() == 1) m_attract_seen = true;
 	const bool changed = no_lod || m_wide_columns > 0 || draw_distance > 1.0f;
-	const bool demo = enhancements_supported() && !race && (flagstaff() || denver()) && in_attract() && changed;
+	const bool demo = enhancements_supported() && !race && (flagstaff() || vegas_class()) && in_attract() && changed;
 	if (flagstaff()) rush_frame();
 	if (denver()) r49_frame();
 	// (Four times only where every frame gets a picture. The Rush games' count-down keeps one picture in two frames, and so
@@ -921,6 +932,7 @@ bool Seattle::enhancements_supported()
 {
 	if (flagstaff()) return rush_loaded();
 	if (denver()) return r49_loaded();
+	if (fury()) return fury_loaded();
 	return ram32(kSetProjection) == kSetProjectionWord && ram32(kDrawCar) == kDrawCarWord;
 }
 
@@ -2467,7 +2479,7 @@ uint32_t Seattle::ioasic_r(uint32_t off)
 		break;
 	case IOASIC_SOUNDIN:
 		result = 0;
-		if (m_dcs) { result = m_dcs->data_r(); m_dcs->ack_w(); }   // (auto_ack)
+		if (m_dcs) { result = m_dcs->data_r(); if (!fury()) m_dcs->ack_w(); }   // (auto_ack; MAME's cartfury has none)
 		else if (m_cage) result = m_cage->main_r();
 		if (trace_io) std::fprintf(stderr, "SND< %04X t=%.6f pc=%08X\n", result, m_sched->time().as_double(), m_cpu->pc);
 		break;

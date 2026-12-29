@@ -181,6 +181,12 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		std::vector<std::string> extra = {"DEFAULT_NV=1", "NORASTER=1", "STEADY=" + std::to_string(steady),
 		                                        "RECOMP_OUT=" + work + SEP "p", "RECOMP_NAME=" + version,
 		                                        "RECOMP_PARTS=" + std::to_string(std::clamp<size_t>(cores, 8, 24)), "RECOMP_DCS_PARTS=2"};
+		// (the Seattle and Vegas boards' MIPS program by the lean generator, mips3_recomp_lean.h: all its features; a
+		//  RECOMP_LEAN already in the environment stays, 0 for the other generator. The V-Unit and Zeus tools do not read it.
+		//  Linux: the generator before. GCC did not get through the lean files, docs/PERFORMANCE.md)
+#ifdef _WIN32
+		if (!std::getenv("RECOMP_LEAN")) extra.push_back("RECOMP_LEAN=63");
+#endif
 		if (play) extra.push_back("AUTOPILOT=1");
 		// (California Speed, the Seattle board: the boot ROM loads the game from the hard disk, and the game loads more of
 		//  itself; its attract mode with the 3D begins after about 2100 frames. The recompiler follows what runs until then,
@@ -193,9 +199,12 @@ RecompMade recomp_make(const RecompTools &tools, const std::string &rom_zip, con
 		//  loaded over it (after frame 201), and with a save that has the calibration it goes other ways than without one: a
 		//  second picture of the memory at frame 190, so that it is in the module whole. Its Special Edition waits a minute
 		//  on that screen: the attract mode's race begins after about 6500 frames)
+		// (CART Fury, the Vegas board: the boot ROM's loader, its own system and the loader of the game lie one after the other
+		//  where the game is loaded at about frame 500: a picture of the memory of each; the attract mode's race begins after
+		//  about 1900 frames. Then TEST held: the operator menu is a program of its own, loaded over the game)
 		const bool seattle = version.rfind("calspeed", 0) == 0;
 		const bool rush = version.rfind("sfrush", 0) == 0;
-		const std::string run = version.rfind("sf2049se", 0) == 0 ? " --frames 9000 --snapshot-at 190" : version.rfind("sf2049", 0) == 0 ? " --frames 6500 --snapshot-at 190" : version == "sfrush-1.06" ? " --frames 4000 --snapshot-at 200" : rush ? " --frames 4000" : seattle ? " --frames 8800 --service-tour 3000" : play ? " --frames 4000 --autoplay" : " --frames 1200";
+		const std::string run = version.rfind("cartfury", 0) == 0 ? " --frames 3050 --snapshot-at 200 --snapshot-at 300 --snapshot-at 460 --snapshot-at 2490 --test-at 2500 --test-len 550" : version.rfind("sf2049se", 0) == 0 ? " --frames 9000 --snapshot-at 190" : version.rfind("sf2049", 0) == 0 ? " --frames 6500 --snapshot-at 190" : version == "sfrush-1.06" ? " --frames 4000 --snapshot-at 200" : rush ? " --frames 4000" : seattle ? " --frames 8800 --service-tour 3000" : play ? " --frames 4000 --autoplay" : " --frames 1200";
 		HANDLE h = start(quote(tools.generator) + " --rom " + quote(rom_zip) + " --ver " + version + run, work, environment(extra), work + "\\recompile.log");
 		if (!h) return fail("the recompiler could not be started");
 		if (!wait_for(h, ui)) return given_up() ? RecompMade::GivenUp : fail("the recompiler failed");

@@ -27,6 +27,7 @@
 
 #include "perf.h"
 #include "calltrace.h"
+#include "platform/cpu_cores.h"
 #include "platform/monitors.h"
 #include "platform/stall_watch.h"
 #include "platform/vblank_clock.h"
@@ -844,12 +845,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	}
 	if (std::string v = arg_value(a, "--ini"); !v.empty()) ini = v;
 
-	// Which program this is: the launcher's, or - with --app usa | world | offroad | exotica | calspeed | rush | rock | rush2049, which Cruis'n USA.exe, Cruis'n
+	// Which program this is: the launcher's, or - with --app usa | world | offroad | exotica | calspeed | rush | rock | rush2049 | cartfury, which Cruis'n USA.exe, Cruis'n
 	// World.exe, Off Road Challenge.exe and Cruis'n Exotica.exe put in front of their command line (src/platform/game_starter.cpp)
 	// - that game's. (4 was War Gods'.)
 	// (Until 12 December 2026 each was a whole program of its own, built with CRUISN_APP_KIND.)
 	const std::string app = arg_value(a, "--app");
-	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : app == "exotica" ? 5 : app == "calspeed" ? 6 : app == "rush" ? 7 : app == "rock" ? 8 : app == "rush2049" ? 9 : 0;
+	g_app_kind = app == "usa" ? 1 : app == "world" ? 2 : app == "offroad" ? 3 : app == "exotica" ? 5 : app == "calspeed" ? 6 : app == "rush" ? 7 : app == "rock" ? 8 : app == "rush2049" ? 9 : app == "cartfury" ? 10 : 0;
 	const int app_kind = g_app_kind;
 
 	Settings S;
@@ -860,17 +861,18 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	if (app_kind == 5) { S.version = S.version_exotica; S.rom = S.rom_exotica; }   // (Cruis'n Exotica: main_zeus2_win.cpp)
 	if (app_kind == 6) { S.version = S.version_calspeed; S.rom = S.rom_calspeed; }   // (California Speed: main_seattle_win.cpp)
 	if (app_kind == 7 || app_kind == 8 || app_kind == 9) { const int g = app_kind == 7 ? kGameRush : app_kind == 8 ? kGameRock : kGame2049; S.version = S.game_version(g); S.rom = S.game_rom(g); }   // (San Francisco Rush, The Rock, Rush 2049: likewise)
+	if (app_kind == 10) { S.version = S.version_fury; S.rom = S.rom_fury; }   // (CART Fury: likewise)
 	if (a.find("--prepare") != std::string::npos) return prepare_check(a, S);   // (RecompLauncher's setup step: no window)
 	// --play usa | world | offroad | exotica (the launcher's program; RecompLauncher starts the four games this way):
 	// that game straight away, in the revision the configuration names, without Home. The game programs take a bare --play.
 	const std::string play_game = app_kind == 0 ? arg_value(a, "--play") : std::string();
-	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad" || play_game == "exotica" || play_game == "calspeed" || play_game == "rush" || play_game == "rock" || play_game == "rush2049";
+	const bool play_named = play_game == "usa" || play_game == "world" || play_game == "offroad" || play_game == "exotica" || play_game == "calspeed" || play_game == "rush" || play_game == "rock" || play_game == "rush2049" || play_game == "cartfury";
 	if (play_game == "usa") { S.version = S.version_usa; S.rom = S.rom_usa; }
 	if (play_game == "world") { S.version = S.version_world; S.rom = S.rom_world; }
 	if (play_game == "offroad") { S.version = S.version_offroad; S.rom = S.rom_offroad; }
 	if (play_game == "exotica") { S.version = S.version_exotica; S.rom = S.rom_exotica; }
 	if (play_game == "calspeed") { S.version = S.version_calspeed; S.rom = S.rom_calspeed; }
-	if (play_game == "rush" || play_game == "rock" || play_game == "rush2049") { const int g = game_of_key(play_game); S.version = S.game_version(g); S.rom = S.game_rom(g); }
+	if (play_game == "rush" || play_game == "rock" || play_game == "rush2049" || play_game == "cartfury") { const int g = game_of_key(play_game); S.version = S.game_version(g); S.rom = S.game_rom(g); }
 	// --room-play, with --play <game>: a room this program had joined beside another game has been started (GameMenu::
 	// room_tick). The host's revision is played for this start, this PC's own setting stays; the rest of it is below.
 	const bool room_play = play_named && a.find("--room-play") != std::string::npos;
@@ -993,7 +995,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 			const std::string zip = S.zip_name(need);
 			const std::string text = std::string(game_title(need)) + " needs the " + zip +
 			    " ROM set, and it is not in the ROM folder (" + exe_relative(S.rom_folder) + ").\n\nPut it there, or choose the folder that holds your ROM sets now "
-			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip or sf2049se.zip). The folder can also be set in the launcher.";
+			    "(crusnusa.zip, crusnwld.zip, offroadc.zip, crusnexo.zip, calspeed.zip, sfrush.zip, sfrushrk.zip, sf2049.zip, sf2049se.zip or cartfury.zip). The folder can also be set in the launcher.";
 			const int r = MessageBoxA(nullptr, text.c_str(),
 			    (std::string(game_title(need)) + " - ROM set needed").c_str(),
 			    MB_OKCANCEL | MB_ICONINFORMATION);
@@ -1015,7 +1017,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 		const bool steam_mode = std::getenv("SteamGamepadUI") || std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
 		if (first_start && !steam_mode && !(recomplauncher && std::strcmp(recomplauncher, "1") == 0))
 		{
-			const char *shortcut_name = app_kind == 9 ? "San Francisco Rush 2049" : app_kind == 8 ? "San Francisco Rush The Rock" : app_kind == 7 ? "San Francisco Rush" : app_kind == 6 ? "California Speed" : app_kind == 5 ? "Cruis'n Exotica" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
+			const char *shortcut_name = app_kind == 10 ? "CART Fury" : app_kind == 9 ? "San Francisco Rush 2049" : app_kind == 8 ? "San Francisco Rush The Rock" : app_kind == 7 ? "San Francisco Rush" : app_kind == 6 ? "California Speed" : app_kind == 5 ? "Cruis'n Exotica" : app_kind == 3 ? "Off Road Challenge" : app_kind == 2 ? "Cruis'n World" : app_kind == 1 ? "Cruis'n USA" : "MidV Recomp Launcher";
 			// (a game's shortcut starts its starter, which has the game's name and icon)
 			const std::string question = std::string("Would you like a shortcut to ") + shortcut_name + " on your desktop?";
 			if (MessageBoxA(nullptr, question.c_str(), shortcut_name, MB_YESNO | MB_ICONQUESTION) == IDYES &&
@@ -1121,8 +1123,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// Cruis'n Exotica is another board (Zeus 2): its own program from here on
 	if (game_of_version(S.version) == kGameExotica) { S.ffb.game = kGameExotica; return exotica_run(hi, a, S, ini, hub, controls); }
 	// California Speed is another board too (Seattle), and San Francisco Rush and The Rock its relative (Flagstaff), San Francisco
-	// Rush 2049 a later one (Vegas): their own program (main_seattle_win.cpp)
-	if (const int g = game_of_version(S.version); g == kGameCalspeed || g == kGameRush || g == kGameRock || g == kGame2049) { S.ffb.game = g; return seattle_run(g, hi, a, S, ini, hub, controls); }
+	// Rush 2049 and CART Fury later ones (Vegas): their own program (main_seattle_win.cpp)
+	if (const int g = game_of_version(S.version); g == kGameCalspeed || g == kGameRush || g == kGameRock || g == kGame2049 || g == kGameFury) { S.ffb.game = g; return seattle_run(g, hi, a, S, ini, hub, controls); }
 	const bool world = S.version.rfind("world-", 0) == 0;
 	const bool offroad = game_of_version(S.version) == kGameOffroad;
 	S.dsw = offroad ? S.dsw_offroad : world ? S.dsw_world : S.dsw_usa;
@@ -1647,6 +1649,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int)
 	// wait until `until` (seconds on the now_sec clock): sleep while more than 2 ms remain, then spin (Sleep alone is only
 	// accurate to a millisecond or two, which shows as uneven frame times)
 	timeBeginPeriod(1);
+	cpu_cores::before_background_work();
 	auto wait_until = [&](double until) {
 		for (;;)
 		{

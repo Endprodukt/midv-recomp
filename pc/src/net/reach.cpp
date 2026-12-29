@@ -32,7 +32,7 @@ namespace {
 //   MIDV2|a|<guest's key>|<sealed: salt, addresses>           the host's answer to that one; "!code" in place of the addresses: that was not the code
 // <mark> is made from <proof>, which only the host knows until it closes the room: nobody else can close it.
 constexpr const char *kTopic = "midv-recomp-rooms-2";
-constexpr const char *kGames[] = {"usa", "world", "offroad", "exotica", "calspeed", "rush", "rock", "rush2049"};
+constexpr const char *kGames[] = {"usa", "world", "offroad", "exotica", "calspeed", "rush", "rock", "rush2049", "cartfury"};
 constexpr double kNever = 1e18;
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }

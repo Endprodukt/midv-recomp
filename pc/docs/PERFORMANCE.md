@@ -1785,3 +1785,65 @@ Measured under a new program name each time (the driver keeps its compilations p
 and California Speed. Pictures equal (all eight), the validation layer with the synchronization check silent. Rush 2049's two of 0.45 s in its boot screens are something else (OpenGL has them too).
 *Compare Rush and The Rock only between runs started at the same time:* their races depend on when the program is started, the same program gave two pictures minutes apart.
 *OpenGL* has one program for all states; NVIDIA's driver makes one such pause at a random moment, or none (three of six runs), not at a new state: left.
+
+## CART Fury's pass, and the lean MIPS generator of a fork - 28/29 December 2026
+
+The user asked for an intensive pass after CART Fury was added, then pointed at the fork `kristenadd/midv-recomp` ("Irgendwas sinnvoll
+für uns?"; "Einen Versuch ist es wert wenn unsere Funktionen erhalten bleiben"). Branch `claude/midway-cart-fury-recompile-f639cd`.
+
+**Measured** as always at the user's settings (Vulkan 4x at 3440 x 1440, 21:9, draw distance 400 %, no LOD, texture packs), hidden, unpaced, one race of
+CART Fury from recorded inputs, mean of the machine's time over race frames 2300 to 3600; runs taken in turn. Before: 6.6 ms a frame (CPU 5.6, GPU sink 0.86).
+Profile: the game's module 41 %, the Voodoo emulation 17 %, the GPU sink and Vulkan 10 %, the run loop 8.6 %, the bus 7 %, the sound clock 2.7 %.
+
+**1. Two short ways** (pictures equal):
+- `SeattleVegas::bus_write` begins with the Voodoo 3's frame buffer region, where its command FIFO lies (16 words a triangle), when that region lies
+  whole in one PCI memory window (`fast_lfb_update`, vegas.cpp).
+- `voodoo_renderer::alloc_poly` takes the rasteriser's equations of the triangle before when the seven register words are the same (`rasterizer_params::capture`).
+
+**2. The fork's lean generator** (`mips3_recomp_lean.cpp`, `mips3_lean.h`; its commit ae75af0, merged into our core by hand): the guest's registers are
+C++ locals of a function, blocks go on inside the function, a RAM access is one comparison. The environment's `RECOMP_LEAN=<features>` when a module is
+made; `recomp_make.cpp` sets 63 (all) unless the variable is there already (0: the other generator). `MIPS3_RC_ABI` is 4: **the six Voodoo games' modules are
+made again** at the first start; the V-Unit and Exotica modules hold no MIPS code and are taken as they are (`recomp_module.cpp`). Not taken from the
+fork: its Seattle changes (direct Voodoo write, idle hooks), its Voodoo and sound threads. What it needed here:
+- *FPU mode FR = 0* (CART Fury; the fork's code assumed FR = 1 and gave every FPU block to the interpreter, seven times slower): even/odd register
+  pairs (`LeanJob::fr0`), the four multiply-add instructions written out.
+- *Code at the top of the RAM* (CART Fury's loader stays there): the generator took nearly every store for one into code. `LeanJob::store_direct` is off
+  when code lies in the upper half; stores then go by the page table as in the other generator.
+- *The overclock* (full rate, draw distance: the user's settings): the fork sent every block back to the run loop then, twice as slow as before. A lean block's
+  end now books the overclock itself as the run loop does (`lean_go` → `block_end`), and the lean loop runs under any clock.
+Our hooks stay: the generator knows their addresses and ends its function there; a chunk with a hook it did not know is not chained (`lean_good`).
+
+**3. Counts again** (`midv.pgd`) with the new core and the lean modules, a race of all nine games.
+
+**Result, CART Fury** (four runs each, in turn; the end picture equal bit for bit):
+
+| | the user's settings | original settings |
+|---|---|---|
+| before | 6.62 ms | 3.69 ms |
+| short ways and new counts | 6.34 ms | - |
+| with the lean module | 6.27 ms | 2.99 ms |
+
+So 5 % at the user's settings, of which the lean generator is 1 %: there the time is in the Voodoo's writes, the sink and the enhancements' extra geometry.
+At the original settings 19 %. The other Voodoo games, machine seconds of a test race, before → after: at the user's settings Rush 7.6 → 7.3-7.8, The Rock 5.9 → 5.7,
+2049 13.9 → 13.5, California Speed 16.1-16.8 → 16.1-16.5 (within the runs' spread to 3 %); at the original settings Rush 4.9 → 4.7, The Rock 3.65 → 3.4,
+2049 10.5 → 9.95, California Speed 13.5 → 13.2.
+
+**Checked:** end pictures of a race equal to the build before in all six Voodoo games at the user's and at the original settings, USA and Exotica too
+(Off Road Challenge and USA's autoplay vary from run to run as before); interpreter against the lean module frame by frame in the headless tool, Rush and CART Fury,
+1500 frames. The modules grow (CART Fury 79 → 114 MB) and take longer to make (3 to 7 minutes each here).
+*A trap of the comparison:* a test folder without the `textures` folder gives other pictures than one with it; a first comparison "differed" for that reason only.
+**Not checked:** service mode, a linked race and a long play with the lean modules; nothing by hand.
+**Linux keeps the generator before** (`recomp_make.cpp`, `_WIN32` only): the program compiles there, but GCC did not finish one lean file of CART Fury (20 MB)
+in nine minutes, the whole module hung for almost three hours, and WSL stopped answering (restarted since). Whether memory or time is the limit is not measured.
+To try: smaller functions, `-O1`, Zig's clang. The Linux modules of the six Voodoo games have to be made again all the same (`MIPS3_RC_ABI` 4). CART Fury's was (five minutes)
+and ran hidden with OpenGL and Vulkan, 3000 frames, no block missing, both pictures equal; the other five are to be made.
+
+## Long frames in a race: the PC's other work - 29 December 2026
+
+The user's log of 28 December, 18:46: Rush 2049 Special Edition with 322 of 12113 race frames over 16.6 ms in the machine, longest 47.5 ms; the run of 09:50 that day had none.
+**Cause:** another session compiled the program in the main folder at the same time (files written from 18:48:56 to 18:50 on, none during the run of 09:50). The run of 27 December, 10:37,
+was the guest of a room whose host ran on the same PC (127.0.0.1). The one of 26 December, 18:04 (400 frames), is not explained: part of it is the slow stretch after a pause.
+**Done:** the games run at Windows' "above normal" priority from their start (`cpu_cores::before_background_work`, all nine; the launcher itself and the compilers it starts stay normal).
+Rush 2049's test race, hidden, with twenty busy programs beside it, frames of 488 over 20 ms: 287 and 263 at normal priority, 37 above normal (twice), 28 at "high".
+Without the load nothing changes. Frames of 16 to 20 ms remain under such a load: the busy programs share the cores' second threads.
+Windows only: on Linux a player's program may not raise its priority.

@@ -15,6 +15,8 @@ namespace room {
 
 // This PC's address on the local network ("" when it has none): the one it reaches the internet from.
 std::string local_ip();
+// (testing: VUNITCOMM_LOCAL=1 listens on 127.0.0.1 alone and leaves the router as it is - no question of the Windows firewall)
+bool local_only();
 // All of this PC's IPv4 addresses, that one first: a PC is in several networks when it has a virtual one beside its
 // own (ZeroTier, Hamachi, a VPN) - a room is reached and looked for on each.
 std::vector<std::string> local_ips();

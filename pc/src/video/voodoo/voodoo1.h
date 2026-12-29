@@ -101,6 +101,9 @@ public:
 	// A mark (0 to 31) for the triangles the CPU writes from now on, given to the sink with each of them
 	// (voodoo_triangle_setup::mark), however long it waits in the FIFO. The device itself does nothing with it.
 	void set_draw_mark(uint8_t mark);
+	// The triangles the CPU writes into the command FIFO from now on are drawn this many pixels further left (0: where they
+	// are), however long they wait there: a game whose picture is made wider to the right only (machine/fury.cpp)
+	void set_draw_shift(float columns);
 	// false: triangles and fast fills are not drawn into the frame buffer (their pixels still counted for the chip's
 	// timing, so the game runs the same): with the GPU renderer, which draws them from the sink. LFB writes still land.
 	void set_software_raster(bool on);

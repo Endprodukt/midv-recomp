@@ -467,6 +467,8 @@ The same code again, folder `textures/rush2049`, switch `replace_textures_rush20
 show in the world and in the HUD. There is no autopilot for this game: the export covers the track and the car of that
 race and the screens before it. The pack: "The Rush games' packs" below.
 
+CART Fury (28 December 2026) likewise: folder `textures/cartfury`, switch `replace_textures_cartfury`; no pack yet.
+
 ## San Francisco Rush and The Rock (Voodoo 1): export, replacement, pack (25 December 2026)
 
 The same code as California Speed's (`VoodooTexRepl`), folders `textures/rush` and `textures/rock`, one switch a game

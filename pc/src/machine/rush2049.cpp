@@ -105,6 +105,12 @@ void Seattle::hook_r49_wait(uint32_t at, const uint32_t *code, int words)
 	if (!fast_copy) return;
 	for (int i = 0; i < words; i++)
 		if (ram32(at + 4 * uint32_t(i)) != code[i]) return;
+	skip_turns(words);
+}
+
+// The turns of a waiting loop that this run of the processor has cycles for, but the last (`words`: a turn's instructions).
+void Seattle::skip_turns(int words)
+{
 	mips::Mips3 &c = *m_cpu;
 	const int q = c.overclock_q4 > 4 ? c.overclock_q4 : 4;
 	int64_t count = int64_t(c.icount) * q + (q > 4 ? c.oc_rest : 0);

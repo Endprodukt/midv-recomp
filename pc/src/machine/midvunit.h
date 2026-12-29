@@ -37,6 +37,7 @@ struct MachineInputs
 	uint8_t  clutch = 0x00;   // (San Francisco Rush and The Rock: the third pedal, and the reverse button)
 	bool     reverse = false;
 	bool     abort = false;   // (the Rush games' Abort button)
+	bool     boost = false;   // (CART Fury's Boost button)
 };
 
 // IN0 bit assignments

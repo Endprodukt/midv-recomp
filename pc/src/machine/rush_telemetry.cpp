@@ -1,6 +1,7 @@
 #include "rush_telemetry.h"
 #include "rush.h"
 #include "rush2049.h"
+#include "fury.h"
 #include "seattle.h"
 
 #include <algorithm>
@@ -246,6 +247,99 @@ bool RushTelemetry::read_2049(Seattle &m, Telemetry &t)
 	t.hits_hard = m_hits_hard;
 	t.dist_to_center = m_side * 100.0f;
 	m_yrot = t.y_rot;
+	m_have = true;
+	return true;
+}
+
+// CART Fury 1.00. The player's car (fury::kCar, a pointer to its record), followed over eight races, 28 December 2026.
+// Floats unless said otherwise:
+//   +48         heading, radians, positive to the left
+//   +90         2 driving; 3 its wheels have come off, 0 or 1 thrown over (integer)
+//   +A0         the place across the track, metres from its middle, positive to the right; the walls stand at 13 to 19
+//   +154        the way of this frame, metres (by fury::kStep: metres a second)
+//   +16C, 170, 174, 178   how far the springs are pressed in, 0 to 0.25: left rear, right rear, left front, right front;
+//               0 off the ground (the car then falls freely)
+//   +1B8        the brake is pressed (integer); +1C4 it slides (integer)
+//   +1E0        engine speed, revolutions a minute (15000 the limiter); +1E8 gear, 0 to 3 (integer)
+// Every track runs between walls, and the record says nothing of a ground beside the road: there is none. A wall (or a
+// car) turns the car along itself within a frame or two and takes its speed: that is how a hit is told here - the game's own
+// motor signal kicks at the same time.
+bool RushTelemetry::read_fury(Seattle &m, Telemetry &t)
+{
+	constexpr float kMs = 2.23694f, kScale = 290.0f / 240.0f, kRevs = 15000.0f, kSpring = 0.137f;   // (kSpring: the middle of all races)
+	t = Telemetry{};
+	const uint32_t car = m.peek32(phys(fury::kCar));
+	if (!m.racing() || m.race_over() || (car & 0xfe000003u) != 0x80000000u) { m_have = false; return false; }
+	auto u = [&](uint32_t off) { return m.peek32(phys(car + off)); };
+	auto f = [&](uint32_t off) { const uint32_t w = u(off); float v; std::memcpy(&v, &w, 4); return v; };
+	float step; { const uint32_t w = m.peek32(phys(fury::kStep)); std::memcpy(&step, &w, 4); }
+	const float heading = f(0x48), way = f(0x154);
+	if (!std::isfinite(step) || step < 0.004f || step > 0.2f || !std::isfinite(heading) || std::fabs(heading) > 7.0f || !std::isfinite(way) || std::fabs(way) > 30.0f) { m_have = false; return false; }
+
+	t.valid = true;
+	t.game_force = true;
+	t.feel = true;
+	const uint32_t state = u(0x90);
+	float speed = std::fabs(way) / step;
+	const float place[3] = {f(0x3c), f(0x40), f(0x44)};
+	if (state < 2)   // (thrown over the car moves without its wheels: +154 is 0)
+	{
+		const float d = std::sqrt((place[0] - m_place[0]) * (place[0] - m_place[0]) + (place[1] - m_place[1]) * (place[1] - m_place[1]) + (place[2] - m_place[2]) * (place[2] - m_place[2]));
+		speed = m_have && std::isfinite(d) && d < 5.0f ? d / step : 0.0f;
+	}
+	for (int i = 0; i < 3; i++) m_place[i] = place[i];
+	t.speed = speed * kMs * kScale;
+	t.throttle = float(m.inputs.analog[1]) / 255.0f;
+	t.brake = float(m.inputs.analog[2]) / 255.0f;
+	t.gear = int(u(0x1e8) & 3) + 1;
+	const float revs = f(0x1e0);
+	t.rpm = std::isfinite(revs) ? std::clamp(revs * 47.0f / kRevs, 0.0f, 60.0f) : 0.0f;
+
+	const float turn = m_have ? float(std::remainder(double(heading) - double(m_yrot), 6.283185307179586)) : 0.0f, lost = m_have ? m_speed - speed : 0.0f;
+	const float across = f(0xa0);
+	const bool hit = m_have && state == 2 && (std::fabs(turn) / step > 6.0f || lost > 5.0f);
+	if (hit)
+	{
+		// (a wall on the left turns the car to the right. The game's own kick pushes the wheel away from the wall: the effect goes
+		// the same way - towards the wall, as in the Rush games, the two took each other away)
+		if (std::fabs(turn) / step > 6.0f) m_side = turn < 0 ? 1.0f : -1.0f;
+		else if (std::isfinite(across) && std::fabs(across) > 8.0f) m_side = across > 0 ? -1.0f : 1.0f;
+		m_hit_for = 4;
+		t.lat_acc = std::clamp(-m_side * (speed * std::fabs(turn) + 0.5f * std::max(lost, 0.0f)), -40.0f, 40.0f);
+		t.long_acc = -std::clamp(lost, 0.0f, 12.0f);
+	}
+	else if (m_hit_for > 0) m_hit_for--;
+	t.contact = m_hit_for > 0;
+	// (a hit's turn is no turn of the car about itself)
+	t.d_rot = m_have && !hit ? std::clamp(turn / step, -20.0f, 20.0f) / 60.0f : 0.0f;
+	t.y_rot = t.v_rot = heading;
+
+	// the wheels in USA's order (1 right front, 2 left front, 3 left rear, 4 right rear)
+	static constexpr uint32_t kSprings[5] = { 0, 0x178, 0x174, 0x16c, 0x170 };
+	float travel[5] = {};
+	for (int k = 1; k <= 4; k++)
+	{
+		travel[k] = f(kSprings[k]);
+		if (!std::isfinite(travel[k])) travel[k] = kSpring;
+		travel[k] = std::clamp(travel[k], 0.0f, 0.25f);
+		t.road_poly[k] = travel[k] > 0.0f;
+		t.susp_dy[k] = t.road_poly[k] ? std::clamp((kSpring - travel[k]) * 100.0f, -30.0f, 30.0f) : 0.0f;
+	}
+	t.front_load = (travel[1] + travel[2]) / (2.0f * kSpring);
+	t.front_roll = (travel[2] - travel[1]) * 1000.0f;
+	t.air_front = !t.road_poly[1] && !t.road_poly[2];
+	t.air_rear = !t.road_poly[3] && !t.road_poly[4];
+	t.road_poly[0] = !(t.air_front && t.air_rear);
+	t.onroad = t.air_front ? 0 : 0x300;
+	t.surf_amp = 0;
+	t.skid = u(0x1c4) && !t.air_front && t.speed > 30.0f ? 0.6f : 0.0f;
+	if (m_have && state != 2 && !m_away) m_hits_hard++;
+	m_away = state != 2;
+	if (state < 2) { t.air_front = t.air_rear = 1; t.d_rot = 0; t.skid = 0; t.onroad = 0; if (speed > 5.0f) t.wreck = 1; }
+	t.hits_hard = m_hits_hard;
+	t.dist_to_center = -m_side * 100.0f;
+	m_yrot = heading;
+	m_speed = speed;
 	m_have = true;
 	return true;
 }

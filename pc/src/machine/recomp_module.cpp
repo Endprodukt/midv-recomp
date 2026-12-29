@@ -44,7 +44,9 @@ bool recomp_load_module(const std::string &dll, std::string &err)
 	if (auto mips_entry = reinterpret_cast<MipsEntry>(GetProcAddress(h, "cruisn_recomp_mips3")))
 	{
 		Mips3RecompSet *first = nullptr;
-		if (!mips_entry(MIPS3_RC_ABI, &first)) { err = dll + " was made for another build of this program"; return false; }
+		// (every module has the entry, the V-Unit and Zeus games' too, which hold no MIPS blocks: one made before the
+		//  entry's number was raised to 4 answers to 2 only, and is taken as it is when it holds none)
+		if (!mips_entry(MIPS3_RC_ABI, &first) && !(mips_entry(2u, &first) && !first)) { err = dll + " was made for another build of this program"; return false; }
 		for (Mips3RecompSet *s = first; s; s = s->next) ms.push_back(s);
 	}
 	for (C3xRecompSet *s : cs) c3x_recomp_register(s);

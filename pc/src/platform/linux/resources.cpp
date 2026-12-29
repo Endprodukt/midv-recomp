@@ -47,9 +47,9 @@ SDL_Surface *midv_icon()
 
 bool midv_desktop_entry(const char *name, int kind)
 {
-	static const char *const keys[] = {"", "usa", "world", "offroad", "", "exotica", "calspeed", "rush", "rock", "rush2049"};
+	static const char *const keys[] = {"", "usa", "world", "offroad", "", "exotica", "calspeed", "rush", "rock", "rush2049", "cartfury"};
 	const char *home = std::getenv("HOME");
-	if (!home || kind < 0 || kind > 9) return false;
+	if (!home || kind < 0 || kind > 10) return false;
 	const std::string app = keys[kind], id = "midv-recomp" + (app.empty() ? app : "-" + app);
 	const char *data = std::getenv("XDG_DATA_HOME");
 	const std::string share = data && *data ? data : std::string(home) + "/.local/share", icon = share + "/icons/" + id + ".png";

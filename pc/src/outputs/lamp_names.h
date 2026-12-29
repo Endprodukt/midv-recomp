@@ -9,6 +9,8 @@
 //   Rush 2049 and its Special Edition: the two tables of the game's switch test (it lights a button's lamp while the
 //     button is held) and MAME's sf2049.lay; the leader lamp is the wheel board's bit 12, lamp8.
 //   California Speed: MAME's calspeed.lay (lamp4 to lamp7 have no name there or anywhere found: numbers only).
+//   CART Fury: the views' three by the overlays, which light the view that is on (8015D144 and its relatives) - they run backwards; START by
+//     the screens that wait for it (coin_start_handler's); lamp5 burns while the car can boost and goes out with it: BOOST.
 //   Cruis'n Exotica: the game's LAMP TEST (START, VIEW 1-3, MARQUEE LAMP 1 / 2) and MAME's crusnexo.lay.
 // The button with the note on it is MUSIC on the Rush cabinets; it is RADIO here as in the other games and the bindings.
 #include <cstddef>
@@ -22,11 +24,13 @@ inline const LampName *lamp_names(int game, size_t &count)
 	static const LampName rush2049[] = {{0, "ABORT"}, {5, "RADIO"}, {1, "VIEW 1"}, {2, "VIEW 2"}, {3, "VIEW 3"}, {8, "LEADER"}};
 	static const LampName calspeed[] = {{0, "START"}, {1, "VIEW 1"}, {2, "VIEW 2"}, {3, "VIEW 3"}};
 	static const LampName exotica[] = {{0, "START"}, {1, "VIEW 1"}, {2, "VIEW 2"}, {3, "VIEW 3"}, {6, "MARQUEE 1"}, {7, "MARQUEE 2"}};
+	static const LampName fury[] = {{0, "START"}, {3, "VIEW 1"}, {2, "VIEW 2"}, {1, "VIEW 3"}, {5, "BOOST"}};
 	switch (game)
 	{
 	case kGameRush: case kGameRock: count = sizeof(rush) / sizeof(rush[0]); return rush;
 	case kGame2049: count = sizeof(rush2049) / sizeof(rush2049[0]); return rush2049;
 	case kGameCalspeed: count = sizeof(calspeed) / sizeof(calspeed[0]); return calspeed;
+	case kGameFury: count = sizeof(fury) / sizeof(fury[0]); return fury;
 	case kGameExotica: count = sizeof(exotica) / sizeof(exotica[0]); return exotica;
 	}
 	count = 0;

@@ -450,11 +450,28 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		// (2D only - drawn over everything: no depth test, or one that always passes. A triangle of the 3D world with such
 		//  sides shares them with ones that have not: moved alone it left a gap beside them)
 		const bool over_all = !(fbz & 16) || ((fbz >> 5) & 7) == 7;
-		if (over_all && has_pair(vx) && has_pair(svy))
+		// CART Fury's rev counter is panels side by side whose common side leans with the needle (0.8 to 53 pixels between
+		// top and bottom): of each panel one half has two parallel sides and the other only one, and rounding the one alone
+		// opened their diagonal - fine lines across the counter (the user, 29 December 2026). Above 1x such a half goes
+		// along. Not the small turning marks of the HUD (12 pixels at the most): they keep their places.
+		auto large = [](const float *v) { return std::max({v[0], v[1], v[2]}) - std::min({v[0], v[1], v[2]}) >= 32.0f; };
+		const bool leaning = m_fury_tiles && m_upscaled && !s.dwdx && !s.dwdy && (has_pair(vx) || has_pair(svy)) && (large(vx) || large(svy));
+		if (over_all && ((has_pair(vx) && has_pair(svy)) || leaning))
 		{
 			snapped = true;
 			auto round_coordinate = [](float v) { const float f = std::floor(v); return f + ((v - f) > 0.5f ? 1.0f : 0.0f); };
 			for (int i = 0; i < 3; i++) { vx[i] = round_coordinate(vx[i]); svy[i] = round_coordinate(svy[i]); }
+		}
+		// CART Fury draws its 2D pictures with the depth test ("less"): a rectangle flat before the screen whose corners are
+		// on whole pixels. Nothing to round, but its texture is to be read inside it as well: above 1x the first pixels lay
+		// up to half a texel before the picture, and the repeating texture gave its other edge there - lines along the tiles
+		// of the selection screens (the user, 29 December 2026).
+		else if (m_fury_tiles && has_pair(vx) && has_pair(svy) && !s.dwdx && !s.dwdy && !s.dzdx && !s.dzdy)
+		{
+			bool whole_pixels = true;
+			for (int i = 0; i < 3; i++) whole_pixels = whole_pixels && vx[i] == std::floor(vx[i]) && svy[i] == std::floor(svy[i]);
+			for (const auto &u : s.tmu) whole_pixels = whole_pixels && (!u.enabled || (!u.dwdx && !u.dwdy));
+			snapped = whole_pixels;
 		}
 	}
 	int dx = 0;
@@ -464,11 +481,38 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 	// draws the world's tyre tracks and dust on the road - those stay where they are (moved out they were dark wedges in
 	// the margins)
 	const bool hud = (fbz & 16) && ((fbz >> 5) & 7) == 7;
-	if (m > 0 && flat)
+	// CART Fury: the world is drawn shifted (voodoo1_device::set_draw_shift), its sky and far scenery with the same test as
+	// the HUD - what is shifted stays as it is, what is not is the HUD's or a menu's
+	const bool world = m_shift_hud && (s.mark & 0x20);
+	if (m > 0 && flat && !world)
 	{
 		const float lo = std::min({vx[0], vx[1], vx[2]}), hi = std::max({vx[0], vx[1], vx[2]});
 		if (whole && lo <= 0.0f && hi >= float(sw))
 			for (float &x : vx) x = x <= lo ? x - float(m) : x >= hi ? x + float(m) : x;
+		else if (m_shift_hud)
+		{
+			// On the left the time, the place, the lap and the laps' times (x 14 on, a picture per letter: a line begins there and its
+			// letters follow one another - words in the middle reach as far to the left as the lines do to the right) and the frame with the
+			// cars around (14 to 96, 122 high), on the right the map (from 380 on), linked the place among the players below it (from
+			// 414 on; the flags beside FINISH! come close: 28 wide, 47 high) and, at the bottom, the worn tyre with its word
+			// (from 416 on, over 40 wide). The revs, the speed and the gear in the middle stay together, and so do the words that
+			// slide in below them: their letters are larger than the frame's cars and smaller than the tyre.
+			// (y from the bottom up, as the registers have it)
+			const float low = std::min({svy[0], svy[1], svy[2]}), top = std::max({svy[0], svy[1], svy[2]}), w = hi - lo, h = top - low;
+			if (hud && m_hud > 0.0f && m_hud_shown)
+			{
+				const int shift = int(std::lround(float(m) * m_hud));
+				const bool line = w <= 3.0f || h <= 3.0f, small = w <= 14.0f && h <= 22.0f;
+				bool text = false;
+				if (lo >= 0.0f && low >= 180.0f && w <= 24.0f && h <= 24.0f)
+				{
+					text = lo <= 24.0f || (std::fabs(low - m_text_y) <= 12.0f && lo >= m_text_x - 30.0f && lo <= m_text_x + 24.0f);
+					if (text) { m_text_x = hi; m_text_y = low; }
+				}
+				dx = text || (lo >= 0.0f && hi <= 100.0f && top <= 142.0f && (line || small || h >= 100.0f)) ? -shift
+				   : (lo >= 380.0f && low >= 245.0f) || (lo >= 414.0f && low >= 180.0f && !(w >= 24.0f && w <= 34.0f && h >= 40.0f)) || (lo >= 410.0f && top <= 115.0f && w >= 40.0f) ? shift : 0;
+			}
+		}
 		else if (hud && m_hud > 0.0f && m_hud_shown && hi - lo <= float(sw) / 3)
 		{
 			const float cx = 0.5f * (lo + hi);

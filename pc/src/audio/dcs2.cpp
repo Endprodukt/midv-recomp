@@ -64,7 +64,8 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words) : Dcs2(rom, rom_words, Variant
 
 Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 	: m_rom(rom), m_rom_words(rom_words), m_rom_based(variant == Variant::Rom2104), m_denver(variant == Variant::Denver2181),
-	  m_dram(variant == Variant::Denver2181 ? DENVER_DRAM_WORDS : DRAM_WORDS, 0), m_sram_data(0x4000, 0), m_sram_pgm(0x3800, 0)
+	  m_2104(variant == Variant::Rom2104 || variant == Variant::Ram2104),
+	  m_dram(variant == Variant::Denver2181 ? DENVER_DRAM_WORDS : variant == Variant::Ram2104 ? RAM2104_DRAM_WORDS : DRAM_WORDS, 0), m_sram_data(0x4000, 0), m_sram_pgm(0x3800, 0)
 {
 	m_bus = std::make_unique<adsp21xx_device::bus_t>();
 	m_bus->ctx = this;
@@ -75,7 +76,7 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 
 	// program: internal RAM 0x0000-0x03ff (dcs2_2115_program_map); the SRAM from 0x0800 is mapped by the SDRC
 	// (the 2104: 0x0000-0x01ff, dcs2_2104_program_map)
-	for (int p = 0; p < (m_rom_based ? 2 : 4); p++)
+	for (int p = 0; p < (m_2104 ? 2 : 4); p++)
 		m_bus->ppage[p] = &m_internal_program_ram[p * 256];
 
 	// data: the fixed part of dcs2_2115_data_map (latches and SDRC at 0x0400, internal RAM, control registers)
@@ -102,7 +103,7 @@ Dcs2::Dcs2(const uint16_t *rom, size_t rom_words, Variant variant)
 	}
 
 	m_cpu = std::make_unique<adsp21xx_device>(m_bus.get(), m_denver ? adsp21xx_device::CHIP_TYPE_ADSP2181 :
-		m_rom_based ? adsp21xx_device::CHIP_TYPE_ADSP2104 : adsp21xx_device::CHIP_TYPE_ADSP2115);
+		m_2104 ? adsp21xx_device::CHIP_TYPE_ADSP2104 : adsp21xx_device::CHIP_TYPE_ADSP2115);
 	// MAME transfers uploads itself only for a RAM-based board (m_dram_in_mb != 0)
 	if (m_rom_based)
 		hle_transfers = false;
@@ -159,7 +160,7 @@ uint16_t Dcs2::page_read(const Page &p, uint32_t a)
 	{
 	case PG_SRAM: return m_sram_data[p.offset + lo];
 	case PG_ROM:  return m_rom[(m_rom_base + p.offset + lo) % m_rom_words];
-	case PG_DRAM: return m_dram[(m_dram_base + p.offset + lo) % DRAM_WORDS];
+	case PG_DRAM: return m_dram[(m_dram_base + p.offset + lo) % m_dram.size()];
 	case PG_IRAM: return m_iram[p.offset + lo];
 	case PG_IO:
 		if (a == 0x0400) return input_latch_r();
@@ -182,7 +183,7 @@ void Dcs2::page_write(const Page &p, uint32_t a, uint16_t d)
 	switch (p.kind)
 	{
 	case PG_SRAM: m_sram_data[p.offset + lo] = d; break;
-	case PG_DRAM: m_dram[(m_dram_base + p.offset + lo) % DRAM_WORDS] = d; break;
+	case PG_DRAM: m_dram[(m_dram_base + p.offset + lo) % m_dram.size()] = d; break;
 	case PG_IRAM: m_iram[p.offset + lo] = d; break;
 	case PG_IO:
 		if (a == 0x0400) input_latch_ack_w();
@@ -252,13 +253,13 @@ void Dcs2::update_fast_pages()
 		{
 		case PG_SRAM: rp = &m_sram_data[r.offset]; break;
 		case PG_ROM:  if (m_rom_base + r.offset + 256 <= m_rom_words) rp = const_cast<uint16_t *>(m_rom) + m_rom_base + r.offset; break;
-		case PG_DRAM: rp = &m_dram[(m_dram_base + r.offset) % DRAM_WORDS]; break;
+		case PG_DRAM: rp = &m_dram[(m_dram_base + r.offset) % m_dram.size()]; break;
 		case PG_IRAM: rp = &m_iram[r.offset]; break;
 		}
 		switch (w.kind)
 		{
 		case PG_SRAM: wp = &m_sram_data[w.offset]; break;
-		case PG_DRAM: wp = &m_dram[(m_dram_base + w.offset) % DRAM_WORDS]; break;
+		case PG_DRAM: wp = &m_dram[(m_dram_base + w.offset) % m_dram.size()]; break;
 		case PG_IRAM: wp = &m_iram[w.offset]; break;
 		}
 		// the page of the polled word goes through data_read / data_write
@@ -549,7 +550,7 @@ void Dcs2::sdrc_update_bank_pointers()
 		if (SDRC_ROM_MS == 1 && SDRC_ROM_ST != 3)
 			m_rom_base = (size_t(SDRC_ROM_PG) * 4096) % m_rom_words;
 		if (SDRC_DM_ST != 0)
-			m_dram_base = (size_t(SDRC_DM_PG) * 1024) % DRAM_WORDS;
+			m_dram_base = (size_t(SDRC_DM_PG) * 1024) % m_dram.size();
 	}
 	update_fast_pages();
 }
@@ -1062,7 +1063,7 @@ int Dcs2::preprocess_stage_2(uint16_t data)
 		if (hle_transfers)
 		{
 			// (MAME does not bound the address; it wraps in the 2 MB here)
-			m_dram[uint32_t(m_t_start++) % DRAM_WORDS] = data;
+			m_dram[uint32_t(m_t_start++) % m_dram.size()] = data;
 			if (m_t_state == 0)
 			{
 				m_s2_ack_param = m_t_sum;
@@ -1113,7 +1114,7 @@ void Dcs2::boot()
 	std::memcpy(words, m_internal_program_ram, sizeof(m_internal_program_ram));
 	m_cpu->load_boot_data(buffer, words);
 	// (the 2104 has 512 words of it)
-	std::memcpy(m_internal_program_ram, words, m_rom_based ? 0x200 * sizeof(uint32_t) : sizeof(m_internal_program_ram));
+	std::memcpy(m_internal_program_ram, words, m_2104 ? 0x200 * sizeof(uint32_t) : sizeof(m_internal_program_ram));
 }
 
 void Dcs2::dcs_reset()

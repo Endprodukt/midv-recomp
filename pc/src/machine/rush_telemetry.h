@@ -15,6 +15,8 @@ public:
 	bool read(Seattle &m, Telemetry &t);
 	// San Francisco Rush 2049: the same from its model record
 	bool read_2049(Seattle &m, Telemetry &t);
+	// CART Fury: the same from its car record
+	bool read_fury(Seattle &m, Telemetry &t);
 
 private:
 	bool m_have = false;
@@ -22,4 +24,7 @@ private:
 	bool m_away = false;           // the car is being put back on the road
 	float m_side = 1.0f;           // where the last hit or the edge of the road was: +1 left, -1 right
 	uint32_t m_hits_hard = 0;
+	float m_speed = 0;             // (CART Fury: the speed the frame before, m/s, and the frame number of a hit's last sign)
+	int m_hit_for = 0;
+	float m_place[3] = {};
 };

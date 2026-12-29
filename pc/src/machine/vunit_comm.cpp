@@ -3013,7 +3013,7 @@ bool VunitComm::start(bool host, const std::string &address, int port, std::stri
 		setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof yes);
 		sockaddr_in a{};
 		a.sin_family = AF_INET;
-		a.sin_addr.s_addr = htonl(INADDR_ANY);
+		a.sin_addr.s_addr = htonl(room::local_only() ? INADDR_LOOPBACK : INADDR_ANY);
 		a.sin_port = htons(u_short(port));
 		u_long nb = 1;
 		if (bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(s, 4) != 0 || ioctlsocket(s, FIONBIO, &nb) != 0)

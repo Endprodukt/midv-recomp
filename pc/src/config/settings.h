@@ -37,7 +37,7 @@ struct VideoSettings
 	bool replace_textures = true;             // draw textures from textures/<usa|world>/replace when a matching file exists (the game started:
 	                                          // its own switch below, chosen when it starts)
 	bool replace_textures_usa = true, replace_textures_world = true, replace_textures_offroad = true, replace_textures_exotica = true;   // per game (14 Dec 2026)
-	bool replace_textures_calspeed = true, replace_textures_rush = true, replace_textures_rock = true, replace_textures_2049 = true;
+	bool replace_textures_calspeed = true, replace_textures_rush = true, replace_textures_rock = true, replace_textures_2049 = true, replace_textures_fury = true;
 	int supersampling = 1;                    // (off by default and in no preset since 25 December 2026) 1 off, 2: with an internal resolution above 1x the picture is rendered at up to twice the window's resolution and averaged down
 	bool perspective = true;                  // textures laid over the polygons with the game's own depth (MidVUnit::perspective)
 	bool distance_fade = true;                // objects fade in over the last part of the draw distance (MidVUnit::distance_fade)
@@ -74,7 +74,7 @@ struct VideoSettings
 	int shadow_softness = 30;                 // penumbra radius in tenths of an arcade pixel
 	// A frame around the picture where the window is wider than it (video/bezel.h): a PNG of the folder "bezels" beside the
 	// programs, one per game, by file name; empty = none. Not part of the presets: a picture the player chose.
-	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica, bezel_calspeed, bezel_rush, bezel_rock, bezel_2049;
+	std::string bezel_usa, bezel_world, bezel_offroad, bezel_exotica, bezel_calspeed, bezel_rush, bezel_rock, bezel_2049, bezel_fury;
 };
 
 struct AudioSettings
@@ -168,9 +168,9 @@ struct FfbSettings
 	int strength = 100;        // (always 100 since 27 November 2026: the strength is set per game)
 	// the strength of everything sent to the wheel, per game (percent): the three games' forces differ in strength
 	int strength_usa = 100, strength_world = 100, strength_offroad = 100, strength_exotica = 100, strength_calspeed = 100;
-	int strength_rush = 100, strength_rock = 100, strength_2049 = 100;
-	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica / kGameCalspeed / kGameRush / kGameRock / kGame2049)
-	int game_strength() const { return strength * (game == 8 ? strength_2049 : game == 7 ? strength_rock : game == 6 ? strength_rush : game == 5 ? strength_calspeed : game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
+	int strength_rush = 100, strength_rock = 100, strength_2049 = 100, strength_fury = 100;
+	int game = 0;              // (not saved: the game that runs, kGameUsa / kGameWorld / kGameOffroad / kGameExotica / kGameCalspeed / kGameRush / kGameRock / kGame2049 / kGameFury)
+	int game_strength() const { return strength * (game == 9 ? strength_fury : game == 8 ? strength_2049 : game == 7 ? strength_rock : game == 6 ? strength_rush : game == 5 ? strength_calspeed : game == 4 ? strength_exotica : game == 2 ? strength_offroad : game == 1 ? strength_world : strength_usa) / 100; }
 	int device_gain = 100;     // percent, DirectInput device gain (always 100: no setting of its own any more)
 	bool invert = false;   // ticked: the other way round. Unticked is the direction that is right for a wheel (the game's force, negated)
 	bool rumble = true;        // XInput pads
@@ -226,6 +226,7 @@ struct Settings
 	// (San Francisco Rush 2049, the Vegas board: the same program again; its hard disk in the folder sf2049 beside the zip.
 	// The Special Edition, version_2049 "sf2049se-1.00", is a set of its own: sf2049se.zip, the disk in the folder sf2049se)
 	std::string rom_2049 = "roms/sf2049.zip";
+	std::string rom_fury = "roms/cartfury.zip";   // (CART Fury, the Vegas board: its hard disk in the folder cartfury beside the zip)
 	void resolve_roms(bool pick_2049 = true);   // (pick_2049: Rush 2049's version where none was chosen, see version_2049_chosen)
 	static const char *rom_zip_name(int game);   // kGameUsa / kGameWorld / kGameOffroad / kGameExotica ... -> the MAME set's file name
 	const char *zip_name(int game) const;        // (the same for the chosen versions: Rush 2049's Special Edition has its own)
@@ -233,7 +234,7 @@ struct Settings
 	std::string &game_rom(int game);             // (a game's rom_... and version_...)
 	std::string &game_version(int game);
 	std::string version_usa = "4.5", version_world = "world-2.4", version_offroad = "offroad-1.63", version_exotica = "exotica-2.4", version_calspeed = "calspeed-2.1a";
-	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2", version_2049 = "sf2049se-1.00";
+	std::string version_rush = "sfrush-1.06", version_rock = "sfrushrk-1.2", version_2049 = "sf2049se-1.00", version_fury = "cartfury-1.00";
 	// (Rush 2049 starts as its Special Edition - the user, 25 December 2026: "Standard sollte SE waehlen" - until a
 	// version is chosen in the launcher; without the Special Edition's set in the ROM folder and with sf2049.zip there,
 	// 1.04. A settings file from before, which names its version without this mark, keeps that version: chosen.)
@@ -257,6 +258,7 @@ struct Settings
 	// California Speed: a game picture every frame in the race instead of every second or third (Seattle::full_rate)
 	bool calspeed_full_rate = true;
 	bool rush_full_rate = true, rock_full_rate = true, rush2049_full_rate = true;   // (San Francisco Rush, The Rock, Rush 2049: as for California Speed)
+	bool fury_full_rate = true;   // (CART Fury draws a picture every frame by itself: with this its processor has the time for it everywhere)
 	// San Francisco Rush, The Rock: View 3 on the car selection steps through the car's colours, in a game alone - a
 	// linked cabinet keeps the colour of its place (Seattle::colour_pick)
 	bool rush_colour_pick = true, rock_colour_pick = true;
@@ -344,6 +346,7 @@ struct Settings
 	uint16_t dsw_rush = 0xffff, dsw_rock = 0xffff;   // (San Francisco Rush, The Rock: likewise)
 	uint16_t dsw_2049 = 0xfcff;   // (San Francisco Rush 2049's DIPS port)
 	uint16_t dsw_2049se = 0xbfff; // (its Special Edition's: the switches lie elsewhere there, MAME's sf2049se - the 640x480 picture)
+	uint16_t dsw_fury = 0xfffe;   // (CART Fury's DIPS port: the coin settings from its operator menu)
 	std::map<int, int> adjustments_usa, adjustments_world, adjustments_offroad;
 	std::map<int, int> adjustments_exotica;   // (the game's adjustment numbers, MidZeus2::adjustment; written at each start)
 	// California Speed's GAME OPTIONS and COIN OPTIONS by the names of machine/calspeed_options.h (the choice's number);
@@ -351,6 +354,7 @@ struct Settings
 	std::map<std::string, int> adjustments_calspeed;
 	std::map<std::string, int> adjustments_rush, adjustments_rock;   // (San Francisco Rush, The Rock: machine/rush_options.h)
 	std::map<std::string, int> adjustments_2049;   // (San Francisco Rush 2049: machine/rush2049_options.h)
+	std::map<std::string, int> adjustments_fury;   // (CART Fury: machine/cartfury_options.h)
 
 	Settings();
 	void reset_controls_to_defaults();
@@ -363,7 +367,7 @@ struct Settings
 
 	bool load(const std::string &path);
 	bool save(const std::string &path) const;
-	// A game's own settings ("Save for this game", the pause menu): midvunit.<usa|world|offroad|exotica|calspeed|rush|rock|rush2049>.ini beside the
+	// A game's own settings ("Save for this game", the pause menu): midvunit.<usa|world|offroad|exotica|calspeed|rush|rock|rush2049|cartfury>.ini beside the
 	// common file, with only the sections a game may have of its own (video, audio, controls, force feedback, outputs).
 	// load_game lays such a file over what load gave; false: there is none.
 	static std::string game_ini_path(const std::string &ini_path, int game);
@@ -431,15 +435,15 @@ std::string seattle_chd_path(const std::string &zip, const char *set);
 inline std::string calspeed_chd_path(const std::string &zip) { return seattle_chd_path(zip, "calspeed"); }
 
 // the game a version string names ("4.5", "world-2.4", "offroad-1.63", "exotica-2.4", "calspeed-2.1a", "sfrush-1.06", "sfrushrk-1.2", "sf2049-1.04",
-// "sf2049se-1.00")
+// "sf2049se-1.00", "cartfury-1.00")
 // (3 was War Gods, now a project of its own: the number stays free so that Exotica's stays 4)
-enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5, kGameRush = 6, kGameRock = 7, kGame2049 = 8 };
+enum { kGameUsa = 0, kGameWorld = 1, kGameOffroad = 2, kGameExotica = 4, kGameCalspeed = 5, kGameRush = 6, kGameRock = 7, kGame2049 = 8, kGameFury = 9 };
 inline int game_of_version(const std::string &version)
 {
 	return version.rfind("world-", 0) == 0 ? kGameWorld : version.rfind("offroad-", 0) == 0 ? kGameOffroad :
 	       version.rfind("exotica-", 0) == 0 ? kGameExotica : version.rfind("calspeed-", 0) == 0 ? kGameCalspeed :
 	       version.rfind("sfrush-", 0) == 0 ? kGameRush : version.rfind("sfrushrk-", 0) == 0 ? kGameRock :
-	       version.rfind("sf2049", 0) == 0 ? kGame2049 : kGameUsa;
+	       version.rfind("sf2049", 0) == 0 ? kGame2049 : version.rfind("cartfury-", 0) == 0 ? kGameFury : kGameUsa;
 }
 // (San Francisco Rush 2049: Special Edition, MAME's sf2049se)
 inline bool is_2049se(const std::string &version) { return version.rfind("sf2049se", 0) == 0; }
@@ -447,18 +451,18 @@ inline bool is_2049se(const std::string &version) { return version.rfind("sf2049
 // a game's short name (its ini, the rooms, --app and --play, the texture folders) and its title
 inline const char *game_key(int game)
 {
-	return game == kGame2049 ? "rush2049" : game == kGameRock ? "rock" : game == kGameRush ? "rush" : game == kGameCalspeed ? "calspeed" : game == kGameExotica ? "exotica" :
+	return game == kGameFury ? "cartfury" : game == kGame2049 ? "rush2049" : game == kGameRock ? "rock" : game == kGameRush ? "rush" : game == kGameCalspeed ? "calspeed" : game == kGameExotica ? "exotica" :
 	       game == kGameOffroad ? "offroad" : game == kGameWorld ? "world" : "usa";
 }
 inline const char *game_title(int game)
 {
-	return game == kGame2049 ? "San Francisco Rush 2049" : game == kGameRock ? "San Francisco Rush The Rock" : game == kGameRush ? "San Francisco Rush" : game == kGameCalspeed ? "California Speed" :
+	return game == kGameFury ? "CART Fury" : game == kGame2049 ? "San Francisco Rush 2049" : game == kGameRock ? "San Francisco Rush The Rock" : game == kGameRush ? "San Francisco Rush" : game == kGameCalspeed ? "California Speed" :
 	       game == kGameExotica ? "Cruis'n Exotica" : game == kGameOffroad ? "Off Road Challenge" : game == kGameWorld ? "Cruis'n World" : "Cruis'n USA";
 }
 // (the game a short name stands for; -1: none)
 inline int game_of_key(const std::string &key)
 {
-	for (int g : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock), int(kGame2049)})
+	for (int g : {int(kGameUsa), int(kGameWorld), int(kGameOffroad), int(kGameExotica), int(kGameCalspeed), int(kGameRush), int(kGameRock), int(kGame2049), int(kGameFury)})
 		if (key == game_key(g)) return g;
 	return -1;
 }

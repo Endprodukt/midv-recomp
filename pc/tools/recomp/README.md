@@ -351,6 +351,8 @@ race: the same frame hashes; no block missing in races of 3300 to 7000 frames.
 `sf2049se-1.00` (MAME `sf2049se`, the Special Edition, `sf2049se/sf2049se.chd`): the same, with 9000 frames (it waits a
 minute on the calibration screen when the save has no calibration). 82 MB.
 
+`cartfury-1.00` (MAME `cartfury`, `cartfury/cartfury.chd`): the same tool, the Vegas board with a Voodoo 3; docs/CARTFURY.md.
+
 ## Files
 
 | File | |
@@ -369,3 +371,6 @@ minute on the calibration screen when the save has no calibration). 82 MB.
 | `src/cpu/*/..._recomp_registry.h` | what a generated file registers |
 | `src/cpu/mips3/mips3_recomp.cpp`, `mips3_recomp.h`, `mips3_rc_bridge.h` | California Speed's and San Francisco Rush's MIPS code: finder, writer, attaching a module |
 | `MidVUnit::patch_sites`, `patch_images` (`src/machine/midvunit.cpp`) | the words the settings' patches can change |
+
+The Seattle and Vegas games' MIPS program is written by the lean generator (`src/cpu/mips3/mips3_recomp_lean.cpp`, since 29 December 2026;
+docs/PERFORMANCE.md): `recomp_make.cpp` sets `RECOMP_LEAN=63` for the generator unless the environment has the variable (`RECOMP_LEAN=0`: the generator before).

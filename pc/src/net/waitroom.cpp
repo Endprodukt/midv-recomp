@@ -80,7 +80,7 @@ bool WaitRoom::open(int port, const std::string &game, const std::string &name, 
 	BOOL yes = TRUE;
 	sockaddr_in a{};
 	a.sin_family = AF_INET;
-	a.sin_addr.s_addr = htonl(INADDR_ANY);
+	a.sin_addr.s_addr = htonl(room::local_only() ? INADDR_LOOPBACK : INADDR_ANY);
 	a.sin_port = htons(u_short(port));
 	u_long nb = 1;
 	if (s == INVALID_SOCKET || setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof yes) != 0 ||

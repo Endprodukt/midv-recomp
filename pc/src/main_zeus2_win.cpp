@@ -29,6 +29,7 @@
 #include "profiler.h"
 #include "outputs/outputs.h"
 #include "outputs/lamp_names.h"
+#include "platform/cpu_cores.h"
 #include "platform/audio_wasapi.h"
 #include "platform/monitors.h"
 #include "platform/recomp_build.h"
@@ -369,6 +370,7 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 	}
 
 	timeBeginPeriod(1);
+	cpu_cores::before_background_work();
 	WNDCLASSA wc{};
 	wc.lpfnWndProc = z_wnd_proc;
 	wc.hInstance = hi;

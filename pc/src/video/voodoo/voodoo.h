@@ -732,6 +732,9 @@ protected:
 	// being carried out. A write that waits in the FIFO keeps its own: in the register entry's free bits, 12 to 16.
 	static constexpr u32 SINK_MARK_SHIFT = 12;
 	u8 m_sink_mark_in = 0, m_sink_mark = 0;
+	// (the mark's next bit, in the command FIFO only: the triangles are m_sink_shift pixels further left, set_draw_shift)
+	static constexpr u8 SINK_MARK_SHIFTED = 0x20;
+	float m_sink_shift = 0;
 	void sink_state(::voodoo_draw_state &state);
 	void sink_triangle(voodoo::poly_data const &poly, voodoo::voodoo_renderer::vertex_t const *vert);
 	void sink_fastfill(voodoo::poly_data const &poly);

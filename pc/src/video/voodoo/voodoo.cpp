@@ -1445,7 +1445,7 @@ void voodoo_1_device::map_register_w(offs_t offset, u32 data, u32 mem_mask)
 
 	// if we're busy add to the FIFO
 	if (pending && m_init_enable.enable_pci_fifo())
-		return add_to_fifo(memory_fifo::TYPE_REGISTER | (u32(m_sink_mark_in) << SINK_MARK_SHIFT) | (chipmask << 8) | regnum, data, mem_mask);
+		return add_to_fifo(memory_fifo::TYPE_REGISTER | (u32(m_sink_mark_in & 31) << SINK_MARK_SHIFT) | (chipmask << 8) | regnum, data, mem_mask);
 	m_sink_mark = m_sink_mark_in;
 
 	// if we get a non-zero number of cycles back, mark things pending

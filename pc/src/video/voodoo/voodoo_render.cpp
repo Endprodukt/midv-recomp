@@ -250,6 +250,12 @@ bool rasterizer_params::operator==(rasterizer_params const &rhs) const
 
 void rasterizer_params::compute(voodoo_regs &regs, voodoo_regs *tmu0regs, voodoo_regs *tmu1regs)
 {
+	capture(regs, tmu0regs, tmu1regs);
+	compute_equations();
+}
+
+void rasterizer_params::capture(voodoo_regs &regs, voodoo_regs *tmu0regs, voodoo_regs *tmu1regs)
+{
 	// these values are normalized to ignore irrelevant bits
 	m_generic = 0;
 	m_fbzcp = regs.fbz_colorpath().normalize();
@@ -273,7 +279,6 @@ void rasterizer_params::compute(voodoo_regs &regs, voodoo_regs *tmu0regs, voodoo
 			m_generic |= GENERIC_TEX1;
 		}
 	}
-	compute_equations();
 }
 
 
@@ -1308,7 +1313,17 @@ poly_data &voodoo_renderer::alloc_poly()
 {
 	// allocate poly data and compute the rasterization parameters
 	poly_data &poly = object_data().next();
-	poly.raster.compute(m_fbi_reg, m_tmu0_reg, m_tmu1_reg);
+	// (PC port: the equations follow from the registers' words alone, and most triangles come with the words of the one
+	// before - those take its result instead of working the equations out again)
+	poly.raster.capture(m_fbi_reg, m_tmu0_reg, m_tmu1_reg);
+	if (m_raster_known && poly.raster == m_raster_in) poly.raster = m_raster_out;
+	else
+	{
+		m_raster_in = poly.raster;
+		poly.raster.compute_equations();
+		m_raster_out = poly.raster;
+		m_raster_known = true;
+	}
 	return poly;
 }
 

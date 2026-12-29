@@ -19,7 +19,7 @@ foreach(m IN LISTS modules)
   file(COPY "${m}" DESTINATION "${DST}/modules")
 endforeach()
 foreach(game "usa;Cruis'n USA" "world;Cruis'n World" "offroad;Off Road Challenge" "exotica;Cruis'n Exotica" "calspeed;California Speed"
-        "rush;San Francisco Rush" "rock;San Francisco Rush The Rock" "rush2049;San Francisco Rush 2049")
+        "rush;San Francisco Rush" "rock;San Francisco Rush The Rock" "rush2049;San Francisco Rush 2049" "cartfury;CART Fury")
   list(GET game 0 key)
   list(GET game 1 name)
   file(WRITE "${DST}/${name}.sh" "#!/bin/sh\n# ${name}: starts the game itself (the settings' \"show launcher\" and --launcher open its menu)\nexec \"$(dirname \"$(readlink -f \"$0\")\")/MidV Recomp Launcher\" --app ${key} \"$@\"\n")

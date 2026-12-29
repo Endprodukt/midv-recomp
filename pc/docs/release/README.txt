@@ -1,5 +1,5 @@
 MidV Recomp: Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed,
-San Francisco Rush, San Francisco Rush The Rock and San Francisco Rush 2049 for Windows
+San Francisco Rush, San Francisco Rush The Rock, San Francisco Rush 2049 and CART Fury for Windows
 =============================================================================================================
 
 Windows version by Endprodukt, 2026. The original arcade programs are recompiled: the code of both processors of the
@@ -16,6 +16,7 @@ What you need
   * San Francisco Rush 2049: the Special Edition, sf2049se.zip with sf2049se\sf2049se.chd (what a new installation
     starts), or version 1.04, sf2049.zip with sf2049\sf2049.chd (chosen under Game settings, "Version", or in Big
     Picture under the game); not the Tournament Edition.
+  * CART Fury: cartfury.zip with cartfury\cartfury.chd.
     Put them into the folder "roms" beside the programs, or choose the folder that holds them under Home in the
     launcher (one folder for all games; the launcher shows which sets it finds there).
   * Windows 10 or 11, a graphics card with OpenGL 4.5 (or Vulkan 1.1).
@@ -24,7 +25,7 @@ What you need
     each start.
 
 Start
-  Run MidV Recomp Launcher.exe to choose the game: the Games page shows all eight, the pages on the left are the chosen
+  Run MidV Recomp Launcher.exe to choose the game: the Games page shows all nine, the pages on the left are the chosen
   game's settings (only what that game has), PLAY starts it. BIG PICTURE shows the games as a row over the whole screen,
   made for a pad: left / right choose, up / down a game's version (Cruis'n World, Rush 2049), A or Enter plays,
   Start or Tab opens the game's settings as a menu of its own that slides in from the right - a list of pages, each
@@ -46,10 +47,10 @@ Updates
   the one GitHub names changes nothing. Nothing about you or your PC is sent. About page: look for a new version at
   any time, or switch the question off. (Started by RecompLauncher it does not ask: that installs updates itself.)
   Cruis'n USA.exe, Cruis'n World.exe, Off Road Challenge.exe, Cruis'n Exotica.exe,
-  California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe and San Francisco Rush 2049.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
+  California Speed.exe, San Francisco Rush.exe, San Francisco Rush The Rock.exe, San Francisco Rush 2049.exe and CART Fury.exe start their game directly: they are small starters for MidV Recomp Launcher.exe, which holds everything - keep them beside it.
   Settings are shared in midvunit.ini (an older cruisn.ini is renamed to it at the first start). Cruis'n USA 4.5, Cruis'n World 1.3 / 2.4 / 2.5 (chosen in the launcher) and Off Road Challenge 1.63 each have their own calibrated CMOS save in nvram/.
   Cruis'n Exotica keeps its save as a folder, nvram\cruisn_exotica_2_4 (the board's memories, as MAME keeps them);
-  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush, The Rock and Rush 2049, nvram\sfrush_1_06, nvram\sfrushrk_1_2 and nvram\sf2049_1_04 (the Special Edition: nvram\sf2049se_1_00).
+  California Speed too, nvram\calspeed_2_1a, and San Francisco Rush, The Rock and Rush 2049, nvram\sfrush_1_06, nvram\sfrushrk_1_2 and nvram\sf2049_1_04 (the Special Edition: nvram\sf2049se_1_00); CART Fury nvram\cartfury_1_00.
   At first start the program can create a matching desktop shortcut if you ask for it.
   For the Launcher, "Show this launcher at startup" controls whether it opens the launcher before playing; hold Shift to reopen it.
 
@@ -64,6 +65,7 @@ Keys in the game (defaults)
   transmission screen steer to A (automatic) or M (manual, the gears with Z X C V or the shift buttons).
   San Francisco Rush, The Rock and Rush 2049 start with the accelerator, which also confirms every choice: their cabinets
   have no start button, so nothing is bound to one. The cabinet's Abort button is "Abort (Rush)" (End).
+  CART Fury: Boost is F, on a pad d-pad left; the gas confirms every choice, START begins the game.
   In San Francisco Rush and The Rock, View 3 on the car selection changes the car's colour (not in a linked game, where
   every cabinet has its own; can be switched off under Game settings). Rush 2049 has this itself: View 1, "PAINT".
   Also there: "Whole cars in rays of light" keeps the cars whole in the first track's tunnel, where the original game

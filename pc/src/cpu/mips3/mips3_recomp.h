@@ -42,12 +42,18 @@ public:
 	~Mips3Recompiler();
 	// where code may be: virtual address ranges (kseg0 RAM, the boot ROM in kseg1, ...); read through the CPU's mapping
 	void add_space(uint32_t va, uint32_t size);
+	// code lies in several places far apart, with data between them (CART Fury loads programs all over its RAM): only the
+	// stretches between pieces of code at most this many bytes apart are looked through; 0: all between the first and the last
+	void set_island_gap(uint32_t bytes);
 	// from now on every block the interpreter starts is noted (the machine must run without recompiled blocks)
 	void collect();
 	// finds the code in memory as it is now and keeps it with its words: a program that another is loaded over later (Rush's
 	// boot program, over which the game is loaded) is then in the module whole, not only what the run saw of it
 	void snapshot();
-	// finds the code in memory and writes it; false when nothing was written. The report goes to stderr.
+	// what an earlier run found, from the file RECOMP_SNAP named when it was written (development): no run is needed then
+	bool load(const char *path);
+	// finds the code in memory and writes it (the environment's RECOMP_LEAN=<features>: with the lean generator,
+	// mips3_recomp_lean.h); false when nothing was written. The report goes to stderr.
 	bool write(const char *path, const char *name, int parts);
 
 private:

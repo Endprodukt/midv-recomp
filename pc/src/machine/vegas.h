@@ -86,6 +86,9 @@ private:
 	double m_timer_period[4] = {};
 	struct Window { uint32_t lo = 1, hi = 0; bool contains(uint32_t a) const { return a >= lo && a <= hi; } };
 	Window m_win_ram, m_win_cs[7], m_win_pci[2];   // (CS2 .. CS8)
+	// (the Voodoo 3's frame buffer region as the CPU sees it, bus_write's short way to it: fast_lfb_update)
+	uint32_t m_fast_lfb_lo = 0, m_fast_lfb_size = 0;
+	void fast_lfb_update();
 	uint32_t reg_r(uint32_t offset);
 	void reg_w(uint32_t offset, uint32_t data, uint32_t mask);
 	void setup_pci_space();

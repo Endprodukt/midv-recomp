@@ -2,7 +2,7 @@ MidV Recomp for Linux and the Steam Deck
 ========================================
 
 Cruis'n USA, Cruis'n World, Off Road Challenge, Cruis'n Exotica, California Speed, San Francisco Rush, San Francisco
-Rush The Rock and San Francisco Rush 2049: the same program as the Windows version, with the same settings, saves and
+Rush The Rock, San Francisco Rush 2049 and CART Fury: the same program as the Windows version, with the same settings, saves and
 online rooms. PC version by Endprodukt, 2026.   https://github.com/Endprodukt/midv-recomp
 
 What you need
@@ -14,6 +14,7 @@ What you need
       sfrush.zip     and sfrush/sfrush.chd
       sfrushrk.zip   and sfrushrk/sfrushrk.chd
       sf2049se.zip   and sf2049se/sf2049se.chd      (Rush 2049 Special Edition; or sf2049.zip, sf2049/sf2049.chd)
+      cartfury.zip   and cartfury/cartfury.chd
     (The .chd files are found right beside the zips too.) Large and small letters in the names do not matter.
   * Unpack the archive as a whole and keep the folder together: the program, libSDL3.so.0, modules, fonts.
     It can lie anywhere you may write; it installs nothing.
@@ -29,7 +30,7 @@ Steam Deck
   opens the game's settings, B quits. After a game you are back in Big Picture.
 
   In a game:   left stick steer      R2 gas   L2 brake      R1 / L1 shift up / down      X A Y B gears 1 to 4
-               Menu button (right) start      View button (left) coin      d-pad views, left the radio
+               Menu button (right) start      View button (left) coin      d-pad views, left the radio (CART Fury: Boost)
                left stick pressed in: the pause menu (the Steam button is Steam's own)
   The Rush games start with the gas, which also confirms every choice, as on the cabinet.
   The back buttons L4 L5 R4 R5 can be given a key in Steam's controller settings, for example P for the pause menu.

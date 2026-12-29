@@ -152,8 +152,8 @@ void Splash::show_game(HWND game, const char *caption, int kind)
 		SDL_DestroySurface(g_pic);
 		g_pic = nullptr;
 		g_kind = kind;
-		static const char *const names[] = {"BACKGROUND", "WORLD_BACKGROUND", "OFFROAD_BACKGROUND", "BACKGROUND", "EXOTICA_BACKGROUND", "CALSPEED_BACKGROUND", "RUSH_BACKGROUND", "ROCK_BACKGROUND", "RUSH2049_BACKGROUND"};
-		if (HRSRC res = FindResourceA(nullptr, names[kind >= 0 && kind < 9 ? kind : 0], RT_RCDATA))
+		static const char *const names[] = {"BACKGROUND", "WORLD_BACKGROUND", "OFFROAD_BACKGROUND", "BACKGROUND", "EXOTICA_BACKGROUND", "CALSPEED_BACKGROUND", "RUSH_BACKGROUND", "ROCK_BACKGROUND", "RUSH2049_BACKGROUND", "CARTFURY_BACKGROUND"};
+		if (HRSRC res = FindResourceA(nullptr, names[kind >= 0 && kind < 10 ? kind : 0], RT_RCDATA))
 		{
 			int w, h;
 			std::vector<uint8_t> rgba;

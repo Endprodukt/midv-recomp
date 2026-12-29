@@ -1,10 +1,21 @@
 # MidV Recomp: state and what is open
 
 Short and current; the long accounts are in the other files of this folder (GRAPHICS.md, PERFORMANCE.md,
-RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, NETWORK.md, TEXTURES.md, LINUX.md;
+RECOMPILATION.md, WORLD_STATUS.md, OFFROAD_STATUS.md, CALSPEED.md, RUSH.md, RUSH2049.md, CARTFURY.md, NETWORK.md, TEXTURES.md, LINUX.md;
 the days up to 25 December, with what was left open then, in STATUS_HISTORY.md). Remove what is done.
 
-## State (28 December 2026)
+## State (29 December 2026)
+- **CART Fury added** (the user; in release v0.10.0 as beta): fully recompiled, with everything
+  the Rush games have. CARTFURY.md, with what is checked and open. Open: an HD texture pack, reports of players. Hyperdrive (`hyprdriv`) is next, after this game is finished (the user).
+- **The six Voodoo games run on modules of a lean generator** (29 December; from the fork kristenadd/midv-recomp, extended; PERFORMANCE.md, last
+  section): CART Fury 5 % less time at the user's settings, 19 % at the original ones, the other five 2 to 6 % there; pictures equal. Old modules of
+  these six are refused and made again at the first start. Linux keeps the generator before (GCC does not get through the lean files); CART Fury checked
+  there, the other five Voodoo modules to be made again. Open: service mode, linked races and long play with the new modules. Idea not begun:
+  the Voodoo emulation on a thread of its own.
+- **CART Fury: no lines in the selection screens and the rev counter, Boost with a binding of its own** (29 December, the user's report;
+  CARTFURY.md). A file from before gives Boost what the radio had. In release v0.10.0.
+- **Games run at "above normal" priority** (29 December): the long frames in the user's Rush 2049 log came from a compiler running beside the game. PERFORMANCE.md, last section.
+- **Tests listen on this PC only** with `VUNITCOMM_LOCAL=1` (the user had to allow the network again and again): NETWORK.md.
 - **Voice chat in the rooms and their games** (the user; in main, not released): push to talk on any key or button (G), bound on the page
   itself, or by loudness; choice of microphone, volumes, mute, who speaks is shown; all of it under one folding line. Off by default. NETWORK.md, "Voice chat". Checked hidden
   with up to four programs in all eight games. Open: real microphones and headsets, two real homes, a real pad or wheel, a Steam Deck; no echo removal; no voice while a game loads (0.5 to 7 s).

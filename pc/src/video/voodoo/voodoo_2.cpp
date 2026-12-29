@@ -450,6 +450,7 @@ u32 command_fifo::packet_type_3(u32 command)
 	{
 		// always extract X/Y
 		svert.x = read_next_float();
+		if (m_device.m_sink_mark & voodoo_1_device::SINK_MARK_SHIFTED) svert.x -= m_device.m_sink_shift;
 		svert.y = read_next_float();
 
 		// load ARGB values

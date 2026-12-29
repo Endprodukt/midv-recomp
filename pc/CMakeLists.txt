@@ -123,7 +123,7 @@ endif()
 cruisn_pgo(cruisn_launcher)
 set_target_properties(cruisn_launcher PROPERTIES OUTPUT_NAME "MidV Recomp Launcher")
 if(WIN32)   # (the starters and the package; Linux: cmake/linux_package.cmake)
-foreach(game IN ITEMS usa world offroad exotica calspeed rush rock rush2049)
+foreach(game IN ITEMS usa world offroad exotica calspeed rush rock rush2049 cartfury)
   add_executable(cruisn_${game} WIN32 src/platform/game_starter.cpp assets/cruisn_${game}.rc)
   target_compile_definitions(cruisn_${game} PRIVATE UNICODE _UNICODE CRUISN_STARTER_${game})
   # (no symbols for the starter: a few lines)
@@ -139,6 +139,7 @@ set_target_properties(cruisn_calspeed PROPERTIES OUTPUT_NAME "California Speed")
 set_target_properties(cruisn_rush PROPERTIES OUTPUT_NAME "San Francisco Rush")
 set_target_properties(cruisn_rock PROPERTIES OUTPUT_NAME "San Francisco Rush The Rock")
 set_target_properties(cruisn_rush2049 PROPERTIES OUTPUT_NAME "San Francisco Rush 2049")
+set_target_properties(cruisn_cartfury PROPERTIES OUTPUT_NAME "CART Fury")
 
 # Every build puts the package into ONE folder, always the same one: RELEASE in the main folder of the repository (the
 # main checkout, also when the build runs in a worktree). It holds what is handed out - the program and the four starters, SDL3.dll, the recompiled
@@ -174,7 +175,7 @@ if(NOT C3X_PROFILE)
 endif()
 if(NOT C3X_PROFILE)
   foreach(dir IN LISTS CRUISN_RELEASE_DIRS)
-    foreach(game IN ITEMS launcher usa world offroad exotica calspeed rush rock rush2049)
+    foreach(game IN ITEMS launcher usa world offroad exotica calspeed rush rock rush2049 cartfury)
       add_custom_command(TARGET cruisn_${game} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cruisn_${game}>" "${dir}/"

@@ -56,4 +56,15 @@ inline bool on_slow_core()
 	return n.Group == 0 && n.Number < s.slow.size() && s.slow[n.Number];
 }
 
+// The game before the PC's background work (a compiler, a download being unpacked): Windows' "above normal" for the
+// program, once a game starts. With twenty busy programs beside it Rush 2049's race had 287 of 488 frames over 20 ms, so
+// 37 (29 December 2026, docs/PERFORMANCE.md); "high" gave no more. Programs it starts are normal ones again (Windows'
+// rule). Linux: a player may not raise it there.
+inline void before_background_work()
+{
+#ifdef _WIN32
+	SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+#endif
+}
+
 }   // namespace cpu_cores

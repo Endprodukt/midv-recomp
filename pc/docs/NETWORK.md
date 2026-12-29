@@ -581,6 +581,11 @@ Speed's (above). What differs:
   cabinet shows the same car by that much earlier or later, both ways round alike, so the order is the same on all.
   Good and bad line do not differ in that.
 
+## CART Fury (28 December 2026)
+
+Rush 2049's chip and transport; up to four cabinets, the room's cabinet number is the "Game link number". The first gas sets the track
+for all (`WheelChoice::shared`, 30 seconds). Two and four cabinets on one PC raced together: CARTFURY.md, "Tests".
+
 ## Tested
 
 **The game programs, two of each on this PC** (windows, one hosting and one joining 127.0.0.1, both driven by the
@@ -683,6 +688,8 @@ form above.
 - network.log, every ten seconds: how many packets came first in a datagram and how many over TCP, datagrams in and
   out, kbit/s sent.
 - Tests: `VUNITCOMM_OLD=1` the connection as before, `VUNITCOMM_UDP=0` short packets over TCP only,
+  `VUNITCOMM_LOCAL=1` listens on 127.0.0.1 alone and opens no port on the router: set it in every test on one PC, or
+  Windows asks about the firewall for each new copy of the program.
   `VUNITCOMM_NET=<delay ms>,<jitter ms>,<loss percent>` a bad line at the receiving side (a datagram is lost with that
   chance, else late by the delay and a random share of the jitter; what TCP brings is late the same way, in order, and
   with that chance it and everything behind it waits 300 ms more). That is a model of TCP's behaviour, not a real line.

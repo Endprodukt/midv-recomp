@@ -426,6 +426,34 @@ void SeattleVegas::map_cpu_space()
 			if (!covered) b.m_cpu->map_ram(a, 4096, &b.m_ram[a - m_win_ram.lo], true);
 			if (a + 4096 < a) break;
 		}
+	fast_lfb_update();
+}
+
+// The Voodoo 3's frame buffer region holds its command FIFO: a game writes 16 words there for every triangle, each
+// through the windows, the PCI bus and its devices. Where that way is plain - the region whole inside one PCI memory
+// window, address for address, the other window not over it - bus_write goes straight to the card. Set anew wherever
+// the windows, the PCI bus' addresses or the card's own change.
+void SeattleVegas::fast_lfb_update()
+{
+	m_fast_lfb_size = 0;
+	if (!(m_vd_pci.command & 2) || m_vd_bar[1] >= 0xfffffffcu) return;
+	const uint32_t base = m_vd_bar[1] & ~(VD_BAR_SIZE[1] - 1), size = VD_BAR_SIZE[1];
+	for (int i = 1; i >= 0; i--)
+	{
+		const Window &w = m_win_pci[i];
+		if (w.lo > w.hi) continue;
+		const uint32_t span = w.hi - w.lo;
+		if (m_pci_type[i] != 0x6 || span > m_pci_mask[i] || base < m_pci_laddr[i] || base - m_pci_laddr[i] > span || size - 1 > span - (base - m_pci_laddr[i]))
+		{
+			if (i == 1) continue;   // (window 0 may still hold it, where window 1 does not lie over it: checked below)
+			return;
+		}
+		const uint32_t lo = w.lo + (base - m_pci_laddr[i]);
+		if (i == 0 && m_win_pci[1].lo <= m_win_pci[1].hi && m_win_pci[1].lo <= lo + (size - 1) && m_win_pci[1].hi >= lo) return;
+		m_fast_lfb_lo = lo;
+		m_fast_lfb_size = size;
+		return;
+	}
 }
 
 uint32_t SeattleVegas::bus_read(uint32_t pa, uint32_t mask)
@@ -455,6 +483,7 @@ uint32_t SeattleVegas::bus_read(uint32_t pa, uint32_t mask)
 void SeattleVegas::bus_write(uint32_t pa, uint32_t data, uint32_t mask)
 {
 	pa &= ~3u;
+	if (pa - m_fast_lfb_lo < m_fast_lfb_size) { b.m_voodoo->write_lfb((pa - m_fast_lfb_lo) >> 2, data, mask); return; }
 	for (int i = 1; i >= 0; i--)
 		if (m_win_pci[i].contains(pa)) { pci_window_w(i, pa - m_win_pci[i].lo, data, mask); return; }
 	for (int i = 6; i >= 0; i--)
@@ -483,6 +512,7 @@ void SeattleVegas::setup_pci_space()
 		m_pci_laddr[index] = m_regs[NREG_PCIINIT0 + index * 2] & ~m_pci_mask[index];
 		m_pci_type[index] = m_regs[NREG_PCIINIT0 + index * 2] & 0xe;
 	}
+	fast_lfb_update();
 }
 
 uint32_t SeattleVegas::pci_window_r(int index, uint32_t offset, uint32_t mask)
@@ -675,6 +705,7 @@ void SeattleVegas::config_write(uint32_t addr, uint32_t data, uint32_t mask)
 			m_vd_pcictrl[reg - 16] = combine(m_vd_pcictrl[reg - 16], data, mask);
 			if (reg == 16) b.m_voodoo->set_init_enable(data);
 		}
+		fast_lfb_update();
 		break;
 	case DEVFN_IDE: b.m_ide->config_write(reg, data, mask); break;
 	default: break;
@@ -852,7 +883,8 @@ bool SeattleVegas::cs_read(int cs, uint32_t off, uint32_t mask, uint32_t &v)
 		}
 		if (off == 0x7000) { v = b.m_dcs ? b.m_dcs->idma_data_r() : 0; return true; }
 		return false;
-	case 8:   // vegas_cs8_map: the TL16C552's two serial ports and its parallel port, in the low byte
+	case 8:   // (the Denver's) vegas_cs8_map: the TL16C552's two serial ports and its parallel port, in the low byte
+		if (!b.denver()) return false;
 		if (off >= 0x01000000 && off < 0x01000020) { v = m_uart1.read(int(off - 0x01000000) >> 2); return true; }
 		if (off >= 0x01400000 && off < 0x01400020) { v = m_uart2.read(int(off - 0x01400000) >> 2); return true; }
 		if (off >= 0x01800000 && off < 0x01800020) { v = 0x7; return true; }   // (parallel_r)
@@ -918,6 +950,7 @@ bool SeattleVegas::cs_write(int cs, uint32_t off, uint32_t data, uint32_t mask)
 		if (off == 0x7000) { if (b.m_dcs) b.m_dcs->idma_data_w(data, mask); return true; }
 		return false;
 	case 8:
+		if (!b.denver()) return false;
 		if (off >= 0x01000000 && off < 0x01000020) { if (mask & 0xff) m_uart1.write(int(off - 0x01000000) >> 2, uint8_t(data)); return true; }
 		if (off >= 0x01400000 && off < 0x01400020) { if (mask & 0xff) m_uart2.write(int(off - 0x01400000) >> 2, uint8_t(data)); return true; }
 		if (off >= 0x01800000 && off < 0x01800020) return true;   // (parallel_w)
@@ -1040,18 +1073,18 @@ void SeattleVegas::cpu_io_w(uint32_t offset, uint8_t data)
 	}
 }
 
-// ---- the A/D converter (analog_port_r, analog_port_w; init_sf2049: m_a2d_shift 4) ------------------------------------------
+// ---- the A/D converter (analog_port_r, analog_port_w; init_sf2049: m_a2d_shift 4; CART Fury: 0) ------------------------------------------
 
 uint32_t SeattleVegas::analog_port_r()
 {
 	m_sio_irq_state &= ~0x02;
 	if (m_sio_irq_enable & 0x02) update_sio_irqs();
-	return uint32_t(b.m_pending_analog_read) << (4 << 1);
+	return uint32_t(b.m_pending_analog_read) << (b.denver() ? 4 << 1 : 0);
 }
 
 void SeattleVegas::analog_port_w(uint32_t data)
 {
-	const int index = (data >> 4) & 0x7;
+	const int index = (data >> (b.denver() ? 4 : 0)) & 0x7, wheel = b.denver() ? 7 : 0;
 	const uint8_t cur = b.inputs.analog[index];
 	// the wheel's calibration at power-up: while the motor pushes, the reading moves with it (the wheel's port has
 	// 0x10 .. 0xf0, the others the whole byte)
@@ -1059,7 +1092,7 @@ void SeattleVegas::analog_port_w(uint32_t data)
 	{
 		if (b.m_wheel_force > 0 && b.m_wheel_offset < 128) b.m_wheel_offset++;
 		else if (b.m_wheel_offset > -128) b.m_wheel_offset--;
-		const int lo = index == 7 ? 0x10 : 0x00, hi = index == 7 ? 0xf0 : 0xff;
+		const int lo = index == wheel ? 0x10 : 0x00, hi = index == wheel ? 0xf0 : 0xff;
 		b.m_pending_analog_read = uint8_t(std::clamp(int(cur) + b.m_wheel_offset, lo, hi));
 	}
 	else
@@ -1099,6 +1132,12 @@ void SeattleVegas::wheel_board_w(uint32_t data)
 
 uint32_t SeattleVegas::in1() const
 {
+	// (CART Fury: views 1 to 3 and the boost in bits 4-7, no keypad; the gears as below)
+	if (!b.denver())
+	{
+		const int gear = std::clamp(b.inputs.gear, 0, 4);
+		return (b.inputs.in1 & 0xf0ffu) | (gear ? 0x0100u << (gear - 1) : 0u);
+	}
 	// keypad_r: the first row whose select line is low gives its three keys
 	int row = 0;
 	while (row < 4 && (m_keypad_select & (1 << row))) row++;

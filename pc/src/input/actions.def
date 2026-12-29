@@ -39,6 +39,8 @@ ACTION(brake,      "Brake",                  "LALT",     "",           Driving)
 ACTION(clutch,     "Clutch (Rush)",          "SPACE",    "",           Driving)
 
 ACTION(radio,      "Radio",                  "R",        "XInput | pov left",  Cabinet)
+/* CART Fury's Boost button: an action of its own (the user, 29 December 2026); that game has no radio */
+ACTION(boost,      "Boost (CART Fury)",      "F",        "XInput | pov left",  Cabinet)
 ACTION(view1,      "View 1",                 "A",        "XInput | pov up",    Cabinet)
 ACTION(view2,      "View 2",                 "S",        "XInput | pov right", Cabinet)
 ACTION(view3,      "View 3",                 "D",        "XInput | pov down",  Cabinet)

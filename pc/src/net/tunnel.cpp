@@ -647,8 +647,8 @@ bool Tunnel::start(int room_port, std::string &error)
 		// (a room's port below 1024: the line's is above, which is where a guest of before 0.8.1 looks at all)
 		const int port = room_port && i < 8 ? room_port + 1 + i + (room_port < 1023 ? 20000 : 0) : 0;
 		if (port > 65535) continue;
-		if (m->v6) { sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_port = htons(u_short(port)); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
-		else { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(u_short(port)); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
+		if (m->v6) { sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_port = htons(u_short(port)); if (room::local_only()) inet_pton(AF_INET6, "::ffff:127.0.0.1", &a.sin6_addr); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
+		else { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(u_short(port)); if (room::local_only()) a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); bound = bind(m->sock, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0; }
 	}
 	if (!bound) { error = "no network socket (" + room::wsa_text(WSAGetLastError()) + ")"; if (m->sock != INVALID_SOCKET) closesocket(m->sock); m.reset(); return false; }
 	nonblocking(m->sock);

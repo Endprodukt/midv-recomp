@@ -303,6 +303,7 @@ public:
 
 	// compute the parameters given a set of registers
 	void compute(voodoo_regs &regs, voodoo_regs *tmu0regs = nullptr, voodoo_regs *tmu1regs = nullptr);
+	void capture(voodoo_regs &regs, voodoo_regs *tmu0regs, voodoo_regs *tmu1regs);   // (PC port: compute's first half, the registers' words)
 	void compute_equations();
 
 	// compute the hash of the settings
@@ -611,6 +612,9 @@ private:
 	voodoo_regs &m_fbi_reg;     // FBI registers
 	voodoo_regs *m_tmu0_reg;    // TMU #0 registers
 	voodoo_regs *m_tmu1_reg;    // TMU #1 register
+	// (PC port, alloc_poly: the registers' words of the triangle before and what compute_equations made of them)
+	voodoo::rasterizer_params m_raster_in, m_raster_out;
+	bool m_raster_known = false;
 	rgb_t const *m_rgb565;      // 5-6-5 to 8-8-8 lookup table
 	u8 m_fogblend[64];          // 64-entry fog table
 	u8 m_fogdelta[64];          // 64-entry fog table

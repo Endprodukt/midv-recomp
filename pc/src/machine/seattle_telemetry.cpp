@@ -44,6 +44,7 @@ constexpr Ground kGround[] = {
 
 bool SeattleTelemetry::read(Seattle &m, Telemetry &t)
 {
+	if (m.fury()) return m_rush.read_fury(m, t);
 	if (m.denver()) return m_rush.read_2049(m, t);
 	if (m.flagstaff()) return m_rush.read(m, t);
 	t = Telemetry{};

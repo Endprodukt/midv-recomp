@@ -74,6 +74,12 @@ bool is_private(const std::string &ip)
 }
 }
 
+bool local_only()
+{
+	static const bool on = std::getenv("VUNITCOMM_LOCAL") && std::atoi(std::getenv("VUNITCOMM_LOCAL")) != 0;
+	return on;
+}
+
 std::string local_ip()
 {
 	// (the address the system would send from towards the internet: a UDP socket "connected" there sends nothing)
@@ -283,6 +289,7 @@ bool soap(const Gateway &g, const std::string &action, const std::string &args, 
 namespace { bool upnp_open_do(int port, std::string &external, std::string &error); }
 bool upnp_open(int port, std::string &external, std::string &error)
 {
+	if (local_only()) { error = "this PC only (VUNITCOMM_LOCAL)"; return false; }
 	log("router (UPnP): asked to pass TCP port %d on to this PC (%s)", port, local_ip().c_str());
 	const bool ok = upnp_open_do(port, external, error);
 	if (ok) log("router (UPnP): port %d is open, public address %s", port, external.empty() ? "not told" : external.c_str());

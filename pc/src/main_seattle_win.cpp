@@ -30,6 +30,7 @@
 #include "machine/rush_options.h"
 #include "machine/default_rush_nvram.h"
 #include "machine/rush2049_options.h"
+#include "machine/cartfury_options.h"
 #include "machine/default_rush2049_nvram.h"
 #include "machine/calspeed_pilot.h"
 #include "machine/rush_pilot.h"
@@ -76,7 +77,7 @@ namespace {
 // The game this program runs: its names and its own settings.
 struct SGame
 {
-	int game;                  // (kGameCalspeed, kGameRush, kGameRock, kGame2049)
+	int game;                  // (kGameCalspeed, kGameRush, kGameRock, kGame2049, kGameFury)
 	const char *name;          // as the player reads it
 	const char *set;           // MAME's set: the zip's name, the hard disk's folder and the outputs' game name
 	const char *key;           // the project's short name: textures/<key>, the rooms, the pictures of F12
@@ -87,8 +88,9 @@ struct SGame
 	std::map<std::string, int> &adjustments;
 	bool &full_rate, &replace_textures;
 	std::string &bezel;
-	bool rush() const { return game != kGameCalspeed; }   // (the three Rush games: what they have in common)
+	bool rush() const { return game != kGameCalspeed && game != kGameFury; }   // (the three Rush games: what they have in common)
 	bool r2049() const { return game == kGame2049; }
+	bool fury() const { return game == kGameFury; }
 };
 SGame s_game(int game, Settings &S)
 {
@@ -103,6 +105,9 @@ SGame s_game(int game, Settings &S)
 	if (game == kGameRock)
 		return {game, "San Francisco Rush The Rock", "sfrushrk", "rock", "SFRushRock", 9, S.version_rock, S.rom_rock, S.dsw_rock, S.adjustments_rock,
 		        S.rock_full_rate, S.video.replace_textures_rock, S.video.bezel_rock};
+	if (game == kGameFury)
+		return {game, "CART Fury", "cartfury", "cartfury", "CartFury", 11, S.version_fury, S.rom_fury, S.dsw_fury, S.adjustments_fury,
+		        S.fury_full_rate, S.video.replace_textures_fury, S.video.bezel_fury};
 	return {game, "California Speed", "calspeed", "calspeed", "CalSpeed", 7, S.version_calspeed, S.rom_calspeed, S.dsw_calspeed, S.adjustments_calspeed,
 	        S.calspeed_full_rate, S.video.replace_textures_calspeed, S.video.bezel_calspeed};
 }
@@ -305,8 +310,9 @@ void s_output_values(const SeattleOutputs &o, std::vector<long> &v, int lamps, i
 }
 
 // The controls to MAME's calspeed ports (active low): SYSTEM coin 1 / 2, start, test, service, volume; IN1 radio and the
-// three views; the gear; AN0 the wheel (MAME's range 0x10..0xf0), AN1 the gas, AN2 the brake.
-void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs &si)
+// three views; the gear; AN0 the wheel (MAME's range 0x10..0xf0), AN1 the gas, AN2 the brake. CART Fury's (`fury`, MAME's
+// cartfury) are the same but for the radio: it has none, but a Boost button.
+void s_map_inputs(const MachineInputs &mi, const SScript &script, bool fury, SeattleInputs &si)
 {
 	uint16_t sys = 0xffff;
 	auto low = [](uint16_t &w, bool on, uint16_t bit) { if (on) w &= uint16_t(~bit); };
@@ -318,7 +324,8 @@ void s_map_inputs(const MachineInputs &mi, const SScript &script, SeattleInputs 
 	low(sys, !(mi.in0 & in0bit::VOLDN), 0x0800);
 	low(sys, !(mi.in0 & in0bit::VOLUP), 0x1000);
 	uint16_t in1 = 0xffff;
-	low(in1, !(mi.in1 & in1bit::RADIO), 0x0002);
+	if (fury) low(in1, mi.boost, 0x0080);
+	else low(in1, !(mi.in1 & in1bit::RADIO), 0x0002);
 	low(in1, !(mi.in1 & in1bit::VIEW1), 0x0010);
 	low(in1, !(mi.in1 & in1bit::VIEW2), 0x0020);
 	low(in1, !(mi.in1 & in1bit::VIEW3), 0x0040);
@@ -418,6 +425,7 @@ bool s_colourful(const Seattle &m, bool warm)
 bool s_up(const Seattle &m)
 {
 	if (m.denver()) return m.r49_loaded() && s_colourful(m, true);
+	if (m.fury()) return m.fury_loaded() && s_colourful(m, true);
 	return (!m.flagstaff() || m.rush_loaded()) && s_colourful(m, m.flagstaff());
 }
 
@@ -473,7 +481,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	// Not California Speed's: it answers the game in every picture and has 0.3 ms of work - 1 % slower that way)
 	const std::string side = s_arg(a, "--dcs-thread");
 	const int thread = side.empty() ? S.rush_sound_thread : std::atoi(side.c_str());
-	m.sound_thread = !G.rush() && side.empty() ? 0 : thread < 0 ? (std::thread::hardware_concurrency() >= 6 ? 1 : 0) : thread;
+	m.sound_thread = G.game == kGameCalspeed && side.empty() ? 0 : thread < 0 ? (std::thread::hardware_concurrency() >= 6 ? 1 : 0) : thread;
 	if (!m.load(rom, chd, version, err))
 	{
 		const std::string set = G.set;
@@ -487,6 +495,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (a.find("--no-read-ahead") == std::string::npos) read_ahead.start(chd);
 
 	timeBeginPeriod(1);
+	cpu_cores::before_background_work();
 	WNDCLASSA wc{};
 	wc.lpfnWndProc = s_wnd_proc;
 	wc.hInstance = hi;
@@ -740,14 +749,17 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	if (G.r2049()) rush2049_nvram::prepare(m.cmos_words(), m.is_se());
 	else if (G.rush()) { rush_nvram::prepare(m.cmos_words(), m.is_rock()); m.skip_wheel_test = S.fast_boot; }
 	auto apply_options = [&]() {
-		auto get = [&](const char *key, int &v) {
+		auto get = [&, link_unit](const char *key, int &v) {
 			if (link_unit && std::strcmp(key, "link_unit") == 0) { v = link_unit; return true; }
+			if (link_unit && std::strcmp(key, "link_number") == 0) { v = std::min(link_unit, 4) - 1; return true; }   // (CART Fury: GAME LINK NUMBER)
 			if (link_unit && G.r2049() && std::strcmp(key, "cabinet") == 0) { v = link_unit - 1; return true; }   // (Rush 2049: GAME OPTIONS' cabinet number)
 			auto it = G.adjustments.find(key);
 			if (it == G.adjustments.end()) return false;
 			v = it->second;
 			return true;
 		};
+		// (CART Fury: when the game has read its save, which may be the disk's copy: Seattle::hook_fury_save)
+		if (G.fury()) { m.fury_adjust = [get](uint32_t (&v)[cartfury_options::kCount + 1], bool first) { cartfury_options::apply(v, first, get); }; return true; }
 		if (G.r2049()) return rush2049_options::apply(m.cmos_words(), m.is_se(), get);
 		return G.rush() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 	};
@@ -757,7 +769,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 	m.colour_pick = !link_unit && (G.game == kGameRock ? S.rock_colour_pick : S.rush_colour_pick);
 	if (std::string v = s_arg(a, "--colour-pick"); !v.empty()) m.colour_pick = v != "0";
 	// (without a save the memory is all zeros, whose record passes for a good one: apply_options' answer does not tell)
-	const bool link_first = (!apply_options() || !had_save) && link_unit && !G.rush();
+	const bool link_first = (!apply_options() || !had_save) && link_unit && G.game == kGameCalspeed;
 	if (link_unit) m.set_serial(uint32_t(link_unit));   // (each cabinet its own Ethernet address: Seattle::serial_offset)
 	m.reset();
 	if (s_quit) return 0;
@@ -1196,7 +1208,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 				// before: a pressed button there ends the wheel test before the game has seen the wheel move)
 				static const bool autopilot = a.find("--autopilot") != std::string::npos;
 				static CalspeedPilot pilot;
-				if (!autopilot) s_map_inputs(mi, pressed, m.inputs);
+				if (!autopilot) s_map_inputs(mi, pressed, G.fury(), m.inputs);
 				else if (frame > 1700) pilot.step(m, -1);
 			}
 			if (!rs.start)
@@ -1328,6 +1340,8 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
 			vgpu.set_hud_shown(m.hud_up());
 			vgpu.set_blit_hud(G.rush());
+			vgpu.set_shift_hud(G.fury());
+			vgpu.set_fury_tiles(G.fury());
 			vgpu.set_smooth_slide(m.full_rate);
 			vgpu.set_flat_screen(m.flat_screen());
 			const double t_pr = now_sec();

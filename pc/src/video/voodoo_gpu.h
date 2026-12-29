@@ -44,6 +44,11 @@ public:
 	// San Francisco Rush, The Rock: the HUD is drawn like the world, with the depth test. Its pictures ("blits") are told
 	// by their shape, halves of a rectangle on whole pixels at one depth; what lies at the sides moves out (triangle)
 	void set_blit_hud(bool on) { m_blit_hud = on; }
+	// CART Fury: the world's triangles come shifted (voodoo1_device::set_draw_shift), the HUD's do not
+	void set_shift_hud(bool on) { m_shift_hud = on; }
+	// CART Fury: the two rules of its 2D pictures above 1x (triangle: "leaning", "whole_pixels"). Not for the others: the
+	// digits of the Rush games' HUD lie in the texture beside one another and showed their neighbour
+	void set_fury_tiles(bool on) { m_fury_tiles = on; }
 	// California Speed with a picture every frame (Seattle::full_rate): the flag woman at the start leaves without jerks
 	void set_smooth_slide(bool on) { m_smooth_slide = on; }
 	// a 2D screen whose picture reaches some way into the margins all the same (California Speed's initials: the tyre): it
@@ -95,7 +100,8 @@ private:
 	uint64_t m_page_used[3] = {0, 0, 0}, m_page_clock = 0;
 	float m_hud = 0.0f;
 	bool m_hud_shown = false;
-	bool m_blit_hud = false;
+	bool m_blit_hud = false, m_shift_hud = false, m_fury_tiles = false;
+	float m_text_x = 0, m_text_y = 0;      // (set_shift_hud: where the left side's last letter ended, and its line)
 	// the flag woman (triangle): where she is drawn, drawn in this picture, in the one before
 	bool m_smooth_slide = false, m_slide_now = false, m_slide_before = false;
 	float m_street_x = 0;   // (Rush 2049: how far the street's name at the bottom reaches in this picture)

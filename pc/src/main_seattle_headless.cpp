@@ -27,6 +27,7 @@
 #include "seattle_gpu_headless.h"
 #include "machine/calspeed_options.h"
 #include "machine/rush_options.h"
+#include "machine/cartfury_options.h"
 #include "machine/default_rush_nvram.h"
 #include "machine/default_rush2049_nvram.h"
 #include "input/ffb_modern.h"
@@ -131,8 +132,9 @@ int main(int argc, char **argv)
 	std::string m_ether_log;
 	int link_log = 0;
 	bool chd_given = false, rom_given = false, pc_save = false;
-	int frames = 600, shot_every = 0, start_at = -1, snapshot_at = -1, peek_every = 1, gas_at = -1, test_at = -1, test_len = 30;
+	int frames = 600, shot_every = 0, start_at = -1, peek_every = 1, gas_at = -1, test_at = -1, test_len = 30;
 	int step_held = 0; bool step_any = false;   // (the input script's STEP)
+	std::vector<int> snapshots;
 	bool interp = false, trace = false, dump = false, vlog = false;
 	uint32_t dump_pc = 0, dump_len = 0x40;
 	int prof_from = -1, prof_top = 40;
@@ -140,7 +142,7 @@ int main(int argc, char **argv)
 	bool trace_io = false;   // --pc-trace T0 T1: the blocks run between those emulated times
 	std::unordered_map<uint32_t, uint64_t> prof;
 	std::vector<int> shots;
-	int gpu_scale = 0, gpu_margin = 0, wide_columns = 0;
+	int gpu_scale = 0, gpu_margin = 0, gpu_only_from = -1, wide_columns = 0;
 	float draw_distance = 1.0f;
 	bool distance_fade = false;
 	std::string gpu_backend = "gl";
@@ -226,11 +228,12 @@ int main(int argc, char **argv)
 		else if (a == "--dump-len") dump_len = uint32_t(std::strtoul(next(), nullptr, 16));
 		else if (a == "--trace-unmapped") trace = true;
 		else if (a == "--start-at") start_at = std::atoi(next());
-		else if (a == "--snapshot-at") snapshot_at = std::atoi(next());   // (the recompiler: the program in memory then, whole)
+		else if (a == "--snapshot-at") snapshots.push_back(std::atoi(next()));   // (the recompiler: the program in memory then, whole; may be given several times)
 		else if (a == "--gas-at") gas_at = std::atoi(next());
 		else if (a == "--test-at") test_at = std::atoi(next());   // (the TEST switch held from that frame, --test-len frames)
 		else if (a == "--test-len") test_len = std::atoi(next());
 		else if (a == "--gpu") gpu_scale = std::atoi(next());
+		else if (a == "--gpu-only-from") gpu_only_from = std::atoi(next());   // (from that frame on the board's own rasteriser draws nothing, as in the game program)
 		else if (a == "--gpu-margin") gpu_margin = std::atoi(next());
 		else if (a == "--gpu-backend") gpu_backend = next();
 		else if (a == "--gpu-dump") { gpu_tex.dump = true; gpu_tex.dump_dir = next(); }
@@ -241,7 +244,7 @@ int main(int argc, char **argv)
 	if (rom_given && !chd_given)
 	{
 		const size_t slash = zip.find_last_of("/\\");
-		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("sf2049se", 0) == 0 ? "/sf2049se/sf2049se.chd" : version.rfind("sf2049", 0) == 0 ? "/sf2049/sf2049.chd" : version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
+		chd = (slash == std::string::npos ? std::string(".") : zip.substr(0, slash)) + (version.rfind("cartfury", 0) == 0 ? "/cartfury/cartfury.chd" : version.rfind("sf2049se", 0) == 0 ? "/sf2049se/sf2049se.chd" : version.rfind("sf2049", 0) == 0 ? "/sf2049/sf2049.chd" : version.rfind("sfrushrk", 0) == 0 ? "/sfrushrk/sfrushrk.chd" : version.rfind("sfrush", 0) == 0 ? "/sfrush/sfrush.chd" : "/calspeed/calspeed.chd");
 	}
 	const char *recomp_out = std::getenv("RECOMP_OUT");
 	const char *recomp_dll = std::getenv("RECOMP_DLL");
@@ -252,7 +255,7 @@ int main(int argc, char **argv)
 	}
 
 	Seattle m(Seattle::board_of(version));
-	const int gas_input = m.denver() ? 2 : m.flagstaff() ? 4 : 1;
+	const int gas_input = m.denver() ? 2 : m.fury() ? 1 : m.flagstaff() ? 4 : 1;
 	std::string err;
 	m.serial_offset = serial_offset;
 	m.sound_thread = sound_thread;
@@ -323,6 +326,7 @@ int main(int argc, char **argv)
 		recomp->add_space(0x80000000u, uint32_t(m.ram_size()));
 		recomp->add_space(0xbfc00000u, 0x80000u);
 		recomp->add_space(0xa0000000u, uint32_t(m.ram_size()));
+		if (m.fury()) recomp->set_island_gap(0x20000);
 		recomp->collect();
 		// the sound program as the other games' (RECOMP_DCS_PARTS files, <path>_dcs_<k>.cpp): what the ADSP-2115 runs,
 		// followed ahead from there when written
@@ -354,8 +358,13 @@ int main(int argc, char **argv)
 		std::istringstream ls(options_arg);
 		for (std::string kv; std::getline(ls, kv, ',');)
 			if (const size_t eq = kv.find('='); eq != std::string::npos) o[kv.substr(0, eq)] = std::atoi(kv.c_str() + eq + 1);
+		// (CART Fury: once the game has read its save, Seattle::hook_fury_save)
+		if (m.fury())
+			m.fury_adjust = [o](uint32_t (&v)[cartfury_options::kCount + 1], bool first) {
+				cartfury_options::apply(v, first, [&](const char *k, int &c) { auto it = o.find(k); if (it == o.end()) return false; c = it->second; return true; });
+			};
 		auto get = [&](const char *k, int &v) { auto it = o.find(k); if (it == o.end()) return false; v = it->second; return true; };
-		const bool ok = m.denver() ? rush2049_options::apply(m.cmos_words(), m.is_se(), get) : m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
+		const bool ok = m.fury() ? true : m.denver() ? rush2049_options::apply(m.cmos_words(), m.is_se(), get) : m.flagstaff() ? rush_options::apply(m.cmos_words(), m.is_rock(), get) : calspeed_options::apply(m.cmos_words(), get);
 		std::printf("options: %s\n", ok ? "written into the save" : "the save has no record yet");
 	}
 	if (!link_arg.empty())
@@ -713,7 +722,7 @@ int main(int argc, char **argv)
 				std::printf("STEP f%d up %d screen %u chosen %u wheel %d\n", f, int(wc.up), unsigned(wc.screen), unsigned(wc.chosen), int(wheel));
 			was = wc;
 		}
-		if (recomp && f == snapshot_at) recomp->snapshot();
+		if (recomp && std::find(snapshots.begin(), snapshots.end(), f) != snapshots.end()) recomp->snapshot();
 		// (the recompiler: the sound program's code is found in its memory before the tour as well - the hardware test
 		// boots the sound board with its own tests, and the end of the run no longer finds the game's sound program in memory;
 		// without this the module lacked code a race runs, 03C1)
@@ -761,6 +770,7 @@ int main(int argc, char **argv)
 				std::fprintf(stderr, "P f%d phase=%u speed=%.0f err=%+.2f ahead=%.0f trail=%zu wheel=%02X gas=%02X\n", f, m.phase(), pilot.speed, pilot.err, pilot.ahead, pilot.trail.size(), m.inputs.analog[0], m.inputs.analog[1]);
 		}
 		obj_frame = f;
+		if (f == gpu_only_from) m.voodoo().set_software_raster(false);
 		const bool shown = m.run_frame();
 		if (!peek_arg.empty() && f % std::max(peek_every, 1) == 0)
 		{

@@ -49,6 +49,7 @@ bool SeattleGpuHeadless::start(Seattle &m, const std::string &backend, int scale
 	m_vgpu.set_margin(m_margin);
 	m_vgpu.set_columns(o.page_cols);
 	m_vgpu.set_upscaled(m_scale > 1);
+	m_vgpu.set_fury_tiles(m.fury());
 	m.set_wide_columns(m_margin);   // (as the game program: the game sends the world beside the 4:3 picture)
 	m_vgpu.attach(m_be.get());
 	const std::string log = m_vgpu.texrepl.load(m_be.get());

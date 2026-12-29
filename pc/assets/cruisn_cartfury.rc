@@ -1,0 +1,4 @@
+1 ICON "cartfury.ico"
+#define MIDV_FILE_DESCRIPTION "CART Fury: starts the game in MidV Recomp Launcher"
+#define MIDV_ORIGINAL_NAME "CART Fury.exe"
+#include "version_info.rc"
