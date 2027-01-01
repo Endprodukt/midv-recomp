@@ -517,7 +517,13 @@ void VoodooGpu::triangle(const voodoo_draw_state &st, const voodoo_triangle_setu
 		{
 			const float cx = 0.5f * (lo + hi);
 			const int shift = int(std::lround(float(m) * m_hud));
-			dx = cx < float(sw) / 3 ? -shift : cx > 2.0f * float(sw) / 3 ? shift : 0;
+			// (California Speed after the finish: the plates "YOUR TIME" and "BEST TIME" in the middle, x 97 to 417 on the
+			// lines 112 to 227 from the top, come as a picture 256 wide and one of 64 from x 352 on, which went to the edge
+			// alone - the last digits stood beside the plate (issue 31). The race's HUD lies above and below these lines.)
+			auto line = [&](float y) { return flip ? float(st.yorigin + 1) - y : y; };
+			const float y0 = line(svy[0]), y1 = line(svy[1]), y2 = line(svy[2]);
+			const bool plate = m_result_shown && std::min({y0, y1, y2}) >= 100.0f && std::max({y0, y1, y2}) <= 240.0f;
+			dx = plate ? 0 : cx < float(sw) / 3 ? -shift : cx > 2.0f * float(sw) / 3 ? shift : 0;
 		}
 	}
 	// San Francisco Rush and The Rock (set_blit_hud): on the left the times at the top (x -20 to 108) and the frame with the

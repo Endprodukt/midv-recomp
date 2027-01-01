@@ -480,6 +480,14 @@ shift now follows `Seattle::hud_up` (racing() or phase 10) instead of racing(); 
 feedback and the frame-rate count, is unchanged. Checked: four linked starts and two alone, every frame, the HUD at the
 edges from its first picture.
 
+## The times after the finish line (1 January 2027, issue 31)
+
+With the HUD at the edges the plates "YOUR TIME" and "BEST TIME" were torn apart: the game draws each as a picture 256
+wide and one of 64 from x 352 on, which lies in the right third and went out alone. While `Seattle::race_over`, what lies
+on the lines 100 to 240 from the top stays where it is (`VoodooGpu::set_result_shown`). The places are measured on the
+reporter's two pictures; not run with the game yet. To look at: a finish at 16:9 and 21:9, a place of two digits
+("10th"), running out of time.
+
 ## Shadows without cars, the flag woman, grip lost (19 December 2026, evening; the user's second drive)
 
 - **Shadows without cars**: the game's triangle routine (`0x800CD460`) leaves out every triangle of half a pixel and less.

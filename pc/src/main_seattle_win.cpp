@@ -1339,6 +1339,7 @@ int seattle_run(int game, HINSTANCE hi, const std::string &a, Settings &S, const
 		{
 			// the race's HUD may be spread to the edges (Video page): it is up while a race runs
 			vgpu.set_hud_shown(m.hud_up());
+			vgpu.set_result_shown(!m.flagstaff() && !m.vegas_class() && m.race_over());
 			vgpu.set_blit_hud(G.rush());
 			vgpu.set_shift_hud(G.fury());
 			vgpu.set_fury_tiles(G.fury());

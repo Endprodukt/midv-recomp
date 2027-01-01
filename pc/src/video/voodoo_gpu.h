@@ -41,6 +41,8 @@ public:
 	// test in the outer thirds while set_hud_shown(true) (the game side knows when a race's HUD is up)
 	void set_hud_spread(float f) { m_hud = f; }
 	void set_hud_shown(bool on) { m_hud_shown = on; }
+	// California Speed: the race is over, the plates with the times may stand in the middle; they stay together
+	void set_result_shown(bool on) { m_result_shown = on; }
 	// San Francisco Rush, The Rock: the HUD is drawn like the world, with the depth test. Its pictures ("blits") are told
 	// by their shape, halves of a rectangle on whole pixels at one depth; what lies at the sides moves out (triangle)
 	void set_blit_hud(bool on) { m_blit_hud = on; }
@@ -99,7 +101,7 @@ private:
 	uint32_t m_page_addr[3] = {~0u, ~0u, ~0u};
 	uint64_t m_page_used[3] = {0, 0, 0}, m_page_clock = 0;
 	float m_hud = 0.0f;
-	bool m_hud_shown = false;
+	bool m_hud_shown = false, m_result_shown = false;
 	bool m_blit_hud = false, m_shift_hud = false, m_fury_tiles = false;
 	float m_text_x = 0, m_text_y = 0;      // (set_shift_hud: where the left side's last letter ended, and its line)
 	// the flag woman (triangle): where she is drawn, drawn in this picture, in the one before
