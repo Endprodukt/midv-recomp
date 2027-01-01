@@ -482,6 +482,9 @@ int exotica_run(HINSTANCE hi, const std::string &a, Settings &S, const std::stri
 		zgpu.texrepl.configure(tc);
 		const std::string tlog = zgpu.texrepl.load(video.get());
 		if (!tlog.empty()) std::fprintf(stderr, "%s\n", tlog.c_str());
+		// (and in recomp.log, which a player's report holds: whether the pack was found and loaded; issue 32)
+		if (tc.replace)
+			if (FILE *f = std::fopen(exe_relative("recomp.log").c_str(), "a")) { std::fprintf(f, "%s textures: %s\n", version.c_str(), tlog.empty() ? "no pack.ctp in textures/exotica/replace" : tlog.c_str()); std::fclose(f); }
 	}
 	auto shown_aspect = [&]() -> float {
 		if (S.video.aspect == AspectMode::Stretch) return 0.0f;

@@ -1425,7 +1425,7 @@ void page_video(Launcher &L)
 	{
 		std::string d = exe_relative("textures");
 		CreateDirectoryA(d.c_str(), nullptr);
-		for (const char *game : {"/usa", "/world", "/offroad", "/calspeed", "/rush", "/rock", "/rush2049", "/cartfury"})
+		for (const char *game : {"/usa", "/world", "/offroad", "/exotica", "/calspeed", "/rush", "/rock", "/rush2049", "/cartfury"})
 		{
 			CreateDirectoryA((d + game).c_str(), nullptr);
 			CreateDirectoryA((d + game + "/dump").c_str(), nullptr);
